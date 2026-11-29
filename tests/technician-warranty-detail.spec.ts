@@ -100,6 +100,34 @@ describe('technician warranty claim page', () => {
     }
     expect(wrapper.find('img[alt="Ảnh khách hàng gửi kèm"]').exists()).toBe(true);
     expect(text).toContain('Chờ quản lý duyệt kết luận');
+    expect(text).toContain('Vòi sen');
+  });
+
+  it('lists each warranted item of the order with its own expiry date', async () => {
+    apiClientMock.get.mockImplementation(async (url: string) => {
+      if (url === '/warranty-claims/claim-1') return { data: { data: claim({ status: 'accepted' }) } };
+      if (url === '/service-orders/order-1/warranties') {
+        return {
+          data: {
+            data: [
+              { id: 'cov-1', itemType: 'parts_equipment', itemDescription: 'Vòi sen', warrantyDaysSnapshot: 180, startsAt: '2026-05-01T00:00:00.000Z', expiresAt: '2026-10-30T00:00:00.000Z', status: 'active' },
+              { id: 'cov-2', itemType: 'labor', itemDescription: 'Công lắp đặt', warrantyDaysSnapshot: 30, startsAt: '2026-05-01T00:00:00.000Z', expiresAt: '2026-05-31T00:00:00.000Z', status: 'expired' },
+            ],
+          },
+        };
+      }
+      throw new Error(url);
+    });
+    const wrapper = mount(TechnicianWarrantyDetailPage, { global: { stubs: routerStub } });
+    await flushPromises();
+    const list = wrapper.get('[data-testid="warranty-order-coverages"]').text();
+    expect(list).toContain('Vòi sen');
+    expect(list).toContain('180 ngày');
+    expect(list).toContain('Đang yêu cầu');
+    expect(list).toContain('Công lắp đặt');
+    expect(list).toContain('30 ngày');
+    expect(list).toContain('Hết hạn');
+    apiClientMock.get.mockReset();
   });
 
   it('finds the claim in my own list when the server has no single-claim route yet', async () => {
@@ -109,7 +137,7 @@ describe('technician warranty claim page', () => {
     const wrapper = mount(TechnicianWarrantyDetailPage, { global: { stubs: routerStub } });
     await flushPromises();
 
-    expect(apiClientMock.get).toHaveBeenLastCalledWith('/warranty-claims/mine', expect.anything());
+    expect(apiClientMock.get).toHaveBeenCalledWith('/warranty-claims/mine', expect.anything());
     expect(wrapper.find('[data-testid="warranty-claim-gone"]').exists()).toBe(false);
     expect(wrapper.get('[data-testid="warranty-claim-detail"]').text()).toContain('Khách A');
   });
@@ -182,6 +210,28 @@ describe('technician warranty claim page', () => {
     apiClientMock.get.mockReset();
   });
 
+  it('reveals the handover code input without remounting when the part becomes handed over', async () => {
+    let stage: 'requested' | 'handed_over' = 'requested';
+    const part = (status: string) => ({ id: 'pr-1', status, faultyReturnDueAt: null, faultyReturnedAt: null, faultyReturnChargedAt: null, faultyInspectionResult: null, chargeTechnician: false });
+    apiClientMock.get.mockImplementation(async (url: string) => {
+      if (url === '/warranty-claims/claim-1') return { data: { data: claim({ status: 'in_progress', partRequest: part(stage === 'requested' ? 'requested' : 'ready') }) } };
+      if (url === '/service-orders/order-1/part-requests') return { data: { data: [{ id: 'pr-1', status: stage === 'requested' ? 'requested' : 'ready', fulfillmentMethod: 'pickup', items: [] }] } };
+      if (url === '/part-requests/pr-1/warehouse-allocation') return { data: { data: { mode: 'warehouse', status: stage === 'requested' ? 'ready' : 'handed_over' } } };
+      throw new Error(url);
+    });
+    const wrapper = mount(TechnicianWarrantyDetailPage, { global: { stubs: routerStub } });
+    await flushPromises();
+    expect(wrapper.find('[data-testid="warranty-part-code"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="warranty-part-pickup-link"]').exists()).toBe(true);
+
+    stage = 'handed_over';
+    liveMock.onOrder!();
+    await flushPromises();
+    expect(wrapper.find('[data-testid="warranty-part-code"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="warranty-part-pickup-link"]').exists()).toBe(false);
+    apiClientMock.get.mockReset();
+  });
+
   it('links straight to the order parts section while the replacement part is still to collect', async () => {
     const ready = { id: 'pr-1', status: 'ready', faultyReturnDueAt: null, faultyReturnedAt: null, faultyReturnChargedAt: null, faultyInspectionResult: null, chargeTechnician: false };
     const wrapper = await mountPage(claim({ status: 'in_progress', partRequest: ready }));
@@ -209,6 +259,20 @@ describe('technician warranty claim page', () => {
     expect(wrapper.text()).toContain('Bạn đã nhận');
     expect(button(wrapper, 'Đã đến nơi')).toBeTruthy();
     expect(routerMock.replace).not.toHaveBeenCalled();
+  });
+
+  it('only confirms the session the customer chose: no picker, no time sent, no reschedule button', async () => {
+    const wrapper = await mountPage(claim({ preferredDate: '2030-01-05', preferredSlot: 'afternoon' }));
+    apiClientMock.post.mockResolvedValueOnce({ data: { data: claim({ status: 'accepted', preferredDate: '2030-01-05', preferredSlot: 'afternoon' }) } });
+
+    await button(wrapper, 'Nhận yêu cầu')!.trigger('click');
+    expect(wrapper.findComponent(BookingSessionPicker).exists()).toBe(false);
+    expect(wrapper.get('[data-testid="warranty-customer-session"]').text()).toContain('13:00 - 18:00, 05/01/2030');
+    await wrapper.findAll('button').at(-1)!.trigger('click');
+    await flushPromises();
+
+    expect(apiClientMock.post).toHaveBeenCalledWith('/warranty-claims/claim-1/accept', {});
+    expect(button(wrapper, 'Đổi lịch kiểm tra')).toBeUndefined();
   });
 
   it('checks in from the page', async () => {
@@ -277,5 +341,104 @@ describe('replacement part and live updates on the technician warranty page', ()
     liveMock.onOrder!();
     await flushPromises();
     expect(wrapper.text()).toContain('Chờ quản lý duyệt kết luận');
+  });
+
+  it('shows the 7-step proof stepper, gates check-in GPS & proposal on before-photo, and handles en-route depart when proofRequired', async () => {
+    const baseProof = {
+      proofRequired: true, enRouteAt: null as string | null, departAvailableAt: null,
+      arrivalVerifiedAt: null as string | null, arrivalResult: null as string | null, distanceMeters: null,
+      faceStatus: null as string | null, faceClearedAt: null as string | null,
+      beforeCount: 0, afterCount: 0, completeDistanceMeters: null,
+    };
+    const makeVisit = (status: string, proofOverrides: Partial<typeof baseProof> = {}) => ({
+      id: 'v1', status, scheduledAt: null, checkedInAt: status === 'checked_in' ? '2026-11-28T08:15:00.000Z' : null,
+      proposedResult: null, notCoveredReasonCode: null, findings: null, evidenceRefs: null,
+      reServiceNotes: null, reServiceEvidenceRefs: null, completedAt: null,
+      proof: { ...baseProof, ...proofOverrides },
+    });
+
+    const submitted = await mountPage(claim({ status: 'submitted', visit: makeVisit('scheduled') as never }));
+    expect(submitted.get('[data-testid="warranty-proof-stepper"]').text()).toContain('Bước 1/7 · Nhận yêu cầu và hẹn lịch');
+
+    const wrapper = await mountPage(claim({ status: 'accepted', visit: makeVisit('scheduled') as never }));
+    expect(wrapper.get('[data-testid="warranty-proof-stepper"]').text()).toContain('Bước 2/7 · Di chuyển');
+    expect(button(wrapper, 'Bắt đầu di chuyển')).toBeTruthy();
+
+    apiClientMock.post.mockResolvedValueOnce({ data: { data: { enRouteAt: '2026-11-28T08:00:00.000Z' } } });
+    apiClientMock.get.mockResolvedValueOnce({ data: { data: claim({ status: 'accepted', visit: makeVisit('scheduled', { enRouteAt: '2026-11-28T08:00:00.000Z' }) as never }) } });
+    await button(wrapper, 'Bắt đầu di chuyển')!.trigger('click');
+    await flushPromises();
+    expect(apiClientMock.post).toHaveBeenCalledWith('/warranty-claims/claim-1/en-route', {});
+    expect(button(wrapper, 'Xác nhận đã đến nơi')).toBeTruthy();
+    expect(wrapper.get('[data-testid="warranty-proof-stepper"]').text()).toContain('Bước 3/7 · Đến nơi (GPS + khuôn mặt)');
+
+    // Checked-in with proofRequired but 0 before photos keeps propose disabled and shows Step 4/7
+    const atPhotoStep = await mountPage(claim({ status: 'accepted', visit: makeVisit('checked_in', { enRouteAt: '2026-11-28T08:00:00.000Z', arrivalVerifiedAt: '2026-11-28T08:14:00.000Z', faceClearedAt: '2026-11-28T08:15:00.000Z', beforeCount: 0 }) as never }));
+    expect(button(atPhotoStep, 'Gửi kết luận kiểm tra')!.attributes('disabled')).toBeDefined();
+    expect(atPhotoStep.find('[data-testid="warranty-proof-evidence-card"]').exists()).toBe(true);
+    expect(atPhotoStep.get('[data-testid="warranty-proof-stepper"]').text()).toContain('Bước 4/7 · Ảnh trước và đề xuất kết luận');
+
+    const atReviewStep = await mountPage(claim({ status: 'inspected', visit: makeVisit('inspected') as never }));
+    expect(atReviewStep.get('[data-testid="warranty-proof-stepper"]').text()).toContain('Bước 5/7 · Chờ quản lý duyệt');
+
+    const atReworkStep = await mountPage(claim({ status: 'in_progress', visit: makeVisit('inspected') as never }));
+    expect(atReworkStep.get('[data-testid="warranty-proof-stepper"]').text()).toContain('Bước 6/7 · Đang bảo hành và ảnh sau');
+
+    const atCustomerStep = await mountPage(claim({ status: 'awaiting_customer', visit: makeVisit('completed') as never }));
+    expect(atCustomerStep.get('[data-testid="warranty-proof-stepper"]').text()).toContain('Bước 7/7 · Khách xác nhận');
+
+    const atDoneStep = await mountPage(claim({ status: 'resolved', visit: makeVisit('completed') as never }));
+    expect(atDoneStep.get('[data-testid="warranty-proof-stepper"]').text()).toContain('Hoàn thành công việc');
+    expect(atDoneStep.get('[data-testid="warranty-proof-stepper"]').text()).toContain('7/7');
+  });
+
+  it('lists the field proof one line per step and tells the next action while the visit is in progress', async () => {
+    const proof = (over: Record<string, unknown>) => ({
+      proofRequired: true, enRouteAt: null, departAvailableAt: null, arrivalVerifiedAt: null, arrivalResult: null, distanceMeters: null,
+      faceStatus: null, faceClearedAt: null, beforeCount: 0, afterCount: 0, completeDistanceMeters: null, ...over,
+    });
+    const visit = (status: string, over: Record<string, unknown>) => ({
+      id: 'v1', status, scheduledAt: null, checkedInAt: null, proposedResult: null, notCoveredReasonCode: null, findings: null,
+      evidenceRefs: null, reServiceNotes: null, reServiceEvidenceRefs: null, completedAt: null, proof: proof(over),
+    });
+    const nextStep = (w: Awaited<ReturnType<typeof mountPage>>) => w.get('[data-testid="warranty-next-step"]').text();
+
+    const tooFar = await mountPage(claim({ status: 'accepted', visit: visit('scheduled', { enRouteAt: '2026-11-28T08:00:00.000Z', arrivalResult: 'out_of_geofence', distanceMeters: 1200 }) as never }));
+    expect(nextStep(tooFar)).toContain('Chưa xác nhận được vị trí');
+    expect(nextStep(tooFar)).toContain('1200 m');
+
+    const needsFace = await mountPage(claim({ status: 'accepted', visit: visit('scheduled', { enRouteAt: '2026-11-28T08:00:00.000Z', arrivalVerifiedAt: '2026-11-28T08:14:00.000Z', distanceMeters: 80 }) as never }));
+    expect(nextStep(needsFace)).toContain('Chụp khuôn mặt xác minh');
+
+    const waitingManager = await mountPage(claim({ status: 'accepted', visit: visit('scheduled', { enRouteAt: '2026-11-28T08:00:00.000Z', arrivalVerifiedAt: '2026-11-28T08:14:00.000Z', faceStatus: 'pending' }) as never }));
+    expect(nextStep(waitingManager)).toContain('Chờ quản lý xác nhận khuôn mặt');
+
+    // One place says what to do now: the old separate checklist card is gone.
+    expect(tooFar.find('[data-testid="warranty-proof-checklist"]').exists()).toBe(false);
+
+    // Setting out opens an hour before the appointment; until then the button waits and says when, once.
+    const early = await mountPage(claim({ status: 'accepted', visit: visit('scheduled', { departAvailableAt: '2099-01-01T10:00:00.000Z' }) as never }));
+    expect(early.findAll('[data-testid="warranty-depart-hint"]')).toHaveLength(1);
+    expect(early.get('[data-testid="warranty-proof-stepper"]').text()).toContain('Bước 1/7 · Đã nhận lịch hẹn');
+    expect(early.findAll('button').find((b) => b.text().includes('Bắt đầu di chuyển'))!.attributes('disabled')).toBeDefined();
+  });
+
+  it('shows the 7-step stepper and advances cleanly to step 4/7 after legacy check-in when proofRequired is false', async () => {
+    Object.defineProperty(navigator, 'geolocation', { configurable: true, value: { getCurrentPosition: (_ok: unknown, fail: () => void) => fail() } });
+    const nonProof = {
+      proofRequired: false, enRouteAt: null, departAvailableAt: null,
+      arrivalVerifiedAt: null, arrivalResult: null, distanceMeters: null,
+      faceStatus: 'none', faceClearedAt: null, beforeCount: 0, afterCount: 0, completeDistanceMeters: null,
+    };
+    const wrapper = await mountPage(claim({ status: 'accepted', visit: { id: 'v1', status: 'scheduled', scheduledAt: null, checkedInAt: null, proposedResult: null, notCoveredReasonCode: null, findings: null, evidenceRefs: null, reServiceNotes: null, reServiceEvidenceRefs: null, completedAt: null, proof: nonProof } as never }));
+    expect(wrapper.get('[data-testid="warranty-proof-stepper"]').text()).toContain('Bước 2/7 · Di chuyển');
+
+    apiClientMock.post.mockResolvedValueOnce({ data: { data: claim({ status: 'accepted', visit: { id: 'v1', status: 'checked_in', scheduledAt: null, checkedInAt: '2026-11-28T08:15:00.000Z', proposedResult: null, notCoveredReasonCode: null, findings: null, evidenceRefs: null, reServiceNotes: null, reServiceEvidenceRefs: null, completedAt: null, proof: nonProof } as never }) } });
+    await button(wrapper, 'Đã đến nơi')!.trigger('click');
+    await flushPromises();
+
+    expect(wrapper.get('[data-testid="warranty-proof-stepper"]').text()).toContain('Bước 4/7 · Kiểm tra và đề xuất kết luận');
+    expect(wrapper.text()).not.toContain('Bước 2/7 · Di chuyển');
+    expect(button(wrapper, 'Gửi kết luận kiểm tra')).toBeTruthy();
   });
 });

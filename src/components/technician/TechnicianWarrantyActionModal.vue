@@ -5,8 +5,10 @@ import FhButton from '../FhButton.vue';
 import { warrantyClaimsApi, type StaffWarrantyClaim } from '../../api/warranty-claims.api';
 import { getSupportErrorMessage } from '../../pages/console/support-cases.utils';
 import { useEvidencePhotos } from '../../composables/useEvidencePhotos';
+import { getBestPosition } from '../../utils/best-position';
 import BookingSessionPicker from '../customer/BookingSessionPicker.vue';
 import { upcomingSessions, type BookingSlot } from '../../utils/booking-session';
+import { chosenSessionLabel } from '../../utils/warranty-schedule';
 import { vnKeyAndClockToDate } from '../../utils/vn-time';
 import {
   declineReasonLabels,
@@ -36,6 +38,8 @@ watch(session, (picked) => {
   const start = vnKeyAndClockToDate(picked.date, SESSION_START_HOUR[picked.slot], 0).getTime();
   scheduledAt.value = new Date(Math.max(start, Date.now() + 10 * 60_000)).toISOString();
 });
+// The customer picks the session from the technician's free calendar; the technician only confirms it.
+const customerSession = computed(() => (props.claim ? chosenSessionLabel(props.claim) : ''));
 const declineReason = ref<DeclineReason>('busy');
 const note = ref('');
 const result = ref<InspectionResult>('covered_part');
@@ -50,8 +54,11 @@ const error = ref('');
 const open = computed(() => !!props.claim && !!props.mode);
 const notCovered = computed(() => result.value === 'not_covered');
 const partLines = computed(() => props.claim?.order.partLines ?? []);
+const proofRequired = computed(() => !!props.claim?.visit?.proof?.proofRequired);
+const proofBeforeCount = computed(() => props.claim?.visit?.proof?.beforeCount ?? 0);
+const proofAfterCount = computed(() => props.claim?.visit?.proof?.afterCount ?? 0);
 // FixHome pays the part on a part fault, and "not covered" ends the claim: both need proof.
-const evidenceRequired = computed(() => notCovered.value || result.value === 'covered_part');
+const evidenceRequired = computed(() => !proofRequired.value && (notCovered.value || result.value === 'covered_part'));
 const title = computed(
   () =>
     ({
@@ -72,7 +79,7 @@ const submitLabel = computed(
       complete: 'Báo hoàn tất',
     })[props.mode ?? 'accept'],
 );
-const showPhotos = computed(() => props.mode === 'propose' || props.mode === 'complete');
+const showPhotos = computed(() => !proofRequired.value && (props.mode === 'propose' || props.mode === 'complete'));
 
 watch(open, (isOpen) => {
   if (!isOpen) return;
@@ -97,8 +104,8 @@ function close() {
 async function run(claim: StaffWarrantyClaim, mode: WarrantyActionMode): Promise<StaffWarrantyClaim> {
   const refs = evidence.photos.value.length ? { evidenceRefs: evidence.urls() } : {};
   if (mode === 'accept' || mode === 'reschedule') {
-    const payload = { scheduledAt: new Date(scheduledAt.value).toISOString() };
-    return mode === 'accept' ? warrantyClaimsApi.accept(claim.id, payload) : warrantyClaimsApi.reschedule(claim.id, payload);
+    const payload = customerSession.value ? {} : { scheduledAt: new Date(scheduledAt.value).toISOString() };
+    return mode === 'accept' ? warrantyClaimsApi.accept(claim.id, payload) : warrantyClaimsApi.reschedule(claim.id, { scheduledAt: new Date(scheduledAt.value).toISOString() });
   }
   if (mode === 'decline') {
     return warrantyClaimsApi.decline(claim.id, {
@@ -112,14 +119,25 @@ async function run(claim: StaffWarrantyClaim, mode: WarrantyActionMode): Promise
       ...(notCovered.value ? { notCoveredReasonCode: notCoveredReason.value } : {}),
       ...(result.value === 'covered_part' ? { faultyInvoiceItemIds: faultyIds.value, faultyQuantities: Object.fromEntries(partLines.value.filter((l) => faultyIds.value.includes(l.id)).map((l) => [l.id, countOf(l)])) } : {}),
       findings: findings.value.trim(),
-      ...refs,
+      ...(!proofRequired.value ? refs : {}),
     });
   }
-  return warrantyClaimsApi.complete(claim.id, { notes: note.value.trim(), ...refs });
+  let gps: { lat?: number; lng?: number; accuracyMeters?: number } = {};
+  if (proofRequired.value) {
+    try {
+      const pos = await getBestPosition({ maxWaitMs: 6000 });
+      gps = { lat: pos.lat, lng: pos.lng, accuracyMeters: pos.accuracyMeters };
+    } catch { /* Best-effort completion position; server records when provided. */ }
+  }
+  return warrantyClaimsApi.complete(claim.id, {
+    notes: note.value.trim(),
+    ...(!proofRequired.value ? refs : {}),
+    ...gps,
+  });
 }
 
 function validate(mode: WarrantyActionMode): string {
-  if (mode === 'accept' || mode === 'reschedule') {
+  if ((mode === 'accept' || mode === 'reschedule') && !customerSession.value) {
     const at = Date.parse(scheduledAt.value);
     if (!Number.isFinite(at) || at <= Date.now()) return 'Vui lòng chọn lịch kiểm tra ở thời điểm sau hiện tại.';
   }
@@ -127,6 +145,9 @@ function validate(mode: WarrantyActionMode): string {
     return `Vui lòng ghi rõ lý do ít nhất ${MIN_TEXT} ký tự.`;
   }
   if (mode === 'propose') {
+    if (proofRequired.value && proofBeforeCount.value < 1) {
+      return 'Cần chụp ít nhất 1 ảnh hiện trường bằng camera trước khi gửi kết luận.';
+    }
     if (findings.value.trim().length < MIN_TEXT) return `Vui lòng mô tả kết quả kiểm tra ít nhất ${MIN_TEXT} ký tự.`;
     if (result.value === 'covered_part' && !faultyIds.value.length) return 'Chọn ít nhất một linh kiện bị hỏng.';
     const badCount = partLines.value.some((l) => faultyIds.value.includes(l.id) && (!Number.isInteger(countOf(l)) || countOf(l) < 1 || countOf(l) > l.quantity));
@@ -137,8 +158,13 @@ function validate(mode: WarrantyActionMode): string {
         : 'Cần ít nhất một ảnh linh kiện hỏng khi kết luận lỗi linh kiện.';
     }
   }
-  if (mode === 'complete' && note.value.trim().length < MIN_TEXT) {
-    return `Vui lòng mô tả việc đã làm ít nhất ${MIN_TEXT} ký tự.`;
+  if (mode === 'complete') {
+    if (proofRequired.value && proofAfterCount.value < 1) {
+      return 'Cần chụp ít nhất 1 ảnh sau bảo hành bằng camera trước khi báo hoàn tất.';
+    }
+    if (note.value.trim().length < MIN_TEXT) {
+      return `Vui lòng mô tả việc đã làm ít nhất ${MIN_TEXT} ký tự.`;
+    }
   }
   return '';
 }
@@ -191,11 +217,16 @@ async function submit() {
       </p>
 
       <template v-if="mode === 'accept' || mode === 'reschedule'">
-        <div id="warranty-schedule" class="space-y-1.5">
+        <div v-if="customerSession" id="warranty-schedule" class="space-y-1" data-testid="warranty-customer-session">
+          <p class="text-xs font-medium text-ink-700">Buổi khách đã chọn từ lịch của bạn</p>
+          <p class="text-base font-semibold text-ink-900 font-num">{{ customerSession }}</p>
+          <p class="text-xs text-ink-500">Buổi này do khách chọn từ lịch của bạn nên bạn không tự đổi được. Nếu cần dời, hãy nhắn tin hoặc gọi để khách tự đổi buổi.</p>
+        </div>
+        <div v-else id="warranty-schedule" class="space-y-1.5">
           <p class="text-xs font-medium text-ink-700">Buổi tới kiểm tra đã hẹn với khách (bắt buộc)</p>
           <BookingSessionPicker v-model="session" :sessions="sessions" compact />
+          <p class="text-xs text-ink-500">Bạn hãy liên hệ khách hàng để thống nhất lịch. Bảo hành không thu phí công.</p>
         </div>
-        <p class="text-xs text-ink-500">Bạn hãy liên hệ khách hàng để thống nhất lịch. Bảo hành không thu phí công.</p>
       </template>
 
       <template v-else-if="mode === 'decline'">

@@ -133,8 +133,12 @@ describe('WarrantyClaimModal', () => {
     { id: 'cov-busy', itemDescription: 'Ống dẫn', expiresAt: FUTURE, status: 'ACTIVE' as const },
   ];
 
+  // The visit session is picked from the technician's free calendar; the picker is stubbed to pick one session.
+  const sessionPicker = { template: `<button type="button" data-testid="pick-session" @click="$emit('update:modelValue', { date: '2030-01-02', slot: 'afternoon' })">pick</button>` };
   const mountModal = async () => {
+    apiClientMock.get.mockResolvedValue({ data: { data: { technicianId: 'tech-1', sessions: [{ date: '2030-01-02', slot: 'afternoon', available: true, reason: null }] } } });
     const wrapper = mount(WarrantyClaimModal, {
+      global: { stubs: { BookingSessionPicker: sessionPicker } },
       props: {
         open: true,
         orderId: 'order-1',
@@ -156,6 +160,7 @@ describe('WarrantyClaimModal', () => {
     apiClientMock.post.mockResolvedValueOnce({ data: { data: claim({ warrantyCoverageId: 'cov-active' }) } });
     const wrapper = await mountModal();
     await wrapper.get('#warranty-claim-description').setValue('Vòi sen lại chảy nước yếu sau vài ngày');
+    await wrapper.get('[data-testid="pick-session"]').trigger('click');
     await wrapper.findAll('button').find((b) => b.text().includes('Gửi yêu cầu bảo hành'))!.trigger('click');
     await flushPromises();
     expect(apiClientMock.post).toHaveBeenCalledWith('/service-orders/order-1/warranty-claims', expect.objectContaining({ warrantyCoverageId: 'cov-active' }));
@@ -205,6 +210,7 @@ describe('WarrantyClaimModal', () => {
     apiClientMock.post.mockResolvedValueOnce({ data: { data: claim({ warrantyCoverageId: 'cov-active' }) } });
     const wrapper = await mountModal();
     await wrapper.get('#warranty-claim-description').setValue('Vòi sen lại chảy nước yếu sau vài ngày');
+    await wrapper.get('[data-testid="pick-session"]').trigger('click');
     await wrapper.findAll('button').find((b) => b.text().includes('Gửi yêu cầu bảo hành'))!.trigger('click');
     await flushPromises();
 
@@ -212,6 +218,8 @@ describe('WarrantyClaimModal', () => {
     expect(apiClientMock.post).toHaveBeenCalledWith('/service-orders/order-1/warranty-claims', {
       warrantyCoverageId: 'cov-active',
       description: 'Vòi sen lại chảy nước yếu sau vài ngày',
+      preferredDate: '2030-01-02',
+      preferredSlot: 'afternoon',
     });
     expect(wrapper.emitted('submitted')).toHaveLength(1);
     wrapper.unmount();
@@ -221,6 +229,7 @@ describe('WarrantyClaimModal', () => {
     apiClientMock.post.mockRejectedValueOnce({ response: { data: { message: 'Hạng mục này đã bị hủy bảo hành.' } } });
     const wrapper = await mountModal();
     await wrapper.get('#warranty-claim-description').setValue('Vòi sen lại chảy nước yếu sau vài ngày');
+    await wrapper.get('[data-testid="pick-session"]').trigger('click');
     await wrapper.findAll('button').find((b) => b.text().includes('Gửi yêu cầu bảo hành'))!.trigger('click');
     await flushPromises();
     expect(wrapper.text()).toContain('đã bị hủy bảo hành');

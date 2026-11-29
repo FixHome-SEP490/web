@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { Check, PackageCheck } from 'lucide-vue-next';
 import FhButton from '../FhButton.vue';
 import { partRequestsApi, type PartRequest, type WarehouseAllocation } from '../../api/part-requests.api';
+import { onOrderChange, onResync } from '../../services/live-updates';
 import { canTechnicianAcknowledgeWarehousePickup } from '../../utils/warehouse-fulfillment';
 import { userFacingError } from '../../utils/user-facing-error';
 
-const props = defineProps<{ orderId: string; requestId: string }>();
+const props = defineProps<{ orderId: string; requestId: string; requestStatus?: string | null }>();
 const emit = defineEmits<{ (e: 'received'): void }>();
 
 const request = ref<PartRequest | null>(null);
@@ -25,16 +26,44 @@ const receivable = computed(() => {
   return allocation.value?.mode === 'legacy' && row.status === 'ready';
 });
 
-onMounted(async () => {
+async function load() {
   try {
-    request.value = (await partRequestsApi.getByOrderId(props.orderId)).find((row) => row.id === props.requestId) ?? null;
-    if (request.value?.fulfillmentMethod === 'pickup') allocation.value = await partRequestsApi.getWarehouseAllocation(props.requestId);
+    const found = (await partRequestsApi.getByOrderId(props.orderId)).find((row) => row.id === props.requestId) ?? null;
+    request.value = found;
+    allocation.value = found?.fulfillmentMethod === 'pickup' ? await partRequestsApi.getWarehouseAllocation(props.requestId) : null;
   } catch {
     request.value = null;
+    allocation.value = null;
   } finally {
     loading.value = false;
   }
+}
+
+let stopOrder: (() => void) | undefined;
+let stopResync: (() => void) | undefined;
+
+onMounted(() => {
+  void load();
+  stopOrder = onOrderChange(props.orderId, () => void load());
+  stopResync = onResync(() => void load());
 });
+
+onBeforeUnmount(() => {
+  stopOrder?.();
+  stopResync?.();
+});
+
+watch(
+  () => [props.orderId, props.requestId, props.requestStatus],
+  (_next, prev) => {
+    if (!prev) return;
+    if (prev[0] !== props.orderId) {
+      stopOrder?.();
+      stopOrder = onOrderChange(props.orderId, () => void load());
+    }
+    void load();
+  },
+);
 
 async function receive() {
   if (busy.value || !code.value.trim()) return;

@@ -2,7 +2,7 @@
 import apiClient from './client';
 import { filterParams, readPage, type ListFilter, type PageResult } from './paging';
 import type { WarrantyClaimStatus } from '../utils/warranty-claim';
-import type { BookingSlot } from '../utils/booking-session';
+import type { BookingSlot, SessionOption } from '../utils/booking-session';
 import { readFailedWorkFinance } from './stopped-work-finance.api';
 import { readPartsSourcing, type PartsSourcing } from '../utils/parts-sourcing';
 import { isOrderWorkStopped } from '../utils/order-work-stopped';
@@ -296,6 +296,15 @@ export interface OrderWarrantyGroup {
   claims: WarrantyClaimView[];
 }
 
+export interface WarrantyCustomerProof {
+  enRouteAt: string | null;
+  arrivedAt: string | null;
+  distanceMeters: number | null;
+  faceVerified: boolean;
+  beforePhotos: string[];
+  afterPhotos: string[];
+}
+
 export interface WarrantyClaimView {
   id: string;
   serviceOrderId: string;
@@ -316,6 +325,17 @@ export interface WarrantyClaimView {
   outcomeCode?: 'fixed' | 'unfixed' | 'rejected' | null;
   /** Whole VND returned to the wallet when the item could not be fixed. */
   refundAmount?: number | null;
+  proof?: WarrantyCustomerProof | null;
+  /** The visit session the customer picked from the technician's calendar; null on claims made before that. */
+  preferredDate?: string | null;
+  preferredSlot?: BookingSlot | null;
+  rescheduleCount?: number;
+  /** When the technician checked in; the only arrival signal of a visit without field proof. */
+  visitCheckedInAt?: string | null;
+  /** The customer may still move the visit (not yet on the way, within the allowed number of moves). */
+  canReschedule?: boolean;
+  /** Only on the single-claim read: the order the claim is about. */
+  order?: { id: string; code: string } | null;
 }
 
 export interface WarrantyInspectionResult {
@@ -333,6 +353,8 @@ export interface CreateWarrantyClaimPayload {
   warrantyCoverageId: string;
   description: string;
   evidenceRefs?: string[];
+  preferredDate: string;
+  preferredSlot: BookingSlot;
 }
 
 /** Evidence kinds as the backend stores them; `checkin_face` is the face photo taken at check-in. */
@@ -930,6 +952,25 @@ export const ordersApi = {
     const res = await apiClient.post<{ data: { completed: boolean; status: string } }>(
       `/service-orders/${orderId}/retry-completion`,
     );
+    return res.data.data;
+  },
+
+  async getWarrantyClaim(claimId: string): Promise<WarrantyClaimView> {
+    const res = await apiClient.get<{ data: WarrantyClaimView }>(`/customer/warranty-claims/${encodeURIComponent(claimId)}`);
+    return res.data.data;
+  },
+
+  /** Free and busy sessions of the technician who did the job (the same calendar shape as a booking's). */
+  async getWarrantySlots(orderId: string, excludeClaimId?: string): Promise<{ technicianId: string | null; sessions: SessionOption[] }> {
+    const res = await apiClient.get<{ data: { technicianId: string | null; sessions: SessionOption[] } }>(
+      `/service-orders/${orderId}/warranty-claims/available-slots`,
+      { params: { days: 14, ...(excludeClaimId ? { excludeClaimId } : {}) } },
+    );
+    return res.data.data;
+  },
+
+  async rescheduleWarrantyClaim(claimId: string, payload: { date: string; slot: BookingSlot }): Promise<WarrantyClaimView> {
+    const res = await apiClient.post<{ data: WarrantyClaimView }>(`/customer/warranty-claims/${encodeURIComponent(claimId)}/reschedule`, payload);
     return res.data.data;
   },
 
