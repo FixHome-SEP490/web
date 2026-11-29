@@ -219,4 +219,62 @@ describe('service manager warranty claim page', () => {
     expect(wrapper.text()).not.toContain('Lỗi máy chủ.');
     expect(wrapper.text()).toContain('Không thể tải yêu cầu bảo hành');
   });
+
+  it('loads and renders manager field proof card when visit.proof.proofRequired is true', async () => {
+    apiClientMock.get.mockImplementation(async (url: string) => {
+      if (url === '/service-manager/warranty-claims/claim-1') {
+        return {
+          data: {
+            data: claim({
+              visit: {
+                id: 'v1', status: 'inspected', scheduledAt: null, checkedInAt: '2026-11-28T08:15:00.000Z',
+                proposedResult: 'covered_part', notCoveredReasonCode: null, findings: 'Bo mạch cháy',
+                evidenceRefs: null, reServiceNotes: null, reServiceEvidenceRefs: null, completedAt: null,
+                proof: {
+                  proofRequired: true, enRouteAt: '2026-11-28T08:00:00.000Z', departAvailableAt: null,
+                  arrivalVerifiedAt: '2026-11-28T08:14:00.000Z', arrivalResult: 'valid', distanceMeters: 42,
+                  faceStatus: 'approved', faceClearedAt: '2026-11-28T08:15:00.000Z',
+                  beforeCount: 1, afterCount: 0, completeDistanceMeters: null,
+                },
+              },
+            }),
+          },
+        };
+      }
+      if (url === '/service-manager/warranty-claims/claim-1/evidence') {
+        return { data: { data: [{ id: 'e1', type: 'before', url: 'https://signed.test/before-site.jpg', capturedAt: '2026-11-28T08:16:00.000Z', note: null }] } };
+      }
+      return { data: { data: [] } };
+    });
+    setActivePinia(createPinia());
+    useAuthStore().setAuth('token', { id: 'u1', fullName: 'Quản lý', email: 'sm@test.vn', role: 'service_manager' } as never);
+    const wrapper = mount(ConsoleWarrantyDetailPage, { global: { stubs } });
+    await flushPromises();
+    const card = wrapper.get('[data-testid="warranty-proof-card"]');
+    expect(card.text()).toContain('cách 42 m');
+    expect(card.text()).toContain('Đã xác minh');
+    expect(card.find('img[src="https://signed.test/before-site.jpg"]').exists()).toBe(true);
+  });
+
+  it('omits the "Bảo hành" step when the claim is rejected as not covered', async () => {
+    const base = claim();
+    const wrapper = await mountPage(
+      claim(
+        {
+          status: 'rejected',
+          customerResponse: 'agreed',
+          resolvedAt: '2026-11-29T03:00:00.000Z',
+          visit: { ...base.visit!, completedAt: null, proposedResult: 'not_covered', notCoveredReasonCode: 'customer_misuse' },
+        },
+        {
+          decision: { ...base.detail.decision, finalResult: 'not_covered', reviewedAt: '2026-11-29T02:30:00.000Z', customerRespondedAt: '2026-11-29T02:55:00.000Z' },
+        },
+      ),
+    );
+    const items = wrapper.findAll('ol[aria-label="Tiến trình yêu cầu"] li');
+    const labels = items.map((li) => li.text());
+    expect(labels).toEqual(['Gửi yêu cầu', 'Kỹ thuật viên nhận', 'Kiểm tra', 'Duyệt kết luận', 'Khách xác nhận', 'Không bảo hành']);
+    expect(wrapper.get('[data-testid="warranty-next-step"]').text()).toContain('Kết quả');
+    expect(wrapper.get('[data-testid="warranty-next-step"]').text()).not.toContain('Bước tiếp theo');
+  });
 });

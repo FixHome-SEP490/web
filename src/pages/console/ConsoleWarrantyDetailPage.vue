@@ -39,7 +39,7 @@ import ConsoleMenuItem from '../../components/console/ConsoleMenuItem.vue';
 import WarrantyDecisionModal, { type WarrantyDecisionMode } from '../../components/console/WarrantyDecisionModal.vue';
 import WarrantyPhotoStrip from '../../components/console/WarrantyPhotoStrip.vue';
 import { ordersApi, type OrderEvidenceRecord } from '../../api/orders.api';
-import { warrantyManagerApi, type WarrantyClaimDetail } from '../../api/warranty-claims.api';
+import { warrantyManagerApi, type WarrantyClaimDetail, type WarrantyEvidenceItem } from '../../api/warranty-claims.api';
 import { useAuthStore } from '../../stores/auth';
 import {
   managerClaimDisplayMeta,
@@ -74,12 +74,16 @@ const loading = ref(true);
 const error = ref('');
 const notice = ref('');
 const orderPhotos = ref<OrderEvidenceRecord[]>([]);
+const proofEvidences = ref<WarrantyEvidenceItem[]>([]);
 const modalMode = ref<WarrantyDecisionMode | null>(null);
 const activeTab = ref<'general' | 'history'>('general');
 
 const meta = computed(() => (claim.value ? managerClaimDisplayMeta(claim.value) : null));
 const detail = computed(() => claim.value?.detail ?? null);
 const visit = computed(() => claim.value?.visit ?? claim.value?.detail.visits?.[0] ?? null);
+const visitProof = computed(() => visit.value?.proof ?? null);
+const proofBeforeUrls = computed(() => proofEvidences.value.filter((e) => e.type === 'before').map((e) => e.url));
+const proofAfterUrls = computed(() => proofEvidences.value.filter((e) => e.type === 'after').map((e) => e.url));
 const closed = computed(() => !!claim.value && ['resolved', 'rejected'].includes(claim.value.status));
 
 const reasonLabel = (code: string | null | undefined) =>
@@ -235,18 +239,18 @@ const progress = computed(() => {
   const d = detail.value;
   if (!c || !d) return [];
   const v = visit.value;
-  const flags = [
-    true,
-    !!v,
-    !!v?.proposedResult,
-    hasDecision.value,
-    !!v?.completedAt,
-    !!d.decision.customerRespondedAt || (closed.value && !!c.customerResponse),
-    closed.value,
+  const notCovered = d.decision.finalResult === 'not_covered' || c.awaitingPrompt === 'conclusion' || (c.status === 'rejected' && !v?.completedAt);
+  const steps = [
+    { label: 'Gửi yêu cầu', done: true },
+    { label: 'Kỹ thuật viên nhận', done: !!v },
+    { label: 'Kiểm tra', done: !!v?.proposedResult },
+    { label: 'Duyệt kết luận', done: hasDecision.value },
+    ...(!notCovered ? [{ label: 'Bảo hành', done: !!v?.completedAt }] : []),
+    { label: 'Khách xác nhận', done: !!d.decision.customerRespondedAt || (closed.value && !!c.customerResponse) },
+    { label: c.status === 'rejected' ? 'Không bảo hành' : 'Đóng', done: closed.value },
   ];
-  const labels = ['Gửi yêu cầu', 'Kỹ thuật viên nhận', 'Kiểm tra', 'Duyệt kết luận', 'Bảo hành', 'Khách xác nhận', c.status === 'rejected' ? 'Không bảo hành' : 'Đóng'];
-  const currentIndex = closed.value ? -1 : flags.findIndex((done) => !done);
-  return labels.map((label, index) => ({ label, done: flags[index], current: index === currentIndex }));
+  const currentIndex = closed.value ? -1 : steps.findIndex((s) => !s.done);
+  return steps.map((s, index) => ({ ...s, current: index === currentIndex }));
 });
 
 /** The history: only moments the server has recorded, in the order they happen. */
@@ -314,12 +318,25 @@ useLiveOrderRefresh(['warranty', 'part'], async () => {
   }
 }, () => claim.value?.order.id);
 
+async function loadProofEvidence(id: string) {
+  if (!visitProof.value?.proofRequired) {
+    proofEvidences.value = [];
+    return;
+  }
+  try {
+    proofEvidences.value = await warrantyManagerApi.listEvidence(id);
+  } catch {
+    proofEvidences.value = [];
+  }
+}
+
 async function load() {
   loading.value = true;
   error.value = '';
   try {
     claim.value = await warrantyManagerApi.getDetail(claimId.value);
     void loadPhotos(claim.value.order.id);
+    void loadProofEvidence(claim.value.id);
   } catch (reason) {
     claim.value = null;
     error.value = getSupportErrorMessage(reason, 'Không thể tải yêu cầu bảo hành. Vui lòng thử lại.');
@@ -470,8 +487,8 @@ onMounted(load);
           </div>
         </Transition>
 
-        <section v-if="nextStep" class="mt-5 rounded-xl border px-4 py-3" :class="nextStepClasses[nextStep.tone]" aria-label="Bước tiếp theo" data-testid="warranty-next-step">
-          <div class="text-xs font-semibold uppercase tracking-wide opacity-80">Bước tiếp theo</div>
+        <section v-if="nextStep" class="mt-5 rounded-xl border px-4 py-3" :class="nextStepClasses[nextStep.tone]" :aria-label="closed ? 'Kết quả' : 'Bước tiếp theo'" data-testid="warranty-next-step">
+          <div class="text-xs font-semibold uppercase tracking-wide opacity-80">{{ closed ? 'Kết quả' : 'Bước tiếp theo' }}</div>
           <div class="mt-0.5 text-sm font-semibold">{{ nextStep.title }}</div>
           <p v-if="nextStep.text" class="mt-0.5 text-sm text-pretty">{{ nextStep.text }}</p>
           <p v-if="waited(nextStep.since)" class="mt-1 text-xs opacity-80">{{ waited(nextStep.since) }}</p>
@@ -603,6 +620,39 @@ onMounted(load);
             <p v-if="detail.declined" class="mt-3 rounded-lg bg-ink-50 px-3 py-2 text-xs text-ink-700">
               {{ detail.declined.by?.fullName || 'Kỹ thuật viên' }} không nhận yêu cầu: {{ detail.declined.note || reasonLabel(detail.declined.reasonCode) }}.
             </p>
+            <div v-if="visitProof?.proofRequired" class="mt-4 border-t border-ink-100 pt-3 space-y-2 text-xs" data-testid="warranty-proof-card">
+              <div class="font-semibold text-ink-800">Minh chứng hiện trường bảo hành</div>
+              <dl class="space-y-1.5">
+                <div v-if="visitProof.enRouteAt" class="flex justify-between gap-2"><dt class="text-ink-500">Bắt đầu di chuyển</dt><dd class="font-num text-ink-900">{{ date(visitProof.enRouteAt) }}</dd></div>
+                <div class="flex justify-between gap-2">
+                  <dt class="text-ink-500">Check-in GPS</dt>
+                  <dd class="font-num text-ink-900">
+                    <template v-if="visitProof.arrivalVerifiedAt">{{ date(visitProof.arrivalVerifiedAt) }}<template v-if="visitProof.distanceMeters !== null"> (cách {{ Math.round(visitProof.distanceMeters) }} m)</template></template>
+                    <template v-else>{{ visitProof.arrivalResult === 'out_of_geofence' ? 'Ngoài bán kính' : visitProof.arrivalResult === 'low_accuracy' ? 'GPS yếu' : 'Chưa check-in' }}</template>
+                  </dd>
+                </div>
+                <div class="flex justify-between gap-2">
+                  <dt class="text-ink-500">Xác minh khuôn mặt</dt>
+                  <dd class="text-ink-900">
+                    <template v-if="visitProof.faceClearedAt">Đã xác minh ({{ date(visitProof.faceClearedAt) }})</template>
+                    <template v-else-if="visitProof.faceStatus === 'pending'">
+                      <router-link to="/console/checkin-faces" class="font-medium text-brand-700 hover:underline">Chờ duyệt khuôn mặt ›</router-link>
+                    </template>
+                    <template v-else-if="visitProof.faceStatus === 'rejected'">Bị từ chối (chờ chụp lại)</template>
+                    <template v-else>Chưa chụp</template>
+                  </dd>
+                </div>
+                <div v-if="visitProof.completeDistanceMeters !== null" class="flex justify-between gap-2"><dt class="text-ink-500">Khoảng cách lúc hoàn tất</dt><dd class="font-num text-ink-900">{{ Math.round(visitProof.completeDistanceMeters) }} m</dd></div>
+              </dl>
+              <div v-if="proofBeforeUrls.length" class="pt-1">
+                <div class="mb-1 text-ink-500">Ảnh trước kiểm tra ({{ proofBeforeUrls.length }})</div>
+                <WarrantyPhotoStrip :urls="proofBeforeUrls" label="Ảnh trước kiểm tra" />
+              </div>
+              <div v-if="proofAfterUrls.length" class="pt-1">
+                <div class="mb-1 text-ink-500">Ảnh sau bảo hành ({{ proofAfterUrls.length }})</div>
+                <WarrantyPhotoStrip :urls="proofAfterUrls" label="Ảnh sau bảo hành" />
+              </div>
+            </div>
           </div>
         </div>
 

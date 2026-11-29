@@ -117,7 +117,10 @@ async function confirmReject() {
           <span class="whitespace-nowrap font-medium text-ink-900">{{ row.technicianName }}</span>
         </template>
         <template #cell-orderCode="{ row }">
-          <span class="whitespace-nowrap font-num text-ink-900">{{ row.orderCode }}</span>
+          <span class="inline-flex items-center gap-1.5 whitespace-nowrap font-num text-ink-900">
+            {{ row.orderCode }}
+            <span v-if="row.kind === 'warranty'" class="rounded-full bg-brand-100 px-2 py-0.5 text-[11px] font-medium text-brand-700">Bảo hành</span>
+          </span>
         </template>
         <template #cell-similarity="{ row }">
           <span class="whitespace-nowrap font-num" :class="row.similarity !== null && row.similarity < 60 ? 'font-medium text-danger-700' : 'text-ink-900'">{{ row.similarity === null ? '—' : `${row.similarity}%` }}</span>

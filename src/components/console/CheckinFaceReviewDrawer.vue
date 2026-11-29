@@ -107,8 +107,11 @@ const similarityText = computed(() => (detail.value?.similarity == null ? 'Chưa
                   <div class="flex justify-between gap-3 px-3.5 py-2.5"><dt class="text-ink-500">Độ khớp ảnh đăng ký</dt><dd class="font-num font-medium text-ink-900" data-testid="cf-similarity">{{ similarityText }}</dd></div>
                   <div class="flex justify-between gap-3 px-3.5 py-2.5"><dt class="text-ink-500">Số lần đã chụp lại</dt><dd class="font-num font-medium text-ink-900">{{ detail.retakeCount }}</dd></div>
                   <div class="flex justify-between gap-3 px-3.5 py-2.5">
-                    <dt class="text-ink-500">Đơn sửa chữa</dt>
-                    <dd class="font-medium text-ink-900"><RouterLink class="font-num text-brand-700 hover:underline" :to="`/console/orders/${detail.orderId}`">{{ detail.orderCode }}</RouterLink></dd>
+                    <dt class="text-ink-500">{{ detail.kind === 'warranty' ? 'Đơn / Bảo hành' : 'Đơn sửa chữa' }}</dt>
+                    <dd class="flex items-center gap-2 font-medium text-ink-900">
+                      <RouterLink class="font-num text-brand-700 hover:underline" :to="`/console/orders/${detail.orderId}`">{{ detail.orderCode }}</RouterLink>
+                      <RouterLink v-if="detail.kind === 'warranty' && detail.warrantyClaimId" class="rounded bg-brand-50 px-1.5 py-0.5 text-xs text-brand-700 hover:underline" :to="`/console/warranty/${detail.warrantyClaimId}`">Xem bảo hành</RouterLink>
+                    </dd>
                   </div>
                   <div class="flex justify-between gap-3 px-3.5 py-2.5"><dt class="text-ink-500">Gửi lúc</dt><dd class="font-num font-medium text-ink-900">{{ vnDateTimeString(detail.createdAt) }}</dd></div>
                   <div v-if="detail.reviewedAt" class="flex justify-between gap-3 px-3.5 py-2.5"><dt class="text-ink-500">Xử lý lúc</dt><dd class="font-num font-medium text-ink-900">{{ vnDateTimeString(detail.reviewedAt) }}</dd></div>
