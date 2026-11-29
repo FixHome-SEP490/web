@@ -74,10 +74,21 @@ export interface OrderUpdatedEvent {
   /** Missing from an older server: treat as "anything may have changed". */
   kinds?: OrderChangeKind[];
   at?: string;
+  /** The warranty claims of this order the change touched, so a claim page ignores its siblings. */
+  warrantyClaimIds?: string[];
 }
 
 /** The technician moved while on the way; only the customer gets it. */
 export interface OrderLocationEvent {
+  serviceOrderId: string;
+  lat: number;
+  lng: number;
+  updatedAt: string | null;
+}
+
+/** The technician moved on the way to a warranty visit; only the customer gets it. */
+export interface WarrantyLocationEvent {
+  warrantyClaimId: string;
   serviceOrderId: string;
   lat: number;
   lng: number;
@@ -113,6 +124,7 @@ export interface NotificationNewEvent {
 export interface ChatSocketHandlers {
   onOrderUpdated?: (event: OrderUpdatedEvent) => void;
   onOrderLocation?: (event: OrderLocationEvent) => void;
+  onWarrantyLocation?: (event: WarrantyLocationEvent) => void;
   onBookingUpdated?: (event: BookingUpdatedEvent) => void;
   onInvitationUpdated?: (event: InvitationUpdatedEvent) => void;
   onNotificationNew?: (event: NotificationNewEvent) => void;
@@ -259,6 +271,7 @@ class ChatSocketService {
       socket.on('typing', (e: TypingEvent) => this.emitToHandlers('onTyping', e));
       socket.on('order:updated', (e: OrderUpdatedEvent) => this.emitToHandlers('onOrderUpdated', e));
       socket.on('order:location', (e: OrderLocationEvent) => this.emitToHandlers('onOrderLocation', e));
+      socket.on('warranty:location', (e: WarrantyLocationEvent) => this.emitToHandlers('onWarrantyLocation', e));
       socket.on('booking:updated', (e: BookingUpdatedEvent) => this.emitToHandlers('onBookingUpdated', e));
       socket.on('invitation:updated', (e: InvitationUpdatedEvent) => this.emitToHandlers('onInvitationUpdated', e));
       socket.on('notification:new', (e: NotificationNewEvent) => this.emitToHandlers('onNotificationNew', e));

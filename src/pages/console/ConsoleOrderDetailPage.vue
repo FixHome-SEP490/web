@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import OrderWarrantyLinks from '../../components/common/OrderWarrantyLinks.vue';
 import { computed, ref, onMounted, onUnmounted, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
@@ -501,6 +502,8 @@ function scrollToAudit() {
           </p>
         </Transition>
       </header>
+
+      <OrderWarrantyLinks v-if="order" :order-id="order.id" base-path="/console/warranty" />
 
       <!-- Section B: Top Row - 3 CARDS IN 3 COLUMNS (Khách hàng, Kỹ thuật viên, Lịch hẹn) -->
       <section aria-label="Thông tin đối tác và lịch hẹn" class="animate-slide-up-delay-1 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">

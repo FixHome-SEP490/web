@@ -1,7 +1,19 @@
-import { describe, expect, it } from 'vitest';
-import { mount } from '@vue/test-utils';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { flushPromises, mount } from '@vue/test-utils';
+import { warrantyClaimsApi } from '../src/api/warranty-claims.api';
 import WarrantyClaimCard from '../src/components/customer/WarrantyClaimCard.vue';
 import type { WarrantyClaimView } from '../src/api/orders.api';
+
+vi.mock('../src/api/warranty-claims.api', () => ({
+  warrantyClaimsApi: { getTracking: vi.fn() },
+}));
+vi.mock('../src/components/common/MapTilerMap.vue', () => ({
+  default: { props: ['center', 'markers'], template: '<div data-testid="stub-map" />' },
+}));
+
+beforeEach(() => {
+  vi.clearAllMocks();
+});
 
 const claim = (overrides: Partial<WarrantyClaimView> = {}): WarrantyClaimView => ({
   id: 'c1', serviceOrderId: 'o1', warrantyCoverageId: 'cov1', status: 'resolved', description: 'Vẫn bị như cũ', evidenceRefs: null,
@@ -28,6 +40,8 @@ describe('customer warranty claim card', () => {
     const rejected = mount(WarrantyClaimCard, { props: { claim: claim({ status: 'rejected', inspection: { ...inspection, result: 'not_covered', reasonCode: 'customer_misuse', reServiceNotes: null, reServiceEvidenceRefs: null }, outcomeCode: 'rejected' }) } });
     expect(rejected.get('[data-testid="claim-inspection"]').text()).toContain('Không được bảo hành');
     expect(rejected.get('[data-testid="claim-inspection"]').text()).toContain('Lý do');
+    expect(rejected.get('[data-testid="warranty-next-step"]').text()).toContain('Kết quả');
+    expect(rejected.get('[data-testid="warranty-next-step"]').text()).not.toContain('Bước tiếp theo');
   });
 
   it('shows no result block while the claim has none', () => {
@@ -39,5 +53,46 @@ describe('customer warranty claim card', () => {
     expect(waiting.get('[data-testid="warranty-next-step"]').text()).toContain('Cần bạn phản hồi kết luận');
     const coming = mount(WarrantyClaimCard, { props: { claim: claim({ status: 'accepted', resolvedAt: null, inspectionScheduledAt: '2026-10-01T03:00:00.000Z' }) } });
     expect(coming.get('[data-testid="warranty-next-step"]').text()).toContain('Lịch kiểm tra');
+  });
+
+  it('polls tracking map while en-route and displays timeline and photos without raw coordinates', async () => {
+    vi.mocked(warrantyClaimsApi.getTracking).mockResolvedValue({
+      technicianLocation: { lat: 10.77123, lng: 106.70456, updatedAt: '2026-11-28T08:05:00.000Z' },
+      destination: { lat: 10.78, lng: 106.71 },
+    });
+    const wrapper = mount(WarrantyClaimCard, {
+      props: {
+        claim: claim({
+          status: 'accepted',
+          resolvedAt: null,
+          proof: {
+            enRouteAt: '2026-11-28T08:00:00.000Z', arrivedAt: null, distanceMeters: null,
+            faceVerified: false, beforePhotos: [], afterPhotos: [],
+          },
+        }),
+      },
+    });
+    await flushPromises();
+    expect(warrantyClaimsApi.getTracking).toHaveBeenCalledWith('c1');
+    expect(wrapper.find('[data-testid="warranty-tracking-map"]').exists()).toBe(true);
+    expect(wrapper.text()).not.toContain('10.77123');
+    expect(wrapper.text()).not.toContain('106.70456');
+
+    await wrapper.setProps({
+      claim: claim({
+        status: 'resolved',
+        proof: {
+          enRouteAt: '2026-11-28T08:00:00.000Z', arrivedAt: '2026-11-28T08:20:00.000Z', distanceMeters: 31,
+          faceVerified: true, beforePhotos: ['https://cdn.test/before.jpg'], afterPhotos: ['https://cdn.test/after.jpg'],
+        },
+      }),
+    });
+    expect(wrapper.find('[data-testid="warranty-tracking-map"]').exists()).toBe(false);
+    const proofText = wrapper.get('[data-testid="warranty-customer-proof"]').text();
+    expect(proofText).toContain('cách điểm hẹn 31 m');
+    expect(proofText).toContain('Đã xác minh khuôn mặt');
+    expect(wrapper.find('img[src="https://cdn.test/before.jpg"]').exists()).toBe(true);
+    expect(wrapper.find('img[src="https://cdn.test/after.jpg"]').exists()).toBe(true);
+    wrapper.unmount();
   });
 });

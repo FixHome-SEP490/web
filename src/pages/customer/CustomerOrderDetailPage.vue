@@ -60,7 +60,7 @@ import OrderComplaintPanel from '../../components/customer/OrderComplaintPanel.v
 import CustomerStopReplaceRequest from '../../components/customer/CustomerStopReplaceRequest.vue';
 import CustomerContinuationPanel from '../../components/customer/CustomerContinuationPanel.vue';
 import CustomerCancelledRebookAction from '../../components/customer/CustomerCancelledRebookAction.vue';
-import WarrantyClaimCard from '../../components/customer/WarrantyClaimCard.vue';
+import WarrantyClaimLink from '../../components/customer/WarrantyClaimLink.vue';
 import WarrantyClaimModal, { type ClaimableCoverage } from '../../components/customer/WarrantyClaimModal.vue';
 import LiveArrivalCard from '../../components/customer/LiveArrivalCard.vue';
 import { getServiceArtworkUrl } from '../../utils/service-presentation';
@@ -1054,11 +1054,9 @@ const onWarrantyClaimSubmitted = (claim: WarrantyClaimView) => {
   warrantyClaims.value = [claim, ...warrantyClaims.value];
   void cache.refresh(affectedBy.warrantyChange);
   showWarrantyClaimModal.value = false;
-  toast.success('Đã gửi yêu cầu bảo hành. Kỹ thuật viên phụ trách sẽ liên hệ với bạn sớm.');
-};
-const onWarrantyClaimUpdated = (claim: WarrantyClaimView) => {
-  warrantyClaims.value = warrantyClaims.value.map((existing) => (existing.id === claim.id ? claim : existing));
-  void cache.refresh(affectedBy.warrantyChange);
+  toast.success('Đã gửi yêu cầu bảo hành. Kỹ thuật viên phụ trách sẽ xác nhận buổi hẹn với bạn sớm.');
+  // Warranty has its own page, where the technician's progress is followed.
+  void router.push(`/app/warranties/${claim.id}`);
 };
 
 const handleReviewSubmitted = (review: Review) => {
@@ -2118,12 +2116,11 @@ const parsedReview = computed(() => {
               </p>
 
               <div v-if="warrantyClaims.length" class="space-y-2">
-                <WarrantyClaimCard
+                <WarrantyClaimLink
                   v-for="claim in warrantyClaims"
                   :key="claim.id"
                   :claim="claim"
                   :coverage-label="claimCoverageLabel(claim)"
-                  @updated="onWarrantyClaimUpdated"
                 />
               </div>
 

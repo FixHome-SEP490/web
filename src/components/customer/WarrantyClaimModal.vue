@@ -2,6 +2,8 @@
 import { computed, ref, watch } from 'vue';
 import { Camera, X, ShieldAlert, AlertTriangle, AlertCircle } from 'lucide-vue-next';
 import FhButton from '../FhButton.vue';
+import BookingSessionPicker from './BookingSessionPicker.vue';
+import type { BookingSlot, SessionOption } from '../../utils/booking-session';
 import { coverageKindLabel, ordersApi, type CoverageKind, type WarrantyClaimView } from '../../api/orders.api';
 import { getSupportErrorMessage } from '../../pages/console/support-cases.utils';
 import { useEvidencePhotos } from '../../composables/useEvidencePhotos';
@@ -53,6 +55,24 @@ const selectedId = ref('');
 const description = ref('');
 const submitting = ref(false);
 const error = ref('');
+// The visit session comes from the free calendar of the technician who did the job; a busy one cannot be picked.
+const sessions = ref<SessionOption[]>([]);
+const session = ref<{ date: string; slot: BookingSlot } | null>(null);
+const sessionsLoading = ref(false);
+const sessionsError = ref('');
+async function loadSessions() {
+  sessionsLoading.value = true;
+  sessionsError.value = '';
+  try {
+    sessions.value = (await ordersApi.getWarrantySlots(props.orderId)).sessions;
+    if (session.value && !sessions.value.some((s) => s.date === session.value!.date && s.slot === session.value!.slot && s.available)) session.value = null;
+  } catch (reason) {
+    sessions.value = [];
+    sessionsError.value = getSupportErrorMessage(reason, 'Chưa tải được lịch của kỹ thuật viên. Vui lòng thử lại.');
+  } finally {
+    sessionsLoading.value = false;
+  }
+}
 
 const selectable = computed(() => props.coverages.filter((c) => !c.voided && !props.busyCoverageIds.includes(c.id)));
 const selected = computed(() => props.coverages.find((c) => c.id === selectedId.value) ?? null);
@@ -81,6 +101,8 @@ watch(
     description.value = '';
     evidence.reset();
     error.value = '';
+    session.value = null;
+    void loadSessions();
   },
   { immediate: true },
 );
@@ -95,6 +117,10 @@ async function submit() {
   const text = description.value.trim();
   if (!selected.value) {
     error.value = 'Đơn này đang có yêu cầu bảo hành chưa xử lý xong.';
+    return;
+  }
+  if (!session.value) {
+    error.value = 'Vui lòng chọn buổi hẹn kiểm tra bảo hành.';
     return;
   }
   if (text.length < MIN_LENGTH) {
@@ -112,10 +138,14 @@ async function submit() {
     const claim = await ordersApi.createWarrantyClaim(props.orderId, {
       warrantyCoverageId: selected.value.id,
       description: text,
+      preferredDate: session.value.date,
+      preferredSlot: session.value.slot,
       ...(evidence.photos.value.length ? { evidenceRefs: evidence.urls() } : {}),
     });
     emit('submitted', claim);
   } catch (reason) {
+    // The session may have been taken a moment ago: show the calendar again.
+    void loadSessions();
     error.value = getSupportErrorMessage(
       reason,
       'Chưa xác nhận được kết quả. Vui lòng kiểm tra trạng thái bảo hành trước khi gửi lại.',
@@ -238,6 +268,14 @@ async function submit() {
         ></textarea>
       </div>
 
+      <!-- The visit session: only free sessions of the technician who did the job can be picked -->
+      <div class="space-y-2" data-testid="warranty-slot-picker">
+        <p class="text-xs font-semibold text-ink-800">Chọn buổi hẹn kiểm tra <span class="text-danger-500">*</span></p>
+        <p v-if="sessionsLoading" class="text-xs text-ink-500">Đang tải lịch của kỹ thuật viên…</p>
+        <p v-else-if="sessionsError" role="alert" class="text-xs text-danger-700">{{ sessionsError }}</p>
+        <BookingSessionPicker v-else v-model="session" :sessions="sessions" busy-hint="Thợ đã có lịch buổi này" compact />
+      </div>
+
       <!-- Evidence Photos Upload -->
       <div class="space-y-2">
         <div class="flex items-center justify-between text-xs">
@@ -303,7 +341,7 @@ async function submit() {
           size="md"
           class="flex-1"
           :loading="submitting"
-          :disabled="submitting || evidence.uploading.value || !selectable.length || description.trim().length < MIN_LENGTH"
+          :disabled="submitting || evidence.uploading.value || !selectable.length || !session || description.trim().length < MIN_LENGTH"
           @click="submit"
         >
           Gửi yêu cầu bảo hành

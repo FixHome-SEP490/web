@@ -23,7 +23,7 @@ type Params = Record<string, unknown> & { page?: number; pageSize?: number; stat
 const stubs = {
   'router-link': RouterLinkStub,
   RouterLink: RouterLinkStub,
-  WarrantyClaimCard: true,
+  WarrantyClaimLink: true,
   WarrantyClaimModal: true,
   FhConfirmDialog: true,
 };
@@ -189,16 +189,29 @@ describe('Customer warranties', () => {
     expect(summary.text()).toContain('2 yêu cầu bảo hành');
     expect(summary.text()).toContain('Chờ khách hàng phản hồi');
     expect(wrapper.find('[data-testid="warranty-history-modal"]').exists()).toBe(false);
-    expect(wrapper.findAll('warranty-claim-card-stub')).toHaveLength(0);
+    expect(wrapper.findAll('warranty-claim-link-stub')).toHaveLength(0);
 
+    // A claim waiting for the customer opens its own page straight away.
     await summary.trigger('click');
-    const modal = wrapper.get('[data-testid="warranty-history-modal"]');
-    const renderedCards = modal.findAll('warranty-claim-card-stub');
-    expect(renderedCards).toHaveLength(2);
-    // Unanswered awaiting_customer claim is prioritized first in the dialog.
-    expect(renderedCards[0].attributes('claim') ?? modal.text()).toBeTruthy();
-    await modal.get('button[aria-label="Đóng"]').trigger('click');
+    expect(push).toHaveBeenCalledWith('/app/warranties/cl-wait');
     expect(wrapper.find('[data-testid="warranty-history-modal"]').exists()).toBe(false);
+  });
+
+  it('opens the list of finished claims, whose rows are links to their pages', async () => {
+    mockGet.mockImplementation(async (url: string) => {
+      if (url === '/service-orders/my') return listed([order('c1', 'completed')], 1);
+      if (url === '/warranties/mine') {
+        const done = (id: string) => ({ id, serviceOrderId: 'c1', warrantyCoverageId: 'w-c1', status: 'resolved', description: 'Đã xử lý', submittedAt: '2030-01-02T00:00:00Z', resolvedAt: '2030-01-03T00:00:00Z' });
+        return { data: { data: [{ orderId: 'c1', coverages: [{ id: 'w-c1', startsAt: '2030-01-01T00:00:00Z', expiresAt: '2099-01-01T00:00:00Z', status: 'active', itemDescription: 'Vệ sinh máy lạnh' }], claims: [done('cl-1'), done('cl-2')] }] } };
+      }
+      throw new Error(`unexpected read ${url}`);
+    });
+    const wrapper = mount(CustomerWarrantiesPage, { global: { stubs } });
+    await flushPromises();
+    push.mockClear();
+    await wrapper.get('[data-testid="warranty-claims-summary"]').trigger('click');
+    expect(push).not.toHaveBeenCalled();
+    expect(wrapper.get('[data-testid="warranty-history-modal"]').findAll('warranty-claim-link-stub')).toHaveLength(2);
   });
 });
 

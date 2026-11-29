@@ -8,8 +8,9 @@ import {
   ShieldAlert,
 } from 'lucide-vue-next';
 import { toast } from 'vue-sonner';
+import { useRouter } from 'vue-router';
 import { FhButton, FhPagination, FhSkeleton, FhStatusPill } from '../../components';
-import WarrantyClaimCard from '../../components/customer/WarrantyClaimCard.vue';
+import WarrantyClaimLink from '../../components/customer/WarrantyClaimLink.vue';
 import WarrantyClaimModal from '../../components/customer/WarrantyClaimModal.vue';
 import { ordersApi, type OrderWarrantyGroup, type WarrantyClaimView } from '../../api/orders.api';
 import { usePagedList } from '../../composables/usePagedList';
@@ -100,7 +101,14 @@ const selectedHistoryOrderId = ref<string | null>(null);
 const selectedOrderForHistory = computed(
   () => warrantyOrders.value.find((order) => order.orderId === selectedHistoryOrderId.value) ?? null,
 );
+// A claim waiting for the customer, else the one in progress, else the only claim goes straight to its page;
+// several finished claims open the list, whose rows are links.
 const openHistoryModal = (order: OrderWarrantyGroup) => {
+  const target = order.claims.find(claimNeedsCustomerResponse) ?? order.claims.find((claim) => isOpenClaim(claim.status)) ?? (order.claims.length === 1 ? order.claims[0] : null);
+  if (target) {
+    void router.push(`/app/warranties/${target.id}`);
+    return;
+  }
   selectedHistoryOrderId.value = order.orderId;
 };
 const closeHistoryModal = () => {
@@ -200,16 +208,12 @@ const formatDate = (val?: string | null) => {
   }
 };
 
-const getDaysRemaining = (expiresAt: string) => {
-  const diff = new Date(expiresAt).getTime() - Date.now();
-  if (diff <= 0) return 0;
-  return Math.ceil(diff / (1000 * 60 * 60 * 24));
-};
-
 const openClaimModal = (order: OrderWarrantyGroup) => {
   selectedOrderForClaim.value = order;
   showClaimModal.value = true;
 };
+
+const router = useRouter();
 
 const onClaimSubmitted = (claim: WarrantyClaimView) => {
   const order = selectedOrderForClaim.value;
@@ -217,12 +221,8 @@ const onClaimSubmitted = (claim: WarrantyClaimView) => {
   if (!order) return;
   order.claims = [claim, ...order.claims];
   cache.markChanged(affectedBy.warrantyChange);
-  toast.success(`Đã gửi yêu cầu bảo hành cho đơn ${order.orderCode}. Kỹ thuật viên phụ trách sẽ liên hệ với bạn sớm.`);
-};
-
-const onClaimUpdated = (order: OrderWarrantyGroup, claim: WarrantyClaimView) => {
-  order.claims = order.claims.map((existing) => (existing.id === claim.id ? claim : existing));
-  cache.markChanged(affectedBy.warrantyChange);
+  toast.success(`Đã gửi yêu cầu bảo hành cho đơn ${order.orderCode}. Kỹ thuật viên phụ trách sẽ xác nhận buổi hẹn với bạn sớm.`);
+  void router.push(`/app/warranties/${claim.id}`);
 };
 
 onMounted(() => {
@@ -453,13 +453,7 @@ onUnmounted(() => {
                   class="shrink-0"
                 />
                 <FhStatusPill
-                  v-else-if="order.hasActiveCoverage"
-                  status="ACTIVE"
-                  :label="`Còn ${getDaysRemaining(order.maxExpiresAt)} ngày`"
-                  class="shrink-0"
-                />
-                <FhStatusPill
-                  v-else
+                  v-else-if="!order.hasActiveCoverage"
                   status="CANCELLED"
                   label="Hết hạn"
                   class="shrink-0"
@@ -645,12 +639,11 @@ onUnmounted(() => {
           </div>
 
           <div class="p-5 space-y-3 overflow-y-auto overscroll-contain bg-ink-50/40">
-            <WarrantyClaimCard
+            <WarrantyClaimLink
               v-for="claim in sortedClaims(selectedOrderForHistory.claims)"
               :key="claim.id"
               :claim="claim"
               :coverage-label="coverageLabel(selectedOrderForHistory, claim)"
-              @updated="onClaimUpdated(selectedOrderForHistory, $event)"
             />
           </div>
         </div>

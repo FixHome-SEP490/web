@@ -1,8 +1,11 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import FhButton from '../FhButton.vue';
+import MapTilerMap, { type MapMarker } from '../common/MapTilerMap.vue';
 import WarrantyNextStep from '../WarrantyNextStep.vue';
 import { ordersApi, type WarrantyClaimView } from '../../api/orders.api';
+import { warrantyClaimsApi, type WarrantyTrackingResponse } from '../../api/warranty-claims.api';
+import { onWarrantyLocation, whileOffline } from '../../services/live-updates';
 import { getSupportErrorMessage } from '../../pages/console/support-cases.utils';
 import { formatCurrencyVND, formatDateTimeVN } from '../../utils/formatters';
 import {
@@ -66,6 +69,72 @@ const disputing = ref(false);
 const note = ref('');
 const submitting = ref(false);
 const error = ref('');
+
+const proof = computed(() => props.claim.proof ?? null);
+const trackingActive = computed(() => !!proof.value?.enRouteAt && !proof.value.arrivedAt);
+const tracking = ref<WarrantyTrackingResponse | null>(null);
+const trackingMarkers = computed<MapMarker[]>(() => {
+  const markers: MapMarker[] = [];
+  if (tracking.value?.technicianLocation) {
+    markers.push({
+      id: 'technician',
+      lat: tracking.value.technicianLocation.lat,
+      lng: tracking.value.technicianLocation.lng,
+      color: '#16a34a',
+    });
+  }
+  if (tracking.value?.destination) {
+    markers.push({
+      id: 'destination',
+      lat: tracking.value.destination.lat,
+      lng: tracking.value.destination.lng,
+      color: '#2563eb',
+    });
+  }
+  return markers;
+});
+const hasProofContent = computed(() => {
+  const p = proof.value;
+  return !!p && (!!p.enRouteAt || !!p.arrivedAt || p.faceVerified || p.beforePhotos.length > 0 || p.afterPhotos.length > 0);
+});
+
+// The technician's position arrives over the socket like an order's (no fixed polling); it is read once when the
+// page opens, and every 15 s only while the socket is down.
+let stopLocation: (() => void) | null = null;
+let stopOffline: (() => void) | null = null;
+function stopTracking() {
+  stopLocation?.();
+  stopOffline?.();
+  stopLocation = stopOffline = null;
+}
+async function readTracking() {
+  if (!trackingActive.value) return;
+  try {
+    tracking.value = await warrantyClaimsApi.getTracking(props.claim.id);
+  } catch {
+    /* the next position or the next offline tick retries silently */
+  }
+}
+watch(
+  [trackingActive, () => props.claim.id],
+  ([active, claimId]) => {
+    stopTracking();
+    if (!active) {
+      tracking.value = null;
+      return;
+    }
+    void readTracking();
+    stopLocation = onWarrantyLocation(claimId, (event) => {
+      tracking.value = {
+        technicianLocation: { lat: event.lat, lng: event.lng, updatedAt: event.updatedAt },
+        destination: tracking.value?.destination ?? null,
+      };
+    });
+    stopOffline = whileOffline(() => void readTracking(), 15_000);
+  },
+  { immediate: true },
+);
+onBeforeUnmount(stopTracking);
 
 async function respond(decision: 'agree' | 'dispute') {
   if (submitting.value) return;
@@ -167,6 +236,40 @@ async function respond(decision: 'agree' | 'dispute') {
         <a v-for="url in claim.inspection.reServiceEvidenceRefs" :key="url" :href="url" target="_blank" rel="noopener noreferrer">
           <img :src="url" alt="Ảnh sau xử lý" class="w-16 h-16 object-cover rounded-lg border border-ink-200" />
         </a>
+      </div>
+    </section>
+    <section
+      v-if="hasProofContent && proof"
+      class="rounded-xl border border-ink-200/90 bg-ink-50/40 p-4 space-y-2.5"
+      data-testid="warranty-customer-proof"
+    >
+      <h4 class="text-xs font-semibold uppercase tracking-wide text-ink-600">Minh chứng tại hiện trường</h4>
+      <ul class="space-y-1 text-xs text-ink-700">
+        <li v-if="proof.enRouteAt">Kỹ thuật viên bắt đầu di chuyển lúc <span class="font-num font-medium">{{ formatDateTimeVN(proof.enRouteAt) }}</span></li>
+        <li v-if="proof.arrivedAt">
+          Đã có mặt kiểm tra lúc <span class="font-num font-medium">{{ formatDateTimeVN(proof.arrivedAt) }}</span>
+          <template v-if="proof.distanceMeters !== null"> (cách điểm hẹn {{ Math.round(proof.distanceMeters) }} m)</template>
+        </li>
+        <li v-if="proof.faceVerified" class="font-medium text-success-700">Đã xác minh khuôn mặt kỹ thuật viên tại điểm hẹn</li>
+      </ul>
+      <div v-if="trackingActive && tracking?.technicianLocation" class="overflow-hidden rounded-lg border border-ink-200" data-testid="warranty-tracking-map">
+        <MapTilerMap :center="tracking.technicianLocation" :markers="trackingMarkers" height-class="h-44 sm:h-52" />
+      </div>
+      <div v-if="proof.beforePhotos.length" class="space-y-1">
+        <p class="text-xs font-medium text-ink-600">Ảnh hiện trường trước sửa</p>
+        <div class="flex flex-wrap gap-2">
+          <a v-for="url in proof.beforePhotos" :key="url" :href="url" target="_blank" rel="noopener noreferrer">
+            <img :src="url" alt="Ảnh hiện trường trước sửa" class="w-16 h-16 object-cover rounded-lg border border-ink-200" />
+          </a>
+        </div>
+      </div>
+      <div v-if="proof.afterPhotos.length" class="space-y-1">
+        <p class="text-xs font-medium text-ink-600">Ảnh sau khi bảo hành</p>
+        <div class="flex flex-wrap gap-2">
+          <a v-for="url in proof.afterPhotos" :key="url" :href="url" target="_blank" rel="noopener noreferrer">
+            <img :src="url" alt="Ảnh sau khi bảo hành" class="w-16 h-16 object-cover rounded-lg border border-ink-200" />
+          </a>
+        </div>
       </div>
     </section>
     <!-- The customer's decision sits right under the result it is about, large enough to be the obvious next move -->

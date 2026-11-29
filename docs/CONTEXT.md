@@ -1,6 +1,6 @@
 # Context repo web — FixHome
 
-> Cập nhật lần cuối: 2026-11-28 19:57 (UTC+7) · Người cập nhật (git): Hgnv11 · Nhánh: dev
+> Cập nhật lần cuối: 2026-11-29 14:38 (UTC+7) · Người cập nhật (git): Hgnv11 · Nhánh: dev
 
 ## 0. Quy tắc cập nhật file này (bắt buộc)
 
@@ -303,7 +303,7 @@ Mọi danh sách dạng bảng dùng một bộ phân trang `components/FhPagina
 
 ### Kỹ thuật viên (`/tech`)
 
-Onboarding và KYC, bật tắt nhận việc (cần đủ số dư ví), lời mời (nhận hoặc từ chối), danh sách và chi tiết công việc (đi đến, check-in GPS, bắt đầu sửa, ảnh trước và sau, báo giá, chi phí phát sinh, linh kiện, khai tiền mặt, huỷ), bảo hành, thu nhập, ví (nạp qua VNPay, tài khoản ngân hàng, rút tiền qua payOS), hồ sơ (kỹ năng và giá công, lịch, ngày nghỉ, đánh giá).
+Onboarding và KYC, bật tắt nhận việc (cần đủ số dư ví), lời mời (nhận hoặc từ chối), danh sách và chi tiết công việc (đi đến, check-in GPS, bắt đầu sửa, ảnh trước và sau, báo giá, chi phí phát sinh, linh kiện, khai tiền mặt, huỷ), bảo hành (hỗ trợ chuỗi minh chứng `proofRequired`: xuất phát + gửi vị trí, GPS, khuôn mặt liveness, ảnh camera trước/sau), thu nhập, ví (nạp qua VNPay, tài khoản ngân hàng, rút tiền qua payOS), hồ sơ (kỹ năng và giá công, lịch, ngày nghỉ, đánh giá). Khách xem timeline, bản đồ theo dõi khi thợ đang di chuyển và ảnh trước/sau trên `WarrantyClaimCard`. CHƯA KIỂM CHỨNG trên trình duyệt và backend thật.
 
 Lịch làm việc hằng tuần (PO 10/10/2026) chọn giờ bằng `components/technician/TimeSelect24.vue`: 24 giờ, mỗi 30 phút, không có SA/CH; giờ kết thúc "24:00" lưu là `23:59` (backend chỉ nhận `HH:mm` và so chữ bắt đầu < kết thúc); giờ lẻ đã lưu (vd `08:15`) giữ nguyên. Chọn giờ cho ngày đang nghỉ thì tự bật ngày đó; công tắc vẫn dùng để tắt ngày.
 
@@ -317,7 +317,7 @@ V5.3 bổ sung linh kiện: detail kỹ thuật viên dùng ledger theo PartRequ
 
 - Cả quản lý dịch vụ và admin: tổng quan, đơn, booking (gán thợ thủ công), yêu cầu linh kiện, ví và rút tiền, khu vực phục vụ.
 - Chỉ quản lý dịch vụ thao tác: huỷ đơn, vi phạm, xử lý hỗ trợ và tranh chấp (kể cả tiền mặt), bảo hành (duyệt, từ chối, đóng, xét việc thợ từ chối hoặc không đến). Admin được đọc hàng đợi/chi tiết hỗ trợ; không có quyền xử lý qua giao diện này.
-- Xác nhận khuôn mặt check-in (PO 20/11/2026, `/console/checkin-faces`, quản lý dịch vụ và admin, mục menu "Xác nhận khuôn mặt"): danh sách khuôn mặt thợ lệch ảnh đăng ký (lọc chờ, đã xác nhận, đã từ chối) và drawer so ảnh check-in với ảnh khuôn mặt đã đăng ký cùng điểm khớp; "Duyệt ảnh check-in" không cần lý do, "Từ chối ảnh check-in" cần lý do từ 5 ký tự và thợ phải chụp lại. Thông báo `CHECKIN_FACE_FLAGGED`, `CHECKIN_FACE_REVIEW_REQUIRED`, `CHECKIN_FACE_REVIEW_OVERDUE` mở trang này. Chưa có chip chờ duyệt ở chi tiết đơn, cột trong danh sách đơn hay số đếm trên menu. Chạy thật với backend CHƯA KIỂM CHỨNG.
+- Xác nhận khuôn mặt check-in (PO 20/11/2026, `/console/checkin-faces`, quản lý dịch vụ và admin, mục menu "Xác nhận khuôn mặt"): danh sách khuôn mặt thợ lệch ảnh đăng ký gồm cả đơn sửa chữa và bảo hành (`kind === 'warranty'` gắn nhãn `Bảo hành`, drawer dẫn tới `/console/warranty/:claimId`); chi tiết và modal duyệt bảo hành (`ConsoleWarrantyDetailPage`, `WarrantyDecisionModal`) hiện minh chứng GPS/khuôn mặt và ảnh ký ngắn hạn trước/sau khi bật `proofRequired`. Thông báo `CHECKIN_FACE_FLAGGED`, `CHECKIN_FACE_REVIEW_REQUIRED`, `CHECKIN_FACE_REVIEW_OVERDUE` mở trang này. Chạy thật với backend CHƯA KIỂM CHỨNG.
 - Chỉ admin: kỹ thuật viên, duyệt xác minh danh tính (kỹ thuật viên và khách hàng), danh mục dịch vụ, duyệt kỹ năng, người dùng, cấu hình hệ thống, linh kiện, công nợ nền tảng, nhật ký audit.
 
 ### Giao diện console làm lại (10/10/2026, nhánh `feat/console-ui-redesign`)
@@ -646,6 +646,9 @@ Role trong web là enum viết hoa `UserRole`; `auth.store` đổi role viết t
 - Tích hợp Web T4b + T3c trên nhánh `foxonworld/fixhome-platform-first-web-integration-20261029` giữ cả luồng gián đoạn/đặt lại điền sẵn T4b và nhóm linh kiện lịch sử chỉ đọc T3c; conflict chỉ ở `docs/CONTEXT.md`. Focused và full gate đã chạy; chưa push, chưa release, signed-in E2E, Browser và Backend DEV CHƯA KIỂM CHỨNG. Chi tiết `docs/PLATFORM-FIRST-WEB-INTEGRATION-REVIEW.md`.
 
 ## 9. Nhật ký cập nhật context
+- 2026-11-29 14:38 (UTC+7) | Hgnv11 | dev | UI bảo hành & thợ: `TechnicianWarrantyDetailPage` sửa stepper 7 bước, gộp mục Lịch kiểm tra, liệt kê chi tiết từng hạng mục bảo hành của đơn với hạn/trạng thái riêng; `WarrantyPartReceive` tự reload khi có cập nhật live/đổi status; làm lại UI `CustomerWarrantyDetailPage` (2 cột + hero) và `TechnicianWarrantyPage`; `ConsoleWarrantyDetailPage` ẩn bước Bảo hành khi `not_covered`/`rejected`; nhãn `Kết quả` cho claim đã đóng; sửa lệch chấm/nhãn ở `TechnicianJobStepper` và chỉ hiện tiêu đề topbar `TechnicianLayout` ở trang con
+- 2026-11-29 11:35 (UTC+7) | Hgnv11 | dev | PO 29/11: bảo hành có trang riêng cho khách /app/warranties/:claimId (tiến trình, link hai chiều với đơn, đổi lịch); khách chọn buổi hẹn từ lịch rảnh của thợ khi gửi yêu cầu (modal), thợ chỉ xác nhận, không đổi lịch claim mới; realtime theo socket như đơn (order:updated kèm warrantyClaimIds, event warranty:location), poll 15s chỉ khi socket rớt; CHƯA chạy giao diện thật
+- 2026-11-28 23:16 (UTC+7) | Hgnv11 | dev | Bảo hành thêm chuỗi minh chứng hiện trường khi bật `proofRequired` (thợ: xuất phát + ping vị trí + GPS + khuôn mặt liveness + ảnh camera trước/sau; SM: minh chứng trong chi tiết/modal duyệt & nhãn bảo hành ở hàng đợi khuôn mặt; khách: timeline + bản đồ 15s + ảnh); CHƯA KIỂM CHỨNG trên trình duyệt và backend thật
 - 2026-11-28 19:57 (UTC+7) | Hgnv11 | dev | Bảo hành: khối kết quả và quyết định của khách rõ hơn (nút Đã khắc phục/Vẫn còn lỗi to, nhãn ghi chú sau xử lý), modal thợ báo xong có ô thêm ảnh như mobile; gộp conflict log sau khi pull
 - 2026-11-28 18:26 (UTC+7) | ToanAltF4 | fix/strike-stats-318 | BUG 318: trang Điểm uy tín của SM có 5 thẻ thống kê bấm lọc và số theo vai trò lấy từ GET /reputation/stats.
 - 2026-11-28 17:06 (UTC+7) | hoangtruong01 | hoang_mac | Thiết kế lại trang hợp tác kỹ thuật viên (ForTechniciansPage.vue) với ảnh WebP /images/for-technicians-hero.webp, 3 quyền lợi và quy trình gia nhập 4 bước, giữ nguyên /register và API
@@ -683,6 +686,3 @@ Role trong web là enum viết hoa `UserRole`; `auth.store` đổi role viết t
 - 2026-11-22 15:17 (UTC+7) | Hgnv11 | dev | Bảo hành web: thợ nhận và khai dùng linh kiện thay thế, khoá báo xong khi chưa khai, realtime trang chi tiết, khách xem kết quả kiểm tra
 - 2026-11-22 13:12 (UTC+7) | ToanAltF4 | feat/sm-per-account-permissions | BUG 261: trang phân quyền SM chọn từng tài khoản, nút về mặc định theo vai trò; menu SM ẩn theo quyền thực
 - 2026-11-22 11:35 (UTC+7) | ToanAltF4 | fix/final-2211 | Hoá đơn hiện giảm voucher và số thực trả; mô tả bảo hành phải có chữ hoặc số; ô Đã hoàn tất của thợ đọc meta.completedQty; lối Nhận linh kiện bảo hành ở trang bảo hành thợ; console nối socket, trang linh kiện/trả linh kiện/bảo hành/chi tiết đơn của SM tự làm mới; lỗi 5xx không còn in câu của máy chủ, câu chung 'Có lỗi xảy ra, vui lòng thử lại sau.', bỏ (HTTP n) ở hàng hỗ trợ
-- 2026-11-22 02:36 (UTC+7) | ToanAltF4 | fix/console-forms-2211 | Gộp dev vào fix/console-forms-2211 (CONTEXT.md: giữ dòng nhật ký hai bên)
-- 2026-11-22 02:02 (UTC+7) | ToanAltF4 | fix/flow-2211-customer-text | Mô tả dài liền ở bước Kiểm tra lần cuối xuống dòng thay vì đè nút Sửa; ghi chú tự nhận việc trên tiến trình đơn hiện tiếng Việt thay câu tiếng Anh
-- 2026-11-22 01:47 (UTC+7) | ToanAltF4 | fix/flow-2211-parts-warranty | Thợ ghi được linh kiện bảo hành đã dùng/hoàn trả sau khi đơn xong (trước đó không báo hoàn tất bảo hành được), nhãn Bảo hành, ẩn lý do tiếng Anh; số lượng yêu cầu linh kiện nguyên 1-100, Hủy bỏ xoá nháp, mã bàn giao tối đa 128; ẩn khung W3 Chưa đủ điều kiện với đơn giao kiểu cũ
