@@ -42,7 +42,9 @@ const route = useRoute();
 /** The full chat page needs the height: notices above it shrink to one line there. */
 const onChatPage = computed(() => route.name === 'tech-messages');
 const router = useRouter();
-const pageTitle = computed(() => (route.meta?.title as string) || '');
+const topbarTitle = computed(() =>
+  Object.keys(route.params ?? {}).length > 0 ? ((route.meta?.title as string) || '') : '',
+);
 
 // Browser tab follows the page: "{Tiêu đề} | FixHome".
 watch(
@@ -314,9 +316,9 @@ const tabItems: TabNavItem[] = [
             <span class="text-lg font-bold tracking-tight whitespace-nowrap hidden sm:inline"><span class="text-brand-600">Fix</span><span class="text-success-600">Home</span></span>
           </router-link>
 
-          <!-- Current Page Title on wide screens -->
+          <!-- Current Page Title on wide screens for child/detail pages (main pages already have their own H1 header) -->
           <div class="hidden lg:flex items-center gap-3 min-w-0 flex-1">
-            <h1 v-if="pageTitle" class="text-lg font-semibold text-ink-900 tracking-tight truncate">{{ pageTitle }}</h1>
+            <span v-if="topbarTitle" class="text-lg font-semibold text-ink-900 tracking-tight truncate">{{ topbarTitle }}</span>
           </div>
 
           <div class="flex items-center gap-2 sm:gap-2.5 shrink-0">

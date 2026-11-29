@@ -219,7 +219,7 @@ export const claimOutcomeLabels: Record<ClaimOutcome, string> = {
   rejected: 'Không được bảo hành',
 };
 
-export type NextStep = { title: string; text: string; tone: ClaimTone; urgent: boolean };
+export type NextStep = { title: string; text: string; tone: ClaimTone; urgent: boolean; done?: boolean };
 
 /** What the customer should expect or do next, in one place for the card and the order summary. */
 export function customerNextStep(claim: {
@@ -250,9 +250,9 @@ export function customerNextStep(claim: {
     case 'disputed':
       return step('Đang xem xét phản đối của bạn', 'Quản lý dịch vụ sẽ liên hệ khi có hướng xử lý.', 'info');
     case 'resolved':
-      return step('Đã hoàn tất bảo hành', '', 'success');
+      return { ...step('Đã hoàn tất bảo hành', '', 'success'), done: true };
     case 'rejected':
-      return step('Yêu cầu không được bảo hành', '', 'neutral');
+      return { ...step('Yêu cầu không được bảo hành', '', 'neutral'), done: true };
     default:
       return step('Trạng thái chưa xác định', '', 'neutral');
   }
@@ -297,6 +297,9 @@ export function technicianNextStep(claim: {
         : step('Chờ khách phản hồi', 'Bạn chưa cần làm gì.', 'neutral');
     case 'disputed':
       return step('Khách phản đối, chờ quản lý xem xét', 'Bạn chưa cần làm gì.', 'neutral');
+    case 'resolved':
+    case 'rejected':
+      return { ...step(technicianClaimDisplayMeta(claim).label, '', 'neutral'), done: true };
     default:
       return step(technicianClaimDisplayMeta(claim).label, '', 'neutral');
   }
