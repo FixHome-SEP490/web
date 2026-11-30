@@ -122,4 +122,30 @@ describe('warranty timeline', () => {
     expect(steps.filter((s) => s.completed).map((s) => s.key)).toEqual(['submitted']);
     expect(steps.find((s) => s.current)?.key).toBe('accepted');
   });
+
+  it('omits unreached steps and drops the current badge when rejected by the manager', () => {
+    const directReject = warrantyTimelineSteps(
+      claim({
+        status: 'rejected',
+        resolvedAt: '2030-01-06T08:00:00.000Z',
+        inspection: null,
+        proof: { enRouteAt: null, arrivedAt: null, distanceMeters: null, faceVerified: false, beforePhotos: [], afterPhotos: [] },
+      }),
+    );
+    expect(directReject.map((s) => s.key)).toEqual(['submitted', 'approval', 'done']);
+    expect(directReject.some((s) => s.current)).toBe(false);
+    expect(directReject.at(-1)).toMatchObject({ key: 'done', label: 'Không được bảo hành', rejected: true, completed: true });
+
+    const inspectedReject = warrantyTimelineSteps(
+      claim({
+        status: 'rejected',
+        resolvedAt: '2030-01-06T08:00:00.000Z',
+        inspection: { result: 'not_covered' } as never,
+        proof: { enRouteAt: '2030-01-05T06:00:00.000Z', arrivedAt: '2030-01-05T06:20:00.000Z', distanceMeters: 20, faceVerified: true, beforePhotos: ['b'], afterPhotos: [] },
+      }),
+    );
+    expect(inspectedReject.map((s) => s.key)).toEqual(['submitted', 'accepted', 'en-route', 'arrived', 'before', 'conclusion', 'approval', 'done']);
+    expect(inspectedReject.some((s) => s.current)).toBe(false);
+    expect(inspectedReject.at(-1)).toMatchObject({ key: 'done', label: 'Không được bảo hành', rejected: true });
+  });
 });
