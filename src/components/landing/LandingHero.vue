@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useRouter } from 'vue-router';
-import { CalendarCheck, CalendarDays, ReceiptText, ShieldCheck, Sparkles } from 'lucide-vue-next';
+import { CalendarCheck, CalendarDays, Home, ReceiptText, ShieldCheck, Sparkles } from 'lucide-vue-next';
 import FhButton from '../FhButton.vue';
 
 const router = useRouter();
@@ -41,17 +41,10 @@ const highlights = [
       <div class="hero-copy w-full min-w-0 md:max-w-[400px] lg:max-w-[540px] xl:max-w-[600px]">
         <p class="inline-flex items-center gap-3 text-sm font-medium text-white/95 sm:text-[15px]">
           <span
-            class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white p-1.5 shadow-sm"
+            class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-white/35 bg-white/10"
             aria-hidden="true"
           >
-            <img
-              :src="'/images/fixhome-logo-mark.webp'"
-              alt=""
-              width="24"
-              height="24"
-              decoding="async"
-              class="h-full w-full object-contain select-none"
-            />
+            <Home :size="17" :stroke-width="1.75" class="text-white" />
           </span>
           <span>Sửa thiết bị gia dụng tại nhà</span>
         </p>
@@ -86,13 +79,13 @@ const highlights = [
         </div>
 
         <ul
-          class="hero-highlights mt-7 flex flex-wrap items-center gap-x-4 gap-y-2.5 text-[13px] font-medium text-white/95 sm:mt-8 lg:flex-nowrap lg:gap-x-0 lg:text-sm"
+          class="hero-highlights mt-7 flex flex-wrap items-center gap-x-4 gap-y-2.5 text-[13px] font-medium text-white/95 sm:mt-8 md:flex-nowrap md:gap-x-0 md:text-[12.5px] lg:text-sm"
         >
           <li
             v-for="(item, index) in highlights"
             :key="item.label"
             class="inline-flex items-center gap-1.5 whitespace-nowrap lg:gap-2"
-            :class="index > 0 ? 'lg:ml-5 lg:border-l lg:border-white/25 lg:pl-5' : ''"
+            :class="index > 0 ? 'md:ml-3 md:border-l md:border-white/25 md:pl-3 lg:ml-5 lg:pl-5' : ''"
           >
             <component
               :is="item.icon"
