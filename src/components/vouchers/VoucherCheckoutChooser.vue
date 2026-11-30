@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useQueryClient } from '@tanstack/vue-query';
 import { useRoute, useRouter } from 'vue-router';
-import { ChevronDown, TicketPercent } from 'lucide-vue-next';
+import { ChevronRight, TicketPercent } from 'lucide-vue-next';
 import FhButton from '../FhButton.vue';
 import FhMoney from '../FhMoney.vue';
 import VoucherSelectionSheet from './VoucherSelectionSheet.vue';
@@ -511,48 +511,59 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="min-w-0 rounded-xl border border-ink-200 bg-ink-50 p-3 text-sm" data-testid="voucher-checkout-chooser">
+  <section class="min-w-0 rounded-[var(--radius-md)] border border-ink-200 bg-white p-3.5 text-sm shadow-2xs" data-testid="voucher-checkout-chooser">
     <button
       type="button"
       data-testid="open-voucher-chooser"
       :aria-expanded="open"
       aria-haspopup="dialog"
-      class="flex min-h-11 w-full items-center justify-between gap-3 rounded-lg text-left text-ink-900 focus-visible:outline-2 focus-visible:outline-brand-600"
+      class="flex min-h-11 w-full items-center justify-between gap-3 rounded-[var(--radius-sm)] px-1 py-0.5 text-left text-ink-900 transition-colors hover:bg-ink-25 focus-visible:outline-2 focus-visible:outline-brand-600"
       @click="toggle"
     >
-      <span class="inline-flex min-w-0 items-center gap-2 font-medium">
-        <TicketPercent :size="18" aria-hidden="true" />
-        <span class="min-w-0">Voucher ưu đãi</span>
-        <span v-if="state === 'ready' && offers.length" class="rounded-full border border-ink-200 bg-white px-2 py-0.5 text-[11px] font-num text-ink-600">
-          {{ offers.length }}
+      <span class="flex min-w-0 items-center gap-3">
+        <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--radius-sm)] bg-brand-50 text-brand-700" aria-hidden="true">
+          <TicketPercent :size="18" :stroke-width="1.75" />
+        </span>
+        <span class="min-w-0">
+          <span class="flex flex-wrap items-center gap-2 font-semibold text-ink-900">
+            <span>Voucher ưu đãi</span>
+            <span v-if="reservation" class="rounded-full bg-success-50 px-2 py-0.5 text-[11px] font-semibold text-success-700">
+              Đã giữ chỗ
+            </span>
+            <span v-else-if="state === 'ready' && offers.length" class="rounded-full border border-ink-200 bg-ink-50 px-2 py-0.5 text-[11px] font-medium font-num text-ink-600">
+              {{ offers.length }} khả dụng
+            </span>
+          </span>
+          <span v-if="!selectedOffer && state === 'ready' && offers.length" class="mt-0.5 block text-xs font-normal text-ink-500">
+            {{ offers.length }} voucher đã lưu trong ví. Mở bảng chọn để xem điều kiện.
+          </span>
+          <span v-else-if="!selectedOffer && state === 'ready'" class="mt-0.5 block text-xs font-normal text-ink-500">
+            Chưa có voucher đã lưu để xem.
+          </span>
+          <span v-else-if="!selectedOffer && state === 'offline'" class="mt-0.5 block text-xs font-normal text-ink-500" role="status">
+            Đang ngoại tuyến. Ví ưu đãi cần kết nối máy chủ.
+          </span>
         </span>
       </span>
-      <ChevronDown
-        :size="18"
-        aria-hidden="true"
-        class="shrink-0 transition-transform motion-reduce:transition-none"
-        :class="open ? 'rotate-180' : ''"
-      />
+      <span class="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-brand-700">
+        <span>{{ reservation ? 'Xem' : selectedOffer ? 'Đổi' : 'Chọn' }}</span>
+        <ChevronRight :size="16" aria-hidden="true" />
+      </span>
     </button>
-    <p v-if="preview && preview.paymentAvailable !== true" class="text-xs leading-5 text-ink-600">Thanh toán voucher chưa sẵn sàng từ máy chủ. Chưa giữ chỗ và hóa đơn vẫn dùng tổng gốc.</p>
-    <p v-else-if="preview?.paymentAvailable === true" class="text-xs leading-5 text-ink-600">Máy chủ cho phép giữ voucher trong thời hạn ghi nhận. Hóa đơn chỉ thay đổi khi máy chủ xác nhận thanh toán.</p>
+
+    <p v-if="preview && preview.paymentAvailable !== true" class="mt-2 text-xs leading-5 text-ink-600">Thanh toán voucher chưa sẵn sàng từ máy chủ. Chưa giữ chỗ và hóa đơn vẫn dùng tổng gốc.</p>
+    <p v-else-if="preview?.paymentAvailable === true" class="mt-2 text-xs leading-5 text-ink-600">Máy chủ cho phép giữ voucher trong thời hạn ghi nhận. Hóa đơn chỉ thay đổi khi máy chủ xác nhận thanh toán.</p>
     <p v-if="returnSelectionMessage" class="mt-2 text-sm text-warning-800" role="status" data-testid="checkout-voucher-return-state">{{ returnSelectionMessage }}</p>
 
     <p v-if="terminal" role="alert" class="mt-3 text-sm text-warning-800" data-testid="checkout-voucher-terminal">{{ terminalMessage }}
       <button type="button" class="min-h-11 text-brand-700 underline" @click="emit('terminal', terminal)">Kiểm tra thanh toán</button>
     </p>
-    <div class="mt-3 space-y-3">
-      <div v-if="selectedOffer" class="rounded-lg border border-brand-200 bg-brand-50 p-3" data-testid="checkout-voucher-selected">
-        <p class="text-[11px] font-semibold uppercase tracking-wider text-brand-700">Đang chọn để xem</p>
-        <p class="mt-1 font-medium text-ink-900">{{ selectedOffer.title }}</p>
-        <p class="mt-1 text-xs leading-5 text-ink-700">{{ voucherDiscountLabel(selectedOffer) }} · Hạn {{ formatVoucherDate(selectedOffer.expiresAt) }}</p>
-        <p class="mt-1 text-xs leading-5 text-ink-600">{{ reservation ? 'Đã giữ chỗ theo máy chủ.' : 'Chưa áp dụng, chưa giữ chỗ. Số tiền hóa đơn được giữ nguyên.' }}</p>
+    <div v-if="selectedOffer || pendingAttempt() || applyError || reservation" class="mt-3 space-y-3 border-t border-ink-100 pt-3">
+      <div v-if="selectedOffer" class="rounded-[var(--radius-sm)] border border-brand-200 bg-brand-50/70 p-3" data-testid="checkout-voucher-selected">
+        <p class="text-sm font-semibold text-ink-900">{{ selectedOffer.title }}</p>
+        <p class="mt-0.5 text-xs leading-5 text-ink-700">{{ voucherDiscountLabel(selectedOffer) }} · Hạn {{ formatVoucherDate(selectedOffer.expiresAt) }}</p>
+        <p class="mt-0.5 text-xs leading-5 text-ink-600">{{ reservation ? 'Đã giữ chỗ theo máy chủ.' : 'Chưa áp dụng, chưa giữ chỗ. Số tiền hóa đơn được giữ nguyên.' }}</p>
       </div>
-      <p v-else-if="state === 'ready' && offers.length" class="text-sm text-ink-600">
-        {{ offers.length }} voucher đã lưu trong ví. Mở bảng chọn để xem điều kiện.
-      </p>
-      <p v-else-if="state === 'ready'" class="text-sm text-ink-600">Chưa có voucher đã lưu để xem.</p>
-      <p v-else-if="state === 'offline'" class="text-sm text-ink-600" role="status">Đang ngoại tuyến. Ví ưu đãi cần kết nối máy chủ.</p>
 
       <div v-if="selectedOffer && previewState === 'loading'" class="text-sm text-ink-600" role="status" data-testid="checkout-voucher-preview-state">Đang tải bản xem trước từ máy chủ…</div>
       <div v-else-if="selectedOffer && previewState === 'no_scope'" class="text-sm text-ink-600" role="status" data-testid="checkout-voucher-preview-state">Chưa sẵn sàng xem trước vì thiếu lượt thanh toán.</div>
@@ -566,29 +577,31 @@ onBeforeUnmount(() => {
         <p>{{ previewError }}</p>
         <button type="button" class="min-h-11 underline" @click="loadPreview">Thử tải lại bản xem trước</button>
       </div>
-      <div v-else-if="selectedOffer && previewState === 'ready' && preview" class="rounded-lg border border-ink-200 bg-white p-3" data-testid="checkout-voucher-preview" :data-claim-id="preview.claimId" :data-scope-id="preview.scopeId">
-        <p class="font-semibold text-ink-900">{{ reservation ? 'Voucher đã được giữ chỗ' : 'Xem trước, chưa áp dụng' }}</p>
+      <div v-else-if="selectedOffer && previewState === 'ready' && preview" class="rounded-[var(--radius-sm)] border border-ink-200 bg-ink-25 p-3" data-testid="checkout-voucher-preview" :data-claim-id="preview.claimId" :data-scope-id="preview.scopeId">
+        <p class="text-xs font-semibold text-ink-900">{{ reservation ? 'Voucher đã được giữ chỗ' : 'Xem trước, chưa áp dụng' }}</p>
         <dl class="mt-2 space-y-1 text-xs text-ink-700">
-          <div class="flex justify-between gap-3"><dt>Tổng hóa đơn gốc</dt><dd><FhMoney :amount="preview.originalGrossVnd" /></dd></div>
-          <div class="flex justify-between gap-3"><dt>Cơ sở đủ điều kiện</dt><dd><FhMoney :amount="preview.eligibleBaseVnd" /></dd></div>
-          <div class="flex justify-between gap-3"><dt>Trợ giá FixHome dự kiến</dt><dd><FhMoney :amount="preview.fixHomeDiscountSubsidyVnd" /></dd></div>
-          <div class="flex justify-between gap-3 font-semibold text-ink-900"><dt>Khách hàng dự kiến thanh toán</dt><dd><FhMoney :amount="preview.customerDueVnd" /></dd></div>
+          <div class="flex justify-between gap-3"><dt>Tổng hóa đơn gốc</dt><dd class="font-num"><FhMoney :amount="preview.originalGrossVnd" /></dd></div>
+          <div class="flex justify-between gap-3"><dt>Cơ sở đủ điều kiện</dt><dd class="font-num"><FhMoney :amount="preview.eligibleBaseVnd" /></dd></div>
+          <div class="flex justify-between gap-3"><dt>Trợ giá FixHome dự kiến</dt><dd class="font-num text-success-700">-<FhMoney :amount="preview.fixHomeDiscountSubsidyVnd" /></dd></div>
+          <div class="flex justify-between gap-3 border-t border-ink-200/70 pt-1.5 font-semibold text-ink-900"><dt>Khách hàng dự kiến thanh toán</dt><dd class="font-num"><FhMoney :amount="preview.customerDueVnd" /></dd></div>
         </dl>
         <p v-if="reservation && remainingSeconds !== null" class="mt-2 text-xs leading-5 text-warning-800" role="status">Còn {{ Math.floor(remainingSeconds / 60) }} phút {{ String(remainingSeconds % 60).padStart(2, '0') }} giây để hoàn tất thanh toán. {{ preview.customerDueVnd === 0 ? 'Chờ bạn bấm Xác nhận tất toán 0 ₫ ở màn thanh toán.' : 'Chưa ghi nhận thanh toán.' }}</p>
         <p v-else class="mt-2 text-xs leading-5 text-ink-600">Số tiền này chỉ để xem trước. Hóa đơn và thanh toán hiện tại vẫn dùng tổng gốc.</p>
       </div>
 
       <p v-if="applyError" class="text-sm text-danger-700" role="alert" data-testid="checkout-voucher-apply-error">{{ applyError }}</p>
-      <div v-if="reservation" class="flex flex-wrap items-center gap-2">
-        <span class="text-xs text-success-700" role="status">Voucher đã giữ chỗ, chưa xác nhận thanh toán.</span>
-        <span class="text-xs text-ink-600">Chưa thể đổi voucher khi chưa xác nhận hủy giữ chỗ an toàn.</span>
-        <button type="button" data-testid="checkout-voucher-reconcile" class="min-h-11 text-sm font-medium text-brand-700 underline" :disabled="applying || requestPending || reservation.scopeId !== scopeId" @click="reconcileReservation">Kiểm tra giữ chỗ</button>
+      <div v-if="reservation" class="flex flex-wrap items-center justify-between gap-2">
+        <span class="text-xs font-medium text-success-700" role="status">Voucher đã giữ chỗ, chưa xác nhận thanh toán.</span>
+        <button type="button" data-testid="checkout-voucher-reconcile" class="min-h-11 text-xs font-semibold text-brand-700 hover:underline" :disabled="applying || requestPending || reservation.scopeId !== scopeId" @click="reconcileReservation">Kiểm tra giữ chỗ</button>
       </div>
+    </div>
+    <!-- Preserved in DOM when no voucher is chosen yet without crowding the initial payment dialog -->
+    <div v-show="!!selectedOffer || !!pendingAttempt()" v-if="!reservation" class="mt-3">
       <FhButton
-        v-else
         data-testid="checkout-voucher-apply"
         variant="secondary"
         size="md"
+        class="w-full"
         :disabled="!canApply"
         :loading="applying"
         @click="applyVoucher"
@@ -618,7 +631,7 @@ onBeforeUnmount(() => {
       @apply="applyVoucher"
       @retry-preview="loadPreview"
     >
-      <template #secondary><RouterLink :to="walletLocation" class="inline-flex min-h-11 items-center text-sm font-medium text-brand-700 underline focus-visible:outline-2 focus-visible:outline-brand-600">Mở ví ưu đãi</RouterLink></template>
+      <template #secondary><RouterLink :to="walletLocation" class="inline-flex min-h-11 items-center rounded-[var(--radius-sm)] px-2 text-sm font-medium text-brand-700 transition-colors hover:bg-brand-50 focus-visible:outline-2 focus-visible:outline-brand-600">Mở ví ưu đãi</RouterLink></template>
     </VoucherSelectionSheet>
   </section>
 </template>

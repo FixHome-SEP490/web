@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Check } from 'lucide-vue-next';
+import { Check, X } from 'lucide-vue-next';
 
 export interface TimelineStep {
   key: string;
@@ -9,6 +9,7 @@ export interface TimelineStep {
   note?: string;
   completed?: boolean;
   current?: boolean;
+  rejected?: boolean;
 }
 
 interface Props {
@@ -19,44 +20,52 @@ defineProps<Props>();
 </script>
 
 <template>
-  <div class="relative pl-6 sm:pl-8 space-y-6">
-    <div
+  <ol class="m-0 list-none p-0">
+    <li
       v-for="(step, idx) in steps"
       :key="step.key"
-      class="relative group"
+      class="flex items-stretch gap-3"
     >
-      <!-- Connecting Line -->
-      <div
-        v-if="idx < steps.length - 1"
-        class="absolute left-[-17px] top-6 bottom-[-24px] w-[2px]"
-        :class="step.completed ? 'bg-success-600' : 'bg-ink-200'"
-      />
-
-      <!-- Step Circle Indicator -->
-      <div
-        class="absolute left-[-24px] top-1.5 w-4 h-4 rounded-full flex items-center justify-center transition-all"
-        :class="[
-          step.completed
-            ? 'bg-success-600 text-white'
-            : step.current
-            ? 'bg-brand-600 ring-4 ring-brand-100 text-white'
-            : 'bg-ink-200 text-transparent',
-        ]"
-      >
-        <Check v-if="step.completed" :size="10" :stroke-width="3" />
+      <!-- Rail Column: always centered regardless of wrapping -->
+      <div class="flex w-5 shrink-0 flex-col items-center">
+        <div
+          class="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full transition-colors duration-150"
+          :class="[
+            step.rejected
+              ? 'border-2 border-danger-400 bg-danger-50 text-danger-700'
+              : step.completed
+              ? 'bg-success-600 text-white'
+              : step.current
+              ? 'bg-brand-600 ring-3 ring-brand-100 text-white'
+              : 'bg-white border-2 border-ink-200',
+          ]"
+          aria-hidden="true"
+        >
+          <X v-if="step.rejected" :size="10" :stroke-width="2.75" />
+          <Check v-else-if="step.completed" :size="10" :stroke-width="2.75" />
+          <span v-else-if="step.current" class="h-1.5 w-1.5 rounded-full bg-white" />
+        </div>
+        <div
+          v-if="idx < steps.length - 1"
+          class="my-1 w-[1.5px] flex-1 min-h-4 rounded-full"
+          :class="steps[idx + 1]?.rejected ? 'bg-danger-200' : step.completed ? 'bg-success-300' : 'bg-ink-200'"
+          aria-hidden="true"
+        />
       </div>
 
-      <!-- Step Content -->
-      <div class="space-y-1">
-        <div class="flex items-center gap-2">
+      <!-- Content Column -->
+      <div class="min-w-0 flex-1" :class="idx < steps.length - 1 ? 'pb-4' : 'pb-0.5'">
+        <div class="flex flex-wrap items-center gap-2">
           <span
-            class="text-sm font-semibold"
+            class="text-[13px] leading-5"
             :class="[
-              step.current
-                ? 'text-brand-700'
+              step.rejected
+                ? 'font-semibold text-danger-700'
+                : step.current
+                ? 'font-semibold text-brand-700'
                 : step.completed
-                ? 'text-ink-900'
-                : 'text-ink-400',
+                ? 'font-semibold text-ink-900'
+                : 'font-medium text-ink-500',
             ]"
           >
             {{ step.label }}
@@ -64,22 +73,22 @@ defineProps<Props>();
 
           <span
             v-if="step.current"
-            class="h-5 px-1.5 inline-flex items-center text-[11px] font-medium rounded-md bg-brand-50 text-brand-700 whitespace-nowrap"
+            class="inline-flex h-5 items-center rounded-[var(--radius-sm)] bg-brand-50 px-1.5 text-[11px] font-medium text-brand-700 whitespace-nowrap"
           >
             Hiện tại
           </span>
         </div>
 
-        <div v-if="step.timestamp || step.actor" class="text-xs text-ink-500 flex items-center gap-2">
+        <div v-if="step.timestamp || step.actor" class="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-ink-500">
           <span v-if="step.timestamp" class="font-num">{{ step.timestamp }}</span>
-          <span v-if="step.timestamp && step.actor">·</span>
+          <span v-if="step.timestamp && step.actor" aria-hidden="true">·</span>
           <span v-if="step.actor">{{ step.actor }}</span>
         </div>
 
-        <p v-if="step.note" class="text-xs text-ink-600 bg-ink-50 p-2 rounded-[var(--radius-sm)] mt-1 border border-ink-100">
+        <p v-if="step.note" class="mt-0.5 text-xs leading-relaxed text-ink-500 text-pretty">
           {{ step.note }}
         </p>
       </div>
-    </div>
-  </div>
+    </li>
+  </ol>
 </template>
