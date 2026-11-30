@@ -277,4 +277,32 @@ describe('service manager warranty claim page', () => {
     expect(wrapper.get('[data-testid="warranty-next-step"]').text()).toContain('Kết quả');
     expect(wrapper.get('[data-testid="warranty-next-step"]').text()).not.toContain('Bước tiếp theo');
   });
+
+  it('omits skipped intermediate steps when rejected directly before technician visit or customer response', async () => {
+    const base = claim();
+    const wrapper = await mountPage(
+      claim(
+        {
+          status: 'rejected',
+          customerResponse: null,
+          resolvedAt: '2026-11-29T03:00:00.000Z',
+          visit: null,
+        },
+        {
+          visits: [],
+          decision: {
+            ...base.detail.decision,
+            finalResult: 'not_covered',
+            finalReasonCode: 'customer_misuse',
+            reviewedBy: { id: 'sm-1', fullName: 'Quản lý B' },
+            reviewedAt: '2026-11-29T02:30:00.000Z',
+            customerRespondedAt: null,
+          },
+        },
+      ),
+    );
+    const items = wrapper.findAll('ol[aria-label="Tiến trình yêu cầu"] li');
+    expect(items.map((li) => li.text())).toEqual(['Gửi yêu cầu', 'Duyệt kết luận', 'Không bảo hành']);
+    expect(items.every((li) => li.attributes('aria-current') !== 'step')).toBe(true);
+  });
 });

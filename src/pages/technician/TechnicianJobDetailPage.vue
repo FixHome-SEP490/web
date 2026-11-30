@@ -3045,9 +3045,9 @@ const toggleMore = async () => {
       <aside class="order-2 min-w-0 lg:col-start-2 lg:row-span-5 lg:sticky lg:top-20 space-y-4">
       <OrderWarrantyLinks v-if="job" :order-id="job.id" base-path="/tech/warranty" />
       <section data-testid="job-cost-summary" class="animate-slide-up-delay-1 overflow-hidden rounded-2xl border border-ink-200/80 bg-white text-sm shadow-2xs">
-        <div class="relative overflow-hidden border-b border-ink-100/80 bg-gradient-to-r from-white via-white to-brand-50/85 px-5 py-4">
+        <div class="relative overflow-hidden border-b border-ink-100/80 bg-gradient-to-r from-white via-white to-brand-50/85 px-5 py-5 sm:px-6 sm:py-6 min-h-[6.75rem] sm:min-h-[7.25rem] flex items-center">
           <div
-            class="pointer-events-none select-none absolute inset-y-0 right-0 w-24 sm:w-[32%] flex items-center justify-center overflow-hidden opacity-45 sm:opacity-95"
+            class="pointer-events-none select-none absolute inset-y-0 right-0 w-24 sm:w-[35%] flex items-center justify-center overflow-hidden opacity-50 sm:opacity-95"
             aria-hidden="true"
           >
             <div class="absolute inset-0 bg-gradient-to-l from-brand-50/90 via-brand-50/35 to-transparent" />
@@ -3055,11 +3055,11 @@ const toggleMore = async () => {
               :src="'/images/ui/card-quote-checklist.png'"
               alt=""
               data-testid="tech-job-costs-ambient-artwork"
-              class="relative h-20 w-20 sm:h-24 sm:w-24 object-contain object-center p-1"
+              class="relative h-24 w-24 sm:h-28 sm:w-28 object-contain object-center p-1.5 sm:p-2"
               loading="lazy"
             />
           </div>
-          <div class="relative z-10 pr-24 sm:pr-[32%]">
+          <div class="relative z-10 pr-24 sm:pr-[35%]">
             <h2 class="text-base sm:text-lg font-semibold text-ink-900">{{ visitGroupId ? 'Máy đang xem · ' : '' }}{{ financialStage }}</h2>
           </div>
         </div>

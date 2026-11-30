@@ -467,7 +467,7 @@ const formatOrderTime = (order: OrderReturnGroup) => {
         <!-- Card 1: Cần khai trả -->
         <button
           type="button"
-          class="flex items-center justify-between p-5 bg-white rounded-2xl border transition-all text-left group shadow-xs hover:shadow-md cursor-pointer"
+          class="flex items-center justify-between p-5 bg-white rounded-2xl border transition-[border-color,box-shadow,background-color] duration-150 text-left group shadow-xs hover:shadow-md cursor-pointer"
           :class="activeTab === 'need_declare' ? 'border-amber-400 ring-2 ring-amber-400/20 bg-amber-50/20' : 'border-ink-200 hover:border-ink-300'"
           data-testid="stat-card-need-declare"
           @click="activeTab = activeTab === 'need_declare' ? 'all' : 'need_declare'"
@@ -479,7 +479,7 @@ const formatOrderTime = (order: OrderReturnGroup) => {
             <div>
               <span class="text-xs font-semibold text-ink-500 block">Cần khai trả</span>
               <div class="text-2xl font-bold font-num text-ink-900 mt-0.5">
-                <span v-if="loading"><FhSkeleton class="h-7 w-20" /></span>
+                <span v-if="loading && !hasLoadedOnce"><FhSkeleton class="h-9 w-24" /></span>
                 <span v-else>{{ totalNeedDeclare }} linh kiện</span>
               </div>
             </div>
@@ -490,7 +490,7 @@ const formatOrderTime = (order: OrderReturnGroup) => {
         <!-- Card 2: Chờ quản lý xác nhận -->
         <button
           type="button"
-          class="flex items-center justify-between p-5 bg-white rounded-2xl border transition-all text-left group shadow-xs hover:shadow-md cursor-pointer"
+          class="flex items-center justify-between p-5 bg-white rounded-2xl border transition-[border-color,box-shadow,background-color] duration-150 text-left group shadow-xs hover:shadow-md cursor-pointer"
           :class="activeTab === 'awaiting_manager' ? 'border-blue-400 ring-2 ring-blue-400/20 bg-blue-50/20' : 'border-ink-200 hover:border-ink-300'"
           data-testid="stat-card-awaiting"
           @click="activeTab = activeTab === 'awaiting_manager' ? 'all' : 'awaiting_manager'"
@@ -502,7 +502,7 @@ const formatOrderTime = (order: OrderReturnGroup) => {
             <div>
               <span class="text-xs font-semibold text-ink-500 block">Chờ quản lý xác nhận</span>
               <div class="text-2xl font-bold font-num text-ink-900 mt-0.5">
-                <span v-if="loading"><FhSkeleton class="h-7 w-20" /></span>
+                <span v-if="loading && !hasLoadedOnce"><FhSkeleton class="h-9 w-24" /></span>
                 <span v-else>{{ totalAwaitingManager }} linh kiện</span>
               </div>
             </div>
@@ -513,7 +513,7 @@ const formatOrderTime = (order: OrderReturnGroup) => {
         <!-- Card 3: Đã hoàn tất -->
         <button
           type="button"
-          class="flex items-center justify-between p-5 bg-white rounded-2xl border transition-all text-left group shadow-xs"
+          class="flex items-center justify-between p-5 bg-white rounded-2xl border transition-[border-color,box-shadow,background-color] duration-150 text-left group shadow-xs"
           :class="[
             countCompletedOrders > 0 ? 'hover:shadow-md cursor-pointer' : 'cursor-default',
             activeTab === 'completed'
@@ -533,11 +533,11 @@ const formatOrderTime = (order: OrderReturnGroup) => {
             <div class="min-w-0">
               <span class="text-xs font-semibold text-ink-500 block">Đã hoàn tất</span>
               <div class="text-2xl font-bold font-num text-ink-900 mt-0.5">
-                <span v-if="loading"><FhSkeleton class="h-7 w-20" /></span>
+                <span v-if="loading && !hasLoadedOnce"><FhSkeleton class="h-9 w-24" /></span>
                 <span v-else>{{ totalCompleted }} linh kiện</span>
               </div>
               <span
-                v-if="!loading && countCompletedOrders === 0 && totalCompleted > 0"
+                v-if="(!loading || hasLoadedOnce) && countCompletedOrders === 0 && totalCompleted > 0"
                 class="block text-[11px] font-medium text-emerald-700 mt-0.5"
               >
                 Đã tất toán ở các đơn trước
@@ -690,91 +690,112 @@ const formatOrderTime = (order: OrderReturnGroup) => {
             />
           </div>
 
-          <!-- Job cards -->
-          <div
-            v-for="order in filteredOrderGroups"
-            :key="order.id"
-            role="button"
-            tabindex="0"
-            class="p-4 rounded-2xl border transition-all text-left group shadow-xs cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
-            :class="selectedOrderId === order.id
-              ? 'border-brand-500 bg-brand-50/30 ring-2 ring-brand-500/20'
-              : 'border-ink-200 bg-white hover:border-ink-300 hover:shadow-sm'"
-            :data-testid="`job-card-${order.id}`"
-            @click="selectOrder(order)"
-            @keydown.enter.prevent="selectOrder(order)"
-            @keydown.space.prevent="selectOrder(order)"
-          >
-            <div class="flex items-start justify-between gap-3">
-              <div class="flex items-center gap-3 min-w-0">
-                <!-- Device / Service Category Icon -->
-                <div
-                  class="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border"
-                  :class="selectedOrderId === order.id
-                    ? 'bg-brand-100/70 border-brand-200 text-brand-700'
-                    : 'bg-ink-50 border-ink-100 text-ink-600 group-hover:text-brand-600'"
-                >
-                  <component
-                    :is="categoryIcon({ name: order.serviceName })"
-                    :size="20"
-                    :stroke-width="1.8"
-                  />
-                </div>
-
-                <div class="min-w-0">
-                  <div class="flex items-center gap-2">
-                    <span class="font-bold text-sm text-ink-900 font-num tracking-tight truncate">
-                      {{ order.code }}
-                    </span>
+          <!-- Job cards (mutually exclusive with loading skeleton and empty state) -->
+          <template v-else>
+            <div
+              v-for="order in filteredOrderGroups"
+              :key="order.id"
+              role="button"
+              tabindex="0"
+              class="p-4 rounded-2xl border transition-[border-color,box-shadow,background-color] duration-150 text-left group shadow-xs cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
+              :class="selectedOrderId === order.id
+                ? 'border-brand-500 bg-brand-50/30 ring-2 ring-brand-500/20'
+                : 'border-ink-200 bg-white hover:border-ink-300 hover:shadow-sm'"
+              :data-testid="`job-card-${order.id}`"
+              @click="selectOrder(order)"
+              @keydown.enter.prevent="selectOrder(order)"
+              @keydown.space.prevent="selectOrder(order)"
+            >
+              <div class="flex items-start justify-between gap-3">
+                <div class="flex items-center gap-3 min-w-0">
+                  <!-- Device / Service Category Icon -->
+                  <div
+                    class="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border"
+                    :class="selectedOrderId === order.id
+                      ? 'bg-brand-100/70 border-brand-200 text-brand-700'
+                      : 'bg-ink-50 border-ink-100 text-ink-600 group-hover:text-brand-600'"
+                  >
+                    <component
+                      :is="categoryIcon({ name: order.serviceName })"
+                      :size="20"
+                      :stroke-width="1.8"
+                    />
                   </div>
-                  <p class="text-xs text-ink-600 truncate mt-0.5">
-                    {{ order.serviceName || 'Chi tiết công việc' }}
-                  </p>
+
+                  <div class="min-w-0">
+                    <div class="flex items-center gap-2">
+                      <span class="font-bold text-sm text-ink-900 font-num tracking-tight truncate">
+                        {{ order.code }}
+                      </span>
+                    </div>
+                    <p class="text-xs text-ink-600 truncate mt-0.5">
+                      {{ order.serviceName || 'Chi tiết công việc' }}
+                    </p>
+                  </div>
+                </div>
+
+                <!-- Status pill on top right -->
+                <div class="shrink-0 flex items-center gap-1.5">
+                  <span
+                    class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold"
+                    :class="{
+                      'bg-danger-50 text-danger-700 border border-danger-200': getOrderStatusBadge(order).tone === 'danger',
+                      'bg-amber-50 text-amber-700 border border-amber-200': getOrderStatusBadge(order).tone === 'warning',
+                      'bg-blue-50 text-blue-700 border border-blue-200': getOrderStatusBadge(order).tone === 'info',
+                      'bg-emerald-50 text-emerald-700 border border-emerald-200': getOrderStatusBadge(order).tone === 'success',
+                    }"
+                  >
+                    <Package v-if="getOrderStatusBadge(order).tone === 'warning'" :size="12" />
+                    <Clock v-else-if="getOrderStatusBadge(order).tone === 'info'" :size="12" />
+                    <CheckCircle2 v-else-if="getOrderStatusBadge(order).tone === 'success'" :size="12" />
+                    <AlertTriangle v-else :size="12" />
+                    <span>{{ getOrderStatusBadge(order).label }}</span>
+                  </span>
+                  <ChevronRight :size="16" class="text-ink-400 group-hover:text-ink-700 transition-colors" />
                 </div>
               </div>
 
-              <!-- Status pill on top right -->
-              <div class="shrink-0 flex items-center gap-1.5">
-                <span
-                  class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold"
-                  :class="{
-                    'bg-danger-50 text-danger-700 border border-danger-200': getOrderStatusBadge(order).tone === 'danger',
-                    'bg-amber-50 text-amber-700 border border-amber-200': getOrderStatusBadge(order).tone === 'warning',
-                    'bg-blue-50 text-blue-700 border border-blue-200': getOrderStatusBadge(order).tone === 'info',
-                    'bg-emerald-50 text-emerald-700 border border-emerald-200': getOrderStatusBadge(order).tone === 'success',
-                  }"
-                >
-                  <Package v-if="getOrderStatusBadge(order).tone === 'warning'" :size="12" />
-                  <Clock v-else-if="getOrderStatusBadge(order).tone === 'info'" :size="12" />
-                  <CheckCircle2 v-else-if="getOrderStatusBadge(order).tone === 'success'" :size="12" />
-                  <AlertTriangle v-else :size="12" />
-                  <span>{{ getOrderStatusBadge(order).label }}</span>
+              <!-- Footer row on card -->
+              <div class="mt-3 pt-2.5 border-t border-ink-100/80 flex items-center justify-between text-xs text-ink-500">
+                <span class="truncate">{{ formatOrderTime(order) }}</span>
+                <span v-if="order.needDeclareQty > 0" class="font-semibold text-amber-700 whitespace-nowrap ml-2">
+                  Còn trả: {{ order.needDeclareQty }}
                 </span>
-                <ChevronRight :size="16" class="text-ink-400 group-hover:text-ink-700 transition-colors" />
+                <span v-else-if="order.awaitingManagerQty > 0" class="font-semibold text-blue-700 whitespace-nowrap ml-2">
+                  Chờ nhận: {{ order.awaitingManagerQty }}
+                </span>
+                <span v-else class="font-semibold text-emerald-700 whitespace-nowrap ml-2">
+                  Đã xong
+                </span>
               </div>
             </div>
-
-            <!-- Footer row on card -->
-            <div class="mt-3 pt-2.5 border-t border-ink-100/80 flex items-center justify-between text-xs text-ink-500">
-              <span class="truncate">{{ formatOrderTime(order) }}</span>
-              <span v-if="order.needDeclareQty > 0" class="font-semibold text-amber-700 whitespace-nowrap ml-2">
-                Còn trả: {{ order.needDeclareQty }}
-              </span>
-              <span v-else-if="order.awaitingManagerQty > 0" class="font-semibold text-blue-700 whitespace-nowrap ml-2">
-                Chờ nhận: {{ order.awaitingManagerQty }}
-              </span>
-              <span v-else class="font-semibold text-emerald-700 whitespace-nowrap ml-2">
-                Đã xong
-              </span>
-            </div>
-          </div>
+          </template>
         </div>
 
         <!-- Right Column: Selected Job Detail & Parts Table (cols 7) -->
         <div class="lg:col-span-7" data-testid="job-detail-column">
+          <!-- Initial load skeleton -->
+          <div
+            v-if="loading && !hasLoadedOnce"
+            class="bg-white rounded-2xl border border-ink-200 p-6 shadow-sm space-y-5"
+          >
+            <div class="flex items-center gap-4 border-b border-ink-100 pb-5">
+              <FhSkeleton class="h-14 w-14 rounded-2xl shrink-0" />
+              <div class="flex-1 space-y-2">
+                <FhSkeleton class="h-6 w-48" />
+                <FhSkeleton class="h-4 w-36" />
+              </div>
+            </div>
+            <FhSkeleton class="h-5 w-44" />
+            <div class="space-y-3 rounded-xl border border-ink-200 p-4">
+              <FhSkeleton class="h-10 w-full" />
+              <FhSkeleton class="h-10 w-full" />
+            </div>
+          </div>
+
           <!-- When no job selected -->
           <div
-            v-if="!selectedOrder"
+            v-else-if="!selectedOrder"
             class="p-10 sm:p-12 bg-white rounded-2xl border border-ink-200 text-center shadow-2xs space-y-3"
           >
             <template v-if="orderGroups.length === 0 && totalCompleted > 0">
@@ -831,7 +852,7 @@ const formatOrderTime = (order: OrderReturnGroup) => {
                   <p class="text-sm text-ink-600 mt-0.5 font-medium">
                     {{ selectedOrder.serviceName || 'Chi tiết công việc' }}
                   </p>
-                  <p class="text-xs text-ink-400 mt-1">
+                  <p class="text-xs text-ink-500 mt-1">
                     {{ formatOrderTime(selectedOrder) }}
                   </p>
                 </div>

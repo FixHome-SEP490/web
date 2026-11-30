@@ -93,9 +93,9 @@ describe('Service Manager console order timeline', () => {
     const wrapper = mountPage();
     await flushPromises();
 
-    const steps = wrapper.findAll('.relative.group');
+    const steps = wrapper.findAll('ol li');
     expect(steps).toHaveLength(3);
-    expect(steps.map((step) => step.find('span.text-sm.font-semibold').text())).toEqual([
+    expect(steps.map((step) => step.find('.min-w-0 span').text())).toEqual([
       'Đang sửa chữa',
       'Cập nhật trạng thái',
       'Đã hoàn thành',
@@ -131,7 +131,7 @@ describe('Service Manager console order timeline', () => {
     const wrapper = mountPage();
     await flushPromises();
 
-    const steps = wrapper.findAll('.relative.group');
+    const steps = wrapper.findAll('ol li');
     expect(steps[0].text()).toContain('Đã hoàn thành');
     expect(steps[0].text()).toContain('Khách đã xác nhận thiết bị hoạt động bình thường.');
     expect(steps).toHaveLength(7);
@@ -175,7 +175,7 @@ describe('Service Manager console order timeline', () => {
     await flushPromises();
 
     expect(wrapper.text()).toContain('Chưa có lịch sử trạng thái.');
-    expect(wrapper.findAll('.relative.group')).toHaveLength(0);
+    expect(wrapper.findAll('ol li')).toHaveLength(0);
     wrapper.unmount();
   });
 

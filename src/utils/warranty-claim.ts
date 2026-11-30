@@ -34,6 +34,19 @@ export const warrantyClaimToneClasses: Record<ClaimTone, string> = {
   neutral: 'bg-ink-100 text-ink-600',
 };
 
+const claimTonePillMap: Record<ClaimTone, string> = {
+  info: 'PENDING_CONFIRMATION',
+  warning: 'PENDING_APPROVAL',
+  repair: 'UNDER_REPAIR',
+  success: 'COMPLETED',
+  neutral: 'CANCELLED',
+};
+
+/** Map claim display tone to FhStatusPill status key so pills stay consistent across detail screens. */
+export function claimToneToPillStatus(tone: ClaimTone): string {
+  return claimTonePillMap[tone];
+}
+
 const CLOSED_STATUSES: WarrantyClaimStatus[] = ['resolved', 'rejected'];
 
 export function isKnownClaimStatus(value: string): value is WarrantyClaimStatus {

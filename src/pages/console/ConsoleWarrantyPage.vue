@@ -501,15 +501,37 @@ useLiveOrderRefresh(['warranty', 'part'], () => { if (tab.value === 'queue') voi
               </thead>
               <tbody class="divide-y divide-ink-100">
                 <!-- Loading Skeleton -->
-                <tr v-if="loading && !claims.length">
-                  <td colspan="7" class="px-5 py-12 text-center" aria-busy="true">
-                    <div class="space-y-3 max-w-sm mx-auto">
-                      <FhSkeleton height="20px" width="100%" />
-                      <FhSkeleton height="20px" width="80%" />
-                      <FhSkeleton height="20px" width="90%" />
-                    </div>
-                  </td>
-                </tr>
+                <template v-if="loading && !claims.length">
+                  <tr v-for="n in 6" :key="`queue-skel-${n}`" aria-busy="true">
+                    <td class="px-2.5 py-3 pl-3 sm:pl-4">
+                      <FhSkeleton width="92px" height="14px" />
+                    </td>
+                    <td class="px-2 py-3">
+                      <div class="flex items-center gap-2">
+                        <div class="h-7.5 w-7.5 shrink-0 animate-pulse rounded-lg bg-ink-200/70" />
+                        <FhSkeleton width="72%" height="14px" />
+                      </div>
+                    </td>
+                    <td class="px-2 py-3">
+                      <FhSkeleton width="108px" height="22px" rounded="full" />
+                    </td>
+                    <td class="px-2 py-3">
+                      <div class="flex items-center gap-1.5">
+                        <div class="h-6 w-6 shrink-0 animate-pulse rounded-full bg-ink-200/70" />
+                        <FhSkeleton width="68%" height="14px" />
+                      </div>
+                    </td>
+                    <td class="px-2 py-3">
+                      <FhSkeleton width="74%" height="14px" />
+                    </td>
+                    <td class="px-2 py-3">
+                      <FhSkeleton width="88px" height="13px" />
+                    </td>
+                    <td class="px-2 py-3 pr-3 sm:pr-4 text-right">
+                      <div class="ml-auto h-7 w-7 animate-pulse rounded-lg bg-ink-200/70" />
+                    </td>
+                  </tr>
+                </template>
 
                 <!-- Empty state -->
                 <tr v-else-if="!filteredClaims.length">
@@ -677,7 +699,10 @@ useLiveOrderRefresh(['warranty', 'part'], () => { if (tab.value === 'queue') voi
 
           <!-- Pagination Footer Matching Demo UI -->
           <div class="flex flex-wrap items-center justify-between gap-4 border-t border-ink-100 p-4">
-            <div class="text-xs sm:text-sm text-ink-500 font-num">
+            <div v-if="loading && !claims.length" class="w-40">
+              <FhSkeleton width="100%" height="14px" />
+            </div>
+            <div v-else class="text-xs sm:text-sm text-ink-500 font-num">
               Hiển thị {{ pageFrom }} – {{ pageTo }} trong {{ total }} yêu cầu
             </div>
 
@@ -931,16 +956,45 @@ useLiveOrderRefresh(['warranty', 'part'], () => { if (tab.value === 'queue') voi
                 </tr>
               </thead>
               <tbody class="divide-y divide-ink-100">
-                <tr v-if="statsLoading && !stats.length">
-                  <td colspan="10" class="px-5 py-12 text-center" aria-busy="true">
-                    <div class="space-y-3 max-w-sm mx-auto">
-                      <FhSkeleton height="20px" width="100%" />
-                      <FhSkeleton height="20px" width="80%" />
-                    </div>
-                  </td>
-                </tr>
+                <template v-if="statsLoading && !stats.length">
+                  <tr v-for="n in 6" :key="`stats-skel-${n}`" aria-busy="true">
+                    <td class="px-3 py-3 pl-4 sm:pl-5 text-center">
+                      <FhSkeleton width="18px" height="13px" class="mx-auto" />
+                    </td>
+                    <td class="px-3.5 py-3">
+                      <div class="flex items-center gap-2">
+                        <div class="h-7 w-7 shrink-0 animate-pulse rounded-full bg-ink-200/70" />
+                        <FhSkeleton width="128px" height="14px" />
+                      </div>
+                    </td>
+                    <td class="px-3.5 py-3">
+                      <FhSkeleton width="32px" height="14px" class="mx-auto" />
+                    </td>
+                    <td class="px-3.5 py-3">
+                      <FhSkeleton width="28px" height="14px" class="mx-auto" />
+                    </td>
+                    <td class="px-3.5 py-3">
+                      <div class="space-y-1.5">
+                        <FhSkeleton width="44px" height="14px" />
+                        <FhSkeleton width="96px" height="6px" rounded="full" />
+                      </div>
+                    </td>
+                    <td class="px-3.5 py-3 hidden md:table-cell">
+                      <FhSkeleton width="36px" height="14px" class="mx-auto" />
+                    </td>
+                    <td class="px-3.5 py-3 hidden lg:table-cell">
+                      <FhSkeleton width="36px" height="14px" class="mx-auto" />
+                    </td>
+                    <td class="px-3.5 py-3 hidden xl:table-cell">
+                      <FhSkeleton width="36px" height="14px" class="mx-auto" />
+                    </td>
+                    <td class="px-3.5 py-3 pr-4 sm:pr-5 text-right">
+                      <div class="ml-auto h-7 w-7 animate-pulse rounded-lg bg-ink-200/70" />
+                    </td>
+                  </tr>
+                </template>
                 <tr v-else-if="!filteredStats.length">
-                  <td colspan="10" class="px-5 py-12 text-center text-sm text-ink-500">
+                  <td colspan="9" class="px-5 py-12 text-center text-sm text-ink-500">
                     Chưa có dữ liệu trong khoảng thời gian này.
                   </td>
                 </tr>
@@ -950,7 +1004,7 @@ useLiveOrderRefresh(['warranty', 'part'], () => { if (tab.value === 'queue') voi
                   class="transition-colors hover:bg-slate-50/70"
                 >
                   <!-- 1. STT -->
-                  <td class="whitespace-nowrap px-3 py-3 pl-4 sm:pl-5 text-center font-num text-xs text-ink-400">
+                  <td class="whitespace-nowrap px-3 py-3 pl-4 sm:pl-5 text-center font-num text-xs text-ink-500">
                     {{ (statsPage - 1) * statsLimit + idx + 1 }}
                   </td>
 
@@ -981,7 +1035,7 @@ useLiveOrderRefresh(['warranty', 'part'], () => { if (tab.value === 'queue') voi
                     </div>
                     <div class="mt-1 h-1.5 w-24 sm:w-28 rounded-full bg-slate-100 overflow-hidden">
                       <div
-                        class="h-full rounded-full transition-all duration-300"
+                        class="h-full rounded-full transition-[width] duration-300"
                         :class="(row.claimRate ?? 0) >= 1.0 ? 'bg-emerald-500' : 'bg-blue-600'"
                         :style="{ width: `${Math.min(100, Math.max(0, Math.round((row.claimRate ?? 0) * 100)))}%` }"
                       />

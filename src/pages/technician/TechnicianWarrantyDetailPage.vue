@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { ArrowLeft, CalendarClock, Camera, Check, ClipboardCheck, CircleCheck, MapPin, MapPinCheck, Navigation, PackageCheck, Trash2, User } from 'lucide-vue-next';
-import { FhButton, FhSkeleton } from '../../components';
+import { ArrowLeft, CalendarClock, Camera, Check, ClipboardCheck, CircleCheck, MapPin, MapPinCheck, Navigation, PackageCheck, Trash2, User, X } from 'lucide-vue-next';
+import { FhButton, FhSkeleton, FhStatusPill } from '../../components';
 import TechnicianWarrantyActionModal, {
   type WarrantyActionMode,
 } from '../../components/technician/TechnicianWarrantyActionModal.vue';
@@ -28,6 +28,7 @@ import { chosenSessionLabel } from '../../utils/warranty-schedule';
 import WarrantyNextStep from '../../components/WarrantyNextStep.vue';
 import {
   claimPartsPending,
+  claimToneToPillStatus,
   technicianClaimDisplayMeta,
   technicianNextStep,
   faultyPartStatusLabels,
@@ -36,7 +37,6 @@ import {
   faultyToneClasses,
   inspectionResultLabels,
   notCoveredReasonLabels,
-  warrantyClaimToneClasses,
   type InspectionResult,
   type NotCoveredReason,
 } from '../../utils/warranty-claim';
@@ -52,6 +52,7 @@ const gone = ref(false);
 const busy = ref(false);
 const notice = ref<{ type: 'success' | 'error'; text: string } | null>(null);
 const modalMode = ref<WarrantyActionMode | null>(null);
+const previewPhoto = ref<{ url: string; label: string } | null>(null);
 
 const claimId = computed(() => String(route.params.id));
 const meta = computed(() => (claim.value ? technicianClaimDisplayMeta(claim.value) : null));
@@ -104,6 +105,13 @@ const stepperSteps = computed<JobStepperStep[]>(() => {
 });
 const beforeEvidences = computed(() => evidences.value.filter((e) => e.type === 'before'));
 const afterEvidences = computed(() => evidences.value.filter((e) => e.type === 'after'));
+const canCaptureBefore = computed(
+  () =>
+    claim.value?.status === 'accepted' &&
+    (checkedIn.value || (!!proof.value?.arrivalVerifiedAt && !!proof.value?.faceClearedAt)),
+);
+const beforePhotoMissing = computed(() => Math.max(proof.value?.beforeCount ?? 0, beforeEvidences.value.length) < 1);
+const afterPhotoMissing = computed(() => Math.max(proof.value?.afterCount ?? 0, afterEvidences.value.length) < 1);
 // Like a booking, setting out opens an hour before the appointment; until then the button waits and says when.
 const nowTick = ref(Date.now());
 const nowTimer = setInterval(() => { nowTick.value = Date.now(); }, 30_000);
@@ -129,7 +137,7 @@ const nextStep = computed(() => {
     if (p.faceStatus === 'rejected') return step('Chụp lại khuôn mặt', 'Ảnh trước chưa được xác nhận. Hãy chụp lại trực tiếp, đủ sáng, bỏ khẩu trang và kính.', 'warning');
     return step('Chụp khuôn mặt xác minh', 'Đã xác nhận đúng địa chỉ. Chụp khuôn mặt (làm theo hướng dẫn trên camera) để tiếp tục.');
   }
-  if ((p.beforeCount ?? 0) < 1) return step('Chụp ảnh hiện trường trước kiểm tra', 'Chụp ít nhất 1 ảnh tình trạng thiết bị trước khi kiểm tra, ở khung bên trái.');
+  if (beforePhotoMissing.value) return step('Chụp ảnh hiện trường trước kiểm tra', 'Chụp ít nhất 1 ảnh tình trạng thiết bị trước khi kiểm tra để mở khóa bước gửi kết luận.');
   return step('Gửi kết luận kiểm tra', 'Đã đủ bằng chứng tại hiện trường. Mô tả kết quả kiểm tra rồi gửi cho quản lý duyệt.');
 });
 // The replacement is in hand; the faulty part is due back at the warehouse.
@@ -152,6 +160,20 @@ const partOverdue = computed(() => !!part.value && partMissing.value && !!part.v
 // The free replacement part: received with the code, then declared fitted or returned before the warranty can be reported done.
 // The faulty part may still be handed in afterwards.
 const partsPending = computed(() => !!claim.value && claimPartsPending(claim.value));
+
+const hasMobilePrimaryAction = computed(() => {
+  const c = claim.value;
+  if (!c) return false;
+  if (c.status === 'submitted' || c.status === 'in_progress') return true;
+  if (c.status !== 'accepted') return false;
+  if (proofRequired.value && proof.value) {
+    if (!proof.value.enRouteAt) return true;
+    if (!proof.value.arrivalVerifiedAt) return true;
+    if (!checkedIn.value && !proof.value.faceClearedAt) return proof.value.faceStatus !== 'pending';
+    return true;
+  }
+  return true;
+});
 
 async function loadEvidences() {
   if (!claim.value?.visit?.proof?.proofRequired) {
@@ -364,17 +386,16 @@ async function onCameraCapture(captured: File | File[]) {
   notice.value = null;
   try {
     if (current.kind === 'face-plain') {
-      const res = await warrantyClaimsApi.uploadFace(claim.value.id, file, { capturedAt: new Date().toISOString() });
+      const res = await warrantyClaimsApi.uploadFace(claim.value.id, file);
       notice.value = { type: 'success', text: res.reviewStatus === 'pending' ? 'Ảnh đang chờ Quản lý dịch vụ xét duyệt.' : 'Đã xác minh khuôn mặt thành công.' };
     } else if (current.kind === 'face-challenge' && faceState?.plainFile) {
       const res = await warrantyClaimsApi.uploadFace(claim.value.id, faceState.plainFile, {
         challengeFile: file,
         challengeToken: faceState.challenge.token,
-        capturedAt: new Date().toISOString(),
       });
       notice.value = { type: 'success', text: res.reviewStatus === 'pending' ? 'Ảnh đang chờ Quản lý dịch vụ xét duyệt.' : 'Đã xác minh khuôn mặt thành công.' };
     } else if (current.kind === 'before' || current.kind === 'after') {
-      await warrantyClaimsApi.uploadEvidence(claim.value.id, current.kind, file, { capturedAt: new Date().toISOString() });
+      await warrantyClaimsApi.uploadEvidence(claim.value.id, current.kind, file);
       notice.value = { type: 'success', text: current.kind === 'before' ? 'Đã lưu ảnh hiện trường trước kiểm tra.' : 'Đã lưu ảnh sau bảo hành.' };
     }
     cache.markChanged(affectedBy.warrantyChange);
@@ -441,10 +462,10 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="w-full mx-auto space-y-5">
+  <div class="w-full mx-auto space-y-5" :class="hasMobilePrimaryAction && !loading && !gone && !error ? 'pb-24 sm:pb-0' : ''">
     <router-link
       :to="{ name: 'tech-warranty' }"
-      class="animate-slide-up inline-flex items-center gap-1.5 text-sm font-medium text-ink-600 hover:text-ink-900 transition-colors duration-150 rounded"
+      class="animate-slide-up inline-flex h-9 items-center gap-1.5 text-sm font-medium text-ink-600 hover:text-ink-900 transition-colors duration-150 rounded-lg"
       :class="focusRing"
     >
       <ArrowLeft :size="16" aria-hidden="true" /> Bảo hành
@@ -459,13 +480,31 @@ onBeforeUnmount(() => {
       >{{ notice.text }}</p>
     </Transition>
 
-    <div v-if="loading" class="bg-white rounded-2xl border border-ink-200 p-5 sm:p-6 space-y-3" aria-busy="true" aria-label="Đang tải yêu cầu bảo hành">
-      <FhSkeleton width="35%" height="16px" />
-      <FhSkeleton width="65%" height="22px" />
-      <FhSkeleton width="85%" height="16px" />
+    <!-- Loading: 2-column shape mirroring Technician detail layout -->
+    <div v-if="loading" class="space-y-4" aria-busy="true" aria-label="Đang tải yêu cầu bảo hành">
+      <div class="rounded-2xl border border-ink-200 bg-white p-5 space-y-2.5">
+        <FhSkeleton width="55%" height="26px" />
+        <FhSkeleton width="35%" height="16px" />
+      </div>
+      <div class="grid gap-5 lg:grid-cols-[minmax(0,1.55fr)_minmax(19rem,.9fr)] lg:items-start">
+        <div class="space-y-4">
+          <div class="bg-white rounded-2xl border border-ink-200 p-5 sm:p-6 space-y-3">
+            <FhSkeleton width="40%" height="18px" />
+            <FhSkeleton height="16px" :count="3" />
+          </div>
+          <div class="bg-white rounded-2xl border border-ink-200 p-5 sm:p-6 space-y-3">
+            <FhSkeleton width="35%" height="18px" />
+            <FhSkeleton height="16px" :count="3" />
+          </div>
+        </div>
+        <div class="bg-white rounded-2xl border border-ink-200 p-5 space-y-3">
+          <FhSkeleton width="60%" height="20px" />
+          <FhSkeleton height="44px" width="100%" rounded="md" />
+        </div>
+      </div>
     </div>
 
-    <div v-else-if="gone" class="animate-slide-up text-center py-14 px-6 bg-white rounded-2xl border border-ink-200 space-y-3" data-testid="warranty-claim-gone">
+    <div v-else-if="gone" class="animate-slide-up text-center py-14 px-6 bg-white rounded-2xl border border-ink-200 shadow-(--shadow-e1) space-y-3" data-testid="warranty-claim-gone">
       <h2 class="text-base font-semibold text-ink-900">Yêu cầu bảo hành này không còn thuộc về bạn</h2>
       <p class="text-sm text-ink-500">Có thể quản lý dịch vụ đã phân công lại.</p>
       <FhButton variant="secondary" size="sm" @click="router.replace({ name: 'tech-warranty' })">Về danh sách bảo hành</FhButton>
@@ -477,11 +516,11 @@ onBeforeUnmount(() => {
     </div>
 
     <article v-else-if="claim && meta" class="animate-slide-up-delay-1 space-y-5 text-sm" data-testid="warranty-claim-detail">
-      <!-- Compact Header Summary Card -->
-      <header class="overflow-hidden bg-white rounded-2xl border border-ink-200/90 shadow-2xs">
-        <div class="relative overflow-hidden border-b border-ink-100/80 bg-gradient-to-r from-white via-white to-brand-50/85 px-5 py-4 sm:px-6 sm:py-5">
+      <!-- Header Summary Card aligned with TechnicianJobDetailPage -->
+      <header class="overflow-hidden rounded-2xl border border-ink-200/75 bg-white shadow-(--shadow-e1)">
+        <div class="relative min-h-[6.5rem] overflow-hidden border-b border-ink-100/80 bg-gradient-to-r from-white via-white to-brand-50/85 px-5 py-4 sm:px-6 sm:py-5">
           <div
-            class="pointer-events-none select-none absolute inset-y-0 right-0 w-24 sm:w-32 flex items-center justify-center overflow-hidden opacity-35 sm:opacity-95"
+            class="pointer-events-none select-none absolute inset-y-0 right-0 w-24 sm:w-36 flex items-center justify-center overflow-hidden opacity-35 sm:opacity-95"
             aria-hidden="true"
           >
             <img
@@ -492,15 +531,9 @@ onBeforeUnmount(() => {
               loading="lazy"
             />
           </div>
-          <div class="relative z-10 space-y-2 pr-20 sm:pr-32">
-            <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
-              <router-link :to="`/tech/jobs/${claim.order.id}`" class="font-num font-semibold text-ink-600 hover:text-brand-700 whitespace-nowrap rounded" :class="focusRing">#{{ claim.order.code }}</router-link>
-              <span class="inline-flex items-center h-6 px-2.5 rounded-full text-xs font-semibold whitespace-nowrap" :class="warrantyClaimToneClasses[meta.tone]">{{ meta.label }}</span>
-              <span v-if="claim.submittedAfterExpiry" class="inline-flex items-center h-6 px-2.5 rounded-full bg-ink-100 text-xs font-medium text-ink-700 whitespace-nowrap">Gửi sau hạn bảo hành</span>
-              <span class="text-xs text-ink-500 whitespace-nowrap sm:ml-auto">{{ vnDateString(claim.submittedAt) }}</span>
-            </div>
-            <div class="flex items-center gap-2.5">
-              <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-blue-100/80 bg-blue-50/60 p-1 overflow-hidden">
+          <div class="relative z-10 flex flex-wrap items-start justify-between gap-3 sm:pr-32">
+            <div class="flex items-start gap-3.5 min-w-0 flex-1">
+              <div class="w-14 h-14 sm:w-16 sm:h-16 rounded-xl bg-brand-50/70 border border-brand-100/80 flex items-center justify-center shrink-0 p-1.5 overflow-hidden">
                 <img
                   :src="getServiceArtworkUrl({ name: claim.order.serviceName })"
                   :alt="claim.order.serviceName"
@@ -508,53 +541,149 @@ onBeforeUnmount(() => {
                   loading="lazy"
                 />
               </div>
-              <h1 class="font-bold text-xl sm:text-2xl text-ink-900 tracking-tight text-balance">{{ claim.order.serviceName || 'Bảo hành dịch vụ' }}</h1>
+              <div class="min-w-0 flex-1">
+                <h1 class="font-bold text-xl sm:text-2xl text-ink-900 leading-snug text-balance">{{ claim.order.serviceName || 'Bảo hành dịch vụ' }}</h1>
+                <p class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm text-ink-500">
+                  <router-link :to="`/tech/jobs/${claim.order.id}`" class="font-num font-medium text-ink-600 hover:text-brand-700 whitespace-nowrap rounded" :class="focusRing">#{{ claim.order.code }}</router-link>
+                  <span aria-hidden="true">·</span>
+                  <span>Gửi <span class="font-num whitespace-nowrap">{{ vnDateString(claim.submittedAt) }}</span></span>
+                  <template v-if="chosenSessionLabel(claim) || claim.visit?.scheduledAt">
+                    <span aria-hidden="true">·</span>
+                    <span class="font-num font-medium text-brand-700 whitespace-nowrap">{{ chosenSessionLabel(claim) || formatDateTimeVN(claim.visit!.scheduledAt!) }}</span>
+                  </template>
+                </p>
+              </div>
+            </div>
+            <div class="flex flex-wrap items-center gap-2 shrink-0">
+              <FhStatusPill :status="claimToneToPillStatus(meta.tone)" :label="meta.label" />
+              <span v-if="claim.submittedAfterExpiry" class="inline-flex items-center h-[24px] px-2 rounded-[var(--radius-sm)] bg-warning-50 text-xs font-medium text-warning-800 whitespace-nowrap">Gửi sau hạn bảo hành</span>
             </div>
           </div>
         </div>
 
         <div class="px-5 py-3.5 sm:px-6 bg-white">
-          <div class="flex flex-col sm:flex-row sm:items-center gap-x-4 gap-y-1 text-sm text-ink-700">
+          <div class="flex flex-col sm:flex-row sm:items-center gap-x-5 gap-y-1.5 text-sm text-ink-700">
             <p class="flex items-center gap-1.5 font-medium text-ink-900">
-              <User :size="15" class="shrink-0 text-ink-400" aria-hidden="true" />
+              <User :size="15" class="shrink-0 text-ink-500" aria-hidden="true" />
               <span>{{ claim.order.customerName }}</span>
-              <span v-if="claim.order.customerPhone" class="font-num text-ink-500 font-normal whitespace-nowrap">· {{ claim.order.customerPhone }}</span>
+              <span v-if="claim.order.customerPhone" class="font-num text-ink-600 font-normal whitespace-nowrap">· {{ claim.order.customerPhone }}</span>
             </p>
             <p class="flex items-start gap-1.5 text-ink-600 min-w-0">
-              <MapPin :size="15" class="shrink-0 text-ink-400 mt-0.5" aria-hidden="true" />
+              <MapPin :size="15" class="shrink-0 text-ink-500 mt-0.5" aria-hidden="true" />
               <span class="text-pretty">{{ claim.order.addressSummary }}</span>
             </p>
           </div>
         </div>
       </header>
 
-      <!-- 2-Column Workspace -->
-      <section v-if="stepperSteps.length" class="bg-white rounded-2xl border border-ink-200/90 p-5 shadow-2xs" data-testid="warranty-proof-stepper">
+      <!-- 2-Column Workspace aligned with TechnicianJobDetailPage -->
+      <section v-if="stepperSteps.length" class="bg-white rounded-2xl border border-ink-200/80 p-5 shadow-(--shadow-e1)" data-testid="warranty-proof-stepper">
         <TechnicianJobStepper :steps="stepperSteps" />
       </section>
-      <div class="grid grid-cols-1 lg:grid-cols-3 gap-5 items-start">
+      <div class="grid grid-cols-1 lg:grid-cols-[minmax(0,1.55fr)_minmax(19rem,.9fr)] gap-5 items-start">
         <!-- Left Main Details -->
-        <div class="lg:col-span-2 space-y-5">
+        <div class="min-w-0 space-y-5">
+
+          <!-- Camera-only field proof BEFORE / AFTER when proofRequired (kept at top when active so it stays easy to reach) -->
+          <section
+            v-if="proofRequired && (canCaptureBefore || checkedIn || claim.status === 'in_progress' || beforeEvidences.length || afterEvidences.length)"
+            class="bg-white rounded-2xl border border-ink-200/80 p-5 sm:p-6 shadow-(--shadow-e1) space-y-4"
+            data-testid="warranty-proof-evidence-card"
+          >
+            <h2 class="text-base font-semibold text-ink-900">Ảnh hiện trường (chụp trực tiếp)</h2>
+            <div v-if="canCaptureBefore || checkedIn || beforeEvidences.length" class="space-y-2.5">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <p class="text-xs font-semibold text-ink-700">Ảnh trước kiểm tra ({{ beforeEvidences.length }})</p>
+                <FhButton v-if="canCaptureBefore" variant="secondary" size="sm" :disabled="busy" @click="openEvidenceCamera('before')">
+                  <Camera :size="15" aria-hidden="true" /> Chụp ảnh trước kiểm tra
+                </FhButton>
+              </div>
+              <div v-if="beforeEvidences.length" class="flex flex-wrap gap-2.5">
+                <div v-for="(item, idx) in beforeEvidences" :key="item.id" class="relative">
+                  <button
+                    type="button"
+                    class="group block w-20 h-20 rounded-xl overflow-hidden bg-ink-50"
+                    :class="focusRing"
+                    :aria-label="`Xem ảnh trước kiểm tra ${idx + 1}`"
+                    @click="previewPhoto = { url: item.url, label: `Ảnh trước kiểm tra (${idx + 1})` }"
+                  >
+                    <img :src="item.url" alt="Ảnh trước kiểm tra" class="w-full h-full object-cover outline outline-1 -outline-offset-1 outline-black/10 transition-transform duration-150 group-hover:scale-105 motion-reduce:transition-none" />
+                  </button>
+                  <button
+                    v-if="canCaptureBefore"
+                    type="button"
+                    aria-label="Xóa ảnh trước kiểm tra"
+                    class="absolute -top-1.5 -right-1.5 w-6 h-6 rounded-full bg-danger-600 text-white flex items-center justify-center shadow"
+                    :disabled="busy"
+                    @click="removeEvidence(item.id)"
+                  >
+                    <Trash2 :size="12" />
+                  </button>
+                </div>
+              </div>
+              <p v-else class="text-xs text-warning-800">Chưa có ảnh trước kiểm tra. Hãy chụp ít nhất 1 ảnh bằng camera.</p>
+            </div>
+            <div v-if="claim.status === 'in_progress' || afterEvidences.length" class="space-y-2.5 border-t border-ink-100 pt-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <p class="text-xs font-semibold text-ink-700">Ảnh sau khi bảo hành ({{ afterEvidences.length }})</p>
+                <FhButton v-if="claim.status === 'in_progress'" variant="secondary" size="sm" :disabled="busy" @click="openEvidenceCamera('after')">
+                  <Camera :size="15" aria-hidden="true" /> Chụp ảnh sau bảo hành
+                </FhButton>
+              </div>
+              <div v-if="afterEvidences.length" class="flex flex-wrap gap-2.5">
+                <div v-for="(item, idx) in afterEvidences" :key="item.id" class="relative">
+                  <button
+                    type="button"
+                    class="group block w-20 h-20 rounded-xl overflow-hidden bg-ink-50"
+                    :class="focusRing"
+                    :aria-label="`Xem ảnh sau bảo hành ${idx + 1}`"
+                    @click="previewPhoto = { url: item.url, label: `Ảnh sau khi bảo hành (${idx + 1})` }"
+                  >
+                    <img :src="item.url" alt="Ảnh sau khi bảo hành" class="w-full h-full object-cover outline outline-1 -outline-offset-1 outline-black/10 transition-transform duration-150 group-hover:scale-105 motion-reduce:transition-none" />
+                  </button>
+                  <button
+                    v-if="claim.status === 'in_progress'"
+                    type="button"
+                    aria-label="Xóa ảnh sau bảo hành"
+                    class="absolute -top-1.5 -right-1.5 w-6 h-6 rounded-full bg-danger-600 text-white flex items-center justify-center shadow"
+                    :disabled="busy"
+                    @click="removeEvidence(item.id)"
+                  >
+                    <Trash2 :size="12" />
+                  </button>
+                </div>
+              </div>
+              <p v-else class="text-xs text-warning-800">Chưa có ảnh sau bảo hành. Cần chụp ít nhất 1 ảnh bằng camera trước khi hoàn tất.</p>
+            </div>
+          </section>
 
           <!-- Customer description & media -->
-          <section class="bg-white rounded-2xl border border-ink-200/90 p-5 sm:p-6 shadow-2xs space-y-3.5">
+          <section class="bg-white rounded-2xl border border-ink-200/80 p-5 sm:p-6 shadow-(--shadow-e1) space-y-3.5">
             <h2 class="text-base font-semibold text-ink-900">Khách mô tả sự cố</h2>
             <p class="whitespace-pre-line rounded-xl bg-ink-50/80 border border-ink-200/70 p-4 text-ink-800 leading-relaxed text-pretty">{{ claim.description }}</p>
             <div v-if="claim.evidenceRefs?.length" class="flex flex-wrap gap-2.5 pt-1">
-              <a v-for="url in claim.evidenceRefs" :key="url" :href="url" target="_blank" rel="noopener noreferrer" class="group rounded-xl overflow-hidden border border-ink-200" :class="focusRing">
-                <img :src="url" alt="Ảnh khách hàng gửi kèm" class="w-20 h-20 object-cover transition-transform duration-150 group-hover:scale-105 group-active:scale-95" />
-              </a>
+              <button
+                v-for="(url, idx) in claim.evidenceRefs"
+                :key="url"
+                type="button"
+                class="group w-20 h-20 rounded-xl overflow-hidden bg-ink-50"
+                :class="focusRing"
+                :aria-label="`Xem ảnh khách hàng gửi kèm ${idx + 1}`"
+                @click="previewPhoto = { url, label: `Ảnh khách hàng gửi kèm (${idx + 1})` }"
+              >
+                <img :src="url" alt="Ảnh khách hàng gửi kèm" class="w-full h-full object-cover outline outline-1 -outline-offset-1 outline-black/10 transition-transform duration-150 group-hover:scale-105 motion-reduce:transition-none" />
+              </button>
             </div>
           </section>
 
           <!-- Warranty info -->
-          <section class="bg-white rounded-2xl border border-ink-200/90 p-5 sm:p-6 shadow-2xs space-y-3">
+          <section class="bg-white rounded-2xl border border-ink-200/80 p-5 sm:p-6 shadow-(--shadow-e1) space-y-3.5">
             <h2 class="text-base font-semibold text-ink-900">Thông tin bảo hành</h2>
             <dl class="grid gap-4 sm:grid-cols-2">
               <div class="space-y-0.5">
                 <dt class="text-xs text-ink-500">Dịch vụ</dt>
                 <dd class="flex items-center gap-1.5 font-medium text-ink-900">
-                  <span class="flex h-5 w-5 shrink-0 items-center justify-center rounded border border-blue-100 bg-blue-50/60 p-0.5 overflow-hidden">
+                  <span class="flex h-5 w-5 shrink-0 items-center justify-center rounded border border-brand-100 bg-brand-50/60 p-0.5 overflow-hidden">
                     <img
                       :src="getServiceArtworkUrl({ name: claim.order.serviceName })"
                       :alt="claim.order.serviceName"
@@ -587,12 +716,12 @@ onBeforeUnmount(() => {
               </div>
             </dl>
             <div v-if="orderCoverages.length" class="border-t border-ink-100 pt-3 space-y-2" data-testid="warranty-order-coverages">
-              <p class="text-xs font-semibold text-ink-500">Chi tiết bảo hành theo từng hạng mục của đơn</p>
+              <p class="text-xs font-semibold text-ink-600">Chi tiết bảo hành theo từng hạng mục của đơn</p>
               <ul class="space-y-1.5 text-xs">
                 <li
                   v-for="cov in orderCoverages"
                   :key="cov.id"
-                  class="flex flex-wrap items-center justify-between gap-2 rounded-lg px-2.5 py-1.5"
+                  class="flex flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2"
                   :class="cov.id === claim.coverage?.id ? 'bg-brand-50/70 border border-brand-200/80' : 'bg-ink-50/70'"
                 >
                   <span class="flex flex-wrap items-center gap-1.5 font-medium text-ink-900">
@@ -602,7 +731,7 @@ onBeforeUnmount(() => {
                     <span>{{ describeCoverage(cov).itemDescription }}</span>
                     <span
                       v-if="cov.id === claim.coverage?.id"
-                      class="rounded-full bg-brand-100 px-1.5 py-0.5 text-[11px] font-semibold text-brand-700"
+                      class="rounded-full bg-brand-100 px-2 py-0.5 text-[11px] font-semibold text-brand-700"
                     >Đang yêu cầu</span>
                   </span>
                   <span class="font-num text-ink-600">
@@ -615,13 +744,13 @@ onBeforeUnmount(() => {
                 </li>
               </ul>
             </div>
-            <p v-if="claim.submittedAfterExpiry" class="rounded-xl bg-ink-50 border border-ink-200/80 px-3.5 py-2.5 text-xs text-ink-700">
+            <p v-if="claim.submittedAfterExpiry" class="rounded-xl bg-warning-50 border border-warning-200 px-3.5 py-2.5 text-xs text-warning-800">
               Gửi sau khi hết hạn bảo hành. Quản lý dịch vụ sẽ quyết định.
             </p>
           </section>
 
           <!-- Findings & Manager feedback -->
-          <section v-if="claim.visit?.proposedResult || claim.resolutionNotes" class="bg-white rounded-2xl border border-ink-200/90 p-5 sm:p-6 shadow-2xs space-y-4">
+          <section v-if="claim.visit?.proposedResult || claim.resolutionNotes" class="bg-white rounded-2xl border border-ink-200/80 p-5 sm:p-6 shadow-(--shadow-e1) space-y-4">
             <div v-if="claim.visit?.proposedResult" class="space-y-1.5">
               <h2 class="text-base font-semibold text-ink-900">Kết luận bạn đã đề xuất</h2>
               <p class="font-medium text-ink-900">{{ inspectionResultLabels[claim.visit.proposedResult as InspectionResult] }}</p>
@@ -637,120 +766,58 @@ onBeforeUnmount(() => {
               <p class="text-ink-700 leading-relaxed">{{ claim.resolutionNotes }}</p>
             </div>
           </section>
-
-          <!-- Camera-only 현장 minh chứng BEFORE / AFTER when proofRequired -->
-          <section
-            v-if="proofRequired && (checkedIn || claim.status === 'in_progress' || beforeEvidences.length || afterEvidences.length)"
-            class="bg-white rounded-2xl border border-ink-200/90 p-5 sm:p-6 shadow-2xs space-y-4"
-            data-testid="warranty-proof-evidence-card"
-          >
-            <h2 class="text-base font-semibold text-ink-900">Ảnh hiện trường (chụp trực tiếp)</h2>
-            <div v-if="checkedIn || beforeEvidences.length" class="space-y-2.5">
-              <div class="flex flex-wrap items-center justify-between gap-2">
-                <p class="text-xs font-semibold text-ink-700">Ảnh trước kiểm tra ({{ beforeEvidences.length }})</p>
-                <FhButton v-if="claim.status === 'accepted' && checkedIn" variant="secondary" size="sm" :disabled="busy" @click="openEvidenceCamera('before')">
-                  <Camera :size="15" aria-hidden="true" /> Chụp ảnh trước kiểm tra
-                </FhButton>
-              </div>
-              <div v-if="beforeEvidences.length" class="flex flex-wrap gap-2.5">
-                <div v-for="item in beforeEvidences" :key="item.id" class="relative">
-                  <a :href="item.url" target="_blank" rel="noopener noreferrer">
-                    <img :src="item.url" alt="Ảnh trước kiểm tra" class="w-20 h-20 object-cover rounded-xl border border-ink-200" />
-                  </a>
-                  <button
-                    v-if="claim.status === 'accepted' && checkedIn"
-                    type="button"
-                    aria-label="Xóa ảnh trước kiểm tra"
-                    class="absolute -top-1.5 -right-1.5 w-6 h-6 rounded-full bg-danger-600 text-white flex items-center justify-center shadow"
-                    :disabled="busy"
-                    @click="removeEvidence(item.id)"
-                  >
-                    <Trash2 :size="12" />
-                  </button>
-                </div>
-              </div>
-              <p v-else class="text-xs text-warning-700">Chưa có ảnh trước kiểm tra. Hãy chụp ít nhất 1 ảnh bằng camera.</p>
-            </div>
-            <div v-if="claim.status === 'in_progress' || afterEvidences.length" class="space-y-2.5 border-t border-ink-100 pt-3">
-              <div class="flex flex-wrap items-center justify-between gap-2">
-                <p class="text-xs font-semibold text-ink-700">Ảnh sau khi bảo hành ({{ afterEvidences.length }})</p>
-                <FhButton v-if="claim.status === 'in_progress'" variant="secondary" size="sm" :disabled="busy" @click="openEvidenceCamera('after')">
-                  <Camera :size="15" aria-hidden="true" /> Chụp ảnh sau bảo hành
-                </FhButton>
-              </div>
-              <div v-if="afterEvidences.length" class="flex flex-wrap gap-2.5">
-                <div v-for="item in afterEvidences" :key="item.id" class="relative">
-                  <a :href="item.url" target="_blank" rel="noopener noreferrer">
-                    <img :src="item.url" alt="Ảnh sau khi bảo hành" class="w-20 h-20 object-cover rounded-xl border border-ink-200" />
-                  </a>
-                  <button
-                    v-if="claim.status === 'in_progress'"
-                    type="button"
-                    aria-label="Xóa ảnh sau bảo hành"
-                    class="absolute -top-1.5 -right-1.5 w-6 h-6 rounded-full bg-danger-600 text-white flex items-center justify-center shadow"
-                    :disabled="busy"
-                    @click="removeEvidence(item.id)"
-                  >
-                    <Trash2 :size="12" />
-                  </button>
-                </div>
-              </div>
-              <p v-else class="text-xs text-warning-700">Chưa có ảnh sau bảo hành. Cần chụp ít nhất 1 ảnh bằng camera trước khi hoàn tất.</p>
-            </div>
-          </section>
         </div>
 
         <!-- Right Sticky Action & Contact Column -->
-        <aside class="lg:col-span-1 space-y-5 lg:sticky lg:top-20">
+        <aside class="min-w-0 space-y-5 lg:sticky lg:top-20">
           <!-- Primary Workflow Action + Contact -->
-          <section class="bg-white rounded-2xl border border-ink-200/90 border-t-2 border-t-brand-600 p-5 shadow-xs space-y-4">
+          <section class="bg-white rounded-2xl border border-ink-200/80 p-5 shadow-(--shadow-e1) space-y-4">
             <div
               v-if="['submitted', 'accepted', 'in_progress', 'inspected', 'awaiting_customer'].includes(claim.status)"
-              class="space-y-2.5"
+              class="space-y-3"
             >
               <WarrantyNextStep :step="nextStep ?? technicianNextStep(claim)" />
-              <div v-if="claim.status === 'submitted'" class="flex flex-col gap-2">
-                <FhButton variant="primary" size="md" block @click="modalMode = 'accept'"><Check :size="16" aria-hidden="true" /> Nhận yêu cầu</FhButton>              </div>
+              <div v-if="claim.status === 'submitted'" class="hidden sm:flex flex-col gap-2">
+                <FhButton variant="primary" size="md" block @click="modalMode = 'accept'"><Check :size="16" aria-hidden="true" /> Nhận yêu cầu</FhButton>
+              </div>
               <div v-else-if="claim.status === 'accepted'" class="flex flex-col gap-2">
                 <template v-if="proofRequired && proof">
                   <template v-if="!proof.enRouteAt">
-                    <FhButton variant="primary" size="md" block :loading="busy" :disabled="busy || !departOpen" @click="depart"><Navigation :size="16" aria-hidden="true" /> Bắt đầu di chuyển</FhButton>
+                    <FhButton variant="primary" size="md" block class="hidden sm:inline-flex" :loading="busy" :disabled="busy || !departOpen" @click="depart"><Navigation :size="16" aria-hidden="true" /> Bắt đầu di chuyển</FhButton>
                     <p v-if="departHint" class="text-sm text-ink-600 text-center" data-testid="warranty-depart-hint">{{ departHint }}</p>
                     <FhButton v-if="!claim.preferredSlot" variant="secondary" size="md" block :disabled="busy" @click="modalMode = 'reschedule'"><CalendarClock :size="16" aria-hidden="true" /> Đổi lịch kiểm tra</FhButton>
                   </template>
                   <template v-else-if="!proof.arrivalVerifiedAt">
-                    <FhButton variant="primary" size="md" block :loading="busy" :disabled="busy" @click="checkIn"><MapPinCheck :size="16" aria-hidden="true" /> Xác nhận đã đến nơi</FhButton>
+                    <FhButton variant="primary" size="md" block class="hidden sm:inline-flex" :loading="busy" :disabled="busy" @click="checkIn"><MapPinCheck :size="16" aria-hidden="true" /> Xác nhận đã đến nơi</FhButton>
                     <FhButton v-if="!claim.preferredSlot" variant="secondary" size="md" block :disabled="busy" @click="modalMode = 'reschedule'"><CalendarClock :size="16" aria-hidden="true" /> Đổi lịch kiểm tra</FhButton>
                   </template>
                   <template v-else-if="!checkedIn && !proof.faceClearedAt">
-                    <p v-if="proof.faceStatus === 'pending'" class="rounded-xl bg-brand-50 border border-brand-200 px-3.5 py-2.5 text-brand-800" data-testid="warranty-face-pending">Ảnh khuôn mặt đang chờ Quản lý dịch vụ xét duyệt.</p>
-                    <template v-else>
-                      <p v-if="proof.faceStatus === 'rejected'" class="rounded-xl bg-warning-50 border border-warning-200 px-3.5 py-2.5 text-warning-800">Ảnh khuôn mặt chưa đạt, vui lòng chụp lại trực tiếp.</p>
-                      <FhButton variant="primary" size="md" block :loading="busy" :disabled="busy" @click="startFaceCapture"><Camera :size="16" aria-hidden="true" /> Chụp khuôn mặt xác minh</FhButton>
-                    </template>
+                    <span v-if="proof.faceStatus === 'pending'" class="sr-only" data-testid="warranty-face-pending">Ảnh khuôn mặt đang chờ Quản lý dịch vụ xét duyệt.</span>
+                    <FhButton v-else variant="primary" size="md" block class="hidden sm:inline-flex" :loading="busy" :disabled="busy" @click="startFaceCapture"><Camera :size="16" aria-hidden="true" /> Chụp khuôn mặt xác minh</FhButton>
                   </template>
                   <template v-else>
-                    <p v-if="(proof.beforeCount ?? 0) < 1" class="rounded-xl bg-warning-50 border border-warning-200 px-3.5 py-2.5 text-warning-800">Chụp ít nhất 1 ảnh hiện trường trước kiểm tra ở khung bên trái.</p>
-                    <FhButton variant="primary" size="md" block :disabled="busy || (proof.beforeCount ?? 0) < 1" @click="modalMode = 'propose'"><ClipboardCheck :size="16" aria-hidden="true" /> Gửi kết luận kiểm tra</FhButton>
+                    <FhButton v-if="beforePhotoMissing" variant="primary" size="md" block class="hidden sm:inline-flex" :disabled="busy" @click="openEvidenceCamera('before')"><Camera :size="16" aria-hidden="true" /> Chụp ảnh trước kiểm tra</FhButton>
+                    <FhButton :variant="beforePhotoMissing ? 'secondary' : 'primary'" size="md" block class="hidden sm:inline-flex" :disabled="busy || beforePhotoMissing" @click="modalMode = 'propose'"><ClipboardCheck :size="16" aria-hidden="true" /> Gửi kết luận kiểm tra</FhButton>
                   </template>
                 </template>
                 <template v-else>
-                  <FhButton v-if="!checkedIn" variant="primary" size="md" block :loading="busy" :disabled="busy" @click="checkIn"><MapPinCheck :size="16" aria-hidden="true" /> Đã đến nơi</FhButton>
+                  <FhButton v-if="!checkedIn" variant="primary" size="md" block class="hidden sm:inline-flex" :loading="busy" :disabled="busy" @click="checkIn"><MapPinCheck :size="16" aria-hidden="true" /> Đã đến nơi</FhButton>
                   <FhButton v-if="!checkedIn && !claim.preferredSlot" variant="secondary" size="md" block :disabled="busy" @click="modalMode = 'reschedule'"><CalendarClock :size="16" aria-hidden="true" /> Đổi lịch kiểm tra</FhButton>
-                  <FhButton v-else variant="primary" size="md" block @click="modalMode = 'propose'"><ClipboardCheck :size="16" aria-hidden="true" /> Gửi kết luận kiểm tra</FhButton>
+                  <FhButton v-else variant="primary" size="md" block class="hidden sm:inline-flex" @click="modalMode = 'propose'"><ClipboardCheck :size="16" aria-hidden="true" /> Gửi kết luận kiểm tra</FhButton>
                 </template>
               </div>
               <template v-else-if="claim.status === 'in_progress'">
                 <p v-if="partsPending" class="rounded-xl bg-warning-50 border border-warning-200 px-3.5 py-2.5 text-warning-800" data-testid="complete-blocked-by-parts">Hãy nhận linh kiện thay thế và khai đã lắp hoặc trả lại trước khi báo bảo hành xong.</p>
-                <p v-if="proofRequired && (proof?.afterCount ?? 0) < 1" class="rounded-xl bg-warning-50 border border-warning-200 px-3.5 py-2.5 text-warning-800">Chụp ít nhất 1 ảnh sau bảo hành bằng camera trước khi hoàn tất.</p>
-                <FhButton variant="primary" size="md" block :disabled="partsPending || (proofRequired && (proof?.afterCount ?? 0) < 1)" @click="modalMode = 'complete'"><CircleCheck :size="16" aria-hidden="true" /> Báo đã bảo hành xong</FhButton>
+                <p v-if="proofRequired && afterPhotoMissing" class="rounded-xl bg-warning-50 border border-warning-200 px-3.5 py-2.5 text-warning-800">Chụp ít nhất 1 ảnh sau bảo hành bằng camera trước khi hoàn tất.</p>
+                <FhButton v-if="proofRequired && afterPhotoMissing" variant="primary" size="md" block class="hidden sm:inline-flex" :disabled="busy" @click="openEvidenceCamera('after')"><Camera :size="16" aria-hidden="true" /> Chụp ảnh sau bảo hành</FhButton>
+                <FhButton :variant="proofRequired && afterPhotoMissing ? 'secondary' : 'primary'" size="md" block class="hidden sm:inline-flex" :disabled="partsPending || (proofRequired && afterPhotoMissing)" @click="modalMode = 'complete'"><CircleCheck :size="16" aria-hidden="true" /> Báo đã bảo hành xong</FhButton>
               </template>
-              <p v-else-if="claim.status === 'inspected'" class="rounded-xl bg-ink-50 px-3.5 py-2.5 text-ink-600">Chờ quản lý duyệt kết luận</p>
-              <p v-else class="rounded-xl bg-ink-50 px-3.5 py-2.5 text-ink-600">Chờ khách phản hồi</p>
+              <p v-else-if="claim.status === 'inspected'" class="rounded-xl bg-ink-50 px-3.5 py-2.5 text-ink-700">Chờ quản lý duyệt kết luận</p>
+              <p v-else class="rounded-xl bg-ink-50 px-3.5 py-2.5 text-ink-700">Chờ khách phản hồi</p>
             </div>
 
-            <div class="pt-3 border-t border-ink-100 space-y-2">
-              <h2 class="text-xs font-semibold uppercase tracking-wider text-ink-400">Liên hệ khách hàng</h2>
+            <div class="pt-3 border-t border-ink-100 space-y-2.5">
+              <h2 class="text-sm font-semibold text-ink-900">Liên hệ khách hàng</h2>
               <WarrantyContactActions :claim="claim" />
             </div>
           </section>
@@ -758,7 +825,7 @@ onBeforeUnmount(() => {
           <!-- Warranty replacement part still to collect: go straight to where it is received -->
           <section
             v-if="partToCollect && claim.order?.id"
-            class="rounded-2xl border border-ink-200/90 bg-white p-5 shadow-2xs space-y-3"
+            class="rounded-2xl border border-ink-200/80 bg-white p-5 shadow-(--shadow-e1) space-y-3"
             data-testid="warranty-part-pickup"
           >
             <h2 class="text-base font-semibold text-ink-900">Linh kiện bảo hành</h2>
@@ -774,7 +841,7 @@ onBeforeUnmount(() => {
           <!-- Replacement part in hand: declare it fitted or returned -->
           <section
             v-if="part?.items?.length"
-            class="bg-white rounded-2xl border border-ink-200/90 p-5 shadow-2xs space-y-3"
+            class="bg-white rounded-2xl border border-ink-200/80 p-5 shadow-(--shadow-e1) space-y-3"
             data-testid="replacement-part"
           >
             <h2 class="text-base font-semibold text-ink-900">Linh kiện thay thế</h2>
@@ -793,8 +860,8 @@ onBeforeUnmount(() => {
           <!-- Faulty Part Return Card -->
           <section
             v-if="part"
-            class="rounded-2xl border p-5 shadow-2xs space-y-3"
-            :class="partOverdue ? 'bg-danger-50/40 border-danger-200' : 'bg-white border-ink-200/90'"
+            class="rounded-2xl border p-5 shadow-(--shadow-e1) space-y-3"
+            :class="partOverdue ? 'bg-danger-50/40 border-danger-200' : 'bg-white border-ink-200/80'"
             data-testid="faulty-part-return"
           >
             <h2 class="text-base font-semibold text-ink-900">Nộp linh kiện hỏng về kho</h2>
@@ -832,6 +899,51 @@ onBeforeUnmount(() => {
       </div>
     </article>
 
+    <!-- Mobile sticky primary action bar -->
+    <div
+      v-if="claim && !loading && !gone && !error && hasMobilePrimaryAction"
+      class="sm:hidden fixed bottom-[calc(4rem+env(safe-area-inset-bottom,0px))] inset-x-0 z-30 border-t border-ink-200 bg-white/95 backdrop-blur-md px-4 py-3 shadow-(--shadow-e2)"
+    >
+      <FhButton v-if="claim.status === 'submitted'" variant="primary" size="lg" block @click="modalMode = 'accept'">
+        <Check :size="16" aria-hidden="true" /> Nhận yêu cầu
+      </FhButton>
+      <template v-else-if="claim.status === 'accepted'">
+        <template v-if="proofRequired && proof">
+          <FhButton v-if="!proof.enRouteAt" variant="primary" size="lg" block :loading="busy" :disabled="busy || !departOpen" @click="depart">
+            <Navigation :size="16" aria-hidden="true" /> Bắt đầu di chuyển
+          </FhButton>
+          <FhButton v-else-if="!proof.arrivalVerifiedAt" variant="primary" size="lg" block :loading="busy" :disabled="busy" @click="checkIn">
+            <MapPinCheck :size="16" aria-hidden="true" /> Xác nhận đã đến nơi
+          </FhButton>
+          <FhButton v-else-if="!checkedIn && !proof.faceClearedAt && proof.faceStatus !== 'pending'" variant="primary" size="lg" block :loading="busy" :disabled="busy" @click="startFaceCapture">
+            <Camera :size="16" aria-hidden="true" /> Chụp khuôn mặt xác minh
+          </FhButton>
+          <FhButton v-else-if="beforePhotoMissing" variant="primary" size="lg" block :disabled="busy" @click="openEvidenceCamera('before')">
+            <Camera :size="16" aria-hidden="true" /> Chụp ảnh trước kiểm tra
+          </FhButton>
+          <FhButton v-else variant="primary" size="lg" block :disabled="busy" @click="modalMode = 'propose'">
+            <ClipboardCheck :size="16" aria-hidden="true" /> Gửi kết luận kiểm tra
+          </FhButton>
+        </template>
+        <template v-else>
+          <FhButton v-if="!checkedIn" variant="primary" size="lg" block :loading="busy" :disabled="busy" @click="checkIn">
+            <MapPinCheck :size="16" aria-hidden="true" /> Đã đến nơi
+          </FhButton>
+          <FhButton v-else variant="primary" size="lg" block @click="modalMode = 'propose'">
+            <ClipboardCheck :size="16" aria-hidden="true" /> Gửi kết luận kiểm tra
+          </FhButton>
+        </template>
+      </template>
+      <template v-else-if="claim.status === 'in_progress'">
+        <FhButton v-if="proofRequired && afterPhotoMissing" variant="primary" size="lg" block :disabled="busy" @click="openEvidenceCamera('after')">
+          <Camera :size="16" aria-hidden="true" /> Chụp ảnh sau bảo hành
+        </FhButton>
+        <FhButton v-else variant="primary" size="lg" block :disabled="partsPending" @click="modalMode = 'complete'">
+          <CircleCheck :size="16" aria-hidden="true" /> Báo đã bảo hành xong
+        </FhButton>
+      </template>
+    </div>
+
     <TechnicianWarrantyActionModal :claim="claim" :mode="modalMode" @close="modalMode = null" @done="onDone" />
     <CameraCapture
       v-if="cameraOpen"
@@ -841,5 +953,37 @@ onBeforeUnmount(() => {
       @capture="onCameraCapture"
       @close="closeCamera"
     />
+
+    <Teleport to="body">
+      <div
+        v-if="previewPhoto"
+        class="fixed inset-0 z-50 flex items-center justify-center bg-ink-950/80 backdrop-blur-xs p-4"
+        @click="previewPhoto = null"
+        @keydown.esc="previewPhoto = null"
+      >
+        <div
+          role="dialog"
+          aria-modal="true"
+          :aria-label="previewPhoto.label"
+          class="relative flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-[var(--radius-lg)] bg-white shadow-(--shadow-e3)"
+          @click.stop
+        >
+          <div class="flex items-center justify-between gap-3 border-b border-ink-100 px-5 py-3.5">
+            <span class="text-sm font-semibold text-ink-900">{{ previewPhoto.label }}</span>
+            <button
+              type="button"
+              class="flex h-11 w-11 items-center justify-center rounded-[var(--radius-sm)] text-ink-500 transition-colors hover:bg-ink-100 hover:text-ink-900 focus-visible:outline-2 focus-visible:outline-brand-600"
+              aria-label="Đóng xem ảnh"
+              @click="previewPhoto = null"
+            >
+              <X :size="20" aria-hidden="true" />
+            </button>
+          </div>
+          <div class="flex min-h-64 max-h-[75vh] flex-1 items-center justify-center bg-ink-950 p-4">
+            <img :src="previewPhoto.url" :alt="previewPhoto.label" class="max-h-[68vh] max-w-full rounded-lg object-contain" />
+          </div>
+        </div>
+      </div>
+    </Teleport>
   </div>
 </template>

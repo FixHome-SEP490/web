@@ -29,6 +29,7 @@ import {
   User,
   UserCheck,
   Wrench,
+  X,
   Zap,
 } from 'lucide-vue-next';
 import { FhButton, FhMoney, FhSkeleton } from '../../components';
@@ -184,8 +185,8 @@ function waited(since: string | null | undefined): string {
 const nextStep = computed<{ title: string; text: string; tone: 'warning' | 'info' | 'success' | 'neutral'; since: string } | null>(() => {
   const c = claim.value;
   if (!c) return null;
-  if (c.status === 'resolved') return { title: 'Yêu cầu đã đóng', text: c.resolutionNotes || 'Bảo hành đã hoàn tất.', tone: 'success', since: '' };
-  if (c.status === 'rejected') return { title: 'Yêu cầu không được bảo hành', text: c.resolutionNotes || '', tone: 'neutral', since: '' };
+  if (c.status === 'resolved') return { title: 'Yêu cầu đã đóng', text: !hasDecision.value && c.resolutionNotes ? c.resolutionNotes : 'Bảo hành đã hoàn tất.', tone: 'success', since: '' };
+  if (c.status === 'rejected') return { title: 'Yêu cầu không được bảo hành', text: !hasDecision.value && c.resolutionNotes ? c.resolutionNotes : '', tone: 'neutral', since: '' };
   if (c.declineReview === 'pending') {
     return {
       title: c.noShowFlaggedAt ? 'Quản lý dịch vụ cần xét kỹ thuật viên không đến' : 'Quản lý dịch vụ cần xét kỹ thuật viên không phản hồi',
@@ -233,24 +234,32 @@ const nextStepClasses = {
   neutral: 'border-ink-200 bg-ink-50 text-ink-700',
 } as const;
 
-/** One list, built from facts the server returned: a step without data stays pending. */
+/** One list, built from facts the server returned: when closed, unreached intermediate steps are omitted. */
 const progress = computed(() => {
   const c = claim.value;
   const d = detail.value;
   if (!c || !d) return [];
   const v = visit.value;
-  const notCovered = d.decision.finalResult === 'not_covered' || c.awaitingPrompt === 'conclusion' || (c.status === 'rejected' && !v?.completedAt);
-  const steps = [
-    { label: 'Gửi yêu cầu', done: true },
-    { label: 'Kỹ thuật viên nhận', done: !!v },
-    { label: 'Kiểm tra', done: !!v?.proposedResult },
-    { label: 'Duyệt kết luận', done: hasDecision.value },
-    ...(!notCovered ? [{ label: 'Bảo hành', done: !!v?.completedAt }] : []),
-    { label: 'Khách xác nhận', done: !!d.decision.customerRespondedAt || (closed.value && !!c.customerResponse) },
-    { label: c.status === 'rejected' ? 'Không bảo hành' : 'Đóng', done: closed.value },
+  const isRejected = c.status === 'rejected';
+  const notCovered = d.decision.finalResult === 'not_covered' || c.awaitingPrompt === 'conclusion' || (isRejected && !v?.completedAt);
+  const customerResponded = !!d.decision.customerRespondedAt || (closed.value && !!c.customerResponse);
+  const rawSteps: Array<{ label: string; done: boolean; rejected?: boolean; include: boolean }> = [
+    { label: 'Gửi yêu cầu', done: true, include: true },
+    { label: 'Kỹ thuật viên nhận', done: !!v, include: !closed.value || !!v },
+    { label: 'Kiểm tra', done: !!v?.proposedResult, include: !closed.value || !!v?.proposedResult || !!v?.checkedInAt },
+    { label: 'Duyệt kết luận', done: hasDecision.value, include: !closed.value || hasDecision.value },
+    { label: 'Bảo hành', done: !!v?.completedAt, include: !notCovered && (!closed.value || !!v?.completedAt) },
+    { label: 'Khách xác nhận', done: customerResponded, include: !closed.value || customerResponded },
+    { label: notCovered ? 'Không bảo hành' : 'Đóng', done: closed.value, rejected: isRejected, include: true },
   ];
+  const steps = rawSteps.filter((s) => s.include);
   const currentIndex = closed.value ? -1 : steps.findIndex((s) => !s.done);
-  return steps.map((s, index) => ({ ...s, current: index === currentIndex }));
+  return steps.map((s, index) => ({
+    label: s.label,
+    done: s.done,
+    rejected: s.rejected,
+    current: index === currentIndex,
+  }));
 });
 
 /** The history: only moments the server has recorded, in the order they happen. */
@@ -369,7 +378,7 @@ onMounted(load);
 </script>
 
 <template>
-  <div class="w-full space-y-6 pb-12">
+  <div class="w-full space-y-5 pb-10">
     <div v-if="loading && !claim" class="space-y-4" aria-busy="true">
       <FhSkeleton height="14px" width="140px" />
       <FhSkeleton height="28px" width="320px" />
@@ -398,10 +407,10 @@ onMounted(load);
         <span class="font-medium text-ink-700">Chi tiết yêu cầu bảo hành</span>
       </nav>
 
-      <div class="animate-slide-up rounded-xl border border-ink-100 bg-white p-5 shadow-xs sm:p-6">
+      <div class="animate-slide-up rounded-xl border border-ink-100 bg-white p-4 shadow-xs sm:p-5">
         <div class="flex flex-wrap items-start justify-between gap-4">
-          <div class="flex min-w-0 items-start gap-4">
-            <div class="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-blue-100/80 bg-blue-50/60 p-1 shadow-2xs sm:h-14 sm:w-14">
+          <div class="flex min-w-0 items-start gap-3.5">
+            <div class="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-blue-100/80 bg-blue-50/60 p-1 shadow-2xs sm:h-12 sm:w-12">
               <img
                 v-if="!artworkError"
                 :src="serviceArtwork"
@@ -410,38 +419,38 @@ onMounted(load);
                 loading="lazy"
                 @error="artworkError = true"
               />
-              <component :is="serviceIcon" v-else :size="24" class="text-blue-600" aria-hidden="true" />
+              <component :is="serviceIcon" v-else :size="22" class="text-blue-600" aria-hidden="true" />
             </div>
             <div class="min-w-0">
-              <div class="flex flex-wrap items-center gap-2.5">
-                <h1 class="truncate text-xl font-bold tracking-tight text-ink-900 sm:text-2xl">
+              <div class="flex flex-wrap items-center gap-2">
+                <h1 class="truncate text-lg font-bold tracking-tight text-ink-900 sm:text-xl">
                   {{ claim.order.serviceName || 'Yêu cầu bảo hành' }}
                 </h1>
-                <span class="inline-flex items-center rounded-md bg-ink-100 px-2.5 py-0.5 font-num text-xs font-semibold text-ink-700">
+                <span class="inline-flex items-center rounded-md bg-ink-100 px-2 py-0.5 font-num text-xs font-semibold text-ink-700">
                   #{{ claim.order.code || claim.id.slice(0, 8) }}
                 </span>
                 <span
-                  class="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-0.5 text-xs font-semibold"
+                  class="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold"
                   :class="warrantyClaimToneClasses[meta.tone]"
                 >
-                  <component :is="statusIcon" :size="13" />
+                  <component :is="statusIcon" :size="12" />
                   {{ meta.label }}
                 </span>
                 <span
                   v-if="claim.submittedAfterExpiry"
-                  class="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-warning-200/80 bg-warning-50 px-2.5 py-0.5 text-xs font-medium text-warning-700"
+                  class="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-warning-200/80 bg-warning-50 px-2 py-0.5 text-xs font-medium text-warning-700"
                 >
                   <AlertTriangle :size="12" />
                   Gửi sau khi hết hạn
                 </span>
                 <span
                   v-if="claim.autoApproved"
-                  class="inline-flex items-center whitespace-nowrap rounded-full bg-ink-100 px-2.5 py-0.5 text-xs font-medium text-ink-600"
+                  class="inline-flex items-center whitespace-nowrap rounded-full bg-ink-100 px-2 py-0.5 text-xs font-medium text-ink-600"
                 >
                   Tự động duyệt
                 </span>
               </div>
-              <p class="mt-1.5 text-xs text-ink-500 sm:text-sm">
+              <p class="mt-1 text-xs text-ink-500">
                 Khách gửi lúc <span class="font-num">{{ date(claim.submittedAt) }}</span>
               </p>
             </div>
@@ -467,182 +476,424 @@ onMounted(load);
           </div>
         </div>
 
-        <p v-if="!canDecide" class="mt-3 text-xs text-ink-500" role="status">
+        <p v-if="!canDecide" class="mt-2.5 text-xs text-ink-500" role="status">
           Chỉ xem. Quản lý dịch vụ thực hiện các quyết định.
         </p>
 
         <Transition name="fh-fade-slide">
-          <div v-if="notice" class="mt-4 flex items-center gap-2 rounded-xl border border-success-200 bg-success-50 px-4 py-3 text-sm text-success-800" role="status">
+          <div v-if="notice" class="mt-3.5 flex items-center gap-2 rounded-xl border border-success-200 bg-success-50 px-3.5 py-2.5 text-sm text-success-800" role="status">
             <CheckCircle2 :size="16" aria-hidden="true" /> {{ notice }}
           </div>
         </Transition>
         <Transition name="fh-fade-slide">
-          <div v-if="error" class="mt-4 rounded-xl border border-danger-200 bg-danger-50 px-4 py-3 text-sm text-danger-800" role="alert">
+          <div v-if="error" class="mt-3.5 rounded-xl border border-danger-200 bg-danger-50 px-3.5 py-2.5 text-sm text-danger-800" role="alert">
             {{ error }}
           </div>
         </Transition>
         <Transition name="fh-fade-slide">
-          <div v-if="!claim.detailLoaded" class="mt-4 rounded-xl border border-ink-200 bg-ink-50 px-4 py-3 text-sm text-ink-700" role="status" data-testid="warranty-detail-missing">
+          <div v-if="!claim.detailLoaded" class="mt-3.5 rounded-xl border border-ink-200 bg-ink-50 px-3.5 py-2.5 text-sm text-ink-700" role="status" data-testid="warranty-detail-missing">
             Chưa tải được đủ thông tin chi tiết (đơn gốc, lượt kiểm tra, quyết định). Đang hiện phần có sẵn, vui lòng tải lại trang để thử lại.
           </div>
         </Transition>
 
-        <section v-if="nextStep" class="mt-5 rounded-xl border px-4 py-3" :class="nextStepClasses[nextStep.tone]" :aria-label="closed ? 'Kết quả' : 'Bước tiếp theo'" data-testid="warranty-next-step">
-          <div class="text-xs font-semibold uppercase tracking-wide opacity-80">{{ closed ? 'Kết quả' : 'Bước tiếp theo' }}</div>
-          <div class="mt-0.5 text-sm font-semibold">{{ nextStep.title }}</div>
-          <p v-if="nextStep.text" class="mt-0.5 text-sm text-pretty">{{ nextStep.text }}</p>
-          <p v-if="waited(nextStep.since)" class="mt-1 text-xs opacity-80">{{ waited(nextStep.since) }}</p>
+        <section
+          v-if="nextStep"
+          class="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5"
+          :class="nextStepClasses[nextStep.tone]"
+          :aria-label="closed ? 'Kết quả' : 'Bước tiếp theo'"
+          data-testid="warranty-next-step"
+        >
+          <div class="min-w-0 text-[13px] leading-5">
+            <span class="font-semibold">{{ closed ? 'Kết quả' : 'Bước tiếp theo' }}:</span>
+            <span class="ml-1.5 font-semibold">{{ nextStep.title }}</span>
+            <span v-if="nextStep.text" class="ml-1.5 font-normal opacity-90">· {{ nextStep.text }}</span>
+          </div>
+          <span v-if="waited(nextStep.since)" class="shrink-0 font-num text-xs font-medium opacity-80">
+            {{ waited(nextStep.since) }}
+          </span>
         </section>
 
-        <ol class="scrollbar-none mt-5 flex overflow-x-auto pb-1" aria-label="Tiến trình yêu cầu">
+        <ol class="scrollbar-none mt-4 flex overflow-x-auto pb-0.5" aria-label="Tiến trình yêu cầu">
           <li
             v-for="(step, index) in progress"
             :key="step.label"
-            class="relative flex min-w-[88px] flex-1 flex-col items-center gap-1.5 text-center"
+            class="relative flex min-w-[92px] flex-1 flex-col items-center gap-1.5 text-center"
             :aria-current="step.current ? 'step' : undefined"
           >
             <span
               v-if="index > 0"
               class="absolute right-1/2 top-3 h-0.5 w-full"
-              :class="step.done || step.current ? 'bg-success-600' : 'bg-ink-200'"
+              :class="
+                progress[index - 1]?.done && step.rejected
+                  ? 'bg-danger-300'
+                  : progress[index - 1]?.done && (step.done || step.current)
+                  ? 'bg-success-600'
+                  : 'bg-ink-200'
+              "
               aria-hidden="true"
             />
             <span
               class="relative z-10 inline-flex h-6 w-6 items-center justify-center rounded-full font-num text-xs font-semibold"
-              :class="step.done ? 'bg-success-600 text-white' : step.current ? 'bg-brand-600 text-white ring-4 ring-brand-100' : 'border border-ink-200 bg-white text-ink-400'"
+              :class="
+                step.rejected
+                  ? 'border border-danger-300 bg-danger-50 text-danger-700'
+                  : step.done
+                  ? 'bg-success-600 text-white'
+                  : step.current
+                  ? 'bg-brand-600 text-white ring-4 ring-brand-100'
+                  : 'border border-ink-200 bg-white text-ink-500'
+              "
             >
-              <Check v-if="step.done" :size="13" :stroke-width="3" aria-hidden="true" />
+              <X v-if="step.rejected" :size="13" :stroke-width="2.75" aria-hidden="true" />
+              <Check v-else-if="step.done" :size="13" :stroke-width="3" aria-hidden="true" />
               <template v-else>{{ index + 1 }}</template>
             </span>
-            <span class="text-xs leading-4" :class="step.current ? 'font-semibold text-brand-700' : step.done ? 'text-ink-800' : 'text-ink-400'">{{ step.label }}</span>
+            <span
+              class="text-xs leading-4"
+              :class="
+                step.rejected
+                  ? 'font-semibold text-danger-700'
+                  : step.current
+                  ? 'font-semibold text-brand-700'
+                  : step.done
+                  ? 'font-medium text-ink-800'
+                  : 'text-ink-500'
+              "
+            >{{ step.label }}</span>
           </li>
         </ol>
+      </div>
 
-        <div class="mt-5 border-b border-ink-200">
-          <div class="scrollbar-none flex gap-8 overflow-x-auto" role="tablist" aria-label="Phân loại thông tin">
-            <button
-              type="button"
-              role="tab"
-              :aria-selected="activeTab === 'general'"
-              class="-mb-px flex shrink-0 items-center gap-2 border-b-2 py-3 text-sm font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
-              :class="activeTab === 'general' ? 'border-brand-600 text-brand-700' : 'border-transparent text-ink-500 hover:border-ink-300 hover:text-ink-800'"
-              @click="activeTab = 'general'"
-            >
-              <Info :size="16" />
-              <span>Thông tin chung</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              :aria-selected="activeTab === 'history'"
-              class="-mb-px flex shrink-0 items-center gap-2 border-b-2 py-3 text-sm font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
-              :class="activeTab === 'history' ? 'border-brand-600 text-brand-700' : 'border-transparent text-ink-500 hover:border-ink-300 hover:text-ink-800'"
-              @click="activeTab = 'history'"
-            >
-              <Clock :size="16" />
-              <span>Lịch sử</span>
-            </button>
-          </div>
+      <div class="border-b border-ink-200 px-1">
+        <div class="scrollbar-none flex gap-6 overflow-x-auto" role="tablist" aria-label="Phân loại thông tin">
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="activeTab === 'general'"
+            class="-mb-px flex shrink-0 items-center gap-2 border-b-2 py-2.5 text-sm font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+            :class="activeTab === 'general' ? 'border-brand-600 text-brand-700' : 'border-transparent text-ink-500 hover:border-ink-300 hover:text-ink-800'"
+            @click="activeTab = 'general'"
+          >
+            <Info :size="15" />
+            <span>Thông tin chung</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="activeTab === 'history'"
+            class="-mb-px flex shrink-0 items-center gap-2 border-b-2 py-2.5 text-sm font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+            :class="activeTab === 'history' ? 'border-brand-600 text-brand-700' : 'border-transparent text-ink-500 hover:border-ink-300 hover:text-ink-800'"
+            @click="activeTab = 'history'"
+          >
+            <Clock :size="15" />
+            <span>Lịch sử</span>
+          </button>
         </div>
       </div>
 
-      <div v-show="activeTab === 'general'" class="animate-slide-up-delay-1 space-y-6">
-        <!-- Yêu cầu của khách: so sánh với đề xuất ngay bên cạnh -->
-        <div class="grid grid-cols-1 gap-6 lg:grid-cols-2">
-          <div class="rounded-xl border border-ink-100 bg-white p-5 shadow-xs sm:p-6">
-            <div class="mb-4 flex items-center gap-2.5">
-              <div class="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-50 text-blue-600"><MessageSquare :size="15" /></div>
-              <h2 class="text-sm font-bold text-ink-900">Nội dung yêu cầu</h2>
-            </div>
+      <div v-show="activeTab === 'general'" class="animate-slide-up-delay-1 grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
+        <!-- Cột chính (8/12): Nội dung yêu cầu, đề xuất, quyết định, đơn sửa chữa gốc -->
+        <div class="min-w-0 space-y-5 lg:col-span-8">
+          <div class="rounded-xl border border-ink-100 bg-white p-4 shadow-xs sm:p-5">
+            <h2 class="mb-3 flex items-center gap-2 text-sm font-semibold text-ink-900">
+              <MessageSquare :size="15" class="text-ink-500" aria-hidden="true" />
+              <span>Nội dung yêu cầu</span>
+            </h2>
             <p class="whitespace-pre-line text-sm leading-relaxed text-ink-800 text-pretty">{{ claim.description }}</p>
-            <div class="mt-4"><WarrantyPhotoStrip :urls="claim.evidenceRefs" label="Ảnh khách gửi" /></div>
-            <dl class="mt-4 space-y-3 border-t border-ink-100 pt-4 text-sm">
-              <div class="flex items-center justify-between gap-3">
-                <dt class="text-ink-500">Khách hàng</dt>
-                <dd class="text-right font-medium text-ink-900">{{ claim.order.customerName }}</dd>
+            <div v-if="safePhotos(claim.evidenceRefs).length" class="mt-3.5">
+              <WarrantyPhotoStrip :urls="claim.evidenceRefs" label="Ảnh khách gửi" />
+            </div>
+            <dl class="mt-4 grid grid-cols-1 gap-x-5 gap-y-2.5 border-t border-ink-100 pt-3.5 text-[13px] sm:grid-cols-2">
+              <div>
+                <dt class="text-xs text-ink-500">Khách hàng</dt>
+                <dd class="mt-0.5 font-medium text-ink-900">{{ claim.order.customerName }}</dd>
               </div>
-              <div class="flex items-center justify-between gap-3">
-                <dt class="text-ink-500">Điện thoại</dt>
-                <dd class="flex items-center gap-2 text-right">
+              <div>
+                <dt class="text-xs text-ink-500">Điện thoại</dt>
+                <dd class="mt-0.5 flex items-center gap-2">
                   <span class="font-num font-medium text-ink-900">{{ claim.order.customerPhone }}</span>
                   <a
                     v-if="claim.order.customerPhone"
                     :href="`tel:${claim.order.customerPhone}`"
-                    class="inline-flex h-8 w-8 items-center justify-center rounded-full bg-blue-50 text-blue-600 transition-colors hover:bg-blue-100"
+                    class="inline-flex h-6 w-6 items-center justify-center rounded-full bg-blue-50 text-blue-600 transition-colors hover:bg-blue-100"
                     aria-label="Gọi cho khách hàng"
                   >
-                    <Phone :size="14" />
+                    <Phone :size="12" />
                   </a>
                 </dd>
               </div>
-              <div class="flex items-start justify-between gap-3">
-                <dt class="shrink-0 text-ink-500">Địa chỉ</dt>
-                <dd class="flex items-start justify-end gap-1.5 text-right text-ink-900 text-pretty">
-                  <MapPin :size="14" class="mt-0.5 shrink-0 text-ink-400" />
+              <div class="sm:col-span-2">
+                <dt class="text-xs text-ink-500">Địa chỉ</dt>
+                <dd class="mt-0.5 flex items-start gap-1.5 text-ink-800 text-pretty">
+                  <MapPin :size="13" class="mt-0.5 shrink-0 text-ink-500" aria-hidden="true" />
                   <span>{{ claim.order.addressSummary }}</span>
                 </dd>
               </div>
             </dl>
           </div>
 
-          <div class="rounded-xl border border-ink-100 bg-white p-5 shadow-xs sm:p-6" data-testid="warranty-technician-card">
-            <div class="mb-4 flex items-center gap-2.5">
-              <div class="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-50 text-blue-600"><UserCheck :size="15" /></div>
-              <h2 class="text-sm font-bold text-ink-900">Kỹ thuật viên bảo hành</h2>
+          <div v-if="hasProposal" class="rounded-xl border border-ink-100 bg-white p-4 shadow-xs sm:p-5" data-testid="warranty-proposal-card">
+            <h2 class="mb-3 flex items-center gap-2 text-sm font-semibold text-ink-900">
+              <FileSearch :size="15" class="text-ink-500" aria-hidden="true" />
+              <span>Đề xuất của kỹ thuật viên</span>
+            </h2>
+            <div class="grid gap-x-6 gap-y-3.5 text-[13px] md:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
+              <div class="space-y-3">
+                <div>
+                  <div class="text-xs text-ink-500">Kết luận đề xuất</div>
+                  <div class="mt-0.5 font-semibold text-ink-900">{{ resultLabel(visit?.proposedResult) }}</div>
+                </div>
+                <div v-if="visit?.notCoveredReasonCode">
+                  <div class="text-xs text-ink-500">Lý do</div>
+                  <div class="mt-0.5 text-ink-900">{{ reasonLabel(visit.notCoveredReasonCode) }}</div>
+                </div>
+                <div v-if="faultyLines.length">
+                  <div class="text-xs text-ink-500">Linh kiện bị báo hỏng</div>
+                  <ul class="mt-1 flex flex-wrap gap-1.5">
+                    <li v-for="line in faultyLines" :key="line.id" class="inline-flex items-center gap-1.5 rounded-lg border border-ink-200 bg-ink-50 px-2.5 py-1 text-xs text-ink-900">
+                      {{ line.description }}
+                      <span class="font-num text-ink-500">× {{ line.faultyQuantity ?? line.quantity }}<template v-if="line.faultyQuantity && line.faultyQuantity !== line.quantity">/{{ line.quantity }}</template></span>
+                    </li>
+                  </ul>
+                </div>
+              </div>
+              <div class="space-y-3">
+                <div v-if="visit?.findings">
+                  <div class="text-xs text-ink-500">Nhận xét của kỹ thuật viên</div>
+                  <p class="mt-1 whitespace-pre-line rounded-lg bg-slate-50 px-3 py-2 text-ink-800 text-pretty">{{ visit.findings }}</p>
+                </div>
+                <div v-if="safePhotos(visit?.evidenceRefs).length">
+                  <div class="mb-1 text-xs text-ink-500">Ảnh kiểm tra</div>
+                  <WarrantyPhotoStrip :urls="visit?.evidenceRefs" label="Ảnh kiểm tra" />
+                </div>
+              </div>
             </div>
-            <p v-if="!claim.technician" class="text-sm text-ink-600">Chưa có kỹ thuật viên phụ trách.</p>
-            <dl v-else class="space-y-3 text-sm">
+          </div>
+
+          <div v-if="hasDecision" class="rounded-xl border border-ink-100 bg-white p-4 shadow-xs sm:p-5" data-testid="warranty-decision-card">
+            <h2 class="mb-3 flex items-center gap-2 text-sm font-semibold text-ink-900">
+              <ShieldCheck :size="15" class="text-ink-500" aria-hidden="true" />
+              <span>Quyết định của quản lý dịch vụ</span>
+            </h2>
+            <dl class="grid gap-x-6 gap-y-2.5 text-[13px] sm:grid-cols-2 lg:grid-cols-3">
+              <div>
+                <dt class="text-xs text-ink-500">Kết luận cuối</dt>
+                <dd class="mt-0.5 font-semibold text-ink-900">{{ resultLabel(detail.decision.finalResult) }}</dd>
+              </div>
+              <div v-if="detail.decision.finalReasonCode">
+                <dt class="text-xs text-ink-500">Lý do</dt>
+                <dd class="mt-0.5 text-ink-900">{{ reasonLabel(detail.decision.finalReasonCode) }}</dd>
+              </div>
+              <div v-if="detail.decision.reviewedBy">
+                <dt class="text-xs text-ink-500">Người duyệt</dt>
+                <dd class="mt-0.5 text-ink-900">{{ detail.decision.reviewedBy.fullName }}<span v-if="detail.decision.reviewedAt" class="font-num text-ink-500"> · {{ date(detail.decision.reviewedAt) }}</span></dd>
+              </div>
+              <div v-if="claim.autoApproved" class="text-xs text-ink-600 sm:col-span-2 lg:col-span-3">
+                Hệ thống tự duyệt vì lỗi tay nghề, không có linh kiện.
+              </div>
+            </dl>
+            <p v-if="detail.decision.smOverrodeProposal" class="mt-3 rounded-lg border border-warning-200 bg-warning-50 px-3 py-2 text-xs text-warning-800">
+              Quản lý dịch vụ đã đổi kết luận so với đề xuất của kỹ thuật viên.
+            </p>
+            <p v-if="claim.resolutionNotes" class="mt-3 whitespace-pre-line rounded-lg bg-slate-50 px-3 py-2 text-[13px] text-ink-800 text-pretty">
+              <span class="block text-xs text-ink-500">Ghi chú gửi khách</span>
+              {{ claim.resolutionNotes }}
+            </p>
+          </div>
+
+          <div v-if="hasOutcome" class="rounded-xl border border-ink-100 bg-white p-4 shadow-xs sm:p-5" data-testid="warranty-outcome-card">
+            <h2 class="mb-3 flex items-center gap-2 text-sm font-semibold text-ink-900">
+              <CheckCircle2 :size="15" class="text-ink-500" aria-hidden="true" />
+              <span>Kết quả và phản hồi của khách</span>
+            </h2>
+            <dl class="grid gap-x-6 gap-y-2.5 text-[13px] sm:grid-cols-2 lg:grid-cols-3">
+              <div v-if="claim.awaitingPrompt">
+                <dt class="text-xs text-ink-500">Khách được hỏi xác nhận</dt>
+                <dd class="mt-0.5 text-ink-900">{{ claim.awaitingPrompt === 'completion' ? 'Kết quả sau khi bảo hành' : 'Kết luận không bảo hành' }}</dd>
+              </div>
+              <div v-if="claim.customerResponse">
+                <dt class="text-xs text-ink-500">Phản hồi của khách</dt>
+                <dd class="mt-0.5 font-medium text-ink-900">
+                  {{ claim.customerResponse === 'agreed' ? 'Đồng ý' : 'Phản đối' }}
+                  <span v-if="detail.decision.customerRespondedAt" class="font-num font-normal text-ink-500"> · {{ date(detail.decision.customerRespondedAt) }}</span>
+                </dd>
+              </div>
+              <div v-if="claim.outcomeCode">
+                <dt class="text-xs text-ink-500">Kết cục</dt>
+                <dd class="mt-0.5 font-medium text-ink-900">{{ claimOutcomeLabels[claim.outcomeCode] ?? 'Khác' }}</dd>
+              </div>
+              <div v-if="showRefund">
+                <dt class="text-xs text-ink-500">Đã hoàn cho khách</dt>
+                <dd class="mt-0.5 font-num font-medium text-ink-900"><FhMoney :amount="claim.refundAmount ?? 0" /></dd>
+              </div>
+              <div v-if="claim.resolvedAt">
+                <dt class="text-xs text-ink-500">Đóng lúc</dt>
+                <dd class="mt-0.5 font-num text-ink-900">{{ date(claim.resolvedAt) }}</dd>
+              </div>
+            </dl>
+            <div v-if="visit?.reServiceNotes || safePhotos(visit?.reServiceEvidenceRefs).length" class="mt-3.5 border-t border-ink-100 pt-3">
+              <div class="text-xs font-medium text-ink-500">Ghi chú hoàn tất bảo hành</div>
+              <p v-if="visit?.reServiceNotes" class="mt-1 whitespace-pre-line text-[13px] text-ink-800 text-pretty">{{ visit.reServiceNotes }}</p>
+              <div class="mt-2"><WarrantyPhotoStrip :urls="visit?.reServiceEvidenceRefs" label="Ảnh sau bảo hành" /></div>
+            </div>
+            <router-link
+              v-if="detail.decision.escalatedSupportCaseId"
+              :to="`/console/support/${detail.decision.escalatedSupportCaseId}`"
+              class="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-brand-700 hover:underline"
+            >
+              <FileSearch :size="13" aria-hidden="true" /> Xem hồ sơ phản đối
+            </router-link>
+          </div>
+
+          <div class="rounded-xl border border-ink-100 bg-white p-4 shadow-xs sm:p-5">
+            <h2 class="mb-3 flex items-center gap-2 text-sm font-semibold text-ink-900">
+              <Wrench :size="15" class="text-ink-500" aria-hidden="true" />
+              <span>Đơn sửa chữa gốc</span>
+            </h2>
+            <div class="grid grid-cols-1 gap-3 border-b border-ink-100 pb-3.5 text-[13px] sm:grid-cols-2 lg:grid-cols-4">
+              <div>
+                <div class="text-xs text-ink-500">Mã đơn</div>
+                <router-link :to="`/console/orders/${claim.order.id}`" class="mt-0.5 inline-flex items-center gap-1 font-num font-semibold text-brand-700 hover:underline">
+                  #{{ claim.order.code }}
+                  <ExternalLink :size="12" aria-hidden="true" />
+                </router-link>
+              </div>
+              <div>
+                <div class="text-xs text-ink-500">Kỹ thuật viên làm đơn</div>
+                <div class="mt-0.5 inline-flex items-center gap-1 font-medium text-ink-900">
+                  <User :size="12" class="text-ink-500" aria-hidden="true" />{{ originalTechName }}
+                </div>
+              </div>
+              <div>
+                <div class="text-xs text-ink-500">Dịch vụ</div>
+                <div class="mt-0.5 truncate font-medium text-ink-900">{{ claim.order.serviceName }}</div>
+              </div>
+              <div>
+                <div class="text-xs text-ink-500">Ngày hoàn thành</div>
+                <div class="mt-0.5 font-num font-medium text-ink-900">{{ date(detail.originalJob.completedAt) }}</div>
+              </div>
+            </div>
+
+            <details v-if="claim.detailLoaded || orderPhotos.length" class="group mt-3.5" :open="!closed">
+              <summary class="flex cursor-pointer select-none items-center justify-between py-1 text-xs font-semibold text-brand-700 hover:text-brand-800">
+                <span class="inline-flex items-center gap-1.5">
+                  <Receipt :size="13" aria-hidden="true" />
+                  Hạng mục sửa chữa & ảnh đơn gốc (thanh toán: {{ paymentStatusLabels[detail.originalJob.paymentStatus] ?? 'Khác' }})
+                </span>
+                <ChevronDown :size="14" class="text-ink-500 transition-transform group-open:rotate-180" aria-hidden="true" />
+              </summary>
+              <div v-if="detail.originalJob.lines.length" class="mt-3 overflow-hidden rounded-lg border border-ink-200/80">
+                <div class="overflow-x-auto overscroll-x-contain">
+                  <table class="w-full text-left text-xs">
+                    <thead>
+                      <tr class="border-b border-ink-200/80 bg-ink-50/90 font-semibold text-ink-600">
+                        <th scope="col" class="px-3 py-2">Hạng mục</th>
+                        <th scope="col" class="px-3 py-2">Nguồn</th>
+                        <th scope="col" class="px-3 py-2 text-right">SL</th>
+                        <th scope="col" class="px-3 py-2 text-right">Thành tiền</th>
+                        <th scope="col" class="px-3 py-2 text-right">Bảo hành</th>
+                      </tr>
+                    </thead>
+                    <tbody class="divide-y divide-ink-100">
+                      <tr
+                        v-for="line in detail.originalJob.lines"
+                        :key="line.id"
+                        :class="line.faulty ? 'bg-brand-50/60' : 'hover:bg-brand-50/25'"
+                        :data-testid="`warranty-line-${line.id}`"
+                      >
+                        <td class="px-3 py-2 text-ink-900">
+                          {{ line.description }}
+                          <span v-if="line.faulty" class="ml-1 whitespace-nowrap rounded-full bg-brand-100 px-1.5 py-0.5 font-num text-[11px] font-medium text-brand-700">
+                            Kỹ thuật viên báo hỏng{{ line.faultyQuantity && line.faultyQuantity !== line.quantity ? ` ${line.faultyQuantity}/${line.quantity}` : '' }}
+                          </span>
+                          <span class="block text-[11px] text-ink-500">{{ invoiceLineTypeLabels[line.type] ?? 'Khác' }}</span>
+                        </td>
+                        <td class="px-3 py-2 text-ink-700">{{ partSourceLabel(line.partSource) || '—' }}</td>
+                        <td class="px-3 py-2 text-right font-num">{{ line.quantity }}</td>
+                        <td class="px-3 py-2 text-right font-num"><FhMoney :amount="line.lineTotal" /></td>
+                        <td class="px-3 py-2 text-right font-num text-ink-700">{{ line.warrantyDays > 0 ? `${line.warrantyDays} ngày` : 'Không' }}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+              <dl v-if="claim.detailLoaded" class="mt-2.5 flex flex-wrap justify-end gap-x-5 gap-y-1 text-xs">
+                <div class="flex gap-1.5"><dt class="text-ink-500">Tiền công:</dt><dd class="font-num"><FhMoney :amount="detail.originalJob.laborTotal" /></dd></div>
+                <div class="flex gap-1.5"><dt class="text-ink-500">Vật tư:</dt><dd class="font-num"><FhMoney :amount="detail.originalJob.partsTotal" /></dd></div>
+                <div class="flex gap-1.5"><dt class="font-semibold text-ink-600">Tổng:</dt><dd class="font-num font-semibold text-ink-900"><FhMoney :amount="detail.originalJob.grandTotal" /></dd></div>
+              </dl>
+              <div v-if="orderPhotos.length" class="mt-3 border-t border-ink-100 pt-2.5">
+                <div class="mb-1.5 flex items-center gap-1.5 text-xs text-ink-500"><Image :size="13" aria-hidden="true" /> Ảnh trước và sau khi sửa</div>
+                <div class="flex flex-wrap gap-2">
+                  <a v-for="item in orderPhotos" :key="item.id" :href="item.mediaUrl" target="_blank" rel="noopener noreferrer">
+                    <img :src="item.mediaUrl" :alt="item.type === 'before' ? 'Ảnh trước khi sửa' : 'Ảnh sau khi sửa'" loading="lazy" class="h-14 w-14 rounded-md border border-ink-200 object-cover" />
+                  </a>
+                </div>
+              </div>
+            </details>
+          </div>
+        </div>
+
+        <!-- Cột phụ (4/12): Kỹ thuật viên phụ trách, phạm vi bảo hành, linh kiện bảo hành -->
+        <div class="min-w-0 space-y-5 lg:col-span-4">
+          <div class="rounded-xl border border-ink-100 bg-white p-4 shadow-xs sm:p-5" data-testid="warranty-technician-card">
+            <h2 class="mb-3 flex items-center gap-2 text-sm font-semibold text-ink-900">
+              <UserCheck :size="15" class="text-ink-500" aria-hidden="true" />
+              <span>Kỹ thuật viên bảo hành</span>
+            </h2>
+            <p v-if="!claim.technician" class="text-[13px] text-ink-600">Chưa có kỹ thuật viên phụ trách.</p>
+            <dl v-else class="space-y-2 text-[13px]">
               <div class="flex items-center justify-between gap-3">
                 <dt class="text-ink-500">Kỹ thuật viên</dt>
-                <dd class="font-medium text-ink-900">{{ claim.technician.fullName }}</dd>
+                <dd class="font-medium text-ink-900 text-right">{{ claim.technician.fullName }}</dd>
               </div>
               <div v-if="visit?.status" class="flex items-center justify-between gap-3">
                 <dt class="text-ink-500">Lượt kiểm tra</dt>
-                <dd class="font-medium text-ink-900">{{ visitStatusLabels[visit.status] ?? 'Khác' }}</dd>
+                <dd class="font-medium text-ink-900 text-right">{{ visitStatusLabels[visit.status] ?? 'Khác' }}</dd>
               </div>
               <div v-if="visit?.scheduledAt" class="flex items-center justify-between gap-3">
                 <dt class="text-ink-500">Lịch kiểm tra</dt>
-                <dd class="font-num font-medium text-ink-900">{{ date(visit.scheduledAt) }}</dd>
+                <dd class="font-num font-medium text-ink-900 text-right">{{ date(visit.scheduledAt) }}</dd>
               </div>
               <div v-if="visit?.checkedInAt" class="flex items-center justify-between gap-3">
                 <dt class="text-ink-500">Có mặt lúc</dt>
-                <dd class="font-num font-medium text-ink-900">{{ date(visit.checkedInAt) }}</dd>
+                <dd class="font-num font-medium text-ink-900 text-right">{{ date(visit.checkedInAt) }}</dd>
               </div>
               <div v-if="visit?.completedAt" class="flex items-center justify-between gap-3">
                 <dt class="text-ink-500">Hoàn tất lúc</dt>
-                <dd class="font-num font-medium text-ink-900">{{ date(visit.completedAt) }}</dd>
+                <dd class="font-num font-medium text-ink-900 text-right">{{ date(visit.completedAt) }}</dd>
               </div>
             </dl>
             <p v-if="claim.noShowFlaggedAt" class="mt-3 flex items-start gap-1.5 rounded-lg bg-warning-50 px-3 py-2 text-xs text-warning-800">
               <AlertTriangle :size="14" class="mt-0.5 shrink-0" aria-hidden="true" />
               Ghi nhận không đến lúc {{ date(claim.noShowFlaggedAt) }}.
             </p>
-            <p v-if="detail.declined" class="mt-3 rounded-lg bg-ink-50 px-3 py-2 text-xs text-ink-700">
+            <p v-if="detail.declined" class="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-xs text-ink-700">
               {{ detail.declined.by?.fullName || 'Kỹ thuật viên' }} không nhận yêu cầu: {{ detail.declined.note || reasonLabel(detail.declined.reasonCode) }}.
             </p>
-            <div v-if="visitProof?.proofRequired" class="mt-4 border-t border-ink-100 pt-3 space-y-2 text-xs" data-testid="warranty-proof-card">
-              <div class="font-semibold text-ink-800">Minh chứng hiện trường bảo hành</div>
+            <div v-if="visitProof?.proofRequired" class="mt-3.5 border-t border-ink-100 pt-3 space-y-2 text-xs" data-testid="warranty-proof-card">
+              <div class="font-semibold text-ink-800">Minh chứng hiện trường</div>
               <dl class="space-y-1.5">
-                <div v-if="visitProof.enRouteAt" class="flex justify-between gap-2"><dt class="text-ink-500">Bắt đầu di chuyển</dt><dd class="font-num text-ink-900">{{ date(visitProof.enRouteAt) }}</dd></div>
+                <div v-if="visitProof.enRouteAt" class="flex justify-between gap-2"><dt class="text-ink-500">Di chuyển</dt><dd class="font-num text-ink-900 text-right">{{ date(visitProof.enRouteAt) }}</dd></div>
                 <div class="flex justify-between gap-2">
                   <dt class="text-ink-500">Check-in GPS</dt>
-                  <dd class="font-num text-ink-900">
+                  <dd class="font-num text-ink-900 text-right">
                     <template v-if="visitProof.arrivalVerifiedAt">{{ date(visitProof.arrivalVerifiedAt) }}<template v-if="visitProof.distanceMeters !== null"> (cách {{ Math.round(visitProof.distanceMeters) }} m)</template></template>
                     <template v-else>{{ visitProof.arrivalResult === 'out_of_geofence' ? 'Ngoài bán kính' : visitProof.arrivalResult === 'low_accuracy' ? 'GPS yếu' : 'Chưa check-in' }}</template>
                   </dd>
                 </div>
                 <div class="flex justify-between gap-2">
-                  <dt class="text-ink-500">Xác minh khuôn mặt</dt>
-                  <dd class="text-ink-900">
+                  <dt class="text-ink-500">Khuôn mặt</dt>
+                  <dd class="text-ink-900 text-right">
                     <template v-if="visitProof.faceClearedAt">Đã xác minh ({{ date(visitProof.faceClearedAt) }})</template>
                     <template v-else-if="visitProof.faceStatus === 'pending'">
-                      <router-link to="/console/checkin-faces" class="font-medium text-brand-700 hover:underline">Chờ duyệt khuôn mặt ›</router-link>
+                      <router-link to="/console/checkin-faces" class="font-medium text-brand-700 hover:underline">Chờ duyệt ›</router-link>
                     </template>
-                    <template v-else-if="visitProof.faceStatus === 'rejected'">Bị từ chối (chờ chụp lại)</template>
+                    <template v-else-if="visitProof.faceStatus === 'rejected'">Bị từ chối</template>
                     <template v-else>Chưa chụp</template>
                   </dd>
                 </div>
-                <div v-if="visitProof.completeDistanceMeters !== null" class="flex justify-between gap-2"><dt class="text-ink-500">Khoảng cách lúc hoàn tất</dt><dd class="font-num text-ink-900">{{ Math.round(visitProof.completeDistanceMeters) }} m</dd></div>
+                <div v-if="visitProof.completeDistanceMeters !== null" class="flex justify-between gap-2"><dt class="text-ink-500">Cách điểm hẹn</dt><dd class="font-num text-ink-900 text-right">{{ Math.round(visitProof.completeDistanceMeters) }} m</dd></div>
               </dl>
               <div v-if="proofBeforeUrls.length" class="pt-1">
                 <div class="mb-1 text-ink-500">Ảnh trước kiểm tra ({{ proofBeforeUrls.length }})</div>
@@ -654,139 +905,26 @@ onMounted(load);
               </div>
             </div>
           </div>
-        </div>
 
-        <div v-if="hasProposal" class="rounded-xl border border-ink-100 bg-white p-5 shadow-xs sm:p-6" data-testid="warranty-proposal-card">
-          <div class="mb-4 flex items-center gap-2.5">
-            <div class="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-50 text-blue-600"><FileSearch :size="15" /></div>
-            <h2 class="text-sm font-bold text-ink-900">Đề xuất của kỹ thuật viên</h2>
-          </div>
-          <div class="grid gap-x-8 gap-y-4 text-sm md:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
-            <div class="space-y-4">
-              <div>
-                <div class="text-xs font-medium text-ink-500">Kết luận đề xuất</div>
-                <div class="mt-1 font-semibold text-ink-900">{{ resultLabel(visit?.proposedResult) }}</div>
-              </div>
-              <div v-if="visit?.notCoveredReasonCode">
-                <div class="text-xs font-medium text-ink-500">Lý do</div>
-                <div class="mt-1 text-ink-900">{{ reasonLabel(visit.notCoveredReasonCode) }}</div>
-              </div>
-              <div v-if="faultyLines.length">
-                <div class="text-xs font-medium text-ink-500">Linh kiện bị báo hỏng</div>
-                <ul class="mt-1.5 flex flex-wrap gap-2">
-                  <li v-for="line in faultyLines" :key="line.id" class="inline-flex items-center gap-1.5 rounded-lg border border-ink-200 bg-ink-50 px-2.5 py-1 text-ink-900">
-                    {{ line.description }}
-                    <span class="font-num text-xs text-ink-500">× {{ line.faultyQuantity ?? line.quantity }}<template v-if="line.faultyQuantity && line.faultyQuantity !== line.quantity">/{{ line.quantity }}</template></span>
-                  </li>
-                </ul>
-              </div>
-            </div>
-            <div class="space-y-4">
-              <div v-if="visit?.findings">
-                <div class="text-xs font-medium text-ink-500">Nhận xét của kỹ thuật viên</div>
-                <p class="mt-1 whitespace-pre-line rounded-lg bg-ink-50 px-3 py-2 text-ink-800 text-pretty">{{ visit.findings }}</p>
-              </div>
-              <div v-if="safePhotos(visit?.evidenceRefs).length">
-                <div class="mb-1.5 text-xs font-medium text-ink-500">Ảnh kiểm tra</div>
-                <WarrantyPhotoStrip :urls="visit?.evidenceRefs" label="Ảnh kiểm tra" />
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div v-if="hasDecision" class="rounded-xl border border-ink-100 bg-white p-5 shadow-xs sm:p-6" data-testid="warranty-decision-card">
-          <div class="mb-4 flex items-center gap-2.5">
-            <div class="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-50 text-blue-600"><ShieldCheck :size="15" /></div>
-            <h2 class="text-sm font-bold text-ink-900">Quyết định của quản lý dịch vụ</h2>
-          </div>
-          <dl class="grid gap-x-8 gap-y-4 text-sm sm:grid-cols-2">
-            <div>
-              <dt class="text-xs font-medium text-ink-500">Kết luận cuối</dt>
-              <dd class="mt-1 font-medium text-ink-900">{{ resultLabel(detail.decision.finalResult) }}</dd>
-            </div>
-            <div v-if="detail.decision.finalReasonCode">
-              <dt class="text-xs font-medium text-ink-500">Lý do</dt>
-              <dd class="mt-1 text-ink-900">{{ reasonLabel(detail.decision.finalReasonCode) }}</dd>
-            </div>
-            <div v-if="detail.decision.reviewedBy">
-              <dt class="text-xs font-medium text-ink-500">Người duyệt</dt>
-              <dd class="mt-1 text-ink-900">{{ detail.decision.reviewedBy.fullName }}<span v-if="detail.decision.reviewedAt" class="font-num text-ink-500"> · {{ date(detail.decision.reviewedAt) }}</span></dd>
-            </div>
-            <div v-if="claim.autoApproved" class="text-ink-600 sm:col-span-2">Hệ thống tự duyệt vì lỗi tay nghề, không có linh kiện.</div>
-          </dl>
-          <p v-if="detail.decision.smOverrodeProposal" class="mt-3 rounded-xl border border-warning-200 bg-warning-50 p-3 text-xs text-warning-800">
-            Quản lý dịch vụ đã đổi kết luận so với đề xuất của kỹ thuật viên.
-          </p>
-          <p v-if="claim.resolutionNotes" class="mt-3 whitespace-pre-line rounded-lg bg-ink-50 px-3 py-2 text-sm text-ink-800 text-pretty">
-            <span class="block text-xs text-ink-500">Ghi chú gửi khách</span>
-            {{ claim.resolutionNotes }}
-          </p>
-        </div>
-
-        <div v-if="hasOutcome" class="rounded-xl border border-ink-100 bg-white p-5 shadow-xs sm:p-6" data-testid="warranty-outcome-card">
-          <div class="mb-4 flex items-center gap-2.5">
-            <div class="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-50 text-blue-600"><CheckCircle2 :size="15" /></div>
-            <h2 class="text-sm font-bold text-ink-900">Kết quả và phản hồi của khách</h2>
-          </div>
-          <dl class="grid gap-x-8 gap-y-4 text-sm sm:grid-cols-2">
-            <div v-if="claim.awaitingPrompt">
-              <dt class="text-xs font-medium text-ink-500">Khách được hỏi xác nhận</dt>
-              <dd class="mt-1 text-ink-900">{{ claim.awaitingPrompt === 'completion' ? 'Kết quả sau khi bảo hành' : 'Kết luận không bảo hành' }}</dd>
-            </div>
-            <div v-if="claim.customerResponse">
-              <dt class="text-xs font-medium text-ink-500">Phản hồi của khách</dt>
-              <dd class="mt-1 text-ink-900">
-                {{ claim.customerResponse === 'agreed' ? 'Đồng ý' : 'Phản đối' }}
-                <span v-if="detail.decision.customerRespondedAt" class="font-num text-ink-500"> · {{ date(detail.decision.customerRespondedAt) }}</span>
-              </dd>
-            </div>
-            <div v-if="claim.outcomeCode">
-              <dt class="text-xs font-medium text-ink-500">Kết cục</dt>
-              <dd class="mt-1 font-medium text-ink-900">{{ claimOutcomeLabels[claim.outcomeCode] ?? 'Khác' }}</dd>
-            </div>
-            <div v-if="showRefund">
-              <dt class="text-xs font-medium text-ink-500">Đã hoàn cho khách</dt>
-              <dd class="mt-1 font-num font-medium text-ink-900"><FhMoney :amount="claim.refundAmount ?? 0" /></dd>
-            </div>
-            <div v-if="claim.resolvedAt">
-              <dt class="text-xs font-medium text-ink-500">Đóng lúc</dt>
-              <dd class="mt-1 font-num text-ink-900">{{ date(claim.resolvedAt) }}</dd>
-            </div>
-          </dl>
-          <div v-if="visit?.reServiceNotes || safePhotos(visit?.reServiceEvidenceRefs).length" class="mt-4 border-t border-ink-100 pt-4">
-            <div class="text-xs font-semibold text-ink-500">Kỹ thuật viên đã báo bảo hành xong</div>
-            <p v-if="visit?.reServiceNotes" class="mt-1 whitespace-pre-line text-sm text-ink-800 text-pretty">{{ visit.reServiceNotes }}</p>
-            <div class="mt-2"><WarrantyPhotoStrip :urls="visit?.reServiceEvidenceRefs" label="Ảnh sau bảo hành" /></div>
-          </div>
-          <router-link
-            v-if="detail.decision.escalatedSupportCaseId"
-            :to="`/console/support/${detail.decision.escalatedSupportCaseId}`"
-            class="mt-4 inline-flex items-center gap-1 text-sm font-semibold text-brand-700 hover:underline"
-          >
-            <FileSearch :size="14" aria-hidden="true" /> Xem hồ sơ phản đối
-          </router-link>
-        </div>
-
-        <div class="grid grid-cols-1 gap-6 lg:grid-cols-2">
-          <div class="rounded-xl border border-ink-100 bg-white p-5 shadow-xs sm:p-6">
-            <div class="mb-4 flex items-center gap-2.5">
-              <div class="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-50 text-blue-600"><ShieldCheck :size="15" /></div>
-              <h2 class="text-sm font-bold text-ink-900">Thông tin bảo hành</h2>
-            </div>
-            <div class="text-sm" data-testid="warranty-claimed-part">
-              <div class="text-xs font-medium text-ink-500">Linh kiện kỹ thuật viên báo hỏng</div>
+          <div class="rounded-xl border border-ink-100 bg-white p-4 shadow-xs sm:p-5">
+            <h2 class="mb-3 flex items-center gap-2 text-sm font-semibold text-ink-900">
+              <ShieldCheck :size="15" class="text-ink-500" aria-hidden="true" />
+              <span>Thông tin bảo hành</span>
+            </h2>
+            <div class="text-[13px]" data-testid="warranty-claimed-part">
+              <div class="text-xs text-ink-500">Linh kiện kỹ thuật viên báo hỏng</div>
               <ul v-if="faultyWarranty.length" class="mt-1.5 space-y-1.5">
-                <li v-for="line in faultyWarranty" :key="line.id" class="flex flex-wrap items-center justify-between gap-2">
+                <li v-for="line in faultyWarranty" :key="line.id" class="flex flex-wrap items-baseline justify-between gap-1.5">
                   <span class="font-medium text-ink-900">{{ line.name }}</span>
-                  <span class="font-num text-ink-600">{{ line.days }} ngày · đến {{ date(line.until) }}<span :class="line.expired ? 'text-danger-700' : 'text-success-700'"> · {{ line.expired ? 'Hết hạn' : 'Còn hạn' }}</span></span>
+                  <span class="font-num text-xs text-ink-600">{{ line.days }} ngày · đến {{ date(line.until) }}<span :class="line.expired ? 'text-danger-700' : 'text-success-700'"> · {{ line.expired ? 'Hết hạn' : 'Còn hạn' }}</span></span>
                 </li>
               </ul>
-              <p v-else class="mt-1 text-ink-600">Chưa xác định, kỹ thuật viên sẽ kiểm tra rồi báo lại.</p>
+              <p v-else class="mt-1 text-xs text-ink-600">Chưa xác định, kỹ thuật viên sẽ kiểm tra rồi báo lại.</p>
             </div>
-            <div v-if="warrantyLines.length" class="mt-4 border-t border-ink-100 pt-3" data-testid="warranty-lines">
-              <div class="mb-1.5 text-xs font-semibold text-ink-500">Bảo hành của đơn này</div>
+            <div v-if="warrantyLines.length" class="mt-3.5 border-t border-ink-100 pt-3" data-testid="warranty-lines">
+              <div class="mb-1.5 text-xs font-medium text-ink-500">Bảo hành của đơn này</div>
               <ul class="space-y-1.5 text-xs">
-                <li v-for="line in warrantyLines" :key="line.id" class="flex flex-wrap items-center justify-between gap-2">
+                <li v-for="line in warrantyLines" :key="line.id" class="flex flex-wrap items-baseline justify-between gap-1.5">
                   <span class="text-ink-900">
                     <span class="text-ink-500">{{ line.type }} · </span>{{ line.name }}
                     <span v-if="line.faulty" class="ml-1 rounded-full bg-brand-100 px-1.5 py-0.5 text-[11px] font-medium text-brand-700">Báo hỏng</span>
@@ -797,25 +935,25 @@ onMounted(load);
             </div>
           </div>
 
-          <div v-if="detail.partRequest" class="rounded-xl border border-ink-100 bg-white p-5 shadow-xs sm:p-6" data-testid="warranty-part-card">
-            <div class="mb-4 flex items-center gap-2.5">
-              <div class="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-50 text-blue-600"><Boxes :size="15" /></div>
-              <h2 class="text-sm font-bold text-ink-900">Linh kiện bảo hành</h2>
-            </div>
-            <div class="space-y-2 text-sm text-ink-600">
+          <div v-if="detail.partRequest" class="rounded-xl border border-ink-100 bg-white p-4 shadow-xs sm:p-5" data-testid="warranty-part-card">
+            <h2 class="mb-3 flex items-center gap-2 text-sm font-semibold text-ink-900">
+              <Boxes :size="15" class="text-ink-500" aria-hidden="true" />
+              <span>Linh kiện bảo hành</span>
+            </h2>
+            <div class="space-y-2 text-[13px] text-ink-600">
               <div v-if="detail.partRequest.faultyInspectionResult" class="flex justify-between gap-2">
                 <span class="text-ink-500">Kết quả kiểm tra (cách cũ)</span>
                 <span class="text-right font-medium text-ink-900">{{ faultyInspectionLabels[detail.partRequest.faultyInspectionResult] }}</span>
               </div>
               <div class="flex justify-between gap-2" data-testid="faulty-return-state">
-                <span class="inline-flex items-center gap-1 text-ink-500"><PackageCheck :size="13" /> Kỹ thuật viên nộp linh kiện hỏng</span>
+                <span class="inline-flex items-center gap-1 text-ink-500"><PackageCheck :size="13" /> Nộp linh kiện hỏng</span>
                 <span class="text-right font-medium text-ink-900">{{ faultyReturnLabel }}</span>
               </div>
               <div v-if="detail.partRequest.faultyInspectionResult || detail.partRequest.items.some((item) => item.faultyStatus === 'manufacturer_accepted' || item.faultyStatus === 'manufacturer_rejected')" class="flex justify-between gap-2">
                 <span class="text-ink-500">Người trả tiền</span>
                 <span class="font-medium text-ink-900">{{ detail.partRequest.chargeTechnician ? 'Kỹ thuật viên' : 'FixHome' }}</span>
               </div>
-              <p v-if="detail.partRequest.faultyInspectionNote" class="text-ink-700 text-pretty">{{ detail.partRequest.faultyInspectionNote }}</p>
+              <p v-if="detail.partRequest.faultyInspectionNote" class="text-xs text-ink-700 text-pretty">{{ detail.partRequest.faultyInspectionNote }}</p>
               <ul v-if="detail.partRequest.items.length" class="divide-y divide-ink-100 border-t border-ink-100 pt-2">
                 <li v-for="item in detail.partRequest.items" :key="item.id" class="space-y-1 py-1.5">
                   <div class="flex justify-between">
@@ -835,111 +973,25 @@ onMounted(load);
               </div>
               <div class="grid gap-3 pt-2 sm:grid-cols-2">
                 <div v-if="safePhotos(detail.partRequest.faultyInspectionEvidence).length">
-                  <div class="mb-1 text-xs text-ink-500">Ảnh kiểm tra linh kiện hỏng</div>
+                  <div class="mb-1 text-xs text-ink-500">Ảnh kiểm tra linh kiện</div>
                   <WarrantyPhotoStrip :urls="detail.partRequest.faultyInspectionEvidence" label="Ảnh kiểm tra linh kiện hỏng" />
                 </div>
                 <div v-if="safePhotos(detail.partRequest.faultyReturnEvidence).length">
-                  <div class="mb-1 text-xs text-ink-500">Ảnh nộp linh kiện hỏng</div>
+                  <div class="mb-1 text-xs text-ink-500">Ảnh nộp linh kiện</div>
                   <WarrantyPhotoStrip :urls="detail.partRequest.faultyReturnEvidence" label="Ảnh nộp linh kiện hỏng" />
                 </div>
               </div>
-              <p v-if="detail.partRequest.faultyReturnNote" class="text-ink-700 text-pretty">{{ detail.partRequest.faultyReturnNote }}</p>
+              <p v-if="detail.partRequest.faultyReturnNote" class="text-xs text-ink-700 text-pretty">{{ detail.partRequest.faultyReturnNote }}</p>
             </div>
           </div>
-        </div>
-
-        <div class="rounded-xl border border-ink-100 bg-white p-5 shadow-xs sm:p-6">
-          <div class="mb-4 flex items-center gap-2.5">
-            <div class="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-50 text-blue-600"><Wrench :size="15" /></div>
-            <h2 class="text-sm font-bold text-ink-900">Đơn sửa chữa gốc</h2>
-          </div>
-          <div class="grid grid-cols-1 gap-4 border-b border-ink-100 pb-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
-            <div class="flex items-center justify-between sm:justify-start sm:gap-4">
-              <span class="text-ink-500">Mã đơn</span>
-              <router-link :to="`/console/orders/${claim.order.id}`" class="inline-flex items-center gap-1 font-num font-semibold text-brand-700 hover:underline">
-                #{{ claim.order.code }}
-                <ExternalLink :size="13" aria-hidden="true" />
-              </router-link>
-            </div>
-            <div class="flex items-center justify-between sm:justify-start sm:gap-4">
-              <span class="text-ink-500">Kỹ thuật viên làm đơn</span>
-              <span class="inline-flex items-center gap-1 font-medium text-ink-900"><User :size="13" class="text-ink-400" aria-hidden="true" />{{ originalTechName }}</span>
-            </div>
-            <div class="flex items-center justify-between sm:justify-start sm:gap-4">
-              <span class="text-ink-500">Dịch vụ</span>
-              <span class="truncate font-medium text-ink-900">{{ claim.order.serviceName }}</span>
-            </div>
-            <div class="flex items-center justify-between sm:justify-start sm:gap-4">
-              <span class="text-ink-500">Ngày hoàn thành</span>
-              <span class="font-num font-medium text-ink-900">{{ date(detail.originalJob.completedAt) }}</span>
-            </div>
-          </div>
-
-          <details v-if="claim.detailLoaded || orderPhotos.length" class="group mt-4 pt-1" open>
-            <summary class="flex cursor-pointer select-none items-center justify-between py-1 text-xs font-semibold text-brand-700 hover:text-brand-800">
-              <span class="inline-flex items-center gap-1.5">
-                <Receipt :size="13" aria-hidden="true" />
-                Hạng mục sửa chữa và ảnh đơn gốc (thanh toán: {{ paymentStatusLabels[detail.originalJob.paymentStatus] ?? 'Khác' }})
-              </span>
-              <ChevronDown :size="14" class="text-ink-400 transition-transform group-open:rotate-180" aria-hidden="true" />
-            </summary>
-            <div v-if="detail.originalJob.lines.length" class="mt-3 overflow-hidden rounded-lg border border-ink-200/80">
-              <div class="overflow-x-auto overscroll-x-contain">
-                <table class="w-full text-left text-xs">
-                  <thead>
-                    <tr class="border-b border-ink-200/80 bg-ink-50/90 font-semibold text-ink-600">
-                      <th scope="col" class="px-3 py-2">Hạng mục</th>
-                      <th scope="col" class="px-3 py-2">Nguồn</th>
-                      <th scope="col" class="px-3 py-2 text-right">SL</th>
-                      <th scope="col" class="px-3 py-2 text-right">Thành tiền</th>
-                      <th scope="col" class="px-3 py-2 text-right">Bảo hành</th>
-                    </tr>
-                  </thead>
-                  <tbody class="divide-y divide-ink-100">
-                    <tr
-                      v-for="line in detail.originalJob.lines"
-                      :key="line.id"
-                      :class="line.faulty ? 'bg-brand-50/60' : 'hover:bg-brand-50/25'"
-                      :data-testid="`warranty-line-${line.id}`"
-                    >
-                      <td class="px-3 py-2 text-ink-900">
-                        {{ line.description }}
-                        <span v-if="line.faulty" class="ml-1 whitespace-nowrap rounded-full bg-brand-100 px-1.5 py-0.5 font-num text-[11px] font-medium text-brand-700">
-                          Kỹ thuật viên báo hỏng{{ line.faultyQuantity && line.faultyQuantity !== line.quantity ? ` ${line.faultyQuantity}/${line.quantity}` : '' }}
-                        </span>
-                        <span class="block text-[11px] text-ink-500">{{ invoiceLineTypeLabels[line.type] ?? 'Khác' }}</span>
-                      </td>
-                      <td class="px-3 py-2 text-ink-700">{{ partSourceLabel(line.partSource) || '—' }}</td>
-                      <td class="px-3 py-2 text-right font-num">{{ line.quantity }}</td>
-                      <td class="px-3 py-2 text-right font-num"><FhMoney :amount="line.lineTotal" /></td>
-                      <td class="px-3 py-2 text-right font-num text-ink-700">{{ line.warrantyDays > 0 ? `${line.warrantyDays} ngày` : 'Không' }}</td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-            </div>
-            <dl v-if="claim.detailLoaded" class="mt-2.5 flex flex-wrap justify-end gap-x-5 gap-y-1 text-xs">
-              <div class="flex gap-1.5"><dt class="text-ink-500">Tiền công:</dt><dd class="font-num"><FhMoney :amount="detail.originalJob.laborTotal" /></dd></div>
-              <div class="flex gap-1.5"><dt class="text-ink-500">Vật tư:</dt><dd class="font-num"><FhMoney :amount="detail.originalJob.partsTotal" /></dd></div>
-              <div class="flex gap-1.5"><dt class="font-semibold text-ink-500">Tổng:</dt><dd class="font-num font-semibold"><FhMoney :amount="detail.originalJob.grandTotal" /></dd></div>
-            </dl>
-            <div v-if="orderPhotos.length" class="mt-3 border-t border-ink-100 pt-2.5">
-              <div class="mb-1.5 flex items-center gap-1.5 text-xs text-ink-500"><Image :size="13" aria-hidden="true" /> Ảnh trước và sau khi sửa</div>
-              <div class="flex flex-wrap gap-2">
-                <a v-for="item in orderPhotos" :key="item.id" :href="item.mediaUrl" target="_blank" rel="noopener noreferrer">
-                  <img :src="item.mediaUrl" :alt="item.type === 'before' ? 'Ảnh trước khi sửa' : 'Ảnh sau khi sửa'" loading="lazy" class="h-14 w-14 rounded-md border border-ink-200 object-cover" />
-                </a>
-              </div>
-            </div>
-          </details>
         </div>
       </div>
 
-      <div v-show="activeTab === 'history'" class="rounded-xl border border-ink-100 bg-white p-5 shadow-xs sm:p-6">
-        <div class="mb-6 flex items-center gap-2.5">
-          <div class="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-50 text-blue-600"><Layers :size="15" /></div>
-          <h2 class="text-sm font-bold text-ink-900">Lịch sử xử lý</h2>
-        </div>
+      <div v-show="activeTab === 'history'" class="rounded-xl border border-ink-100 bg-white p-4 shadow-xs sm:p-5">
+        <h2 class="mb-4 flex items-center gap-2 text-sm font-semibold text-ink-900">
+          <Layers :size="15" class="text-ink-500" aria-hidden="true" />
+          <span>Lịch sử xử lý</span>
+        </h2>
         <FhTimeline :steps="historySteps" />
       </div>
     </template>
