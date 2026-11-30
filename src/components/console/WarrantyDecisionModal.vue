@@ -3,10 +3,10 @@ import { computed, ref, watch } from 'vue';
 import { X } from 'lucide-vue-next';
 import FhButton from '../FhButton.vue';
 import { consoleField, consoleTextarea } from './console-ui';
-import { warrantyManagerApi, type StaffWarrantyClaim } from '../../api/warranty-claims.api';
+import { warrantyManagerApi, type StaffWarrantyClaim, type WarrantyEvidenceItem } from '../../api/warranty-claims.api';
 import { partsCatalogApi } from '../../api/parts-catalog.api';
 import type { FixHomePart } from '../../api/admin-parts.api';
-import { getSupportErrorMessage } from '../../pages/console/support-cases.utils';
+import { formatSupportDate, getSupportErrorMessage } from '../../pages/console/support-cases.utils';
 import {
   inspectionResultLabels,
   notCoveredReasonLabels,
@@ -42,6 +42,10 @@ const partQty = ref(1);
 let partTimer: ReturnType<typeof setTimeout> | undefined;
 const submitting = ref(false);
 const error = ref('');
+const proofEvidences = ref<WarrantyEvidenceItem[]>([]);
+const modalProof = computed(() => props.claim?.visit?.proof ?? null);
+const modalBeforePhotos = computed(() => proofEvidences.value.filter((e) => e.type === 'before'));
+const modalAfterPhotos = computed(() => proofEvidences.value.filter((e) => e.type === 'after'));
 
 const open = computed(() => !!props.claim && !!props.mode);
 const proposal = computed(() => props.claim?.visit?.proposedResult ?? null);
@@ -89,6 +93,13 @@ watch(open, (isOpen) => {
   outcome.value = !finalNotCovered.value && (props.claim.awaitingPrompt === 'completion' || props.claim.status === 'in_progress') ? 'resolved' : 'rejected';
   result.value = proposal.value ?? 'covered_part';
   reasonCode.value = (props.claim.visit?.notCoveredReasonCode as NotCoveredReason) || 'other_component';
+  proofEvidences.value = [];
+  if (props.claim.visit?.proof?.proofRequired && typeof warrantyManagerApi.listEvidence === 'function') {
+    const id = props.claim.id;
+    warrantyManagerApi.listEvidence(id).then((rows) => {
+      if (props.claim?.id === id && open.value) proofEvidences.value = rows;
+    }).catch(() => undefined);
+  }
 }, { immediate: true });
 
 watch(partSearch, (term) => {
@@ -220,6 +231,30 @@ async function submit() {
                 <a v-for="url in claim.visit.evidenceRefs" :key="url" :href="url" target="_blank" rel="noopener noreferrer">
                   <img :src="url" alt="Bằng chứng của kỹ thuật viên" class="w-14 h-14 object-cover rounded-[var(--radius-sm)] border border-ink-200" />
                 </a>
+              </div>
+              <div v-if="modalProof?.proofRequired" class="pt-2 border-t border-ink-200/70 space-y-1.5" data-testid="modal-warranty-proof">
+                <p class="font-semibold text-ink-800">Minh chứng hiện trường</p>
+                <p class="text-ink-600">
+                  <template v-if="modalProof.arrivalVerifiedAt">Check-in GPS lúc {{ formatSupportDate(modalProof.arrivalVerifiedAt) }}<template v-if="modalProof.distanceMeters !== null"> (cách {{ Math.round(modalProof.distanceMeters) }} m)</template></template>
+                  <template v-else>Chưa xác nhận GPS</template>
+                  · Khuôn mặt: {{ modalProof.faceClearedAt ? 'Đã xác minh' : modalProof.faceStatus === 'pending' ? 'Chờ duyệt' : 'Chưa xong' }}
+                </p>
+                <div v-if="modalBeforePhotos.length" class="space-y-1">
+                  <span class="text-[11px] font-medium text-ink-500">Ảnh trước kiểm tra</span>
+                  <div class="flex flex-wrap gap-2">
+                    <a v-for="item in modalBeforePhotos" :key="item.id" :href="item.url" target="_blank" rel="noopener noreferrer">
+                      <img :src="item.url" alt="Ảnh hiện trường trước kiểm tra" class="w-14 h-14 object-cover rounded-[var(--radius-sm)] border border-ink-200" />
+                    </a>
+                  </div>
+                </div>
+                <div v-if="modalAfterPhotos.length" class="space-y-1">
+                  <span class="text-[11px] font-medium text-ink-500">Ảnh sau bảo hành</span>
+                  <div class="flex flex-wrap gap-2">
+                    <a v-for="item in modalAfterPhotos" :key="item.id" :href="item.url" target="_blank" rel="noopener noreferrer">
+                      <img :src="item.url" alt="Ảnh sau bảo hành" class="w-14 h-14 object-cover rounded-[var(--radius-sm)] border border-ink-200" />
+                    </a>
+                  </div>
+                </div>
               </div>
             </div>
             <div v-if="!changing" class="flex items-center justify-between gap-3 p-3 rounded-[var(--radius-sm)] border border-ink-200 text-xs">

@@ -16,6 +16,8 @@ export interface CheckinFaceReview {
   orderCode: string;
   technicianId: string;
   technicianName: string;
+  kind?: 'order' | 'warranty';
+  warrantyClaimId?: string | null;
 }
 
 export interface CheckinFaceReviewDetail extends CheckinFaceReview {

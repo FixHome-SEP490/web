@@ -21,6 +21,7 @@ import {
   type OrderChangeKind,
   type OrderLocationEvent,
   type OrderUpdatedEvent,
+  type WarrantyLocationEvent,
 } from './chat-socket.service';
 
 /** Rows of one change arrive within moments of each other; one refresh covers them. */
@@ -31,6 +32,7 @@ const LIST_KINDS: ReadonlySet<OrderChangeKind> = new Set(['status', 'order', 'as
 
 const orderListeners = new Map<string, Set<(event: OrderUpdatedEvent) => void>>();
 const locationListeners = new Map<string, Set<(event: OrderLocationEvent) => void>>();
+const warrantyLocationListeners = new Map<string, Set<(event: WarrantyLocationEvent) => void>>();
 const bookingListeners = new Map<string, Set<(event: BookingUpdatedEvent) => void>>();
 const resyncListeners = new Set<() => void>();
 const listListeners = new Set<() => void>();
@@ -53,6 +55,11 @@ export function onOrderChange(orderId: string, listener: (event: OrderUpdatedEve
 /** The customer's map follows the technician on the way. */
 export function onOrderLocation(orderId: string, listener: (event: OrderLocationEvent) => void): () => void {
   return register(locationListeners, orderId, listener);
+}
+
+/** The customer's map follows the technician on the way to a warranty visit. */
+export function onWarrantyLocation(claimId: string, listener: (event: WarrantyLocationEvent) => void): () => void {
+  return register(warrantyLocationListeners, claimId, listener);
 }
 
 /** A screen showing this booking hears when it is taken, closed or its invitations move on. */
@@ -227,6 +234,9 @@ export function startLiveUpdates(client: QueryClient): () => void {
     },
     onOrderLocation(event) {
       for (const listener of [...(locationListeners.get(event.serviceOrderId) ?? [])]) listener(event);
+    },
+    onWarrantyLocation(event) {
+      for (const listener of [...(warrantyLocationListeners.get(event.warrantyClaimId) ?? [])]) listener(event);
     },
     onBookingUpdated(event) {
       bookings.set(event.bookingId, event);

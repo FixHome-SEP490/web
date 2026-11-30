@@ -183,6 +183,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: 'Bảo hành điện tử' },
       },
       {
+        path: 'warranties/:claimId',
+        name: 'customer-warranty-detail',
+        component: () => import('../pages/customer/CustomerWarrantyDetailPage.vue'),
+        meta: { title: 'Chi tiết bảo hành' },
+      },
+      {
         path: 'history',
         name: 'customer-history',
         component: () => import('../pages/customer/CustomerHistoryPage.vue'),

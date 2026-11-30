@@ -36,12 +36,11 @@ const allDone = computed(() => props.steps.length > 0 && doneCount.value === pro
       </span>
     </div>
 
-    <div class="flex items-center" :class="compact ? 'px-0.5' : 'px-1'">
+    <div v-if="compact" class="flex items-center px-0.5">
       <template v-for="(step, idx) in steps" :key="step.n">
         <div
-          class="shrink-0 rounded-full flex items-center justify-center font-num transition-[background-color,border-color,color,box-shadow] duration-200"
+          class="shrink-0 w-5 h-5 text-[10px] rounded-full flex items-center justify-center font-num transition-[background-color,border-color,color,box-shadow] duration-200"
           :class="[
-            compact ? 'w-5 h-5 text-[10px]' : 'w-7 h-7 text-xs',
             step.state === 'done'
               ? 'bg-brand-600 text-white shadow-2xs'
               : step.state === 'current'
@@ -49,40 +48,59 @@ const allDone = computed(() => props.steps.length > 0 && doneCount.value === pro
                 : 'bg-ink-100 border border-ink-200/80 text-ink-400 font-medium',
           ]"
         >
-          <Check v-if="step.state === 'done'" :size="compact ? 11 : 13" :stroke-width="2.75" />
+          <Check v-if="step.state === 'done'" :size="11" :stroke-width="2.75" />
           <span v-else>{{ step.n }}</span>
         </div>
 
         <div
           v-if="idx < steps.length - 1"
-          class="h-0.5 flex-1 mx-1 sm:mx-1.5 rounded-full transition-colors duration-300"
+          class="h-0.5 flex-1 mx-1 rounded-full transition-colors duration-300"
           :class="step.state === 'done' ? 'bg-brand-600' : 'bg-ink-200/90'"
         />
       </template>
     </div>
 
-    <div
-      v-if="!compact"
-      class="hidden sm:grid gap-1 pt-0.5"
-      :style="{ gridTemplateColumns: `repeat(${steps.length}, minmax(0, 1fr))` }"
-    >
-      <span
+    <ol v-else class="flex items-start pt-0.5">
+      <li
         v-for="(step, idx) in steps"
-        :key="`label-${step.n}`"
-        class="text-[11px] leading-tight truncate"
-        :class="[
-          idx === 0 ? 'text-left' : idx === steps.length - 1 ? 'text-right' : 'text-center',
-          step.state === 'current'
-            ? 'font-semibold text-brand-700'
-            : step.state === 'done'
-              ? 'font-medium text-ink-600'
-              : 'text-ink-400',
-        ]"
-        :title="step.label"
+        :key="step.n"
+        class="relative flex min-w-0 flex-1 flex-col items-center gap-1.5 px-1 text-center"
       >
-        {{ step.label }}
-      </span>
-    </div>
+        <span
+          v-if="idx > 0"
+          class="absolute right-1/2 top-3.5 h-0.5 w-full -translate-y-1/2 transition-colors duration-300"
+          :class="steps[idx - 1]?.state === 'done' ? 'bg-brand-600' : 'bg-ink-200/90'"
+          aria-hidden="true"
+        />
+        <div
+          class="relative z-10 w-7 h-7 text-xs shrink-0 rounded-full flex items-center justify-center font-num transition-[background-color,border-color,color,box-shadow] duration-200"
+          :class="[
+            step.state === 'done'
+              ? 'bg-brand-600 text-white shadow-2xs'
+              : step.state === 'current'
+                ? 'bg-white border-2 border-brand-600 text-brand-700 font-bold ring-3 ring-brand-100'
+                : 'bg-ink-100 border border-ink-200/80 text-ink-400 font-medium',
+          ]"
+        >
+          <Check v-if="step.state === 'done'" :size="13" :stroke-width="2.75" />
+          <span v-else>{{ step.n }}</span>
+        </div>
+
+        <span
+          class="hidden sm:block text-[11px] leading-tight text-pretty max-w-full"
+          :class="[
+            step.state === 'current'
+              ? 'font-semibold text-brand-700'
+              : step.state === 'done'
+                ? 'font-medium text-ink-600'
+                : 'text-ink-400',
+          ]"
+          :title="step.label"
+        >
+          {{ step.label }}
+        </span>
+      </li>
+    </ol>
   </div>
 </template>
 

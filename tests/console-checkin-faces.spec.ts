@@ -99,6 +99,18 @@ describe('Check-in face review page', () => {
     expect(api.list.mock.calls.length).toBeGreaterThan(calls);
   });
 
+  it('labels warranty face reviews in the queue and links to the warranty claim inside the drawer', async () => {
+    const warrantyRow = { ...row, id: 'r2', kind: 'warranty' as const, warrantyClaimId: 'claim-w2' };
+    api.list.mockResolvedValue({ items: [warrantyRow], total: 1, page: 1, pageSize: 20 });
+    api.get.mockResolvedValue({ ...detail, ...warrantyRow });
+    const w = await mountPage();
+    expect(w.text()).toContain('Bảo hành');
+    await w.get('[data-testid="cf-open-r2"]').trigger('click');
+    await flushPromises();
+    const drawer = w.get('[data-testid="checkin-face-drawer"]');
+    expect(drawer.text()).toContain('Xem bảo hành');
+  });
+
   it('needs a reason of at least 5 characters to reject', async () => {
     const w = await mountPage();
     await w.get('[data-testid="cf-open-r1"]').trigger('click');

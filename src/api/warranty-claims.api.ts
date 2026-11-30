@@ -2,6 +2,7 @@ import apiClient, { getHttpStatus } from './client';
 import { readPage, type PageResult } from './paging';
 import type { PaginationMeta } from '../types';
 import type { WarrantyClaimView } from './orders.api';
+import type { FaultyPartStatus } from './part-requests.api';
 import type {
   ClaimOutcome,
   DeclineReason,
@@ -10,6 +11,39 @@ import type {
   NotCoveredReason,
   WarrantyClaimStatus,
 } from '../utils/warranty-claim';
+
+export interface WarrantyVisitProof {
+  proofRequired: boolean;
+  enRouteAt: string | null;
+  departAvailableAt: string | null;
+  arrivalVerifiedAt: string | null;
+  arrivalResult: 'valid' | 'out_of_geofence' | 'low_accuracy' | 'failed' | null;
+  distanceMeters: number | null;
+  faceStatus: 'pending' | 'approved' | 'rejected' | null;
+  faceClearedAt: string | null;
+  beforeCount: number;
+  afterCount: number;
+  completeDistanceMeters: number | null;
+}
+
+export interface WarrantyEvidenceItem {
+  id: string;
+  type: 'before' | 'after' | 'checkin_face';
+  url: string;
+  capturedAt: string;
+  note: string | null;
+}
+
+export interface WarrantyFaceChallenge {
+  challenge: 'turn_left' | 'turn_right' | 'look_up' | 'look_down' | null;
+  token?: string;
+  expiresAt?: string;
+}
+
+export interface WarrantyTrackingResponse {
+  technicianLocation: { lat: number; lng: number; updatedAt: string | null } | null;
+  destination: { lat: number; lng: number } | null;
+}
 
 export interface WarrantyVisitView {
   id: string;
@@ -27,6 +61,7 @@ export interface WarrantyVisitView {
   reServiceNotes: string | null;
   reServiceEvidenceRefs: string[] | null;
   completedAt: string | null;
+  proof?: WarrantyVisitProof | null;
 }
 
 /** Claim as seen by technicians and managers: adds order, customer, coverage and latest visit. */
@@ -53,7 +88,7 @@ export interface StaffWarrantyClaim extends WarrantyClaimView {
     faultyReturnChargedAt: string | null;
     faultyInspectionResult: 'manufacturer' | 'installation' | 'undetermined' | null;
     chargeTechnician: boolean;
-    items?: { id: string; name: string; quantity: number; usageStatus: string }[];
+    items?: { id: string; name: string; quantity: number; usageStatus: string; faultyStatus?: FaultyPartStatus | null; faultyReceivedQty?: number }[];
   } | null;
   /** A decline or missed response waiting for a manager, or the verdict. */
   declineReview?: DeclineReview | null;
@@ -123,7 +158,10 @@ export interface WarrantyClaimDetail extends StaffWarrantyClaim {
       faultyReturnNote?: string | null;
       faultyReturnEvidence?: string[] | null;
       faultyReturnChargedAt?: string | null;
-      items: { id: string; name: string; quantity: number; unitPrice: number; usageStatus: string }[];
+      items: {
+        id: string; name: string; quantity: number; unitPrice: number; usageStatus: string;
+        faultyStatus: FaultyPartStatus | null; faultyReceivedQty: number; faultyResultNote: string | null; faultyResultEvidence: string[] | null;
+      }[];
     } | null;
     otherClaims: { id: string; status: string; submittedAt: string; itemDescription: string }[];
   };
@@ -199,7 +237,8 @@ export const warrantyClaimsApi = {
     }
   },
 
-  accept: (claimId: string, payload: { scheduledAt: string }) => post(claimId, 'accept', payload),
+  /** The time is only sent for claims made before customers chose the session; otherwise their session is used. */
+  accept: (claimId: string, payload: { scheduledAt?: string }) => post(claimId, 'accept', payload),
 
   /** Moves the inspection time until check-in; the customer is told. */
   reschedule: (claimId: string, payload: { scheduledAt: string }) => post(claimId, 'reschedule', payload),
@@ -207,12 +246,93 @@ export const warrantyClaimsApi = {
   decline: (claimId: string, payload: { reasonCode: DeclineReason; note?: string }) =>
     post(claimId, 'decline', payload),
 
-  checkIn: (claimId: string, payload: { lat?: number; lng?: number }) => post(claimId, 'check-in', payload),
+  async depart(claimId: string): Promise<{ enRouteAt: string }> {
+    const res = await apiClient.post<{ data: { enRouteAt: string } }>(
+      `/warranty-claims/${encodeURIComponent(claimId)}/en-route`,
+      {},
+    );
+    return res.data.data;
+  },
+
+  async updateLocation(claimId: string, payload: { lat: number; lng: number; accuracyMeters?: number }): Promise<void> {
+    await apiClient.patch(`/warranty-claims/${encodeURIComponent(claimId)}/location`, payload);
+  },
+
+  checkIn: (claimId: string, payload: { lat?: number; lng?: number; accuracyMeters?: number; deviceInfo?: string }) =>
+    post(claimId, 'check-in', payload),
+
+  async getFaceChallenge(claimId: string): Promise<WarrantyFaceChallenge> {
+    try {
+      const res = await apiClient.get<{ data: WarrantyFaceChallenge }>(
+        `/warranty-claims/${encodeURIComponent(claimId)}/checkin-face/challenge`,
+      );
+      return res.data?.data ?? { challenge: null };
+    } catch {
+      return { challenge: null };
+    }
+  },
+
+  async uploadFace(
+    claimId: string,
+    file: File,
+    options: { challengeFile?: File; challengeToken?: string; capturedAt?: string } = {},
+  ): Promise<{ evidence: unknown; reviewStatus: 'pending' | null }> {
+    const form = new FormData();
+    form.append('file', file);
+    if (options.challengeFile) form.append('challengeFile', options.challengeFile);
+    if (options.challengeToken) form.append('challengeToken', options.challengeToken);
+    if (options.capturedAt) form.append('capturedAt', options.capturedAt);
+    const res = await apiClient.post<{ data: { evidence: unknown; reviewStatus: 'pending' | null } }>(
+      `/warranty-claims/${encodeURIComponent(claimId)}/checkin-face`,
+      form,
+      { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 60_000 },
+    );
+    return res.data.data;
+  },
+
+  async uploadEvidence(
+    claimId: string,
+    type: 'before' | 'after',
+    file: File,
+    options: { note?: string; capturedAt?: string } = {},
+  ): Promise<unknown> {
+    const form = new FormData();
+    form.append('type', type);
+    form.append('file', file);
+    if (options.note) form.append('note', options.note);
+    if (options.capturedAt) form.append('capturedAt', options.capturedAt);
+    const res = await apiClient.post<{ data: unknown }>(
+      `/warranty-claims/${encodeURIComponent(claimId)}/evidence`,
+      form,
+      { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 60_000 },
+    );
+    return res.data.data;
+  },
+
+  async listEvidence(claimId: string): Promise<WarrantyEvidenceItem[]> {
+    const res = await apiClient.get<{ data: WarrantyEvidenceItem[] }>(
+      `/warranty-claims/${encodeURIComponent(claimId)}/evidence`,
+    );
+    return Array.isArray(res.data?.data) ? res.data.data : [];
+  },
+
+  async deleteEvidence(claimId: string, evidenceId: string): Promise<void> {
+    await apiClient.delete(`/warranty-claims/${encodeURIComponent(claimId)}/evidence/${encodeURIComponent(evidenceId)}`);
+  },
+
+  async getTracking(claimId: string): Promise<WarrantyTrackingResponse> {
+    const res = await apiClient.get<{ data: WarrantyTrackingResponse }>(
+      `/warranty-claims/${encodeURIComponent(claimId)}/tracking`,
+    );
+    return res.data.data;
+  },
 
   propose: (claimId: string, payload: ProposeInspectionPayload) => post(claimId, 'propose', payload),
 
-  complete: (claimId: string, payload: { notes: string; evidenceRefs?: string[] }) =>
-    post(claimId, 'complete', payload),
+  complete: (
+    claimId: string,
+    payload: { notes: string; evidenceRefs?: string[]; lat?: number; lng?: number; accuracyMeters?: number },
+  ) => post(claimId, 'complete', payload),
 };
 
 export interface WarrantyQueueQuery {
@@ -295,4 +415,11 @@ export const warrantyManagerApi = {
 
   reviewDecline: (claimId: string, payload: { valid: boolean; note: string }) =>
     managerPost(claimId, 'review-decline', payload),
+
+  async listEvidence(claimId: string): Promise<WarrantyEvidenceItem[]> {
+    const res = await apiClient.get<{ data: WarrantyEvidenceItem[] }>(
+      `${MANAGER_BASE}/${encodeURIComponent(claimId)}/evidence`,
+    );
+    return Array.isArray(res.data?.data) ? res.data.data : [];
+  },
 };

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import OrderWarrantyLinks from '../../components/common/OrderWarrantyLinks.vue';
 import { displayPartRequestStatus } from '../../utils/w3-delivery-stage';
 import { getServiceArtworkUrl } from '../../utils/service-presentation';
 import TechnicianPrivateNote from '../../components/technician/TechnicianPrivateNote.vue';
@@ -3042,6 +3043,7 @@ const toggleMore = async () => {
 
       <div class="grid gap-4 lg:grid-cols-[minmax(0,1.55fr)_minmax(19rem,.9fr)] lg:items-start" data-testid="work-console-grid">
       <aside class="order-2 min-w-0 lg:col-start-2 lg:row-span-5 lg:sticky lg:top-20 space-y-4">
+      <OrderWarrantyLinks v-if="job" :order-id="job.id" base-path="/tech/warranty" />
       <section data-testid="job-cost-summary" class="animate-slide-up-delay-1 overflow-hidden rounded-2xl border border-ink-200/80 bg-white text-sm shadow-2xs">
         <div class="relative overflow-hidden border-b border-ink-100/80 bg-gradient-to-r from-white via-white to-brand-50/85 px-5 py-4">
           <div

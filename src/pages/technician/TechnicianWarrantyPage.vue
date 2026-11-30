@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { CalendarClock, Check, ChevronRight, ClipboardCheck, CircleCheck, MapPin, MapPinCheck, PackageCheck, User } from 'lucide-vue-next';
+import { CalendarClock, Camera, Check, ChevronRight, ClipboardCheck, CircleCheck, MapPin, MapPinCheck, Navigation, PackageCheck, ShieldCheck, User } from 'lucide-vue-next';
 import { ConsoleTabs, FhButton, FhEmptyState, FhPagination, FhSkeleton } from '../../components';
 import TechnicianWarrantyActionModal, {
   type WarrantyActionMode,
@@ -14,8 +14,14 @@ import { usePagedList } from '../../composables/usePagedList';
 import { useCacheUpdates } from '../../composables/useCachedQuery';
 import { affectedBy, queryKeys } from '../../lib/query-keys';
 import { vnDateString } from '../../utils/vn-time';
+import { canDepartNow } from '../../utils/booking-session';
+import { formatDateTimeVN } from '../../utils/formatters';
+import { chosenSessionLabel } from '../../utils/warranty-schedule';
+import WarrantyNextStep from '../../components/WarrantyNextStep.vue';
 import {
+  claimPartsPending,
   technicianClaimDisplayMeta,
+  technicianNextStep,
   warrantyClaimToneClasses,
 } from '../../utils/warranty-claim';
 
@@ -43,11 +49,17 @@ const busyId = ref('');
 const modalClaim = ref<StaffWarrantyClaim | null>(null);
 const modalMode = ref<WarrantyActionMode | null>(null);
 
+// Waiting to be taken first, then the nearest inspection, then the repairs under way.
+const todoRank = { submitted: 0, accepted: 1, in_progress: 2 } as Record<string, number>;
+const todoOrder = (a: StaffWarrantyClaim, b: StaffWarrantyClaim) =>
+  todoRank[a.status] - todoRank[b.status] ||
+  String(a.visit?.scheduledAt ?? a.submittedAt).localeCompare(String(b.visit?.scheduledAt ?? b.submittedAt));
+
 const groups = computed(() => [
   {
     key: 'todo' as const,
     title: 'Cần xử lý',
-    items: claims.value.filter((c) => ['submitted', 'accepted', 'in_progress'].includes(c.status)),
+    items: claims.value.filter((c) => ['submitted', 'accepted', 'in_progress'].includes(c.status)).sort(todoOrder),
   },
   {
     key: 'waiting' as const,
@@ -62,10 +74,11 @@ const groups = computed(() => [
 ]);
 
 // Same pills as the jobs page: everything, or one group. Groups keep their order inside "all".
+// No counts: the list is paged by the server, so a count would only cover this page (the menu badge counts the claims to take).
 const activeTab = ref<'all' | 'todo' | 'waiting' | 'closed'>('all');
 const tabs = computed(() => [
-  { key: 'all' as const, label: 'Tất cả', count: claims.value.length },
-  ...groups.value.map((group) => ({ key: group.key, label: group.title, count: group.items.length })),
+  { key: 'all' as const, label: 'Tất cả' },
+  ...groups.value.map((group) => ({ key: group.key, label: group.title })),
 ]);
 const rows = computed(() =>
   groups.value.filter((group) => activeTab.value === 'all' || group.key === activeTab.value).flatMap((group) => group.items),
@@ -119,13 +132,39 @@ function proposeNotice(status: string): string {
     : 'Đã gửi kết luận. Quản lý dịch vụ sẽ duyệt trước khi thông báo cho khách hàng.';
 }
 
+async function depart(claim: StaffWarrantyClaim) {
+  if (busyId.value) return;
+  busyId.value = claim.id;
+  notice.value = null;
+  try {
+    await warrantyClaimsApi.depart(claim.id);
+    replace(await warrantyClaimsApi.get(claim.id));
+    notice.value = { type: 'success', text: 'Đã báo khách bạn đang di chuyển.' };
+  } catch (reason) {
+    notice.value = { type: 'error', text: getSupportErrorMessage(reason, 'Chưa bắt đầu di chuyển được. Vui lòng thử lại.') };
+  } finally {
+    busyId.value = '';
+  }
+}
+
 async function checkIn(claim: StaffWarrantyClaim) {
   if (busyId.value) return;
   busyId.value = claim.id;
   notice.value = null;
   try {
-    replace(await checkInClaim(claim));
-    notice.value = { type: 'success', text: 'Đã xác nhận bạn có mặt tại nơi kiểm tra.' };
+    const updated = await checkInClaim(claim);
+    replace(updated);
+    const updatedProof = updated.visit?.proof;
+    if (updatedProof?.proofRequired && !updatedProof.arrivalVerifiedAt) {
+      notice.value = {
+        type: 'error',
+        text: updatedProof.arrivalResult === 'low_accuracy'
+          ? 'Tín hiệu GPS chưa đủ chính xác. Vui lòng thử lại.'
+          : 'Bạn chưa ở gần địa chỉ bảo hành. Hãy đến gần hơn rồi thử lại.',
+      };
+    } else {
+      notice.value = { type: 'success', text: 'Đã xác nhận bạn có mặt tại nơi kiểm tra.' };
+    }
   } catch (reason) {
     notice.value = {
       type: 'error',
@@ -138,6 +177,9 @@ async function checkIn(claim: StaffWarrantyClaim) {
 
 const meta = (claim: StaffWarrantyClaim) => technicianClaimDisplayMeta(claim);
 const checkedIn = (claim: StaffWarrantyClaim) => claim.visit?.status === 'checked_in';
+const hasProof = (claim: StaffWarrantyClaim) => !!claim.visit?.proof?.proofRequired;
+const appointmentLabel = (claim: StaffWarrantyClaim) =>
+  chosenSessionLabel(claim) || (claim.visit?.scheduledAt ? formatDateTimeVN(claim.visit.scheduledAt) : '');
 const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2';
 
 </script>
@@ -212,7 +254,6 @@ const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible
         :tabs="tabs.map((tab) => ({
           key: tab.key,
           label: tab.label,
-          count: tab.key === 'all' || tab.count > 0 ? tab.count : null,
           testId: `warranty-tab-${tab.key}`,
         }))"
       />
@@ -226,51 +267,61 @@ const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible
         <li
           v-for="(claim, idx) in rows"
           :key="claim.id"
-          class="animate-slide-up p-5 sm:p-6 hover:bg-ink-25/80 transition-colors cursor-pointer text-sm"
+          class="animate-slide-up p-5 sm:p-6 hover:bg-brand-50/20 transition-colors cursor-pointer text-sm"
           :style="{ animationDelay: `${Math.min(idx, 5) * 35}ms` }"
           :data-testid="`warranty-claim-${claim.id}`"
           @click="openDetail(claim)"
         >
           <div class="flex gap-3">
             <div class="flex-1 min-w-0 space-y-3">
-              <div class="space-y-1.5">
-                <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+              <div class="space-y-2">
+                <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
                   <span class="font-num font-semibold text-ink-600 whitespace-nowrap">#{{ claim.order.code }}</span>
                   <span
-                    class="inline-flex items-center h-6 px-2 rounded-[var(--radius-sm)] text-xs font-medium whitespace-nowrap"
+                    class="inline-flex items-center h-6 px-2.5 rounded-full text-xs font-semibold whitespace-nowrap"
                     :class="warrantyClaimToneClasses[meta(claim).tone]"
                   >{{ meta(claim).label }}</span>
-                  <span v-if="claim.submittedAfterExpiry" class="inline-flex items-center h-6 px-2 rounded-[var(--radius-sm)] bg-warning-50 text-xs font-medium text-warning-800 whitespace-nowrap">Gửi sau hạn</span>
-                  <span class="text-ink-500 whitespace-nowrap">{{ vnDateString(claim.submittedAt) }}</span>
-                </div>
-                <h3 class="font-semibold text-base sm:text-lg text-ink-900 text-balance">{{ claim.order.serviceName || 'Bảo hành dịch vụ' }}</h3>
-                <p class="flex items-start gap-1.5 text-ink-900">
-                  <User :size="14" class="h-5 w-3.5 shrink-0 text-ink-400" aria-hidden="true" />
-                  <span>
-                    {{ claim.order.customerName }}
-                    <span v-if="claim.order.customerPhone" class="ml-1 font-num text-ink-500 whitespace-nowrap">{{ claim.order.customerPhone }}</span>
+                  <span v-if="claim.submittedAfterExpiry" class="inline-flex items-center h-6 px-2.5 rounded-full bg-warning-50 text-xs font-medium text-warning-800 whitespace-nowrap">Gửi sau hạn</span>
+                  <span v-if="appointmentLabel(claim)" class="inline-flex items-center gap-1 h-6 px-2.5 rounded-full bg-brand-50 text-xs font-medium text-brand-700 font-num whitespace-nowrap">
+                    <CalendarClock :size="12" aria-hidden="true" />
+                    {{ appointmentLabel(claim) }}
                   </span>
-                </p>
-                <p class="flex items-start gap-1.5 text-ink-600">
-                  <MapPin :size="14" class="h-5 w-3.5 shrink-0 text-ink-400" aria-hidden="true" />
-                  <span class="text-pretty">{{ claim.order.addressSummary }}</span>
-                </p>
+                  <span class="text-xs text-ink-500 whitespace-nowrap">Gửi {{ vnDateString(claim.submittedAt) }}</span>
+                  <button
+                    type="button"
+                    class="ml-auto w-9 h-9 -my-1 -mr-2 rounded-xl text-ink-400 hover:bg-ink-100 hover:text-ink-700 flex items-center justify-center shrink-0"
+                    :class="focusRing"
+                    :aria-label="`Xem chi tiết bảo hành đơn ${claim.order.code}`"
+                    @click.stop="openDetail(claim)"
+                  >
+                    <ChevronRight :size="20" aria-hidden="true" />
+                  </button>
+                </div>
+                <div class="flex items-center gap-2.5">
+                  <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-brand-100 bg-brand-50/80 text-brand-600">
+                    <ShieldCheck :size="18" aria-hidden="true" />
+                  </div>
+                  <h3 class="font-semibold text-base sm:text-lg text-ink-900 text-balance">{{ claim.order.serviceName || 'Bảo hành dịch vụ' }}</h3>
+                </div>
+                <div class="flex flex-col sm:flex-row sm:items-center gap-x-4 gap-y-1 text-sm">
+                  <p class="flex items-center gap-1.5 text-ink-900 font-medium">
+                    <User :size="14" class="shrink-0 text-ink-400" aria-hidden="true" />
+                    <span>{{ claim.order.customerName }}</span>
+                    <span v-if="claim.order.customerPhone" class="font-num font-normal text-ink-500 whitespace-nowrap">· {{ claim.order.customerPhone }}</span>
+                  </p>
+                  <p class="flex items-start gap-1.5 text-ink-600 min-w-0">
+                    <MapPin :size="14" class="mt-0.5 shrink-0 text-ink-400" aria-hidden="true" />
+                    <span class="text-pretty">{{ claim.order.addressSummary }}</span>
+                  </p>
+                </div>
               </div>
+              <WarrantyNextStep :step="technicianNextStep(claim)" compact />
               <!-- What the customer reported, set apart cleanly without thick left border -->
               <div class="rounded-xl bg-ink-50/80 border border-ink-200/70 px-3.5 py-2.5">
                 <p class="text-xs font-medium text-ink-500">Khách mô tả</p>
                 <p class="mt-0.5 line-clamp-2 text-ink-800 text-pretty">{{ claim.description }}</p>
               </div>
             </div>
-            <button
-              type="button"
-              class="w-10 h-10 -mr-2 rounded-xl text-ink-400 hover:bg-ink-100 hover:text-ink-700 flex items-center justify-center shrink-0 self-center"
-              :class="focusRing"
-              :aria-label="`Xem chi tiết bảo hành đơn ${claim.order.code}`"
-              @click.stop="openDetail(claim)"
-            >
-              <ChevronRight :size="20" aria-hidden="true" />
-            </button>
           </div>
 
           <!-- One action row: the next step on the left, ways to reach the customer on the right -->
@@ -279,17 +330,31 @@ const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible
               <template v-if="claim.status === 'submitted'">
                 <FhButton variant="primary" size="sm" class="h-10" @click.stop="openModal(claim, 'accept')"><Check :size="16" aria-hidden="true" /> Nhận yêu cầu</FhButton>              </template>
               <template v-else-if="claim.status === 'accepted'">
-                <FhButton v-if="!checkedIn(claim)" variant="secondary" size="sm" class="h-10" :disabled="!!busyId" @click.stop="openModal(claim, 'reschedule')"><CalendarClock :size="16" aria-hidden="true" /> Đổi lịch</FhButton>
-                <FhButton
-                  v-if="!checkedIn(claim)"
-                  variant="primary"
-                  size="sm"
-                  class="h-10"
-                  :loading="busyId === claim.id"
-                  :disabled="!!busyId"
-                  @click.stop="checkIn(claim)"
-                ><MapPinCheck :size="16" aria-hidden="true" /> Đã đến nơi</FhButton>
-                <FhButton v-else variant="primary" size="sm" class="h-10" @click.stop="openModal(claim, 'propose')"><ClipboardCheck :size="16" aria-hidden="true" /> Gửi kết luận kiểm tra</FhButton>
+                <template v-if="hasProof(claim)">
+                  <template v-if="!claim.visit?.proof?.enRouteAt">
+                    <FhButton v-if="!claim.preferredSlot" variant="secondary" size="sm" class="h-10" :disabled="!!busyId" @click.stop="openModal(claim, 'reschedule')"><CalendarClock :size="16" aria-hidden="true" /> Đổi lịch</FhButton>
+                    <FhButton variant="primary" size="sm" class="h-10" :loading="busyId === claim.id" :disabled="!!busyId || !canDepartNow(claim.visit?.proof?.departAvailableAt)" :title="canDepartNow(claim.visit?.proof?.departAvailableAt) ? undefined : `Được xuất phát từ ${formatDateTimeVN(claim.visit!.proof!.departAvailableAt!)}`" @click.stop="depart(claim)"><Navigation :size="16" aria-hidden="true" /> Bắt đầu di chuyển</FhButton>
+                  </template>
+                  <template v-else-if="!claim.visit?.proof?.arrivalVerifiedAt">
+                    <FhButton v-if="!claim.preferredSlot" variant="secondary" size="sm" class="h-10" :disabled="!!busyId" @click.stop="openModal(claim, 'reschedule')"><CalendarClock :size="16" aria-hidden="true" /> Đổi lịch</FhButton>
+                    <FhButton variant="primary" size="sm" class="h-10" :loading="busyId === claim.id" :disabled="!!busyId" @click.stop="checkIn(claim)"><MapPinCheck :size="16" aria-hidden="true" /> Xác nhận đã đến nơi</FhButton>
+                  </template>
+                  <FhButton v-else-if="!checkedIn(claim) || (claim.visit?.proof?.beforeCount ?? 0) < 1" variant="primary" size="sm" class="h-10" @click.stop="openDetail(claim)"><Camera :size="16" aria-hidden="true" /> {{ !checkedIn(claim) ? 'Xác minh khuôn mặt' : 'Chụp ảnh hiện trường' }}</FhButton>
+                  <FhButton v-else variant="primary" size="sm" class="h-10" @click.stop="openModal(claim, 'propose')"><ClipboardCheck :size="16" aria-hidden="true" /> Gửi kết luận kiểm tra</FhButton>
+                </template>
+                <template v-else>
+                  <FhButton v-if="!checkedIn(claim) && !claim.preferredSlot" variant="secondary" size="sm" class="h-10" :disabled="!!busyId" @click.stop="openModal(claim, 'reschedule')"><CalendarClock :size="16" aria-hidden="true" /> Đổi lịch</FhButton>
+                  <FhButton
+                    v-if="!checkedIn(claim)"
+                    variant="primary"
+                    size="sm"
+                    class="h-10"
+                    :loading="busyId === claim.id"
+                    :disabled="!!busyId"
+                    @click.stop="checkIn(claim)"
+                  ><MapPinCheck :size="16" aria-hidden="true" /> Đã đến nơi</FhButton>
+                  <FhButton v-else variant="primary" size="sm" class="h-10" @click.stop="openModal(claim, 'propose')"><ClipboardCheck :size="16" aria-hidden="true" /> Gửi kết luận kiểm tra</FhButton>
+                </template>
               </template>
               <FhButton
                 v-if="claim.status === 'in_progress' && partToCollect(claim)"
@@ -297,13 +362,28 @@ const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible
                 size="sm"
                 class="h-10"
                 :data-testid="`warranty-part-pickup-${claim.id}`"
-                @click.stop="router.push({ path: `/tech/jobs/${claim.order.id}`, query: { focus: 'parts' } })"
+                @click.stop="openDetail(claim)"
               ><PackageCheck :size="16" aria-hidden="true" /> Nhận linh kiện bảo hành</FhButton>
-              <FhButton v-if="claim.status === 'in_progress'" variant="primary" size="sm" class="h-10" @click.stop="openModal(claim, 'complete')">
+              <FhButton
+                v-if="claim.status === 'in_progress' && hasProof(claim) && (claim.visit?.proof?.afterCount ?? 0) < 1"
+                variant="primary"
+                size="sm"
+                class="h-10"
+                @click.stop="openDetail(claim)"
+              >
+                <Camera :size="16" aria-hidden="true" /> Chụp ảnh sau & hoàn tất
+              </FhButton>
+              <FhButton
+                v-else-if="claim.status === 'in_progress'"
+                variant="primary"
+                size="sm"
+                class="h-10"
+                :disabled="claimPartsPending(claim)"
+                :title="claimPartsPending(claim) ? 'Hãy nhận linh kiện thay thế và khai đã lắp hoặc trả lại trước' : undefined"
+                @click.stop="openModal(claim, 'complete')"
+              >
                 <CircleCheck :size="16" aria-hidden="true" /> Báo đã bảo hành xong
               </FhButton>
-              <p v-else-if="claim.status === 'inspected'" class="text-ink-500">Chờ quản lý duyệt kết luận</p>
-              <p v-else-if="claim.status === 'awaiting_customer'" class="text-ink-500">Chờ khách phản hồi</p>
             </div>
             <WarrantyContactActions :claim="claim" class="ml-auto" />
           </div>

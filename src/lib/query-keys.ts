@@ -90,6 +90,7 @@ export const queryKeys = {
   /** Warranty: the customer's covered orders and the technician's claims. */
   warranty: {
     all: ['warranty'] as const,
+    claim: (claimId: string) => ['warranty', 'claim', claimId] as const,
     customerOrders: (filter: Filter) => ['warranty', 'customer-orders', filter] as const,
     technicianClaims: (filter: Filter) => ['warranty', 'technician-claims', filter] as const,
   },
