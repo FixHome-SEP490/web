@@ -129,7 +129,7 @@ const handleItemClick = async (item: NotificationItem) => {
       router.push('/tech/profile');
       return;
     }
-    if (itemType === 'PART_REQUEST_READY') {
+    if (itemType === 'PART_REQUEST_READY' || refType === 'PART_REQUEST' || itemType.startsWith('PART_REQUEST')) {
       const orderId = await resolvePartRequestServiceOrderId(item);
       if (orderId) router.push(`/tech/jobs/${encodeURIComponent(orderId)}`);
       else toast.error('Không mở được máy liên quan. Vui lòng tải lại thông báo và thử lại.');

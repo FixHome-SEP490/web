@@ -46,7 +46,10 @@ export interface PartRequest {
   /** Sent with the manager's warehouse queue so the list needs no call per row (BUG DETECTOR 90). */
   warehouseAllocation?: WarehouseAllocation | null;
   serviceOrderId: string;
+  serviceOrderCode?: string | null;
   technicianId: string;
+  technicianName?: string | null;
+  technicianPhone?: string | null;
   /** Warranty requests only: the claim the free part belongs to. */
   warrantyClaimId?: string | null;
   requestType: PartRequestType;
@@ -54,6 +57,14 @@ export interface PartRequest {
   status: PartRequestStatus;
   reason?: string | null;
   shippingFee: number;
+  deliveryFeeStatus?: 'not_needed' | 'pending_consent' | 'agreed' | 'rejected' | null;
+  deliveryProposedShippingFee?: number | null;
+  deliveryShippingNote?: string | null;
+  deliveryCustomerConsentedAt?: string | null;
+  deliveryTechnicianConsentedAt?: string | null;
+  hasDeliveryDispatchPhoto?: boolean;
+  deliveryCourierReference?: string | null;
+  deliveryDispatchedAt?: string | null;
   /** W3 paid delivery progress (latest warehouse delivery event); null off that path. */
   w3DeliveryStage?: string | null;
   /** Optional read-only delivery snapshot; absent fields remain LEGACY. */
@@ -86,6 +97,12 @@ export interface PartRequest {
 
 export type WarehouseAllocationMode = 'warehouse' | 'legacy';
 export type WarehouseAllocationStatus = 'manual_assistance' | 'stock_unavailable' | 'reserved' | 'ready' | 'handed_over' | 'received' | 'released' | null;
+export type WarehouseSelectionMode =
+  | 'tech_gps_plus_customer'
+  | 'customer_round_trip'
+  | 'customer_only'
+  | 'stable_fallback';
+
 export interface WarehouseAllocation {
   partRequestId: string;
   mode: WarehouseAllocationMode;
@@ -94,6 +111,13 @@ export interface WarehouseAllocation {
   warehouseName?: string | null;
   warehouseAddress?: string | null;
   responsibleUserId?: string | null;
+  warehouseResponsibleName?: string | null;
+  warehouseResponsiblePhone?: string | null;
+  originToWarehouseKm?: number | null;
+  warehouseToCustomerKm?: number | null;
+  totalEstimatedKm?: number | null;
+  selectionMode?: WarehouseSelectionMode | null;
+  distanceMethod?: 'haversine_straight_line' | null;
   estimatedStraightLineKm?: number | null;
   distanceReference?: 'booking_snapshot' | null;
   distanceNotVerified?: boolean;
@@ -627,6 +651,42 @@ export const partRequestsApi = {
 
   async confirmWarehouseHandover(requestId: string, payload: { qrToken: string; idempotencyKey: string }): Promise<WarehouseQrResponse> {
     const response = await apiClient.post<{ data: WarehouseQrResponse }>(`/part-requests/${requestId}/warehouse-handover`, payload);
+    return response.data.data;
+  },
+
+  async adjustDeliveryFee(requestId: string, payload: { shippingFee: number; note?: string }): Promise<PartRequest> {
+    const response = await apiClient.post<{ data: PartRequest }>(`/part-requests/${requestId}/delivery/fee-adjustment`, payload);
+    return response.data.data;
+  },
+
+  async consentDeliveryFee(requestId: string, payload: { accepted: boolean; expectedFee: number }): Promise<PartRequest> {
+    const response = await apiClient.post<{ data: PartRequest }>(`/part-requests/${requestId}/delivery/fee-consent`, payload);
+    return response.data.data;
+  },
+
+  async prepareDelivery(requestId: string, payload: { idempotencyKey: string }): Promise<{ request: PartRequest; allocation: WarehouseAllocation; qrToken: string | null }> {
+    const response = await apiClient.post<{ data: { request: PartRequest; allocation: WarehouseAllocation; qrToken: string | null } }>(
+      `/part-requests/${requestId}/delivery/prepare`,
+      payload,
+    );
+    return response.data.data;
+  },
+
+  async dispatchDelivery(requestId: string, payload: { file: File; idempotencyKey: string; courierReference?: string; note?: string }): Promise<{ request: PartRequest; allocation: WarehouseAllocation }> {
+    const form = new FormData();
+    form.append('file', payload.file);
+    form.append('idempotencyKey', payload.idempotencyKey);
+    if (payload.courierReference?.trim()) form.append('courierReference', payload.courierReference.trim());
+    if (payload.note?.trim()) form.append('note', payload.note.trim());
+    const response = await apiClient.post<{ data: { request: PartRequest; allocation: WarehouseAllocation } }>(
+      `/part-requests/${requestId}/delivery/dispatch`,
+      form,
+    );
+    return response.data.data;
+  },
+
+  async getDeliveryDispatchPhoto(requestId: string): Promise<{ url: string }> {
+    const response = await apiClient.get<{ data: { url: string } }>(`/part-requests/${requestId}/delivery/dispatch-photo`);
     return response.data.data;
   },
 

@@ -39,8 +39,9 @@ import { hasShippingPolicyData, readInvoiceShippingSnapshot } from '../../utils/
 import DeliveryPhysicalPreview from '../../components/DeliveryPhysicalPreview.vue';
 import DeliveryOperationsPanel from '../../components/DeliveryOperationsPanel.vue';
 import DeliveryTermsPanel from '../../components/DeliveryTermsPanel.vue';
+import DeliveryFeeConsentCard from '../../components/DeliveryFeeConsentCard.vue';
 import { isDeliveryPhysicalRequestId } from '../../api/w3-delivery-physical.api';
-import { displayPartRequestStatus } from '../../utils/w3-delivery-stage';
+import { displayPartRequestStatus, isW3Delivery } from '../../utils/w3-delivery-stage';
 import { invoiceVoucherLines, orderBilling, paymentChannels } from '../../utils/order-billing';
 import { partRequestsApi, type PartRequest } from '../../api/part-requests.api';
 import { customerWalletApi } from '../../api/customer-wallet.api';
@@ -1807,33 +1808,42 @@ const parsedReview = computed(() => {
               {{ request.shippingFee > 0 ? `Phí giao ${request.shippingFee.toLocaleString('vi-VN')} ₫` : 'Miễn phí giao' }}
             </span>
           </header>
-          <DeliveryPhysicalPreview
-            :request-id="request.id"
-            :fulfillment-method="request.fulfillmentMethod"
-            audience="customer"
-            embedded
-          />
-          <DeliveryOperationsPanel
-            :request-id="request.id"
-            :fulfillment-method="request.fulfillmentMethod"
-            :request-type="request.requestType"
-            :shipping-fee="request.shippingFee"
-            audience="customer"
-            :source-owner-id="bookingDetails?.customerId"
-            embedded
-          />
-          <DeliveryTermsPanel
-            v-if="request.shippingFee > 0"
-            :request-id="request.id"
-            :request-type="request.requestType"
-            :fulfillment-method="request.fulfillmentMethod"
-            :shipping-fee="request.shippingFee"
-            audience="customer"
-            :source-owner-id="bookingDetails?.customerId"
-            :technician-id="request.technicianId"
-            embedded
-            :delivery-completed="displayPartRequestStatus(request) === 'received' || request.status.toLowerCase() === 'completed'"
-          />
+          <template v-if="isW3Delivery(request)">
+            <DeliveryPhysicalPreview
+              :request-id="request.id"
+              :fulfillment-method="request.fulfillmentMethod"
+              audience="customer"
+              embedded
+            />
+            <DeliveryOperationsPanel
+              :request-id="request.id"
+              :fulfillment-method="request.fulfillmentMethod"
+              :request-type="request.requestType"
+              :shipping-fee="request.shippingFee"
+              audience="customer"
+              :source-owner-id="bookingDetails?.customerId"
+              embedded
+            />
+            <DeliveryTermsPanel
+              v-if="request.shippingFee > 0"
+              :request-id="request.id"
+              :request-type="request.requestType"
+              :fulfillment-method="request.fulfillmentMethod"
+              :shipping-fee="request.shippingFee"
+              audience="customer"
+              :source-owner-id="bookingDetails?.customerId"
+              :technician-id="request.technicianId"
+              embedded
+              :delivery-completed="displayPartRequestStatus(request) === 'received' || request.status.toLowerCase() === 'completed'"
+            />
+          </template>
+          <div v-else class="p-3.5">
+            <DeliveryFeeConsentCard
+              :request="request"
+              role="customer"
+              @updated="void loadOrder(true)"
+            />
+          </div>
         </article>
       </div>
 

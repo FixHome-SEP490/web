@@ -96,4 +96,44 @@ describe('warehouse console page', () => {
     expect(wrapper.text()).toContain('Giữ cho yêu cầu');
     expect(wrapper.text()).toContain('Phiếu PR-1A2B3C4D');
   });
+
+  it('allows Admin to configure warehouse latitude and longitude when paired together', async () => {
+    const prevRole = auth.userRole;
+    auth.userRole = 'ADMIN';
+    warehouses.getStock.mockResolvedValue(page([]));
+    warehouses.list.mockResolvedValue([{ ...A, address: '123 Cầu Giấy', latitude: 21.0285, longitude: 105.8542 }]);
+    warehouses.create.mockResolvedValue({ id: 'wh-c', name: 'Kho C', address: '456 Hoàng Quốc Việt', latitude: 21.045, longitude: 105.79, status: 'active', responsibleUserId: 'sm-1' });
+    users.getUsers.mockResolvedValue({ data: [{ id: 'sm-1', fullName: 'SM Một', email: 'sm1@fixhome.vn', isActive: true, status: 'active' }], meta: { totalPages: 1 } });
+
+    try {
+      const wrapper = mount(ConsoleWarehousesPage, { global: { stubs: { RouterLink: true } } });
+      await flushPromises();
+      expect(wrapper.text()).toContain('21.02850, 105.85420');
+
+      const createFormEl = wrapper.get('form');
+      const inputs = createFormEl.findAll('input');
+      await inputs[0]!.setValue('Kho C');
+      await inputs[1]!.setValue('456 Hoàng Quốc Việt');
+      await inputs[2]!.setValue('21.045');
+      // Missing longitude -> blocked client-side before API call.
+      await createFormEl.find('select').setValue('sm-1');
+      await createFormEl.trigger('submit');
+      await flushPromises();
+      expect(warehouses.create).not.toHaveBeenCalled();
+      expect(wrapper.text()).toContain('Nhập đủ cả vĩ độ và kinh độ');
+
+      await inputs[3]!.setValue('105.79');
+      await createFormEl.trigger('submit');
+      await flushPromises();
+      expect(warehouses.create).toHaveBeenCalledWith({
+        name: 'Kho C',
+        address: '456 Hoàng Quốc Việt',
+        latitude: 21.045,
+        longitude: 105.79,
+        responsibleUserId: 'sm-1',
+      });
+    } finally {
+      auth.userRole = prevRole;
+    }
+  });
 });

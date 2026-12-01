@@ -47,13 +47,13 @@ const movementColumns: ConsoleColumn[] = [
   { key: 'reason', label: 'Lý do' },
 ];
 
-const createForm = ref({ name: '', address: '', responsibleUserId: '' });
+const createForm = ref({ name: '', address: '', latitude: '', longitude: '', responsibleUserId: '' });
 const managers = ref<AdminUserRecord[]>([]);
 const managerLoadError = ref('');
 const selectedManager = computed(() =>
   managers.value.find((manager) => manager.id === selectedWarehouse.value?.responsibleUserId) ?? null);
 const editing = ref<Warehouse | null>(null);
-const editForm = ref({ name: '', address: '', responsibleUserId: '', status: 'active' as 'active' | 'inactive' });
+const editForm = ref({ name: '', address: '', latitude: '', longitude: '', responsibleUserId: '', status: 'active' as 'active' | 'inactive' });
 const warehouseToDelete = ref<Warehouse | null>(null);
 const deleteLoading = ref(false);
 
@@ -159,12 +159,38 @@ onMounted(() => {
 watch([selectedId, activeTab], () => { offset.value = 0; void loadRows(); });
 watch(offset, () => { void loadRows(); });
 
+function parseCoordPair(
+  latVal: string | number | null | undefined,
+  lngVal: string | number | null | undefined,
+): { latitude?: number; longitude?: number; error?: string } {
+  const latTrim = String(latVal ?? '').trim();
+  const lngTrim = String(lngVal ?? '').trim();
+  if (!latTrim && !lngTrim) return {};
+  if (!latTrim || !lngTrim) return { error: 'Nhập đủ cả vĩ độ và kinh độ, hoặc để trống cả hai.' };
+  const latitude = Number(latTrim);
+  const longitude = Number(lngTrim);
+  if (!Number.isFinite(latitude) || latitude < -90 || latitude > 90) {
+    return { error: 'Vĩ độ không hợp lệ (từ -90 đến 90).' };
+  }
+  if (!Number.isFinite(longitude) || longitude < -180 || longitude > 180) {
+    return { error: 'Kinh độ không hợp lệ (từ -180 đến 180).' };
+  }
+  return { latitude, longitude };
+}
+
 async function createWarehouse() {
   if (!isAdmin.value || saving.value || !createForm.value.name.trim() || !createForm.value.responsibleUserId || !managers.value.some((manager) => manager.id === createForm.value.responsibleUserId)) return;
+  const coords = parseCoordPair(createForm.value.latitude, createForm.value.longitude);
+  if (coords.error) { error.value = coords.error; return; }
   saving.value = true; error.value = ''; success.value = '';
   try {
-    const warehouse = await warehousesApi.create({ name: createForm.value.name.trim(), address: createForm.value.address.trim() || undefined, responsibleUserId: createForm.value.responsibleUserId });
-    createForm.value = { name: '', address: '', responsibleUserId: '' };
+    const warehouse = await warehousesApi.create({
+      name: createForm.value.name.trim(),
+      address: createForm.value.address.trim() || undefined,
+      ...(coords.latitude !== undefined && coords.longitude !== undefined ? { latitude: coords.latitude, longitude: coords.longitude } : {}),
+      responsibleUserId: createForm.value.responsibleUserId,
+    });
+    createForm.value = { name: '', address: '', latitude: '', longitude: '', responsibleUserId: '' };
     success.value = 'Đã tạo kho. Kho mới chưa có tồn kho.';
     await loadWarehouses(warehouse.id);
     await loadRows();
@@ -174,15 +200,30 @@ async function createWarehouse() {
 
 function startEdit(warehouse: Warehouse) {
   editing.value = warehouse;
-  editForm.value = { name: warehouse.name, address: warehouse.address ?? '', responsibleUserId: warehouse.responsibleUserId, status: warehouse.status };
+  editForm.value = {
+    name: warehouse.name,
+    address: warehouse.address ?? '',
+    latitude: warehouse.latitude != null ? String(warehouse.latitude) : '',
+    longitude: warehouse.longitude != null ? String(warehouse.longitude) : '',
+    responsibleUserId: warehouse.responsibleUserId,
+    status: warehouse.status,
+  };
 }
 
 async function saveEdit() {
   if (!editing.value || !isAdmin.value || saving.value) return;
   if (!managers.value.some((manager) => manager.id === editForm.value.responsibleUserId)) { error.value = 'Chọn quản lý đang hoạt động.'; return; }
+  const coords = parseCoordPair(editForm.value.latitude, editForm.value.longitude);
+  if (coords.error) { error.value = coords.error; return; }
   saving.value = true; error.value = ''; success.value = '';
   try {
-    await warehousesApi.update(editing.value.id, { name: editForm.value.name.trim(), address: editForm.value.address.trim() || undefined, responsibleUserId: editForm.value.responsibleUserId, status: editForm.value.status });
+    await warehousesApi.update(editing.value.id, {
+      name: editForm.value.name.trim(),
+      address: editForm.value.address.trim() || undefined,
+      ...(coords.latitude !== undefined && coords.longitude !== undefined ? { latitude: coords.latitude, longitude: coords.longitude } : {}),
+      responsibleUserId: editForm.value.responsibleUserId,
+      status: editForm.value.status,
+    });
     editing.value = null; success.value = 'Đã cập nhật kho.'; await loadWarehouses(); await loadRows();
   } catch (reason) { error.value = formatError(reason, 'Chưa cập nhật được kho.'); }
   finally { saving.value = false; }
@@ -295,6 +336,8 @@ function movementKind(kind: string) { return MOVEMENT_KINDS[kind] ?? 'Điều ch
       <form class="mt-3 grid gap-3 md:grid-cols-2" @submit.prevent="createWarehouse">
         <label :class="consoleLabel">Tên kho<input v-model="createForm.name" required maxlength="120" :class="[consoleField, 'w-full']" /></label>
         <label :class="consoleLabel">Địa chỉ<input v-model="createForm.address" maxlength="500" :class="[consoleField, 'w-full']" /></label>
+        <label :class="consoleLabel">Vĩ độ (tùy chọn)<input v-model="createForm.latitude" type="number" step="any" min="-90" max="90" placeholder="VD: 21.0285" :class="[consoleField, 'w-full font-num']" /></label>
+        <label :class="consoleLabel">Kinh độ (tùy chọn)<input v-model="createForm.longitude" type="number" step="any" min="-180" max="180" placeholder="VD: 105.8542" :class="[consoleField, 'w-full font-num']" /></label>
         <label :class="consoleLabel">Quản lý phụ trách<select v-model="createForm.responsibleUserId" required :class="[consoleField, 'w-full']"><option value="" disabled>Chọn quản lý đang hoạt động</option><option v-for="manager in managers" :key="manager.id" :value="manager.id">{{ manager.fullName }} · {{ manager.email }}</option></select></label>
         <div class="flex items-end"><FhButton type="submit" size="sm" :loading="saving" :disabled="!managers.length">Tạo kho</FhButton></div>
       </form>
@@ -311,6 +354,10 @@ function movementKind(kind: string) { return MOVEMENT_KINDS[kind] ?? 'Điều ch
         <div class="flex flex-wrap items-center gap-2.5 pb-1">
           <FhStatusPill :status="selectedWarehouse?.status === 'active' ? 'success' : 'warning'" :label="selectedWarehouse?.status === 'active' ? 'Đang hoạt động' : 'Ngừng hoạt động'" />
           <span class="text-sm text-ink-600">{{ selectedWarehouse?.address || 'Chưa có địa chỉ' }}</span>
+          <span v-if="selectedWarehouse?.latitude != null && selectedWarehouse?.longitude != null" class="font-num text-xs text-ink-500">
+            Tọa độ: {{ selectedWarehouse.latitude.toFixed(5) }}, {{ selectedWarehouse.longitude.toFixed(5) }}
+          </span>
+          <span v-else-if="selectedWarehouse" class="text-xs text-warning-700">Chưa có tọa độ GPS</span>
           <span v-if="isAdmin && selectedWarehouse" class="text-sm text-ink-700">
             Quản lý phụ trách: <strong class="font-semibold text-ink-900">{{ selectedManager?.fullName || 'Chưa xác định' }}</strong>
             <span v-if="selectedManager?.email" class="text-ink-500"> ({{ selectedManager.email }})</span>
@@ -328,6 +375,8 @@ function movementKind(kind: string) { return MOVEMENT_KINDS[kind] ?? 'Điều ch
           <form class="mt-3 grid gap-3 md:grid-cols-2" @submit.prevent="saveEdit">
             <label :class="consoleLabel">Tên kho<input v-model="editForm.name" required maxlength="120" :class="[consoleField, 'w-full']" /></label>
             <label :class="consoleLabel">Địa chỉ<input v-model="editForm.address" maxlength="500" :class="[consoleField, 'w-full']" /></label>
+            <label :class="consoleLabel">Vĩ độ (tùy chọn)<input v-model="editForm.latitude" type="number" step="any" min="-90" max="90" placeholder="VD: 21.0285" :class="[consoleField, 'w-full font-num']" /></label>
+            <label :class="consoleLabel">Kinh độ (tùy chọn)<input v-model="editForm.longitude" type="number" step="any" min="-180" max="180" placeholder="VD: 105.8542" :class="[consoleField, 'w-full font-num']" /></label>
             <label :class="consoleLabel">Quản lý phụ trách<select v-model="editForm.responsibleUserId" required :class="[consoleField, 'w-full']"><option v-for="manager in managers" :key="manager.id" :value="manager.id">{{ manager.fullName }} · {{ manager.email }}</option></select></label>
             <label :class="consoleLabel">Trạng thái<select v-model="editForm.status" :class="[consoleField, 'w-full']"><option value="active">Đang hoạt động</option><option value="inactive">Ngừng hoạt động</option></select></label>
             <div class="flex gap-2"><FhButton type="submit" size="sm" :loading="saving">Lưu thay đổi</FhButton><FhButton type="button" variant="secondary" size="sm" @click="editing = null">Đóng</FhButton></div>

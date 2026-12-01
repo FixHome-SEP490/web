@@ -52,28 +52,51 @@ beforeEach(() => {
 });
 
 describe('warehouse code preparation follows the server answer', () => {
-  it('keeps an issued code on screen with a copy button when the QR image cannot be drawn', async () => {
-    api.prepareWarehouseQr.mockResolvedValue({ allocation: { ...reserved, status: 'ready', tokenVersion: 1 }, qrToken: 'pickup-code-1' });
+  it('never exposes the internal pickup token to the technician and keeps a reissued receipt code copyable if QR drawing fails', async () => {
+    api.prepareWarehouseQr
+      .mockResolvedValueOnce({ allocation: { ...reserved, status: 'ready', tokenVersion: 1 }, qrToken: 'pickup-code-1' });
     qr.toDataURL.mockRejectedValue(new Error('canvas unavailable'));
     const wrapper = mount(ConsolePartRequestsPage, { global: { stubs } });
     await flushPromises();
-    await click(wrapper, 'Chuẩn bị mã kho');
+    await click(wrapper, 'Sẵn sàng giao tại kho');
 
     expect(api.prepareWarehouseQr).toHaveBeenCalledTimes(1);
-    expect(text(wrapper)).toContain('pickup-code-1');
-    expect(text(wrapper)).toContain('Mã lấy hàng một lần');
-    expect(text(wrapper)).not.toContain('Chưa tạo được mã QR');
+    expect(text(wrapper)).not.toContain('pickup-code-1');
+    expect(text(wrapper)).not.toContain('Mã lấy hàng một lần');
+    expect(wrapper.find('[data-testid="copy-pickup-code"]').exists()).toBe(false);
     expect(wrapper.find('img[alt="QR lấy hàng dùng một lần"]').exists()).toBe(false);
-    expect(wrapper.find('[data-testid="copy-pickup-code"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="warehouse-ready-notice"]').exists()).toBe(true);
     expect(wrapper.findAll('button').some((b) => b.text() === 'Xác nhận đã giao trực tiếp')).toBe(true);
+    wrapper.unmount();
+
+    // After handover, reissuing the technician receipt code shows the raw code + copy button cleanly even if canvas fails.
+    const handedOver = { ...reserved, status: 'handed_over', tokenVersion: 2 };
+    api.getWarehouseTasks.mockResolvedValueOnce({ data: [{ ...request, status: 'ready', warehouseAllocation: handedOver }], total: 1 });
+    api.prepareWarehouseQr.mockResolvedValueOnce({ allocation: handedOver, qrToken: 'receipt-code-1' });
+    const reissuedWrapper = mount(ConsolePartRequestsPage, { global: { stubs } });
+    await flushPromises();
+    await click(reissuedWrapper, 'Cấp lại mã nhận');
+    expect(text(reissuedWrapper)).toContain('receipt-code-1');
+    expect(text(reissuedWrapper)).toContain('Đưa mã nhận hàng riêng này cho kỹ thuật viên');
+    expect(reissuedWrapper.find('[data-testid="copy-receipt-code"]').exists()).toBe(true);
+    expect(reissuedWrapper.find('img[alt="QR xác nhận nhận hàng riêng cho kỹ thuật viên"]').exists()).toBe(false);
   });
 
-  it('draws the QR image when it can', async () => {
-    api.prepareWarehouseQr.mockResolvedValue({ allocation: { ...reserved, status: 'ready', tokenVersion: 1 }, qrToken: 'pickup-code-2' });
-    const wrapper = mount(ConsolePartRequestsPage, { global: { stubs } });
+  it('draws only the technician receipt QR image and can recover handover after losing in-session pickup state', async () => {
+    api.getWarehouseTasks.mockResolvedValueOnce({ data: [{ ...request, status: 'ready', warehouseAllocation: { ...reserved, status: 'ready', tokenVersion: 1 } }], total: 1 });
+    api.prepareWarehouseQr.mockResolvedValueOnce({ allocation: { ...reserved, status: 'ready', tokenVersion: 2 }, qrToken: 'pickup-code-2' });
+    api.confirmWarehouseHandover.mockResolvedValueOnce({ allocation: { ...reserved, status: 'handed_over', tokenVersion: 2 }, qrToken: 'receipt-code-2' });
+    const wrapper = mount(ConsolePartRequestsPage, { global: { stubs: { ...stubs, teleport: true } } });
     await flushPromises();
-    await click(wrapper, 'Chuẩn bị mã kho');
-    expect(wrapper.get('img[alt="QR lấy hàng dùng một lần"]').attributes('src')).toBe('data:image/png;base64,AAAA');
+
+    // Even after a page reload while ready, SM can confirm handover without preparing pickup again manually.
+    await click(wrapper, 'Xác nhận đã giao trực tiếp');
+    await click(wrapper, 'Đã giao thực tế');
+    expect(api.prepareWarehouseQr).toHaveBeenCalledTimes(1);
+    expect(api.confirmWarehouseHandover).toHaveBeenCalledWith('pr-qr', expect.objectContaining({ qrToken: 'pickup-code-2' }));
+    expect(text(wrapper)).not.toContain('pickup-code-2');
+    expect(wrapper.get('img[alt="QR xác nhận nhận hàng riêng cho kỹ thuật viên"]').attributes('src')).toBe('data:image/png;base64,AAAA');
+    expect(text(wrapper)).toContain('receipt-code-2');
   });
 
   it('reads the state back after a lost answer and does not send the command again', async () => {
@@ -82,7 +105,7 @@ describe('warehouse code preparation follows the server answer', () => {
     await flushPromises();
     api.getWarehouseAllocation.mockClear();
     api.getWarehouseAllocation.mockResolvedValue({ ...reserved, status: 'ready', tokenVersion: 1 });
-    await click(wrapper, 'Chuẩn bị mã kho');
+    await click(wrapper, 'Sẵn sàng giao tại kho');
 
     expect(api.prepareWarehouseQr).toHaveBeenCalledTimes(1);
     expect(api.getWarehouseAllocation).toHaveBeenCalledTimes(1);
@@ -95,10 +118,10 @@ describe('warehouse code preparation follows the server answer', () => {
     const wrapper = mount(ConsolePartRequestsPage, { global: { stubs } });
     await flushPromises();
     api.getWarehouseAllocation.mockResolvedValue(reserved);
-    await click(wrapper, 'Chuẩn bị mã kho');
+    await click(wrapper, 'Sẵn sàng giao tại kho');
 
     expect(api.prepareWarehouseQr).toHaveBeenCalledTimes(1);
-    expect(text(wrapper)).toContain('Chưa tạo được mã QR lấy hàng');
+    expect(text(wrapper)).toContain('Chưa chuẩn bị được thao tác tại kho');
     expect(text(wrapper)).not.toContain('Kho đã tạo mã mới');
   });
 
@@ -107,9 +130,9 @@ describe('warehouse code preparation follows the server answer', () => {
     const wrapper = mount(ConsolePartRequestsPage, { global: { stubs } });
     await flushPromises();
     api.getWarehouseAllocation.mockRejectedValue(new Error('Network Error'));
-    await click(wrapper, 'Chuẩn bị mã kho');
+    await click(wrapper, 'Sẵn sàng giao tại kho');
 
     expect(api.prepareWarehouseQr).toHaveBeenCalledTimes(1);
-    expect(text(wrapper)).toContain('Chưa tạo được mã QR lấy hàng');
+    expect(text(wrapper)).toContain('Chưa chuẩn bị được thao tác tại kho');
   });
 });

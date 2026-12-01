@@ -87,17 +87,19 @@ describe('faulty part inspection on the manager page', () => {
 
     expect(api.getWarehouseTasks).toHaveBeenCalledOnce();
     expect(api.getAll).not.toHaveBeenCalled();
-    expect(wrapper.get('[data-testid^="part-request-pane-"]').text()).toContain('Chuẩn bị mã kho');
+    expect(wrapper.get('[data-testid^="part-request-pane-"]').text()).toContain('Sẵn sàng giao tại kho');
     expect(wrapper.text()).toContain('Khoảng cách đường thẳng ước tính từ vị trí đặt lịch: ~1.4 km; chưa xác minh đường đi/ETA');
     expect(wrapper.findAll('button').some((button) => button.text() === 'Chuẩn bị xong')).toBe(false);
 
-    await wrapper.findAll('button').find((button) => button.text() === 'Chuẩn bị mã kho')!.trigger('click');
+    await wrapper.findAll('button').find((button) => button.text() === 'Sẵn sàng giao tại kho')!.trigger('click');
     await flushPromises();
     expect(api.prepareWarehouseQr).toHaveBeenCalledWith(request.id, expect.objectContaining({ idempotencyKey: expect.any(String) }));
     const inlineHandover = wrapper.get('[data-testid^="part-request-pane-"]').findAll('button').find((button) => button.text() === 'Xác nhận đã giao trực tiếp');
     expect(inlineHandover).toBeTruthy();
     expect(api.markReady).not.toHaveBeenCalled();
-    expect(wrapper.text()).toContain('Mã lấy hàng một lần · hết hạn trong 15 phút');
+    expect(wrapper.find('[data-testid="warehouse-ready-notice"]').exists()).toBe(true);
+    expect(wrapper.text()).not.toContain('pickup-token');
+    expect(wrapper.text()).not.toContain('Mã lấy hàng một lần');
   });
 
   it('updates the status column right after preparing the code and after the handover, without a reload (BUG DETECTOR 208)', async () => {
@@ -115,7 +117,7 @@ describe('faulty part inspection on the manager page', () => {
     await flushPromises();
     expect(wrapper.get('[data-testid^="part-request-pane-"]').text()).toContain('Chờ chuẩn bị');
 
-    await wrapper.findAll('button').find((b) => b.text() === 'Chuẩn bị mã kho')!.trigger('click');
+    await wrapper.findAll('button').find((b) => b.text() === 'Sẵn sàng giao tại kho')!.trigger('click');
     await flushPromises();
     expect(api.getById).toHaveBeenCalledWith(request.id);
     expect(wrapper.get('[data-testid^="part-request-pane-"]').text()).toContain('Sẵn sàng giao');
@@ -146,7 +148,7 @@ describe('faulty part inspection on the manager page', () => {
     await flushPromises();
     const card = (label: string) => wrapper.findAll('[data-stat-card]').find((d) => d.text().startsWith(label))!.text();
     expect(card('Chờ chuẩn bị')).toContain('9');
-    await wrapper.findAll('button').find((b) => b.text() === 'Chuẩn bị mã kho')!.trigger('click');
+    await wrapper.findAll('button').find((b) => b.text() === 'Sẵn sàng giao tại kho')!.trigger('click');
     await flushPromises();
     expect(card('Chờ chuẩn bị')).toBe('Chờ chuẩn bị8');
     expect(card('Sẵn sàng')).toBe('Sẵn sàng1');
@@ -201,7 +203,7 @@ describe('faulty part inspection on the manager page', () => {
     const wrapper = mount(ConsolePartRequestsPage, { global: { stubs } });
     await flushPromises();
 
-    expect(wrapper.findAll('button').some((button) => ['Cấp lại mã nhận', 'Chuẩn bị mã kho'].includes(button.text()))).toBe(false);
+    expect(wrapper.findAll('button').some((button) => ['Cấp lại mã nhận', 'Sẵn sàng giao tại kho'].includes(button.text()))).toBe(false);
     expect(api.prepareWarehouseQr).not.toHaveBeenCalled();
   });
 
@@ -330,8 +332,6 @@ describe('warehouse handover on the manager page (BUG DETECTOR 83, 84, 85, 89, 9
     api.prepareWarehouseQr.mockResolvedValue({ allocation: ready, qrToken: 'pickup-1' });
     const wrapper = mount(ConsolePartRequestsPage, { global: { stubs: { ...stubs, teleport: true } } });
     await flushPromises();
-    await wrapper.findAll('button').find((b) => b.text() === 'Chuẩn bị mã kho')!.trigger('click');
-    await flushPromises();
     await wrapper.findAll('button').find((b) => b.text() === 'Xác nhận đã giao trực tiếp')!.trigger('click');
     await flushPromises();
     return wrapper;
@@ -390,5 +390,28 @@ describe('warehouse handover on the manager page (BUG DETECTOR 83, 84, 85, 89, 9
     api.getWarehouseAllocation.mockResolvedValue(ready);
     await confirm(wrapper);
     expect(text(wrapper)).toContain('Linh kiện chưa được xuất kho');
+  });
+
+  it('displays route straight-line distance breakdown, order code, and technician contact for SM', async () => {
+    const row = {
+      ...pickupRow({
+        ...ready,
+        originToWarehouseKm: 3.2,
+        warehouseToCustomerKm: 4.5,
+        totalEstimatedKm: 7.7,
+        selectionMode: 'tech_gps_plus_customer',
+      }),
+      serviceOrderCode: 'SO-2026-123',
+      technicianName: 'Nguyễn Văn Thợ',
+      technicianPhone: '0912345678',
+    };
+    api.getWarehouseTasks.mockResolvedValue({ data: [row], total: 1, statusCounts: { ready: 1 } });
+    const wrapper = mount(ConsolePartRequestsPage, { global: { stubs: { ...stubs, teleport: true } } });
+    await flushPromises();
+    const paneText = text(wrapper.get('[data-testid^="part-request-pane-"]'));
+    expect(paneText).toContain('SO-2026-123');
+    expect(paneText).toContain('Nguyễn Văn Thợ');
+    expect(paneText).toContain('0912345678');
+    expect(paneText).toContain('Thợ → Kho ~3.2 km · Kho → Khách ~4.5 km · Tổng ~7.7 km (ước tính đường chim bay');
   });
 });

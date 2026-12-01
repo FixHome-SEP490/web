@@ -298,7 +298,7 @@ export function customerNotificationPath(item: NotificationItem): string | null 
   const refType = (item.referenceType || '').toUpperCase();
   // PART_REQUEST_READY points to a PartRequest, not a ServiceOrder. Resolve
   // its assigned order through the customer-authorized detail endpoint first.
-  if (type === 'PART_REQUEST_READY') return null;
+  if (type.startsWith('PART_REQUEST') || refType === 'PART_REQUEST') return null;
   if (type === 'BOOKING_MATCHING_EXHAUSTED') return `/app/bookings/${item.referenceId}/candidates`;
   // The technician could not make it (PO 20/10/2026): straight to choosing another one.
   if (type === 'TECHNICIAN_RELEASED') return `/app/bookings/${item.referenceId}/candidates?released=1`;
@@ -310,7 +310,9 @@ export function customerNotificationPath(item: NotificationItem): string | null 
 /** Reads the order link from a PartRequest through its role-authorized detail API. */
 export async function resolvePartRequestServiceOrderId(item: NotificationItem): Promise<string | null> {
   const type = (item.type || '').toUpperCase();
-  if (type !== 'PART_REQUEST_READY' || !item.referenceId) return null;
+  const refType = (item.referenceType || '').toUpperCase();
+  const isPartRequestNotice = type.startsWith('PART_REQUEST') || refType === 'PART_REQUEST';
+  if (!isPartRequestNotice || !item.referenceId) return null;
   try {
     const orderId = (await partRequestsApi.getById(item.referenceId)).serviceOrderId?.trim();
     return orderId || null;
@@ -323,7 +325,8 @@ export async function resolvePartRequestServiceOrderId(item: NotificationItem): 
 /** Resolves notification targets that need their server-owned parent reference. */
 export async function resolveCustomerNotificationPath(item: NotificationItem): Promise<string | null> {
   const type = (item.type || '').toUpperCase();
-  if (type === 'PART_REQUEST_READY') {
+  const refType = (item.referenceType || '').toUpperCase();
+  if (type.startsWith('PART_REQUEST') || refType === 'PART_REQUEST') {
     const orderId = await resolvePartRequestServiceOrderId(item);
     return orderId ? `/app/orders/${encodeURIComponent(orderId)}` : null;
   }

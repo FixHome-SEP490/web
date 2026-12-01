@@ -21,9 +21,11 @@ import {
   Clock,
   Undo2,
   Info,
+  MapPin,
 } from 'lucide-vue-next';
 import { FhButton, FhMoney, FhSkeleton } from './index';
 import ShippingShareBreakdown from './ShippingShareBreakdown.vue';
+import DeliveryFeeConsentCard from './DeliveryFeeConsentCard.vue';
 import DeliveryPhysicalPreview from './DeliveryPhysicalPreview.vue';
 import DeliveryOperationsPanel from './DeliveryOperationsPanel.vue';
 import DeliveryTermsPanel from './DeliveryTermsPanel.vue';
@@ -45,7 +47,7 @@ import type { FixHomePart } from '../api/admin-parts.api';
 import { vnDateTimeString } from '../utils/vn-time';
 import { technicianUsageLimit } from '../utils/technician-workflow';
 import { partCustodyQuantities } from '../utils/part-custody-quantities';
-import { canTechnicianAcknowledgeWarehousePickup } from '../utils/warehouse-fulfillment';
+import { canTechnicianAcknowledgeWarehousePickup, warehouseDistanceSummary } from '../utils/warehouse-fulfillment';
 
 const props = defineProps<{
   orderId: string;
@@ -517,10 +519,11 @@ const loadPartRequests = async (quiet = false) => {
 };
 
 async function loadWarehouseAllocations(records: PartRequest[], version: number) {
-  const pickups = records.filter((request) => request.fulfillmentMethod === 'pickup');
+  const routed = records.filter((request) =>
+    request.fulfillmentMethod === 'pickup' || (request.fulfillmentMethod === 'delivery' && request.requestType !== 'warranty' && !isW3Delivery(request)));
   warehouseAllocations.value = {};
   warehouseAllocationErrors.value = {};
-  await Promise.all(pickups.map(async (request) => {
+  await Promise.all(routed.map(async (request) => {
     warehouseAllocationLoading.value[request.id] = true;
     try {
       const allocation = await partRequestsApi.getWarehouseAllocation(request.id);
@@ -532,6 +535,11 @@ async function loadWarehouseAllocations(records: PartRequest[], version: number)
     }
   }));
 }
+const warehouseMapsUrl = (address?: string | null) => {
+  const q = address?.trim();
+  return q ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}` : '';
+};
+
 const warehouseAllocationFor = (request: PartRequest) => warehouseAllocations.value[request.id] ?? null;
 const needsWarehouseReceipt = (request: PartRequest) => request.fulfillmentMethod === 'pickup' && warehouseAllocationFor(request)?.mode === 'warehouse';
 const canReceivePickup = (request: PartRequest) => needsWarehouseReceipt(request)
@@ -863,6 +871,8 @@ const handleReceiveQr = async (requestId: string) => {
   } catch (err: unknown) {
     actionError.value =
       userFacingError(err, 'Mã QR không hợp lệ hoặc không khớp.');
+    // Sync server state in case the request was already confirmed or rotated elsewhere.
+    void refreshParts();
   } finally {
     actionLoading.value = false;
   }
@@ -1631,77 +1641,111 @@ const getStatusBadgeClass = (status: string) => {
             <span class="font-semibold text-ink-800">Lý do:</span> {{ requestReasonText(pr.reason) }}
           </p>
 
-          <section v-if="pr.fulfillmentMethod === 'pickup' && (warehouseAllocationFor(pr)?.mode === 'warehouse' || warehouseAllocationLoading[pr.id] || warehouseAllocationErrors[pr.id])" class="space-y-1 rounded-xl bg-ink-50/80 border border-ink-200/70 px-3.5 py-3 text-xs" :data-testid="`tech-warehouse-allocation-${pr.id}`">
+          <section v-if="(pr.fulfillmentMethod === 'pickup' || (pr.fulfillmentMethod === 'delivery' && !isW3Delivery(pr))) && (warehouseAllocationFor(pr)?.mode === 'warehouse' || warehouseAllocationLoading[pr.id] || warehouseAllocationErrors[pr.id])" class="space-y-1 rounded-xl bg-ink-50/80 border border-ink-200/70 px-3.5 py-3 text-xs" :data-testid="`tech-warehouse-allocation-${pr.id}`">
             <p v-if="warehouseAllocationLoading[pr.id]" class="text-ink-600">Đang kiểm tra kho được phân bổ…</p>
             <p v-else-if="warehouseAllocationErrors[pr.id]" class="text-warning-800">Chưa kiểm tra được trạng thái kho. Không xác nhận nhận hàng cho tới khi được đối chiếu.</p>
             <template v-else-if="warehouseAllocationFor(pr)?.mode === 'warehouse'">
-              <p class="font-semibold text-ink-900">{{ warehouseAllocationFor(pr)?.warehouseName || (warehouseAllocationFor(pr)?.status === 'stock_unavailable' ? 'Chưa có kho phân bổ' : 'Kho linh kiện') }}</p>
+              <div class="flex flex-wrap items-start justify-between gap-2">
+                <p class="font-semibold text-ink-900">{{ warehouseAllocationFor(pr)?.warehouseName || (warehouseAllocationFor(pr)?.status === 'stock_unavailable' ? 'Chưa có kho phân bổ' : 'Kho linh kiện') }}</p>
+                <a
+                  v-if="warehouseAllocationFor(pr)?.warehouseAddress"
+                  :href="warehouseMapsUrl(warehouseAllocationFor(pr)?.warehouseAddress)"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="inline-flex items-center gap-1 font-medium text-brand-700 hover:text-brand-800 hover:underline shrink-0"
+                  :data-testid="`tech-warehouse-directions-${pr.id}`"
+                >
+                  <MapPin :size="12" aria-hidden="true" />
+                  Chỉ đường
+                </a>
+              </div>
               <p v-if="warehouseAllocationFor(pr)?.warehouseAddress" class="text-ink-600">{{ warehouseAllocationFor(pr)?.warehouseAddress }}</p>
+              <p v-if="warehouseAllocationFor(pr)?.warehouseResponsibleName || warehouseAllocationFor(pr)?.warehouseResponsiblePhone" class="text-ink-700" data-testid="tech-warehouse-sm-contact">
+                Quản lý kho:
+                <span class="font-medium text-ink-900">{{ warehouseAllocationFor(pr)?.warehouseResponsibleName || 'Quản lý dịch vụ' }}</span>
+                <template v-if="warehouseAllocationFor(pr)?.warehouseResponsiblePhone">
+                  ·
+                  <a :href="`tel:${warehouseAllocationFor(pr)?.warehouseResponsiblePhone}`" class="font-mono font-medium text-brand-700 hover:underline">{{ warehouseAllocationFor(pr)?.warehouseResponsiblePhone }}</a>
+                </template>
+              </p>
               <p
-                v-if="warehouseAllocationFor(pr)?.distanceReference === 'booking_snapshot' && typeof warehouseAllocationFor(pr)?.estimatedStraightLineKm === 'number'"
+                v-if="warehouseDistanceSummary(warehouseAllocationFor(pr))"
                 class="text-warning-800"
-              >Khoảng cách đường thẳng ước tính từ vị trí đặt lịch: ~{{ warehouseAllocationFor(pr)?.estimatedStraightLineKm?.toFixed(1) }} km; chưa xác minh đường đi/ETA</p>
+              >{{ warehouseDistanceSummary(warehouseAllocationFor(pr)) }}</p>
               <p v-else-if="warehouseAllocationFor(pr)?.reviewRequired" class="text-warning-800">Chưa xác minh khoảng cách; quản lý cần kiểm tra. Không có km hoặc thời gian ước tính.</p>
               <p v-if="warehouseAllocationFor(pr)?.status === 'stock_unavailable'" class="text-warning-800">Không có kho FixHome nào đủ toàn bộ linh kiện yêu cầu. Thợ tự chuẩn bị; hệ thống không tự động tính phí linh kiện tự mua. Yêu cầu này không phát QR.</p>
               <FhButton v-if="pr.requestType === 'pre_repair' && pr.status === 'requested' && warehouseAllocationFor(pr)?.status === 'stock_unavailable'"
                 variant="secondary" size="sm" :disabled="actionLoading"
                 @click="cancelUnavailablePreRepair(pr.id)">Dừng yêu cầu kho, tự chuẩn bị</FhButton>
-              <p v-else-if="warehouseAllocationFor(pr)?.status === 'reserved' || warehouseAllocationFor(pr)?.status === 'ready'" class="text-ink-700">Đang chờ quản lý bàn giao trực tiếp. Chưa có xác nhận đã cấp linh kiện.</p>
-              <p v-else-if="warehouseAllocationFor(pr)?.status === 'handed_over'" class="font-medium text-brand-800">Quản lý đã bàn giao thực tế. Nhập mã QR nhận hàng riêng do quản lý đưa cho bạn.</p>
+              <p v-else-if="warehouseAllocationFor(pr)?.status === 'reserved'" class="text-ink-700">{{ pr.fulfillmentMethod === 'delivery' ? 'Kho đã giữ đủ linh kiện và đang chuẩn bị đóng gói giao hàng.' : 'Kho đã giữ đủ linh kiện và đang chuẩn bị. Vui lòng chờ thông báo sẵn sàng từ quản lý kho.' }}</p>
+              <p v-else-if="warehouseAllocationFor(pr)?.status === 'ready'" class="font-medium text-brand-800">{{ pr.fulfillmentMethod === 'delivery' ? 'Kho đã đóng gói & tạo mã QR dán đơn; chờ quản lý chụp ảnh bàn giao giao hàng.' : 'Linh kiện đã sẵn sàng tại kho. Đến kho gặp quản lý để bàn giao trực tiếp và nhận mã QR xác nhận.' }}</p>
+              <p v-else-if="warehouseAllocationFor(pr)?.status === 'handed_over'" class="font-medium text-brand-800">{{ pr.fulfillmentMethod === 'delivery' ? 'Đơn đang được giao tới bạn. Quét hoặc nhập mã QR dán trên gói hàng để xác nhận đã nhận.' : 'Quản lý đã bàn giao thực tế. Nhập mã QR nhận hàng riêng (hiệu lực 48 giờ) do quản lý đưa cho bạn.' }}</p>
               <p v-else-if="warehouseAllocationFor(pr)?.status === 'received'" class="font-medium text-success-700">Đã xác nhận nhận linh kiện.</p>
             </template>
           </section>
 
           <!-- Delivery Shipping & Terms Panels if applicable -->
           <div v-if="pr.fulfillmentMethod === 'delivery'" class="space-y-2">
-            <p
-              v-if="pr.serviceOrderId === orderId && pr.requestType === 'additional' && isDeliveryPhysicalRequestId(pr.id)"
-              class="px-0.5 text-xs text-ink-500"
-              data-testid="tech-delivery-flow-hint"
-            >
-              Quy trình giao qua ĐVVC: Quản lý kho đề xuất → Khách &amp; Thợ đồng ý → Kho bàn giao &amp; rời kho → Thợ xác nhận đã nhận.
-            </p>
-            <p
-              v-else-if="pr.requestType !== 'additional'"
-              class="rounded-[var(--radius-sm)] bg-ink-50 px-3 py-2 text-xs text-ink-600"
-              data-testid="tech-delivery-non-additional-hint"
-            >
-              Hình thức giao tận nơi cho phiếu trước sửa chữa hoặc bảo hành chưa có thao tác xác nhận giao nhận trực tuyến; liên hệ Quản lý kho để nhận linh kiện hoặc đặt lại nhận tại kho.
-            </p>
-            <div
-              v-if="pr.serviceOrderId === orderId && isDeliveryPhysicalRequestId(pr.id)"
-              class="rounded-[var(--radius-md)] border border-ink-200/80 bg-ink-25/50 divide-y divide-ink-100 overflow-hidden"
-            >
-              <DeliveryPhysicalPreview
-                :request-id="pr.id"
-                :fulfillment-method="pr.fulfillmentMethod"
-                audience="technician"
-                embedded
+            <template v-if="isW3Delivery(pr)">
+              <p
+                v-if="pr.serviceOrderId === orderId && pr.requestType === 'additional' && isDeliveryPhysicalRequestId(pr.id)"
+                class="px-0.5 text-xs text-ink-500"
+                data-testid="tech-delivery-flow-hint"
+              >
+                Quy trình giao qua ĐVVC: Quản lý kho đề xuất → Khách &amp; Thợ đồng ý → Kho bàn giao &amp; rời kho → Thợ xác nhận đã nhận.
+              </p>
+              <p
+                v-else-if="pr.requestType !== 'additional'"
+                class="rounded-[var(--radius-sm)] bg-ink-50 px-3 py-2 text-xs text-ink-600"
+                data-testid="tech-delivery-non-additional-hint"
+              >
+                Hình thức giao tận nơi cho phiếu trước sửa chữa hoặc bảo hành chưa có thao tác xác nhận giao nhận trực tuyến; liên hệ Quản lý kho để nhận linh kiện hoặc đặt lại nhận tại kho.
+              </p>
+              <div
+                v-if="pr.serviceOrderId === orderId && isDeliveryPhysicalRequestId(pr.id)"
+                class="rounded-[var(--radius-md)] border border-ink-200/80 bg-ink-25/50 divide-y divide-ink-100 overflow-hidden"
+              >
+                <DeliveryPhysicalPreview
+                  :request-id="pr.id"
+                  :fulfillment-method="pr.fulfillmentMethod"
+                  audience="technician"
+                  embedded
+                />
+                <DeliveryOperationsPanel
+                  :request-id="pr.id"
+                  :fulfillment-method="pr.fulfillmentMethod"
+                  :request-type="pr.requestType"
+                  :shipping-fee="pr.shippingFee"
+                  audience="technician"
+                  :source-owner-id="pr.technicianId"
+                  embedded
+                />
+                <DeliveryTermsPanel
+                  v-if="pr.requestType === 'additional' && pr.shippingFee > 0"
+                  :request-id="pr.id"
+                  :request-type="pr.requestType"
+                  :fulfillment-method="pr.fulfillmentMethod"
+                  :shipping-fee="pr.shippingFee"
+                  audience="technician"
+                  :technician-id="pr.technicianId"
+                  embedded
+                  :delivery-completed="displayPartRequestStatus(pr) === 'received' || pr.status.toLowerCase() === 'completed'"
+                />
+                <div v-if="pr.shippingFee > 0 || pr.shippingPolicyVersion" class="px-4 py-3 text-xs text-brand-700 font-medium">
+                  <ShippingShareBreakdown :snapshot="pr" role="technician" :fulfillment-method="pr.fulfillmentMethod" />
+                </div>
+              </div>
+            </template>
+            <template v-else-if="pr.requestType !== 'warranty'">
+              <DeliveryFeeConsentCard
+                :request="pr"
+                role="technician"
+                @updated="void refreshParts()"
               />
-              <DeliveryOperationsPanel
-                :request-id="pr.id"
-                :fulfillment-method="pr.fulfillmentMethod"
-                :request-type="pr.requestType"
-                :shipping-fee="pr.shippingFee"
-                audience="technician"
-                :source-owner-id="pr.technicianId"
-                embedded
-              />
-              <DeliveryTermsPanel
-                v-if="pr.requestType === 'additional' && pr.shippingFee > 0"
-                :request-id="pr.id"
-                :request-type="pr.requestType"
-                :fulfillment-method="pr.fulfillmentMethod"
-                :shipping-fee="pr.shippingFee"
-                audience="technician"
-                :technician-id="pr.technicianId"
-                embedded
-                :delivery-completed="displayPartRequestStatus(pr) === 'received' || pr.status.toLowerCase() === 'completed'"
-              />
-              <div v-if="pr.shippingFee > 0 || pr.shippingPolicyVersion" class="px-4 py-3 text-xs text-brand-700 font-medium">
+              <div v-if="pr.shippingFee > 0 || pr.shippingPolicyVersion" class="px-1 text-xs text-brand-700 font-medium">
                 <ShippingShareBreakdown :snapshot="pr" role="technician" :fulfillment-method="pr.fulfillmentMethod" />
               </div>
-            </div>
+            </template>
           </div>
 
           <!-- Pending Preparation State -->
@@ -1735,7 +1779,7 @@ const getStatusBadgeClass = (status: string) => {
             <div class="flex items-center justify-between">
               <div class="flex items-center gap-2 text-brand-900 font-bold">
                 <QrCode :size="16" class="text-brand-600 shrink-0" />
-                <span>{{ needsWarehouseReceipt(pr) ? 'Nhập mã nhận riêng sau khi quản lý bàn giao' : 'Linh kiện đã sẵn sàng bàn giao!' }}</span>
+                <span>{{ pr.fulfillmentMethod === 'delivery' ? 'Quét hoặc nhập mã QR dán trên gói hàng' : needsWarehouseReceipt(pr) ? 'Nhập mã nhận riêng sau khi quản lý bàn giao' : 'Linh kiện đã sẵn sàng bàn giao!' }}</span>
               </div>
               <div class="flex items-center gap-2">
                 <FhButton

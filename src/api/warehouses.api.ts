@@ -10,6 +10,8 @@ export interface Warehouse {
   id: string;
   name: string;
   address: string | null;
+  latitude: number | null;
+  longitude: number | null;
   status: WarehouseStatus;
   responsibleUserId: string;
   createdAt: string;
@@ -19,6 +21,8 @@ export interface Warehouse {
 export interface WarehousePayload {
   name: string;
   address?: string;
+  latitude?: number;
+  longitude?: number;
   responsibleUserId: string;
 }
 
@@ -96,6 +100,12 @@ function integer(value: unknown, field: string): number {
   return parsed;
 }
 
+function coordOrNull(value: unknown): number | null {
+  if (value == null || value === '') return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
 function normalizeWarehouse(value: unknown): Warehouse {
   if (!isRecord(value)) throw new Error('Backend returned an invalid warehouse response.');
   const status = value.status;
@@ -104,6 +114,8 @@ function normalizeWarehouse(value: unknown): Warehouse {
     id: requiredString(value.id, 'id'),
     name: requiredString(value.name, 'name'),
     address: value.address == null ? null : String(value.address),
+    latitude: coordOrNull(value.latitude),
+    longitude: coordOrNull(value.longitude),
     status,
     responsibleUserId: requiredString(value.responsibleUserId, 'responsible user.'),
     createdAt: String(value.createdAt ?? ''),

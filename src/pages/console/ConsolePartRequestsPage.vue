@@ -23,6 +23,7 @@ import {
   Info,
   MapPin,
   Route,
+  Camera,
   Copy,
   X,
 } from 'lucide-vue-next';
@@ -53,7 +54,10 @@ import { userFacingError } from '../../utils/user-facing-error';
 import { partCustodyQuantities } from '../../utils/part-custody-quantities';
 import { faultyBucket } from '../../utils/warranty-claim';
 import { usePartReturnsRefresh } from '../../composables/usePartReturnsRefresh';
-import { canConfirmWarehouseHandover, warehouseIssuedTokenSlot, warehouseQrAction, warehouseQrOpen } from '../../utils/warehouse-fulfillment';
+import { onResync, whileOffline } from '../../services/live-updates';
+import { eventsTouch, onAnyOrderChange } from '../../services/order-change-bus';
+import { chatSocketService } from '../../services/chat-socket.service';
+import { canConfirmWarehouseHandover, warehouseDistanceSummary, warehouseIssuedTokenSlot, warehouseQrAction, warehouseQrOpen } from '../../utils/warehouse-fulfillment';
 
 const auth = useAuthStore();
 const canOperate = computed(() => auth.hasRole('SERVICE_MANAGER'));
@@ -79,6 +83,12 @@ const sortOrder = ref<'newest' | 'oldest'>('newest');
 
 const qrModalRequest = ref<PartRequest | null>(null);
 const deliveryHasQuote = ref<Record<string, boolean>>({});
+const deliveryFeeDraft = ref<Record<string, string>>({});
+const deliveryNoteDraft = ref<Record<string, string>>({});
+const deliveryCourierDraft = ref<Record<string, string>>({});
+const deliveryDispatchFiles = ref<Record<string, File | null>>({});
+const deliveryQrImages = ref<Record<string, string>>({});
+const deliveryPhotoUrls = ref<Record<string, string>>({});
 
 const selectedId = ref<string | null>(null);
 const selected = computed(() => requests.value.find((row) => row.id === selectedId.value) ?? requests.value[0] ?? null);
@@ -90,7 +100,17 @@ watch(
     if (typeof window !== 'undefined' && detailPane.value) {
       detailPane.value.scrollTop = 0;
     }
+    const row = selected.value;
+    if (row && row.fulfillmentMethod === 'delivery' && !isW3Delivery(row)) {
+      if (deliveryFeeDraft.value[row.id] === undefined) {
+        deliveryFeeDraft.value[row.id] = String(row.deliveryProposedShippingFee ?? row.shippingFee ?? 0);
+      }
+      if (row.qrToken && !deliveryQrImages.value[row.id]) {
+        void renderDeliveryQr(row.id, row.qrToken);
+      }
+    }
   },
+  { immediate: true },
 );
 
 function selectRequest(row: PartRequest) {
@@ -253,10 +273,12 @@ const setStatusFilter = (val: string) => {
   statusFilter.value = val;
 };
 
-const loadData = async () => {
+const loadData = async (options: { silent?: boolean } = {}) => {
   const version = ++loadVersion;
-  loading.value = true;
-  loadError.value = false;
+  if (!options.silent) {
+    loading.value = true;
+    loadError.value = false;
+  }
   try {
     const getRequests = canOperate.value ? partRequestsApi.getWarehouseTasks : partRequestsApi.getAll;
     const res = await getRequests({
@@ -277,21 +299,23 @@ const loadData = async () => {
     void loadVisibleCustody(res.data, version);
   } catch {
     if (version !== loadVersion) return;
-    requests.value = [];
-    loadError.value = true;
+    if (!options.silent) {
+      requests.value = [];
+      loadError.value = true;
+    }
   } finally {
-    if (version === loadVersion) loading.value = false;
+    if (version === loadVersion && !options.silent) loading.value = false;
   }
 };
 
 async function loadWarehouseAllocations(rows: PartRequest[], version: number) {
-  const pickups = rows.filter((row) => row.fulfillmentMethod === 'pickup');
+  const routed = rows.filter((row) => row.fulfillmentMethod === 'pickup' || (row.fulfillmentMethod === 'delivery' && row.requestType !== 'warranty' && !isW3Delivery(row)));
   const next: Record<string, WarehouseAllocation | null> = {};
-  for (const row of pickups) if (row.id in allocations.value) next[row.id] = allocations.value[row.id];
+  for (const row of routed) if (row.id in allocations.value) next[row.id] = allocations.value[row.id];
   allocations.value = next;
   allocationErrors.value = {};
-  for (const row of pickups) if (row.warehouseAllocation) allocations.value[row.id] = row.warehouseAllocation;
-  const missing = pickups.filter((row) => row.warehouseAllocation === undefined);
+  for (const row of routed) if (row.warehouseAllocation) allocations.value[row.id] = row.warehouseAllocation;
+  const missing = routed.filter((row) => row.warehouseAllocation === undefined);
   for (const row of missing) allocationLoading.value[row.id] = true;
   await Promise.all(missing.map(async (row) => {
     try {
@@ -318,9 +342,129 @@ async function refreshRequestRow(requestId: string) {
     if (version !== loadVersion) return;
     const current = requests.value.find((row) => row.id === requestId);
     if (!current) return;
+    if (fresh.warehouseAllocation) allocations.value[requestId] = fresh.warehouseAllocation;
     replaceRow({ ...current, ...fresh, warehouseAllocation: fresh.warehouseAllocation ?? current.warehouseAllocation });
   } catch {
     // refresh non-fatal
+  }
+}
+
+async function renderReceiptQr(requestId: string, token: string) {
+  try {
+    const image = await QRCode.toDataURL(token, { width: 220 });
+    warehouseQrImages.value[requestId] = { pickup: '', receipt: image };
+  } catch {
+    warehouseQrImages.value[requestId] = { pickup: '', receipt: '' };
+  }
+}
+
+async function renderDeliveryQr(requestId: string, token: string) {
+  try {
+    deliveryQrImages.value[requestId] = await QRCode.toDataURL(token, { width: 220 });
+  } catch {
+    deliveryQrImages.value[requestId] = '';
+  }
+}
+
+const canOperateDelivery = (request: PartRequest) => {
+  if (!canOperate.value || request.fulfillmentMethod !== 'delivery' || request.requestType === 'warranty' || isW3Delivery(request)) return false;
+  const allocation = allocationFor(request);
+  if (allocation?.mode === 'warehouse' && allocation.warehouseId) {
+    return allocation.responsibleUserId === auth.user?.id;
+  }
+  return true;
+};
+
+async function submitDeliveryFeeAdjustment(request: PartRequest) {
+  if (!canOperateDelivery(request) || actionLoading.value) return;
+  const raw = String(deliveryFeeDraft.value[request.id] ?? '').trim();
+  const parsed = Number(raw);
+  if (!/^(0|[1-9]\d*)$/.test(raw) || !Number.isSafeInteger(parsed) || parsed < 0) {
+    showToast('error', 'Nhập phí giao hàng hợp lệ (số nguyên >= 0 VND).');
+    return;
+  }
+  actionLoading.value = true;
+  try {
+    const updated = await partRequestsApi.adjustDeliveryFee(request.id, {
+      shippingFee: parsed,
+      note: deliveryNoteDraft.value[request.id]?.trim() || undefined,
+    });
+    replaceRow({ ...request, ...updated, warehouseAllocation: request.warehouseAllocation });
+    showToast('success', 'Đã gửi đề xuất điều chỉnh phí giao hàng cho Khách hàng và Kỹ thuật viên.');
+  } catch (error) {
+    showToast('error', userFacingError(error, 'Chưa cập nhật được phí giao hàng.'));
+  } finally {
+    actionLoading.value = false;
+  }
+}
+
+async function handlePrepareDelivery(request: PartRequest) {
+  if (!canOperateDelivery(request) || actionLoading.value) return;
+  actionLoading.value = true;
+  try {
+    const result = await partRequestsApi.prepareDelivery(request.id, { idempotencyKey: crypto.randomUUID() });
+    if (result.allocation) allocations.value[request.id] = result.allocation;
+    replaceRow({ ...request, ...result.request, warehouseAllocation: result.allocation ?? request.warehouseAllocation });
+    if (result.qrToken) await renderDeliveryQr(request.id, result.qrToken);
+    showToast('success', 'Đã chuẩn bị xong và tạo mã QR dán đơn. Khi bàn giao giao hàng, chụp/tải ảnh xác thực để chuyển Đang giao.');
+  } catch (error) {
+    showToast('error', userFacingError(error, 'Chưa chuẩn bị được đơn giao linh kiện.'));
+  } finally {
+    actionLoading.value = false;
+  }
+}
+
+async function handleRotateDeliveryQr(request: PartRequest) {
+  if (!canOperateDelivery(request) || actionLoading.value) return;
+  actionLoading.value = true;
+  try {
+    const updated = await partRequestsApi.regenerateQr(request.id);
+    replaceRow({ ...request, ...updated, warehouseAllocation: request.warehouseAllocation });
+    if (updated.qrToken) await renderDeliveryQr(request.id, updated.qrToken);
+    showToast('success', 'Đã tạo lại mã QR dán đơn mới. Mã cũ không còn hiệu lực.');
+  } catch (error) {
+    showToast('error', userFacingError(error, 'Chưa tạo lại được mã QR dán đơn.'));
+  } finally {
+    actionLoading.value = false;
+  }
+}
+
+function onDeliveryFileSelected(requestId: string, event: Event) {
+  const input = event.target as HTMLInputElement;
+  deliveryDispatchFiles.value[requestId] = input.files?.[0] ?? null;
+}
+
+async function handleDispatchDelivery(request: PartRequest) {
+  if (!canOperateDelivery(request) || actionLoading.value) return;
+  const file = deliveryDispatchFiles.value[request.id];
+  if (!file) {
+    showToast('error', 'Vui lòng chụp hoặc chọn ảnh xác thực trước khi chuyển sang Đang giao.');
+    return;
+  }
+  actionLoading.value = true;
+  try {
+    const result = await partRequestsApi.dispatchDelivery(request.id, {
+      file,
+      idempotencyKey: crypto.randomUUID(),
+      courierReference: deliveryCourierDraft.value[request.id]?.trim() || undefined,
+    });
+    if (result.allocation) allocations.value[request.id] = result.allocation;
+    replaceRow({ ...request, ...result.request, warehouseAllocation: result.allocation ?? request.warehouseAllocation });
+    deliveryDispatchFiles.value[request.id] = null;
+    showToast('success', 'Đã xác nhận đang giao hàng kèm ảnh xác thực và xuất tồn kho.');
+  } catch (error) {
+    showToast('error', userFacingError(error, 'Chưa chuyển sang trạng thái đang giao được.'));
+  } finally {
+    actionLoading.value = false;
+  }
+}
+
+async function loadDeliveryDispatchPhoto(request: PartRequest) {
+  try {
+    const res = await partRequestsApi.getDeliveryDispatchPhoto(request.id);
+    deliveryPhotoUrls.value[request.id] = res.url;
+  } catch (error) {
+    showToast('error', userFacingError(error, 'Chưa tải được ảnh xác thực giao hàng.'));
   }
 }
 
@@ -340,7 +484,7 @@ async function prepareWarehouseQr(request: PartRequest) {
       allocationErrors.value[request.id] = '';
       showToast('error', 'Kho đã tạo mã mới nhưng câu trả lời không về tới trình duyệt. Mã chỉ hiển thị một lần; khi cần thì bấm tạo mã lần nữa, mã vừa tạo sẽ hết hiệu lực.');
     } else {
-      const message = userFacingError(error, 'Chưa tạo được mã QR lấy hàng.');
+      const message = userFacingError(error, 'Chưa chuẩn bị được thao tác tại kho.');
       allocationErrors.value[request.id] = message;
       showToast('error', message);
     }
@@ -350,6 +494,7 @@ async function prepareWarehouseQr(request: PartRequest) {
   allocations.value[request.id] = result.allocation;
   allocationErrors.value[request.id] = '';
   const receipt = warehouseIssuedTokenSlot(result.allocation?.status) === 'receipt';
+  // Keep Pickup Token strictly internal in memory; never render/expose it as a QR to give to the technician.
   warehouseTokens.value[request.id] = receipt ? { pickup: null, receipt: result.qrToken } : { pickup: result.qrToken, receipt: null };
   warehouseQrImages.value[request.id] = { pickup: '', receipt: '' };
   actionLoading.value = false;
@@ -358,26 +503,64 @@ async function prepareWarehouseQr(request: PartRequest) {
     showToast('error', 'Mã chỉ hiển thị một lần. Nếu không còn, tạo mã mới để xoay mã cũ.');
     return;
   }
-  try {
-    const image = await QRCode.toDataURL(result.qrToken, { width: 220 });
-    warehouseQrImages.value[request.id] = receipt ? { pickup: '', receipt: image } : { pickup: image, receipt: '' };
-  } catch {
-    // text fallback
+  if (!receipt) {
+    showToast('success', 'Linh kiện đã sẵn sàng tại kho. Khi kỹ thuật viên đến nhận, bấm "Xác nhận đã giao trực tiếp" để tạo QR cho thợ.');
+    return;
   }
+  await renderReceiptQr(request.id, result.qrToken);
 }
 
 async function confirmPhysicalHandover(request: PartRequest) {
-  const pickup = warehouseTokens.value[request.id]?.pickup;
+  let pickup = warehouseTokens.value[request.id]?.pickup;
   const allocation = allocationFor(request);
   if (actionLoading.value) return;
-  if (!canConfirmWarehouseHandover(auth.userRole, auth.user?.id, allocation) || !pickup) {
+  if (!canConfirmWarehouseHandover(auth.userRole, auth.user?.id, allocation)) {
     handoverTarget.value = null;
     showToast('error', allocation?.status === 'handed_over'
       ? 'Phiếu này đã bàn giao rồi. Đưa mã nhận hàng cho kỹ thuật viên hoặc cấp lại mã nhận.'
-      : 'Mã lấy hàng không còn trong phiên. Tạo lại mã kho rồi xác nhận giao.');
+      : 'Trạng thái cấp phát kho chưa sẵn sàng để xác nhận bàn giao trực tiếp.');
     return;
   }
   actionLoading.value = true;
+  if (!pickup) {
+    // Re-acquire an internal one-time pickup token automatically after page reload or >15m timeout.
+    try {
+      const prepared = await partRequestsApi.prepareWarehouseQr(request.id, { idempotencyKey: crypto.randomUUID() });
+      allocations.value[request.id] = prepared.allocation;
+      allocationErrors.value[request.id] = '';
+      if (warehouseIssuedTokenSlot(prepared.allocation?.status) === 'receipt') {
+        warehouseTokens.value[request.id] = { pickup: null, receipt: prepared.qrToken };
+        handoverTarget.value = null;
+        actionLoading.value = false;
+        showToast('success', 'Kho đã ghi nhận bàn giao trước đó. Đưa mã nhận hàng riêng cho kỹ thuật viên.');
+        if (prepared.qrToken) await renderReceiptQr(request.id, prepared.qrToken);
+        return;
+      }
+      pickup = prepared.qrToken;
+      warehouseTokens.value[request.id] = { pickup: prepared.qrToken, receipt: null };
+    } catch (prepError) {
+      handoverTarget.value = null;
+      const actual = await partRequestsApi.getWarehouseAllocation(request.id).catch(() => null);
+      if (actual) allocations.value[request.id] = actual;
+      if (actual?.status === 'handed_over' || actual?.status === 'received') {
+        warehouseTokens.value[request.id] = { pickup: null, receipt: null };
+        allocationErrors.value[request.id] = '';
+        showToast('success', 'Kho đã ghi nhận bàn giao trước đó. Bấm "Cấp lại mã nhận" để lấy mã nhận hàng cho kỹ thuật viên; không bấm giao lại.');
+      } else {
+        const message = userFacingError(prepError, 'Chưa chuẩn bị được phiên xác thực bàn giao tại kho.');
+        allocationErrors.value[request.id] = message;
+        showToast('error', `${message} Linh kiện chưa được xuất kho.`);
+      }
+      actionLoading.value = false;
+      return;
+    }
+    if (!pickup) {
+      handoverTarget.value = null;
+      actionLoading.value = false;
+      showToast('error', 'Không nhận được phiên xác thực bàn giao từ kho. Vui lòng thử lại.');
+      return;
+    }
+  }
   let result: Awaited<ReturnType<typeof partRequestsApi.confirmWarehouseHandover>>;
   try {
     result = await partRequestsApi.confirmWarehouseHandover(request.id, { qrToken: pickup, idempotencyKey: crypto.randomUUID() });
@@ -390,9 +573,12 @@ async function confirmPhysicalHandover(request: PartRequest) {
       allocationErrors.value[request.id] = '';
       showToast('success', 'Kho đã ghi nhận bàn giao trước đó. Bấm "Cấp lại mã nhận" để lấy mã nhận hàng cho kỹ thuật viên; không bấm giao lại.');
     } else {
+      if (warehouseTokens.value[request.id]) {
+        warehouseTokens.value[request.id] = { pickup: null, receipt: warehouseTokens.value[request.id].receipt };
+      }
       const message = userFacingError(error, 'Chưa xác nhận được bàn giao thực tế.');
       allocationErrors.value[request.id] = message;
-      showToast('error', `${message} Linh kiện chưa được xuất kho; kiểm tra mã lấy hàng rồi thử lại.`);
+      showToast('error', `${message} Linh kiện chưa được xuất kho; bấm "Xác nhận đã giao trực tiếp" để thử lại.`);
     }
     actionLoading.value = false;
     return;
@@ -407,11 +593,7 @@ async function confirmPhysicalHandover(request: PartRequest) {
     return;
   }
   showToast('success', 'Đã xác nhận bàn giao thực tế; tồn kho đã được xuất. Đưa mã nhận hàng riêng cho kỹ thuật viên.');
-  try {
-    warehouseQrImages.value[request.id] = { pickup: '', receipt: await QRCode.toDataURL(result.qrToken, { width: 220 }) };
-  } catch {
-    warehouseQrImages.value[request.id] = { pickup: '', receipt: '' };
-  }
+  await renderReceiptQr(request.id, result.qrToken);
 }
 
 onMounted(() => {
@@ -432,9 +614,35 @@ usePartReturnsRefresh(async () => {
   await Promise.all([loadReturnsWaiting(), loadVisibleCustody(requests.value, loadVersion)]);
 });
 
+let queueRefreshTimer: ReturnType<typeof setTimeout> | undefined;
+let queueDisposed = false;
+const scheduleQueueRefresh = () => {
+  if (queueDisposed || (typeof document !== 'undefined' && document.visibilityState === 'hidden')) return;
+  clearTimeout(queueRefreshTimer);
+  queueRefreshTimer = setTimeout(() => {
+    if (!queueDisposed) void loadData({ silent: true });
+  }, 150);
+};
+const stopOrderQueueRefresh = onAnyOrderChange((events) => {
+  if (eventsTouch(events, ['part'])) scheduleQueueRefresh();
+});
+const stopResyncQueueRefresh = onResync(() => scheduleQueueRefresh());
+const stopSocketQueueRefresh = chatSocketService.subscribe({
+  onNotificationNew: (event) => {
+    if (event.type.toUpperCase().startsWith('PART_REQUEST')) scheduleQueueRefresh();
+  },
+});
+const stopOfflineQueueRefresh = whileOffline(() => loadData({ silent: true }), 20000);
+
 const refreshData = async () => { await Promise.all([loadData(), loadReturnsWaiting()]); };
 watch(canOperate, () => { custodyByOrder.value = {}; void refreshData(); });
 onUnmounted(() => {
+  queueDisposed = true;
+  clearTimeout(queueRefreshTimer);
+  stopOrderQueueRefresh();
+  stopResyncQueueRefresh();
+  stopSocketQueueRefresh();
+  stopOfflineQueueRefresh();
   ++loadVersion; ++custodyReadVersion; ++returnsWaitingVersion;
 });
 
@@ -528,8 +736,9 @@ const regenerateQr = async () => {
 
 const requestCode = (req: PartRequest) => `PR-${req.id.substring(0, 8).toUpperCase()}`;
 const isOpen = (req: PartRequest) => ['requested', 'ready', 'delivering'].includes(req.status.toLowerCase());
-const hasQr = (req: PartRequest) => ['ready', 'delivering'].includes(req.status.toLowerCase()) && !!req.qrToken && (req.fulfillmentMethod === 'delivery' || allocationFor(req)?.mode === 'legacy');
-const canDeliver = (req: PartRequest) => req.status.toLowerCase() === 'ready' && req.fulfillmentMethod === 'delivery';
+const isRoutedDelivery = (req: PartRequest) => req.fulfillmentMethod === 'delivery' && !isW3Delivery(req) && allocationFor(req)?.mode === 'warehouse';
+const hasQr = (req: PartRequest) => ['ready', 'delivering'].includes(req.status.toLowerCase()) && !!req.qrToken && !isRoutedDelivery(req) && (req.fulfillmentMethod === 'delivery' || allocationFor(req)?.mode === 'legacy');
+const canDeliver = (req: PartRequest) => req.status.toLowerCase() === 'ready' && req.fulfillmentMethod === 'delivery' && !isRoutedDelivery(req);
 const canMarkLegacyPickupReady = (req: PartRequest) => req.fulfillmentMethod === 'pickup' && allocationFor(req)?.mode === 'legacy';
 const typeLabel = (type: string) => (type === 'pre_repair' ? 'Trước sửa chữa' : type === 'quotation' ? 'Báo giá tại chỗ' : type === 'warranty' ? 'Bảo hành' : 'Phát sinh');
 const faultyBucketOf = (req: PartRequest) => faultyBucket(req.items);
@@ -1025,15 +1234,15 @@ function getIssuedQty(req: PartRequest, item: PartRequestItem) {
             <!-- Action buttons for operators -->
             <div class="flex flex-wrap items-center justify-end gap-2">
               <FhButton
-                v-if="warehouseTokens[selected.id]?.pickup && canConfirmWarehouseHandover(auth.userRole, auth.user?.id, allocationFor(selected))"
+                v-if="canConfirmWarehouseHandover(auth.userRole, auth.user?.id, allocationFor(selected))"
                 variant="primary" size="sm" :disabled="actionLoading" @click="handoverTarget = selected"
               >Xác nhận đã giao trực tiếp</FhButton>
               <FhButton
                 v-else-if="canPreparePickupQr(selected)"
                 variant="primary" size="sm" :disabled="actionLoading" @click="prepareWarehouseQr(selected)"
-              >{{ allocationFor(selected)?.status === 'handed_over' ? 'Cấp lại mã nhận' : 'Chuẩn bị mã kho' }}</FhButton>
+              >{{ allocationFor(selected)?.status === 'handed_over' ? 'Cấp lại mã nhận' : 'Sẵn sàng giao tại kho' }}</FhButton>
               <FhButton
-                v-else-if="!canPreparePickupQr(selected) && canOperate && selected.status.toLowerCase() === 'requested' && !isW3Delivery(selected) && (selected.fulfillmentMethod === 'delivery' || canMarkLegacyPickupReady(selected))"
+                v-else-if="!canPreparePickupQr(selected) && canOperate && selected.status.toLowerCase() === 'requested' && !isW3Delivery(selected) && !isRoutedDelivery(selected) && (selected.fulfillmentMethod === 'delivery' || canMarkLegacyPickupReady(selected))"
                 variant="primary" size="sm" :disabled="actionLoading" @click="handleMarkReady(selected)"
               >Chuẩn bị xong</FhButton>
               <FhButton
@@ -1141,6 +1350,22 @@ function getIssuedQty(req: PartRequest, item: PartRequestItem) {
               </div>
 
               <div class="space-y-2 text-xs sm:text-sm">
+                <div v-if="selected.serviceOrderCode" class="flex justify-between items-baseline gap-2">
+                  <span class="text-slate-500 shrink-0">Mã đơn sửa chữa</span>
+                  <span class="font-mono font-semibold text-slate-900 text-right">{{ selected.serviceOrderCode }}</span>
+                </div>
+
+                <div v-if="selected.technicianName || selected.technicianPhone" class="flex justify-between items-baseline gap-2">
+                  <span class="text-slate-500 shrink-0">Kỹ thuật viên</span>
+                  <span class="text-right text-slate-900">
+                    <span class="font-medium">{{ selected.technicianName || 'Kỹ thuật viên' }}</span>
+                    <template v-if="selected.technicianPhone">
+                      ·
+                      <a :href="`tel:${selected.technicianPhone}`" class="font-mono font-medium text-blue-600 hover:underline">{{ selected.technicianPhone }}</a>
+                    </template>
+                  </span>
+                </div>
+
                 <div class="flex justify-between items-baseline gap-2">
                   <span class="text-slate-500 shrink-0">Kho xuất</span>
                   <span class="font-medium text-slate-900 text-right truncate">
@@ -1188,7 +1413,7 @@ function getIssuedQty(req: PartRequest, item: PartRequestItem) {
                     Quản lý đã bàn giao thực tế; tồn đã xuất.
                   </span>
                   <span v-else-if="allocationFor(selected)?.status === 'ready'" class="text-blue-700 font-medium">
-                    Đã có mã lấy hàng; đang chờ bàn giao thực tế.
+                    Linh kiện đã sẵn sàng tại kho; đang chờ bàn giao trực tiếp cho kỹ thuật viên.
                   </span>
                   <span v-else-if="allocationFor(selected)?.status === 'reserved'" class="text-blue-700 font-medium">
                     Đã giữ toàn bộ linh kiện tại một kho.
@@ -1211,31 +1436,25 @@ function getIssuedQty(req: PartRequest, item: PartRequestItem) {
 
                 <!-- Distance -->
                 <p
-                  v-if="allocationFor(selected)?.distanceReference === 'booking_snapshot' && typeof allocationFor(selected)?.estimatedStraightLineKm === 'number'"
+                  v-if="warehouseDistanceSummary(allocationFor(selected))"
                   class="text-xs text-slate-500"
                 >
                   <Route :size="14" class="text-slate-400 shrink-0 inline mr-1" aria-hidden="true" />
-                  Khoảng cách đường thẳng ước tính từ vị trí đặt lịch: <span class="font-mono font-medium text-slate-800">~{{ allocationFor(selected)?.estimatedStraightLineKm?.toFixed(1) }} km</span>; chưa xác minh đường đi/ETA
+                  {{ warehouseDistanceSummary(allocationFor(selected)) }}
                 </p>
                 <p v-else-if="allocationFor(selected)?.reviewRequired" class="text-xs text-slate-500">
                   <Route :size="14" class="text-slate-400 shrink-0 inline mr-1" aria-hidden="true" />
                   Chưa xác minh khoảng cách; quản lý cần kiểm tra. Không có km hoặc thời gian ước tính.
                 </p>
-                <p v-else-if="typeof allocationFor(selected)?.estimatedStraightLineKm === 'number'" class="text-xs text-slate-500">
-                  <Route :size="14" class="text-slate-400 shrink-0 inline mr-1" aria-hidden="true" />
-                  Khoảng cách: ~{{ allocationFor(selected)?.estimatedStraightLineKm?.toFixed(1) }} km (chưa xác minh đường đi/ETA)
-                </p>
 
-                <!-- In-place Warehouse QR and Handover confirmations -->
-                <div v-if="warehouseTokens[selected.id]?.pickup && canOperate && allocationFor(selected)?.responsibleUserId === auth.user?.id" class="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-slate-50/80 p-3 mt-2">
-                  <img v-if="warehouseQrImages[selected.id]?.pickup" :src="warehouseQrImages[selected.id]?.pickup" alt="QR lấy hàng dùng một lần" class="h-32 w-32 rounded-lg border border-slate-200 bg-white p-1" />
-                  <div class="min-w-0 flex-1 space-y-2">
-                    <p class="text-xs font-semibold text-slate-900">Mã lấy hàng một lần · hết hạn trong 15 phút</p>
-                    <p class="break-all font-mono text-xs text-slate-700 select-all">{{ warehouseTokens[selected.id]?.pickup }}</p>
-                    <FhButton variant="secondary" size="sm" data-testid="copy-pickup-code" @click="copyToken(warehouseTokens[selected.id]?.pickup ?? '')">
-                      {{ copiedInline === warehouseTokens[selected.id]?.pickup ? 'Đã chép mã' : 'Sao chép mã' }}
-                    </FhButton>
-                  </div>
+                <!-- Warehouse handover state (Pickup token stays strictly internal; only Receipt QR is issued for the technician) -->
+                <div
+                  v-if="allocationFor(selected)?.status === 'ready' && canOperate && allocationFor(selected)?.responsibleUserId === auth.user?.id"
+                  class="rounded-xl border border-sky-200 bg-sky-50/70 p-3 mt-2 text-xs text-sky-900 space-y-1"
+                  data-testid="warehouse-ready-notice"
+                >
+                  <p class="font-semibold">Linh kiện đã sẵn sàng tại kho</p>
+                  <p>Khi kỹ thuật viên đến nhận, bấm <strong>Xác nhận đã giao trực tiếp</strong> để xuất kho và tạo mã QR nhận hàng riêng (hiệu lực 48 giờ) cho kỹ thuật viên quét.</p>
                 </div>
 
                 <div v-if="warehouseTokens[selected.id]?.receipt && canOperate && allocationFor(selected)?.responsibleUserId === auth.user?.id" class="flex flex-wrap items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 mt-2">
@@ -1255,53 +1474,247 @@ function getIssuedQty(req: PartRequest, item: PartRequestItem) {
           <!-- Delivery operations panels if applicable -->
           <div v-if="selected.fulfillmentMethod === 'delivery'" class="space-y-3">
             <ShippingShareBreakdown :snapshot="selected" role="manager" :fulfillment-method="selected.fulfillmentMethod" />
+            <template v-if="isW3Delivery(selected)">
+              <div
+                v-if="!canOperate"
+                class="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-700"
+                data-testid="delivery-manager-role-hint"
+              >
+                Chỉ tài khoản Quản lý dịch vụ được gán phụ trách kho mới có quyền thao tác đề xuất và bàn giao cho đơn vị giao hàng.
+              </div>
+              <div
+                v-else-if="selected.requestType !== 'additional'"
+                class="rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-800"
+                data-testid="delivery-request-type-hint"
+              >
+                Luồng điều phối giao tận nơi trực tuyến hiện chỉ áp dụng cho yêu cầu Phát sinh (đã được khách duyệt). Với phiếu Trước sửa chữa hoặc Bảo hành, kho phối hợp bàn giao trực tiếp.
+              </div>
+              <div
+                v-else-if="!isDeliveryPhysicalRequestId(selected.id)"
+                class="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-700"
+                data-testid="delivery-legacy-id-hint"
+              >
+                Mã yêu cầu này chưa thuộc phạm vi điều phối giao nhận trực tuyến W3.
+              </div>
+              <div
+                v-if="selected.requestType === 'additional' && selected.shippingFee >= 0 && isDeliveryPhysicalRequestId(selected.id)"
+                class="rounded-[var(--radius-md)] border border-slate-200 bg-white divide-y divide-slate-100 overflow-hidden"
+              >
+                <DeliveryOperationsPanel
+                  :key="`ops-${selected.id}`"
+                  :request-id="selected.id"
+                  :fulfillment-method="selected.fulfillmentMethod"
+                  :request-type="selected.requestType"
+                  :shipping-fee="selected.shippingFee"
+                  audience="manager"
+                  embedded
+                  @quote-state="deliveryHasQuote[selected.id] = $event"
+                />
+                <DeliveryTermsPanel
+                  v-if="selected.shippingFee > 0 && deliveryHasQuote[selected.id]"
+                  :key="`terms-${selected.id}`"
+                  :request-id="selected.id"
+                  :request-type="selected.requestType"
+                  :fulfillment-method="selected.fulfillmentMethod"
+                  :shipping-fee="selected.shippingFee"
+                  audience="manager"
+                  :technician-id="selected.technicianId"
+                  embedded
+                  :delivery-completed="isConfirmedReceived(selected)"
+                />
+              </div>
+            </template>
+
+            <!-- Simplified Delivery Workflow: Optimal Warehouse -> Adjust Fee (optional) -> Pack & 1 QR -> Photo-verified Dispatch -> Tech Scans QR -->
             <div
-              v-if="!canOperate"
-              class="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-700"
-              data-testid="delivery-manager-role-hint"
+              v-else-if="selected.requestType !== 'warranty'"
+              class="rounded-2xl border border-slate-200 bg-white p-4 space-y-4"
+              data-testid="delivery-simplified-panel"
             >
-              Chỉ tài khoản Quản lý dịch vụ được gán phụ trách kho mới có quyền thao tác đề xuất và bàn giao cho đơn vị giao hàng.
-            </div>
-            <div
-              v-else-if="selected.requestType !== 'additional'"
-              class="rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-800"
-              data-testid="delivery-request-type-hint"
-            >
-              Luồng điều phối giao tận nơi trực tuyến hiện chỉ áp dụng cho yêu cầu Phát sinh (đã được khách duyệt). Với phiếu Trước sửa chữa hoặc Bảo hành, kho phối hợp bàn giao trực tiếp.
-            </div>
-            <div
-              v-else-if="!isDeliveryPhysicalRequestId(selected.id)"
-              class="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-700"
-              data-testid="delivery-legacy-id-hint"
-            >
-              Mã yêu cầu này chưa thuộc phạm vi điều phối giao nhận trực tuyến W3.
-            </div>
-            <div
-              v-if="selected.requestType === 'additional' && selected.shippingFee >= 0 && isDeliveryPhysicalRequestId(selected.id)"
-              class="rounded-[var(--radius-md)] border border-slate-200 bg-white divide-y divide-slate-100 overflow-hidden"
-            >
-              <DeliveryOperationsPanel
-                :key="`ops-${selected.id}`"
-                :request-id="selected.id"
-                :fulfillment-method="selected.fulfillmentMethod"
-                :request-type="selected.requestType"
-                :shipping-fee="selected.shippingFee"
-                audience="manager"
-                embedded
-                @quote-state="deliveryHasQuote[selected.id] = $event"
-              />
-              <DeliveryTermsPanel
-                v-if="selected.shippingFee > 0 && deliveryHasQuote[selected.id]"
-                :key="`terms-${selected.id}`"
-                :request-id="selected.id"
-                :request-type="selected.requestType"
-                :fulfillment-method="selected.fulfillmentMethod"
-                :shipping-fee="selected.shippingFee"
-                audience="manager"
-                :technician-id="selected.technicianId"
-                embedded
-                :delivery-completed="isConfirmedReceived(selected)"
-              />
+              <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
+                <div>
+                  <h3 class="text-sm font-semibold text-slate-900">Điều phối giao hàng bằng QR &amp; Ảnh xác thực</h3>
+                  <p class="text-xs text-slate-500">
+                    {{ allocationFor(selected)?.warehouseName ? `Kho điều phối tối ưu: ${allocationFor(selected)?.warehouseName}` : 'Chờ xử lý giao hàng' }}
+                  </p>
+                </div>
+                <span
+                  v-if="selected.deliveryFeeStatus === 'pending_consent'"
+                  class="rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-medium text-amber-800"
+                >Chờ Khách &amp; Thợ đồng ý phí ship</span>
+                <span
+                  v-else-if="selected.deliveryFeeStatus === 'agreed'"
+                  class="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700"
+                >Đã thống nhất phí ship</span>
+                <span
+                  v-else-if="selected.deliveryFeeStatus === 'rejected'"
+                  class="rounded-full bg-rose-50 px-2.5 py-0.5 text-[11px] font-medium text-rose-700"
+                >Cần điều chỉnh lại phí ship</span>
+              </div>
+
+              <div v-if="!canOperate" class="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
+                Chế độ chỉ đọc. Chỉ Quản lý dịch vụ được phân công phụ trách kho mới có thể điều chỉnh phí, đóng gói tạo QR và xác nhận giao hàng.
+              </div>
+              <div v-else-if="!canOperateDelivery(selected)" class="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                Đơn giao linh kiện này được điều về kho do Quản lý dịch vụ khác phụ trách.
+              </div>
+              <div v-else-if="allocationFor(selected)?.status === 'stock_unavailable'" class="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                Hiện không có kho FixHome nào đủ toàn bộ linh kiện để xuất giao.
+              </div>
+              <template v-else>
+                <!-- Step 1: Fee Review / Adjustment while status === 'requested' -->
+                <div v-if="selected.status.toLowerCase() === 'requested'" class="space-y-3">
+                  <div class="rounded-xl border border-slate-100 bg-slate-50/70 p-3.5 space-y-2.5">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                      <span class="text-xs font-semibold text-slate-800">Bước 1 · Điều chỉnh phí ship (nếu cần)</span>
+                      <span class="text-xs text-slate-500">Hiện tại: <strong class="font-mono text-slate-900">{{ Number(selected.shippingFee || 0).toLocaleString('vi-VN') }} ₫</strong></span>
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <label class="text-xs text-slate-600 block">
+                        Phí giao đề xuất (VND)
+                        <input
+                          v-model="deliveryFeeDraft[selected.id]"
+                          type="number"
+                          min="0"
+                          step="1000"
+                          data-testid="delivery-adjust-fee-input"
+                          class="mt-1 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                        />
+                      </label>
+                      <label class="text-xs text-slate-600 block">
+                        Ghi chú cho Khách &amp; Thợ (tùy chọn)
+                        <input
+                          v-model="deliveryNoteDraft[selected.id]"
+                          type="text"
+                          maxlength="500"
+                          placeholder="VD: Điều chỉnh theo cước GrabExpress"
+                          data-testid="delivery-adjust-note-input"
+                          class="mt-1 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                        />
+                      </label>
+                    </div>
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                      <p v-if="selected.deliveryFeeStatus === 'pending_consent'" class="text-xs text-amber-700">
+                        Đã gửi mức {{ Number(selected.deliveryProposedShippingFee ?? 0).toLocaleString('vi-VN') }} ₫ · Khách: {{ selected.deliveryCustomerConsentedAt ? 'Đã đồng ý' : 'Chờ' }} · Thợ: {{ selected.deliveryTechnicianConsentedAt ? 'Đã đồng ý' : 'Chờ' }}
+                      </p>
+                      <p v-else class="text-[11px] text-slate-500">Nếu giữ nguyên phí hiện tại, bỏ qua bước gửi lại và bấm Chuẩn bị hàng bên dưới.</p>
+                      <FhButton variant="secondary" size="sm" :disabled="actionLoading" data-testid="delivery-send-fee-btn" @click="submitDeliveryFeeAdjustment(selected)">
+                        Gửi Khách &amp; Thợ đồng ý
+                      </FhButton>
+                    </div>
+                  </div>
+
+                  <!-- Step 2 Trigger: Pack & Generate 1 Parcel QR -->
+                  <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-100 bg-blue-50/50 p-3.5">
+                    <div class="space-y-0.5">
+                      <p class="text-xs font-semibold text-slate-900">Bước 2 · Chuẩn bị hàng &amp; Xuất QR dán đơn</p>
+                      <p class="text-xs text-slate-600">Khi đóng gói xong, tạo 1 mã QR để dán lên gói linh kiện giao đi.</p>
+                    </div>
+                    <FhButton
+                      variant="primary"
+                      size="sm"
+                      :disabled="actionLoading || selected.deliveryFeeStatus === 'pending_consent' || selected.deliveryFeeStatus === 'rejected'"
+                      data-testid="delivery-prepare-qr-btn"
+                      @click="handlePrepareDelivery(selected)"
+                    >
+                      Chuẩn bị hàng &amp; tạo QR
+                    </FhButton>
+                  </div>
+                </div>
+
+                <!-- Step 2 Active + Step 3 (Photo required before DELIVERING) when status === 'ready' -->
+                <div v-else-if="selected.status.toLowerCase() === 'ready'" class="space-y-3">
+                  <div v-if="selected.qrToken" class="flex flex-wrap items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50/60 p-3.5" data-testid="delivery-parcel-qr-box">
+                    <img
+                      v-if="deliveryQrImages[selected.id]"
+                      :src="deliveryQrImages[selected.id]"
+                      alt="Mã QR dán lên đơn giao linh kiện"
+                      class="h-28 w-28 rounded-lg border border-slate-200 bg-white p-1"
+                    />
+                    <div class="min-w-0 flex-1 space-y-1.5">
+                      <p class="text-xs font-semibold text-emerald-800">Mã QR dán lên gói hàng (Thợ sẽ quét mã này khi nhận)</p>
+                      <p class="break-all font-mono text-xs text-slate-800 select-all" data-testid="delivery-qr-token-text">{{ selected.qrToken }}</p>
+                      <div class="flex flex-wrap gap-2">
+                        <FhButton variant="secondary" size="sm" @click="copyToken(selected.qrToken)">
+                          {{ copiedInline === selected.qrToken ? 'Đã chép mã' : 'Sao chép mã' }}
+                        </FhButton>
+                        <FhButton variant="secondary" size="sm" :disabled="actionLoading" @click="handleRotateDeliveryQr(selected)">
+                          Tạo lại QR
+                        </FhButton>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="rounded-xl border border-blue-200 bg-blue-50/40 p-3.5 space-y-2.5" data-testid="delivery-dispatch-photo-box">
+                    <p class="text-xs font-semibold text-slate-900">Bước 3 · Chụp/tải ảnh xác thực để chuyển Đang giao</p>
+                    <p class="text-xs text-slate-600">Bắt buộc có ảnh chụp gói hàng đã dán QR hoặc bàn giao cho đơn vị vận chuyển mới chuyển được sang trạng thái Đang giao.</p>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <label class="text-xs text-slate-700 block">
+                        Ảnh xác thực giao hàng (bắt buộc)
+                        <input
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp"
+                          data-testid="delivery-dispatch-file-input"
+                          class="mt-1 block w-full rounded-lg border border-dashed border-slate-300 bg-white p-1.5 text-xs text-slate-600 cursor-pointer"
+                          @change="onDeliveryFileSelected(selected.id, $event)"
+                        />
+                        <span v-if="deliveryDispatchFiles[selected.id]" class="mt-1 block text-[11px] font-medium text-emerald-700">
+                          Đã chọn: {{ deliveryDispatchFiles[selected.id]?.name }}
+                        </span>
+                      </label>
+                      <label class="text-xs text-slate-700 block">
+                        Mã vận đơn / Shipper (tùy chọn)
+                        <input
+                          v-model="deliveryCourierDraft[selected.id]"
+                          type="text"
+                          maxlength="256"
+                          placeholder="VD: GRAB-001 hoặc SĐT shipper"
+                          data-testid="delivery-courier-ref-input"
+                          class="mt-1 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                        />
+                      </label>
+                    </div>
+                    <div class="flex justify-end">
+                      <FhButton
+                        variant="primary"
+                        size="sm"
+                        :disabled="actionLoading || !deliveryDispatchFiles[selected.id]"
+                        data-testid="delivery-dispatch-submit-btn"
+                        @click="handleDispatchDelivery(selected)"
+                      >
+                        <Camera :size="14" aria-hidden="true" />
+                        Xác nhận đang giao hàng
+                      </FhButton>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Step 4: Delivering / Received status + signed dispatch photo viewer -->
+                <div v-else-if="['delivering', 'received', 'completed'].includes(selected.status.toLowerCase())" class="space-y-2.5">
+                  <div class="rounded-xl border border-slate-100 bg-slate-50 p-3 text-xs space-y-1.5">
+                    <p class="font-medium text-slate-800">
+                      {{ selected.status.toLowerCase() === 'delivering'
+                        ? 'Đơn đang được giao tới kỹ thuật viên. Chờ kỹ thuật viên quét mã QR dán trên gói hàng để hoàn tất.'
+                        : 'Kỹ thuật viên đã quét mã QR và xác nhận nhận linh kiện.' }}
+                    </p>
+                    <p v-if="selected.deliveryCourierReference" class="text-slate-600">
+                      Mã vận đơn / Shipper: <span class="font-mono font-medium text-slate-900">{{ selected.deliveryCourierReference }}</span>
+                    </p>
+                    <div v-if="selected.hasDeliveryDispatchPhoto" class="pt-1 space-y-2">
+                      <FhButton variant="secondary" size="sm" @click="loadDeliveryDispatchPhoto(selected)">
+                        <Camera :size="14" aria-hidden="true" />
+                        {{ deliveryPhotoUrls[selected.id] ? 'Tải lại ảnh xác thực' : 'Xem ảnh xác thực giao hàng' }}
+                      </FhButton>
+                      <img
+                        v-if="deliveryPhotoUrls[selected.id]"
+                        :src="deliveryPhotoUrls[selected.id]"
+                        alt="Ảnh xác thực bàn giao giao hàng"
+                        class="max-h-52 rounded-lg border border-slate-200 object-cover"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </template>
             </div>
           </div>
 

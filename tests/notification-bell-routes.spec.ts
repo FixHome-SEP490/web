@@ -99,6 +99,12 @@ describe('Notification bell role-safe references', () => {
     expect(get).toHaveBeenCalledWith('/part-requests/part-1');
   });
 
+  it('resolves non-ready PART_REQUEST notices for technicians through parent order lookup', async () => {
+    const get = vi.spyOn(apiClient, 'get').mockResolvedValue({ data: { data: { id: 'part-2', serviceOrderId: 'order-2' } } });
+    await clickNotice('TECHNICIAN', notification({ type: 'PART_REQUEST_STOCK_UNAVAILABLE', referenceType: 'PART_REQUEST', referenceId: 'part-2' }), '/tech/jobs/order-2');
+    expect(get).toHaveBeenCalledWith('/part-requests/part-2');
+  });
+
   it.each(['SERVICE_MANAGER', 'ADMIN'])('opens the check-in face review page for %s', async role => {
     await clickNotice(role, notification({ type: 'CHECKIN_FACE_REVIEW_REQUIRED', referenceType: 'SERVICE_ORDER', referenceId: 'order-1' }), '/console/checkin-faces');
   });

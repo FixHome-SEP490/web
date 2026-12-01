@@ -60,10 +60,10 @@ describe('TechnicianPartsSection inside the job page', () => {
     partRequestsApi.getWarehouseAllocation.mockResolvedValue({ partRequestId: 'pr-1', mode: 'legacy', status: null });
   });
 
-  it('labels Backend warehouse distance as estimated straight-line distance from booking location', async () => {
+  it('labels Backend warehouse distance as estimated straight-line distance from booking location and links to directions', async () => {
     partRequestsApi.getByOrderId.mockResolvedValue([request('requested')]);
     partRequestsApi.getWarehouseAllocation.mockResolvedValue({
-      partRequestId: 'pr-1', mode: 'warehouse', status: 'reserved', warehouseName: 'Kho 20',
+      partRequestId: 'pr-1', mode: 'warehouse', status: 'reserved', warehouseName: 'Kho 20', warehouseAddress: '123 Cầu Giấy, Hà Nội',
       estimatedStraightLineKm: 1.4, distanceReference: 'booking_snapshot', reviewRequired: true,
     });
     const wrapper = mount(TechnicianPartsSection, { props: { orderId: 'so-1', orderStatus: 'UNDER_REPAIR' }, global: { stubs } });
@@ -71,6 +71,7 @@ describe('TechnicianPartsSection inside the job page', () => {
     expect(wrapper.get('[data-testid="tech-warehouse-allocation-pr-1"]').text()).toContain(
       'Khoảng cách đường thẳng ước tính từ vị trí đặt lịch: ~1.4 km; chưa xác minh đường đi/ETA',
     );
+    expect(wrapper.get('[data-testid="tech-warehouse-directions-pr-1"]').attributes('href')).toContain('google.com/maps/search');
     expect(wrapper.text()).not.toContain('Không có km hoặc thời gian ước tính.');
     wrapper.unmount();
   });
@@ -84,6 +85,30 @@ describe('TechnicianPartsSection inside the job page', () => {
     const wrapper = mount(TechnicianPartsSection, { props: { orderId: 'so-1', orderStatus: 'UNDER_REPAIR' }, global: { stubs } });
     await flushPromises();
     expect(wrapper.get('[data-testid="tech-warehouse-allocation-pr-1"]').text()).toContain('Không có km hoặc thời gian ước tính.');
+    wrapper.unmount();
+  });
+
+  it('displays customer round-trip straight-line distance and SM contact when provided by Backend', async () => {
+    partRequestsApi.getByOrderId.mockResolvedValue([request('ready')]);
+    partRequestsApi.getWarehouseAllocation.mockResolvedValue({
+      partRequestId: 'pr-1',
+      mode: 'warehouse',
+      status: 'ready',
+      warehouseName: 'Kho B',
+      warehouseAddress: '45 Lê Lợi',
+      warehouseResponsibleName: 'Trần Quản Lý',
+      warehouseResponsiblePhone: '0987654321',
+      originToWarehouseKm: 2.5,
+      warehouseToCustomerKm: 2.5,
+      totalEstimatedKm: 5.0,
+      selectionMode: 'customer_round_trip',
+    });
+    const wrapper = mount(TechnicianPartsSection, { props: { orderId: 'so-1', orderStatus: 'UNDER_REPAIR' }, global: { stubs } });
+    await flushPromises();
+    const box = wrapper.get('[data-testid="tech-warehouse-allocation-pr-1"]').text();
+    expect(box).toContain('Trần Quản Lý');
+    expect(box).toContain('0987654321');
+    expect(box).toContain('Đang ở nhà khách · Nhà khách ↔ Kho ~2.5 km · Tổng khứ hồi ~5.0 km (ước tính đường chim bay');
     wrapper.unmount();
   });
 
@@ -838,6 +863,7 @@ describe('TechnicianPartsSection inside the job page', () => {
       requestType: 'additional',
       fulfillmentMethod: 'delivery',
       shippingFee: 35000,
+      w3DeliveryStage: 'ENROLLED',
     }]);
 
     const wrapper = mount(TechnicianPartsSection, {
@@ -865,17 +891,27 @@ describe('TechnicianPartsSection inside the job page', () => {
     wrapper.unmount();
   });
 
-  it('shows non-additional delivery hint on technician pre-repair delivery requests', async () => {
+  it('shows legacy non-additional delivery hint only for legacy W3 cohorts and shows simplified fee consent for new delivery requests', async () => {
     partRequestsApi.getByOrderId.mockResolvedValue([{
       ...request('requested'),
       id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
       requestType: 'pre_repair',
       fulfillmentMethod: 'delivery',
       shippingFee: 0,
+      w3DeliveryStage: 'ENROLLED',
+    }, {
+      ...request('requested'),
+      id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+      requestType: 'additional',
+      fulfillmentMethod: 'delivery',
+      shippingFee: 25000,
+      deliveryFeeStatus: 'pending_consent',
+      deliveryProposedShippingFee: 25000,
+      deliveryShippingNote: 'Phí giao nhanh',
     }]);
 
     const wrapper = mount(TechnicianPartsSection, {
-      props: { orderId: 'so-1', orderStatus: 'ACCEPTED' },
+      props: { orderId: 'so-1', orderStatus: 'UNDER_REPAIR' },
       global: {
         stubs: {
           ...stubs,
@@ -887,6 +923,9 @@ describe('TechnicianPartsSection inside the job page', () => {
     await flushPromises();
 
     expect(wrapper.get('[data-testid="tech-delivery-non-additional-hint"]').text()).toContain('chưa có thao tác xác nhận giao nhận trực tuyến');
+    const consentCard = wrapper.get('[data-testid="delivery-fee-consent-cccccccc-cccc-4ccc-8ccc-cccccccccccc"]');
+    expect(consentCard.text()).toContain('Phí giao nhanh');
+    expect(consentCard.find('[data-testid="delivery-fee-accept"]').exists()).toBe(true);
     wrapper.unmount();
   });
 });
