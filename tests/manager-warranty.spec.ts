@@ -431,6 +431,16 @@ describe('ConsoleWarrantyPage', () => {
     await flushPromises();
     expect(failed.text()).toContain('Không có quyền.');
   });
+
+  it('renders column-aligned skeleton rows while the queue is loading', () => {
+    asRole('service_manager');
+    apiClientMock.get.mockImplementationOnce(() => new Promise(() => {}));
+    const wrapper = mount(ConsoleWarrantyPage, { global: { stubs: routerStub } });
+    const skeletonRows = wrapper.findAll('tbody tr[aria-busy="true"]');
+    expect(skeletonRows.length).toBe(6);
+    expect(skeletonRows[0].findAll('td').length).toBe(7);
+    expect(wrapper.text()).not.toContain('Hiển thị 0 – 0 trong 0 yêu cầu');
+  });
 });
 
 describe('support helpers for the manager console', () => {

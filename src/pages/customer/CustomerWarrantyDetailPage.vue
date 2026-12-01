@@ -3,10 +3,10 @@
 // change of the claim, its visit, its photos and the technician's position, and this page reads again.
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import { ArrowLeft, CalendarClock, ExternalLink, ShieldCheck, User } from 'lucide-vue-next';
+import { ArrowLeft, CalendarClock, ExternalLink } from 'lucide-vue-next';
 import { useQueryClient } from '@tanstack/vue-query';
 import { toast } from 'vue-sonner';
-import { FhButton, FhSkeleton, FhTimeline } from '../../components';
+import { FhButton, FhSkeleton, FhStatusPill, FhTimeline } from '../../components';
 import BookingSessionPicker from '../../components/customer/BookingSessionPicker.vue';
 import WarrantyClaimCard from '../../components/customer/WarrantyClaimCard.vue';
 import { describeCoverage, ordersApi, type WarrantyClaimView, type WarrantyCoverageRecord } from '../../api/orders.api';
@@ -15,7 +15,8 @@ import { queryKeys } from '../../lib/query-keys';
 import { onResync, whileOffline } from '../../services/live-updates';
 import { getSupportErrorMessage } from '../console/support-cases.utils';
 import type { BookingSlot, SessionOption } from '../../utils/booking-session';
-import { claimDisplayMeta, warrantyClaimToneClasses } from '../../utils/warranty-claim';
+import { formatDateTimeVN } from '../../utils/formatters';
+import { claimDisplayMeta, claimToneToPillStatus } from '../../utils/warranty-claim';
 import { chosenSessionLabel } from '../../utils/warranty-schedule';
 import { warrantyTimelineSteps } from '../../utils/warranty-timeline';
 
@@ -111,94 +112,124 @@ const onCardUpdated = (updated: WarrantyClaimView) => {
 </script>
 
 <template>
-  <div class="mx-auto w-full max-w-5xl space-y-5 px-4 py-6 sm:px-6" data-testid="customer-warranty-detail">
-    <router-link
-      to="/app/warranties"
-      class="inline-flex items-center gap-1.5 rounded-lg px-1 py-0.5 text-sm font-medium text-ink-600 transition-colors hover:text-ink-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
-    >
-      <ArrowLeft :size="16" aria-hidden="true" /> Bảo hành
-    </router-link>
+  <div class="w-full space-y-5 pb-12" data-testid="customer-warranty-detail">
+    <!-- Top bar: back link on left, original order shortcut on right -->
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <router-link
+        to="/app/warranties"
+        class="inline-flex h-9 items-center gap-1.5 rounded-lg text-sm font-medium text-ink-600 transition-colors hover:text-ink-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 whitespace-nowrap"
+      >
+        <ArrowLeft :size="16" aria-hidden="true" /> Bảo hành
+      </router-link>
 
-    <FhSkeleton v-if="loading" class="h-64 w-full rounded-2xl" />
-    <p v-else-if="error && !claim" role="alert" class="rounded-2xl border border-danger-200 bg-danger-50 p-4 text-sm text-danger-700">
-      Không tải được yêu cầu bảo hành.
-      <button type="button" class="font-semibold underline" @click="refetch()">Thử lại</button>
-    </p>
+      <router-link
+        v-if="claim?.order"
+        :to="`/app/orders/${claim.order.id}`"
+        class="inline-flex h-9 items-center gap-1.5 rounded-xl border border-ink-200 bg-white px-3 text-xs sm:text-sm font-semibold text-brand-700 shadow-2xs transition-colors hover:border-brand-200 hover:bg-brand-50/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 whitespace-nowrap"
+        data-testid="warranty-order-link"
+      >
+        Xem đơn gốc <span class="font-num">#{{ claim.order.code }}</span> <ExternalLink :size="14" aria-hidden="true" />
+      </router-link>
+    </div>
+
+    <!-- Loading: 2-column shape mirroring Customer detail layout -->
+    <div v-if="loading" class="animate-slide-up-delay-1 space-y-5" aria-busy="true" aria-label="Đang tải yêu cầu bảo hành">
+      <div class="rounded-2xl border border-ink-200 bg-white p-5 sm:p-6 space-y-3">
+        <FhSkeleton width="45%" height="26px" />
+        <FhSkeleton width="30%" height="16px" />
+        <FhSkeleton width="65%" height="44px" rounded="md" />
+      </div>
+      <div class="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1.45fr)_minmax(20rem,1fr)] lg:items-start">
+        <div class="rounded-2xl border border-ink-200 bg-white p-5 sm:p-6 space-y-3">
+          <FhSkeleton width="40%" height="20px" />
+          <FhSkeleton height="18px" :count="4" />
+        </div>
+        <div class="rounded-2xl border border-ink-200 bg-white p-5 sm:p-6 space-y-3">
+          <FhSkeleton width="35%" height="20px" />
+          <FhSkeleton height="22px" :count="3" />
+        </div>
+      </div>
+    </div>
+
+    <section
+      v-else-if="error && !claim"
+      role="alert"
+      class="animate-slide-up-delay-1 flex flex-col items-center gap-3 rounded-2xl border border-danger-200 bg-white p-6 text-center shadow-(--shadow-e1)"
+    >
+      <p class="text-sm text-danger-700">Không tải được yêu cầu bảo hành.</p>
+      <FhButton variant="secondary" size="sm" @click="refetch()">Thử lại</FhButton>
+    </section>
 
     <template v-else-if="claim">
-      <!-- Hero summary card -->
-      <header class="overflow-hidden rounded-2xl border border-ink-200/90 bg-white shadow-2xs">
-        <div class="relative overflow-hidden bg-gradient-to-r from-white via-white to-brand-50/85 px-5 py-5 sm:px-6">
-          <div
-            class="pointer-events-none select-none absolute inset-y-0 right-0 flex w-24 items-center justify-center overflow-hidden opacity-30 sm:w-36 sm:opacity-90"
-            aria-hidden="true"
-          >
-            <img
-              :src="'/images/ui/warranty-shield.png'"
-              alt=""
-              class="h-20 w-20 object-contain object-center p-1.5 sm:h-28 sm:w-28"
-              loading="lazy"
-            />
-          </div>
-
-          <div class="relative z-10 flex flex-col gap-3 pr-16 sm:pr-36">
-            <div class="flex flex-wrap items-center gap-2">
-              <span
-                v-if="statusMeta"
-                class="inline-flex h-6 items-center gap-1.5 rounded-full px-2.5 text-xs font-semibold whitespace-nowrap"
-                :class="warrantyClaimToneClasses[statusMeta.tone]"
-              >
-                <ShieldCheck :size="13" aria-hidden="true" />
-                {{ statusMeta.label }}
-              </span>
-              <span
-                v-if="claim.submittedAfterExpiry"
-                class="inline-flex h-6 items-center rounded-full bg-warning-50 px-2.5 text-xs font-medium text-warning-800 whitespace-nowrap"
-              >
-                Gửi sau hạn bảo hành
-              </span>
-              <!-- Warranty and its order link to each other -->
-              <router-link
-                v-if="claim.order"
-                :to="`/app/orders/${claim.order.id}`"
-                class="inline-flex h-7 items-center gap-1.5 rounded-full border border-ink-200 bg-white/95 px-3 text-xs font-semibold text-brand-700 shadow-2xs transition-colors hover:border-brand-200 hover:bg-brand-50/60"
-                data-testid="warranty-order-link"
-              >
-                Xem đơn gốc <span class="font-num">#{{ claim.order.code }}</span> <ExternalLink :size="12" aria-hidden="true" />
-              </router-link>
+      <!-- Hero summary card: clean white header with small custom warranty artwork (no border box or gradient wash) -->
+      <header class="animate-slide-up-delay-1 overflow-hidden rounded-2xl border border-ink-200/80 bg-white shadow-(--shadow-e1)">
+        <div class="px-5 py-4 sm:px-6 sm:py-5" :class="{ 'border-b border-ink-100': session || claim.technician }">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div class="flex min-w-0 flex-1 items-center gap-3.5">
+              <img
+                :src="'/images/ui/customer-warranty-badge.jpg'"
+                alt=""
+                aria-hidden="true"
+                class="h-12 w-12 shrink-0 object-contain select-none pointer-events-none sm:h-14 sm:w-14"
+              />
+              <div class="min-w-0 flex-1">
+                <h1 class="text-[19px] font-bold text-ink-900 text-balance leading-snug tracking-tight sm:text-[22px]">
+                  {{ coverageLabel || 'Yêu cầu bảo hành' }}
+                </h1>
+                <p class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-ink-500 sm:text-[13px]">
+                  <span v-if="claim.order" class="font-num font-medium text-ink-600 whitespace-nowrap">#{{ claim.order.code }}</span>
+                  <span v-if="claim.order" aria-hidden="true">·</span>
+                  <span>Gửi <span class="font-num whitespace-nowrap">{{ formatDateTimeVN(claim.submittedAt) }}</span></span>
+                  <template v-if="claim.resolvedAt">
+                    <span aria-hidden="true">·</span>
+                    <span>Hoàn tất <span class="font-num whitespace-nowrap">{{ formatDateTimeVN(claim.resolvedAt) }}</span></span>
+                  </template>
+                </p>
+              </div>
             </div>
 
-            <div class="space-y-1">
-              <h1 class="text-2xl font-bold tracking-tight text-ink-900 text-balance sm:text-[26px]">Yêu cầu bảo hành</h1>
-              <p v-if="claim.technician" class="inline-flex items-center gap-1.5 text-sm text-ink-600">
-                <User :size="15" class="text-ink-400" aria-hidden="true" />
-                <span>Kỹ thuật viên phụ trách: <strong class="font-medium text-ink-900">{{ claim.technician.fullName }}</strong></span>
-              </p>
+            <div class="flex shrink-0 flex-wrap items-center gap-2">
+              <FhStatusPill v-if="statusMeta" :status="claimToneToPillStatus(statusMeta.tone)" :label="statusMeta.label" />
+              <span
+                v-if="claim.submittedAfterExpiry"
+                class="inline-flex h-[24px] items-center rounded-[var(--radius-sm)] border border-ink-200 bg-ink-50 px-2 text-xs font-medium text-ink-700 whitespace-nowrap"
+              >
+                Sau hạn bảo hành
+              </span>
             </div>
           </div>
         </div>
 
-        <!-- Appointment bar -->
-        <section
-          v-if="session"
-          class="border-t border-ink-100 bg-ink-25/70 px-5 py-3.5 sm:px-6 space-y-3"
-          data-testid="warranty-schedule"
-        >
-          <div class="flex flex-wrap items-center justify-between gap-3">
-            <div class="flex items-center gap-3">
-              <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-brand-100 bg-brand-50 text-brand-600">
-                <CalendarClock :size="20" aria-hidden="true" />
+        <!-- Compact 2-column Appointment & Technician strip -->
+        <div v-if="session || claim.technician" class="bg-ink-25/70 px-5 py-3.5 sm:px-6 space-y-3">
+          <div class="grid grid-cols-1 gap-3.5 sm:grid-cols-2 sm:items-center">
+            <section v-if="session" class="flex items-center justify-between gap-3" data-testid="warranty-schedule">
+              <div class="flex min-w-0 items-center gap-2.5">
+                <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-ink-200 bg-white text-brand-600">
+                  <CalendarClock :size="18" aria-hidden="true" />
+                </div>
+                <div class="min-w-0">
+                  <p class="text-xs font-medium text-ink-500">Buổi hẹn kiểm tra</p>
+                  <p class="font-num text-sm font-semibold text-ink-900 truncate">{{ session }}</p>
+                </div>
               </div>
-              <div>
-                <p class="text-xs font-medium text-ink-500">Buổi hẹn kiểm tra</p>
-                <p class="font-num text-base font-semibold text-ink-900">{{ session }}</p>
+              <FhButton v-if="claim.canReschedule && !moving" variant="secondary" size="sm" data-testid="warranty-reschedule" @click="openMove">
+                Đổi lịch
+              </FhButton>
+            </section>
+
+            <div v-if="claim.technician" class="flex min-w-0 items-center gap-2.5">
+              <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-600 text-xs font-semibold text-white">
+                {{ claim.technician.fullName.charAt(0) }}
+              </div>
+              <div class="min-w-0">
+                <p class="text-xs font-medium text-ink-500">Kỹ thuật viên phụ trách</p>
+                <p class="text-sm font-semibold text-ink-900 truncate">{{ claim.technician.fullName }}</p>
               </div>
             </div>
-            <FhButton v-if="claim.canReschedule && !moving" variant="secondary" size="md" data-testid="warranty-reschedule" @click="openMove">
-              Đổi lịch
-            </FhButton>
           </div>
-          <div v-if="moving" class="space-y-3 rounded-xl border border-ink-200/80 bg-white p-4">
+
+          <div v-if="session && moving" class="space-y-3 rounded-xl border border-ink-200/80 bg-white p-4">
             <p v-if="slotsLoading" class="text-sm text-ink-500">Đang tải lịch của kỹ thuật viên…</p>
             <BookingSessionPicker v-else v-model="pick" :sessions="sessions" busy-hint="Thợ đã có lịch buổi này" compact />
             <p v-if="moveError" role="alert" class="text-sm text-danger-700">{{ moveError }}</p>
@@ -209,21 +240,21 @@ const onCardUpdated = (updated: WarrantyClaimView) => {
               </FhButton>
             </div>
           </div>
-        </section>
+        </div>
       </header>
 
-      <!-- 2-column responsive workspace: details & actions first on mobile/left, timeline on right -->
-      <div class="grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
-        <div class="space-y-5 lg:col-span-7">
-          <WarrantyClaimCard :claim="claim" :coverage-label="coverageLabel" @updated="onCardUpdated" />
+      <!-- 2-column responsive workspace matching CustomerOrderDetailPage -->
+      <div class="animate-slide-up-delay-2 grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1.45fr)_minmax(20rem,1fr)]">
+        <div class="min-w-0 space-y-5">
+          <WarrantyClaimCard :claim="claim" :coverage-label="coverageLabel" hide-header @updated="onCardUpdated" />
         </div>
 
         <section
-          class="rounded-2xl border border-ink-200/90 bg-white p-5 shadow-2xs sm:p-6 lg:sticky lg:top-6 lg:col-span-5"
+          class="rounded-2xl border border-ink-200/80 bg-white p-4 shadow-(--shadow-e1) sm:p-5 lg:sticky lg:top-20"
           aria-label="Tiến trình bảo hành"
           data-testid="warranty-timeline"
         >
-          <h2 class="mb-4 text-base font-semibold text-ink-900">Tiến trình</h2>
+          <h2 class="mb-3.5 text-sm font-semibold text-ink-900">Tiến trình</h2>
           <FhTimeline :steps="steps" />
         </section>
       </div>

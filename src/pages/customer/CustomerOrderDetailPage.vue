@@ -2220,138 +2220,191 @@ const parsedReview = computed(() => {
       <div
         v-if="showPaymentModal"
         class="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-ink-950/55 backdrop-blur-xs sm:p-4"
+        @click.self="!actionLoading && !walletPaying && (showPaymentModal = false)"
       >
-        <div ref="paymentDialog" role="dialog" aria-modal="true" aria-label="Thanh toán đơn" @keydown="onPaymentKeydown" class="fh-modal-panel fh-modal-panel--sheet bg-white rounded-t-[20px] sm:rounded-2xl w-full sm:max-w-xl max-h-[92dvh] overflow-y-auto overscroll-contain p-5 sm:p-6 space-y-5 shadow-2xl">
-        <div class="flex items-start justify-between gap-3">
-          <div>
-            <h3 class="text-lg font-semibold text-ink-900">Thanh toán đơn</h3>
-            <p class="whitespace-nowrap mt-1">
-              <FhMoney v-if="(billing.total) !== null" :amount="billing.total" emphasis /><span v-else>Chưa xác định</span>
-            </p>
+        <div
+          ref="paymentDialog"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Thanh toán đơn"
+          @keydown="onPaymentKeydown"
+          class="fh-modal-panel fh-modal-panel--sheet flex max-h-[92dvh] w-full sm:max-w-lg flex-col overflow-hidden rounded-t-[var(--radius-lg)] sm:rounded-[var(--radius-lg)] border border-ink-200 bg-white shadow-(--shadow-e3)"
+        >
+          <div class="flex justify-center pt-2.5 sm:hidden" aria-hidden="true">
+            <span class="h-1 w-10 rounded-full bg-ink-300"></span>
           </div>
-          <button
-            type="button"
-            class="w-9 h-9 rounded-xl text-ink-500 hover:bg-ink-100 flex items-center justify-center shrink-0"
-            aria-label="Đóng"
-            :disabled="actionLoading || walletPaying"
-            @click="showPaymentModal = false"
-          >
-            <X :size="18" />
-          </button>
-        </div>
 
-        <section v-if="voucherReconciliationRequired && !isPaid" role="alert" class="rounded-xl border border-warning-200 bg-warning-50 p-3 text-sm text-warning-900" data-testid="voucher-terminal-reconciliation">
-          Ưu đãi đã được sử dụng hoặc hoàn lại. Cần đối chiếu hóa đơn từ máy chủ; chưa thể thanh toán lại.
-          <FhButton variant="secondary" size="sm" :disabled="voucherReconciliationLoading" @click="(voucherTerminal ?? savedVoucherAttempt?.terminal) && handleVoucherTerminal((voucherTerminal ?? savedVoucherAttempt?.terminal)!)">Kiểm tra thanh toán</FhButton>
-        </section>
-        <p v-else-if="voucherAttemptPending" role="alert" class="text-sm text-warning-900">Kết quả giữ voucher chưa rõ. Kiểm tra lại đúng yêu cầu cũ trong bảng chọn voucher trước khi thanh toán.</p>
-        <p v-else-if="paymentBlocked" role="alert" class="text-sm text-danger-700">Thông tin hóa đơn chưa sẵn sàng hoặc chưa khớp. Vui lòng kiểm tra lại trước khi thanh toán.</p>
-        <FhButton v-if="paymentOptions.includes('no-charge')" data-testid="complete-no-charge" class="w-full" :disabled="voucherCollectionBlocked || actionLoading" :loading="actionLoading" @click="completeNoCharge">Hoàn tất miễn phí</FhButton>
-
-        <section v-if="!isPaid && cashFirstEnabled && currentCashIntent?.status === 'pending'" class="space-y-3 rounded-xl border border-warning-200 bg-warning-50 p-4 text-sm text-warning-900" aria-labelledby="cash-intent-pending-title" data-testid="cash-intent-pending">
-          <h4 id="cash-intent-pending-title" class="font-semibold text-balance">Chờ kỹ thuật viên xác nhận tiền mặt</h4>
-          <dl class="border-y border-warning-200 py-3">
-            <dt class="text-warning-800">Số tiền cần trả</dt>
-            <dd class="mt-1"><FhMoney :amount="currentCashIntent.customerDueVnd" emphasis /></dd>
-          </dl>
-          <p>Yêu cầu chưa phải thanh toán hoàn tất. Bạn có thể huỷ khi kỹ thuật viên chưa xác nhận đã nhận tiền.</p>
-          <FhButton variant="secondary" size="md" class="w-full" :disabled="actionLoading" :loading="actionLoading" data-testid="cash-intent-cancel" @click="cancelCashIntent">Hủy yêu cầu tiền mặt</FhButton>
-        </section>
-        <section v-else-if="!isPaid && cashFirstEnabled && currentCashIntent?.status === 'received'" class="space-y-2 rounded-xl border border-ink-200 bg-ink-50 p-4 text-sm text-ink-800" data-testid="cash-intent-received">
-          <h4 class="font-semibold text-balance">Kỹ thuật viên đã báo nhận tiền mặt</h4>
-          <p>Máy chủ ghi nhận số tiền <strong class="font-num"><FhMoney :amount="currentCashIntent.customerDueVnd" /></strong>. Đang chờ trạng thái hóa đơn được cập nhật; chưa hiển thị là đã thanh toán.</p>
-        </section>
-        <p v-else-if="cashFirstEnabled && currentCashIntent?.status === 'cancelled'" class="rounded-xl border border-ink-200 bg-ink-50 p-3 text-sm text-ink-700" data-testid="cash-intent-cancelled">Yêu cầu tiền mặt đã được huỷ. Bạn có thể chọn cách thanh toán khác.</p>
-
-        <!-- One list of the ways to pay, one action under it (PO 21/10/2026). -->
-        <template v-if="payMethods.length && !(cashFirstEnabled && ['pending', 'received'].includes(currentCashIntent?.status ?? ''))">
-          <VoucherCheckoutChooser
-            :key="invoice?.id"
-            :scope-id="order?.id ?? null"
-            @applied="handleVoucherApplied"
-            @terminal="handleVoucherTerminal"
-            @released="clearFundedVoucher"
-            @expired="clearFundedVoucher"
-          />
-          <FhButton v-if="activeFundedVoucher?.preview.customerDueVnd === 0" class="w-full" size="lg" :disabled="voucherCollectionBlocked || actionLoading || walletPaying" :loading="actionLoading" data-testid="order-confirm-zero" @click="confirmZeroCheckout">Xác nhận tất toán 0 ₫</FhButton>
-          <template v-else>
-          <div class="divide-y divide-ink-100 overflow-hidden rounded-xl border border-ink-200" role="radiogroup" aria-label="Cách thanh toán" data-testid="pay-methods">
+          <!-- Modal Header -->
+          <header class="flex shrink-0 items-center justify-between gap-3 border-b border-ink-100 px-5 py-4 sm:px-6">
+            <div class="flex min-w-0 items-center gap-3">
+              <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-[var(--radius-sm)] border border-brand-100 bg-brand-50 text-brand-700" aria-hidden="true">
+                <Wallet :size="19" :stroke-width="1.75" />
+              </span>
+              <div class="min-w-0">
+                <h3 class="text-lg font-semibold leading-6 text-ink-900">Thanh toán đơn</h3>
+                <p v-if="order" class="mt-0.5 truncate text-xs text-ink-500">
+                  <span class="font-num font-medium text-ink-600">#{{ order.code }}</span> · {{ order.serviceName }}
+                </p>
+              </div>
+            </div>
             <button
-              v-for="method in payMethods"
-              :key="method"
               type="button"
-              role="radio"
-              :aria-checked="payMethod === method"
-              class="flex min-h-14 w-full items-center gap-3 px-3.5 py-3 text-left transition-colors"
-              :class="payMethod === method ? 'bg-brand-50' : 'bg-white hover:bg-ink-50'"
-              :data-testid="`pay-method-${method}`"
-              :disabled="voucherCollectionBlocked || actionLoading || walletPaying"
-              @click="choosePayMethod(method)"
+              class="flex h-11 w-11 shrink-0 items-center justify-center rounded-[var(--radius-sm)] text-ink-500 transition-colors hover:bg-ink-100 hover:text-ink-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600"
+              aria-label="Đóng"
+              :disabled="actionLoading || walletPaying"
+              @click="showPaymentModal = false"
             >
-              <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-ink-200 bg-white text-ink-700" aria-hidden="true">
-                <Wallet v-if="method === 'wallet'" :size="18" />
-                <span v-else-if="method === 'vnpay'" class="text-[10px] font-extrabold leading-none tracking-tight"><span class="text-[#005BAA]">VN</span><span class="text-[#ED1C24]">PAY</span></span>
-                <Banknote v-else :size="18" />
-              </span>
-              <span class="min-w-0 flex-1">
-                <span class="block text-sm font-semibold text-ink-900">{{ method === 'wallet' ? 'Ví FixHome' : method === 'vnpay' ? 'VNPay' : 'Tiền mặt' }}</span>
-                <span v-if="method === 'wallet'" class="block text-xs" :class="walletBalance !== null && !walletCovers ? 'text-warning-800' : 'text-ink-500'" data-testid="wallet-balance">
-                  <template v-if="walletBalance === null">Đang xem số dư…</template>
-                  <template v-else>Số dư <span class="font-num"><FhMoney :amount="walletBalance" /></span><template v-if="!walletCovers"> · không đủ</template></template>
-                </span>
-                <span v-else-if="method === 'vnpay'" class="block text-xs text-ink-500">ATM, thẻ quốc tế, QR</span>
-                <span v-else class="block text-xs text-ink-500">Trả trực tiếp cho kỹ thuật viên</span>
-              </span>
-              <span
-                class="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2"
-                :class="payMethod === method ? 'border-brand-600' : 'border-ink-300'"
-                aria-hidden="true"
-              ><span v-if="payMethod === method" class="h-2.5 w-2.5 rounded-full bg-brand-600"></span></span>
+              <X :size="19" aria-hidden="true" />
             </button>
+          </header>
+
+          <!-- Scrollable Body -->
+          <div class="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-5 py-5 sm:px-6">
+            <section v-if="voucherReconciliationRequired && !isPaid" role="alert" class="space-y-2 rounded-[var(--radius-md)] border border-warning-200 bg-warning-50 p-3.5 text-sm text-warning-900" data-testid="voucher-terminal-reconciliation">
+              <p>Ưu đãi đã được sử dụng hoặc hoàn lại. Cần đối chiếu hóa đơn từ máy chủ; chưa thể thanh toán lại.</p>
+              <FhButton variant="secondary" size="sm" :disabled="voucherReconciliationLoading" @click="(voucherTerminal ?? savedVoucherAttempt?.terminal) && handleVoucherTerminal((voucherTerminal ?? savedVoucherAttempt?.terminal)!)">Kiểm tra thanh toán</FhButton>
+            </section>
+            <p v-else-if="voucherAttemptPending" role="alert" class="rounded-[var(--radius-md)] border border-warning-200 bg-warning-50 p-3.5 text-sm text-warning-900">Kết quả giữ voucher chưa rõ. Kiểm tra lại đúng yêu cầu cũ trong bảng chọn voucher trước khi thanh toán.</p>
+            <p v-else-if="paymentBlocked" role="alert" class="rounded-[var(--radius-md)] border border-danger-200 bg-danger-50 p-3.5 text-sm text-danger-700">Thông tin hóa đơn chưa sẵn sàng hoặc chưa khớp. Vui lòng kiểm tra lại trước khi thanh toán.</p>
+            <FhButton v-if="paymentOptions.includes('no-charge')" data-testid="complete-no-charge" class="w-full" :disabled="voucherCollectionBlocked || actionLoading" :loading="actionLoading" @click="completeNoCharge">Hoàn tất miễn phí</FhButton>
+
+            <section v-if="!isPaid && cashFirstEnabled && currentCashIntent?.status === 'pending'" class="space-y-3 rounded-[var(--radius-md)] border border-warning-200 bg-warning-50 p-4 text-sm text-warning-900" aria-labelledby="cash-intent-pending-title" data-testid="cash-intent-pending">
+              <h4 id="cash-intent-pending-title" class="font-semibold text-balance">Chờ kỹ thuật viên xác nhận tiền mặt</h4>
+              <dl class="border-y border-warning-200 py-3">
+                <dt class="text-xs text-warning-800">Số tiền cần trả</dt>
+                <dd class="mt-1"><FhMoney :amount="currentCashIntent.customerDueVnd" emphasis /></dd>
+              </dl>
+              <p>Yêu cầu chưa phải thanh toán hoàn tất. Bạn có thể huỷ khi kỹ thuật viên chưa xác nhận đã nhận tiền.</p>
+              <FhButton variant="secondary" size="md" class="w-full" :disabled="actionLoading" :loading="actionLoading" data-testid="cash-intent-cancel" @click="cancelCashIntent">Hủy yêu cầu tiền mặt</FhButton>
+            </section>
+            <section v-else-if="!isPaid && cashFirstEnabled && currentCashIntent?.status === 'received'" class="space-y-2 rounded-[var(--radius-md)] border border-ink-200 bg-ink-50 p-4 text-sm text-ink-800" data-testid="cash-intent-received">
+              <h4 class="font-semibold text-balance">Kỹ thuật viên đã báo nhận tiền mặt</h4>
+              <p>Máy chủ ghi nhận số tiền <strong class="font-num"><FhMoney :amount="currentCashIntent.customerDueVnd" /></strong>. Đang chờ trạng thái hóa đơn được cập nhật; chưa hiển thị là đã thanh toán.</p>
+            </section>
+            <p v-else-if="cashFirstEnabled && currentCashIntent?.status === 'cancelled'" class="rounded-[var(--radius-md)] border border-ink-200 bg-ink-50 p-3.5 text-sm text-ink-700" data-testid="cash-intent-cancelled">Yêu cầu tiền mặt đã được huỷ. Bạn có thể chọn cách thanh toán khác.</p>
+
+            <!-- Voucher + Payment methods -->
+            <template v-if="payMethods.length && !(cashFirstEnabled && ['pending', 'received'].includes(currentCashIntent?.status ?? ''))">
+              <VoucherCheckoutChooser
+                :key="invoice?.id"
+                :scope-id="order?.id ?? null"
+                @applied="handleVoucherApplied"
+                @terminal="handleVoucherTerminal"
+                @released="clearFundedVoucher"
+                @expired="clearFundedVoucher"
+              />
+
+              <div v-if="activeFundedVoucher?.preview.customerDueVnd !== 0" class="space-y-2.5">
+                <p class="text-xs font-semibold text-ink-600">Phương thức thanh toán</p>
+                <div class="space-y-2" role="radiogroup" aria-label="Cách thanh toán" data-testid="pay-methods">
+                  <button
+                    v-for="method in payMethods"
+                    :key="method"
+                    type="button"
+                    role="radio"
+                    :aria-checked="payMethod === method"
+                    class="flex min-h-14 w-full items-center gap-3.5 rounded-[var(--radius-md)] border p-3.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600 disabled:cursor-not-allowed disabled:opacity-60"
+                    :class="payMethod === method ? 'border-brand-600 bg-brand-50/45 ring-1 ring-brand-600/15' : 'border-ink-200 bg-white hover:border-ink-300 hover:bg-ink-25'"
+                    :data-testid="`pay-method-${method}`"
+                    :disabled="voucherCollectionBlocked || actionLoading || walletPaying"
+                    @click="choosePayMethod(method)"
+                  >
+                    <span
+                      class="flex h-10 w-10 shrink-0 items-center justify-center rounded-[var(--radius-sm)] border"
+                      :class="payMethod === method ? 'border-brand-200 bg-white text-brand-700' : 'border-ink-200 bg-ink-25 text-ink-700'"
+                      aria-hidden="true"
+                    >
+                      <Wallet v-if="method === 'wallet'" :size="18" />
+                      <span v-else-if="method === 'vnpay'" class="text-[10px] font-extrabold leading-none tracking-tight"><span class="text-[#005BAA]">VN</span><span class="text-[#ED1C24]">PAY</span></span>
+                      <Banknote v-else :size="18" />
+                    </span>
+                    <span class="min-w-0 flex-1">
+                      <span class="block text-sm font-semibold text-ink-900">{{ method === 'wallet' ? 'Ví FixHome' : method === 'vnpay' ? 'VNPay' : 'Tiền mặt' }}</span>
+                      <span v-if="method === 'wallet'" class="mt-0.5 block text-xs" :class="walletBalance !== null && !walletCovers ? 'text-warning-800' : 'text-ink-500'" data-testid="wallet-balance">
+                        <template v-if="walletBalance === null">Đang xem số dư…</template>
+                        <template v-else>Số dư <span class="font-num font-medium"><FhMoney :amount="walletBalance" /></span><template v-if="!walletCovers"> · không đủ</template></template>
+                      </span>
+                      <span v-else-if="method === 'vnpay'" class="mt-0.5 block text-xs text-ink-500">ATM, thẻ quốc tế, QR</span>
+                      <span v-else class="mt-0.5 block text-xs text-ink-500">Trả trực tiếp cho kỹ thuật viên</span>
+                    </span>
+                    <span
+                      class="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 transition-colors"
+                      :class="payMethod === method ? 'border-brand-600' : 'border-ink-300'"
+                      aria-hidden="true"
+                    ><span v-if="payMethod === method" class="h-2.5 w-2.5 rounded-full bg-brand-600"></span></span>
+                  </button>
+                </div>
+
+                <p v-if="payMethod === 'wallet' && walletBalance !== null && !walletCovers" class="rounded-[var(--radius-sm)] border border-warning-200 bg-warning-50 p-3 text-sm text-warning-900">
+                  Ví chưa đủ tiền. <router-link to="/app/wallet" class="font-semibold text-brand-700 underline">Nạp thêm vào ví</router-link> hoặc chọn cách khác.
+                </p>
+                <p v-else-if="payMethod === 'cash'" class="rounded-[var(--radius-sm)] border border-ink-200/80 bg-ink-50 p-3 text-xs leading-5 text-ink-600" data-testid="pay-cash-note">
+                  <template v-if="cashFirstEnabled">Gửi yêu cầu tiền mặt để máy chủ chốt số tiền hiện tại; kỹ thuật viên chỉ có thể xác nhận đã nhận sau khi yêu cầu được tạo.</template>
+                  <template v-else>Đưa tiền cho kỹ thuật viên. Thợ khai báo số tiền, bạn xác nhận lại ngay tại đơn này.</template>
+                </p>
+                <p
+                  v-if="paymentDialogError"
+                  role="alert"
+                  class="rounded-[var(--radius-sm)] border border-danger-200 bg-danger-50 p-3 text-sm text-danger-800 text-pretty"
+                  data-testid="pay-dialog-error"
+                >{{ paymentDialogError }}</p>
+              </div>
+            </template>
           </div>
 
-          <p v-if="payMethod === 'wallet' && walletBalance !== null && !walletCovers" class="text-sm text-ink-600">
-            Ví chưa đủ tiền. <router-link to="/app/wallet" class="font-semibold text-brand-700 underline">Nạp thêm vào ví</router-link> hoặc chọn cách khác.
-          </p>
-          <p v-else-if="payMethod === 'cash'" class="text-sm text-ink-600" data-testid="pay-cash-note">
-            <template v-if="cashFirstEnabled">Gửi yêu cầu tiền mặt để máy chủ chốt số tiền hiện tại; kỹ thuật viên chỉ có thể xác nhận đã nhận sau khi yêu cầu được tạo.</template>
-            <template v-else>Đưa tiền cho kỹ thuật viên. Thợ khai báo số tiền, bạn xác nhận lại ngay tại đơn này.</template>
-          </p>
-          <p
-            v-if="paymentDialogError && payMethod === 'cash'"
-            role="alert"
-            class="rounded-xl border border-danger-200 bg-danger-50 p-3 text-sm text-danger-800 text-pretty"
-            data-testid="pay-dialog-error"
-          >{{ paymentDialogError }}</p>
-          <FhButton
-            v-if="payMethod === 'wallet'"
-            class="w-full"
-            size="lg"
-            :disabled="voucherCollectionBlocked || !walletCovers || walletPaying || actionLoading"
-            :loading="walletPaying"
-            data-testid="pay-with-wallet"
-            @click="payWithWallet"
-          >Trả bằng ví</FhButton>
-          <FhButton
-            v-else-if="payMethod === 'vnpay'"
-            class="w-full"
-            size="lg"
-            :disabled="voucherCollectionBlocked || actionLoading || walletPaying"
-            :loading="actionLoading"
-            data-testid="pay-with-vnpay"
-            @click="confirmPayment"
-          >Thanh toán qua VNPay</FhButton>
-          <FhButton
-            v-else-if="payMethod === 'cash'"
-            class="w-full"
-            size="lg"
-            :disabled="voucherCollectionBlocked || actionLoading || walletPaying || cashHeldByPendingPayment"
-            :loading="actionLoading"
-            data-testid="pay-cash-ok"
-            @click="confirmCashIntent"
-          >{{ cashFirstEnabled ? 'Yêu cầu trả tiền mặt' : 'Đã hiểu' }}</FhButton>
-          </template>
-        </template>
+          <!-- Sticky Summary & Primary CTA Footer -->
+          <footer
+            v-if="payMethods.length && !(cashFirstEnabled && ['pending', 'received'].includes(currentCashIntent?.status ?? ''))"
+            class="shrink-0 space-y-3 border-t border-ink-100 bg-ink-25/90 px-5 py-4 sm:px-6"
+          >
+            <div class="space-y-1 text-sm">
+              <div v-if="activeFundedVoucher" class="flex items-center justify-between gap-3 text-xs text-ink-600">
+                <span>Tổng hóa đơn gốc</span>
+                <span class="font-num"><FhMoney :amount="activeFundedVoucher.preview.originalGrossVnd" /></span>
+              </div>
+              <div v-if="activeFundedVoucher" class="flex items-center justify-between gap-3 text-xs text-success-700">
+                <span>Ưu đãi voucher</span>
+                <span class="font-num">-<FhMoney :amount="activeFundedVoucher.preview.fixHomeDiscountSubsidyVnd" /></span>
+              </div>
+              <div class="flex items-baseline justify-between gap-3">
+                <span class="text-sm font-medium text-ink-700">Số tiền thanh toán</span>
+                <span class="whitespace-nowrap font-num text-xl font-bold text-ink-900">
+                  <FhMoney v-if="activeFundedVoucher" :amount="activeFundedVoucher.preview.customerDueVnd" emphasis />
+                  <FhMoney v-else-if="(billing.total) !== null" :amount="billing.total" emphasis />
+                  <span v-else>Chưa xác định</span>
+                </span>
+              </div>
+            </div>
+
+            <FhButton v-if="activeFundedVoucher?.preview.customerDueVnd === 0" class="w-full" size="lg" :disabled="voucherCollectionBlocked || actionLoading || walletPaying" :loading="actionLoading" data-testid="order-confirm-zero" @click="confirmZeroCheckout">Xác nhận tất toán 0 ₫</FhButton>
+            <FhButton
+              v-else-if="payMethod === 'wallet'"
+              class="w-full"
+              size="lg"
+              :disabled="voucherCollectionBlocked || !walletCovers || walletPaying || actionLoading"
+              :loading="walletPaying"
+              data-testid="pay-with-wallet"
+              @click="payWithWallet"
+            >Trả bằng ví</FhButton>
+            <FhButton
+              v-else-if="payMethod === 'vnpay'"
+              class="w-full"
+              size="lg"
+              :disabled="voucherCollectionBlocked || actionLoading || walletPaying"
+              :loading="actionLoading"
+              data-testid="pay-with-vnpay"
+              @click="confirmPayment"
+            >Thanh toán qua VNPay</FhButton>
+            <FhButton
+              v-else-if="payMethod === 'cash'"
+              class="w-full"
+              size="lg"
+              :disabled="voucherCollectionBlocked || actionLoading || walletPaying || cashHeldByPendingPayment"
+              :loading="actionLoading"
+              data-testid="pay-cash-ok"
+              @click="confirmCashIntent"
+            >{{ cashFirstEnabled ? 'Yêu cầu trả tiền mặt' : 'Đã hiểu' }}</FhButton>
+          </footer>
         </div>
       </div>
     </Transition>

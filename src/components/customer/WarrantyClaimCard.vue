@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { X } from 'lucide-vue-next';
 import FhButton from '../FhButton.vue';
+import FhStatusPill from '../FhStatusPill.vue';
 import MapTilerMap, { type MapMarker } from '../common/MapTilerMap.vue';
 import WarrantyNextStep from '../WarrantyNextStep.vue';
 import { ordersApi, type WarrantyClaimView } from '../../api/orders.api';
@@ -11,30 +13,32 @@ import { formatCurrencyVND, formatDateTimeVN } from '../../utils/formatters';
 import {
   claimDisplayMeta,
   claimOutcomeLabels,
+  claimToneToPillStatus,
   customerNextStep,
   inspectionResultLabels,
   notCoveredReasonLabels,
-  warrantyClaimToneClasses,
   type ClaimOutcome,
   type InspectionResult,
   type NotCoveredReason,
 } from '../../utils/warranty-claim';
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   claim: WarrantyClaimView;
   coverageLabel?: string;
-}>();
+  hideHeader?: boolean;
+}>(), {
+  hideHeader: false,
+});
 
 const emit = defineEmits<{ (e: 'updated', claim: WarrantyClaimView): void }>();
 
 const MIN_NOTE = 10;
 
 const meta = computed(() => claimDisplayMeta(props.claim));
-// The verdict colours the whole result block: covered reads green, not covered reads neutral.
-const resultToneClasses = computed(() =>
+const inspectionBadgeClasses = computed(() =>
   props.claim.inspection?.result === 'not_covered'
-    ? 'border-ink-300 bg-ink-50 text-ink-900'
-    : 'border-success-200 bg-success-50 text-success-800',
+    ? 'border border-ink-200 bg-ink-100 text-ink-700'
+    : 'border border-success-200 bg-success-50 text-success-700',
 );
 const nextStep = computed(() => customerNextStep(props.claim));
 const waitingForMe = computed(
@@ -69,6 +73,7 @@ const disputing = ref(false);
 const note = ref('');
 const submitting = ref(false);
 const error = ref('');
+const lightboxPhoto = ref<{ url: string; label: string } | null>(null);
 
 const proof = computed(() => props.claim.proof ?? null);
 const trackingActive = computed(() => !!proof.value?.enRouteAt && !proof.value.arrivedAt);
@@ -164,139 +169,175 @@ async function respond(decision: 'agree' | 'dispute') {
 </script>
 
 <template>
-  <div class="p-4 rounded-xl border border-ink-200 bg-white space-y-3 text-sm">
-    <div class="flex flex-wrap items-center gap-2">
-      <span class="text-base font-semibold text-ink-900">{{ coverageLabel || 'Yêu cầu bảo hành' }}</span>
-      <span
-        class="inline-flex items-center h-7 px-2.5 rounded-lg text-sm font-medium"
-        :class="warrantyClaimToneClasses[meta.tone]"
-      >
-        {{ meta.label }}
-      </span>
+  <div
+    class="rounded-2xl border border-ink-200/80 bg-white p-4 sm:p-5 shadow-(--shadow-e1) space-y-4 text-sm"
+  >
+    <div v-if="!hideHeader" class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-ink-100">
+      <span class="text-sm font-semibold text-ink-900">{{ coverageLabel || 'Yêu cầu bảo hành' }}</span>
+      <FhStatusPill :status="claimToneToPillStatus(meta.tone)" :label="meta.label" />
     </div>
 
     <WarrantyNextStep :step="nextStep" />
 
-    <div class="space-y-1">
-      <p class="text-xs font-medium text-ink-500">Bạn đã mô tả</p>
-      <p class="text-ink-800 whitespace-pre-line">{{ claim.description }}</p>
+    <div class="space-y-2">
+      <h3 class="text-sm font-semibold text-ink-900">Mô tả sự cố</h3>
+      <p class="rounded-xl border border-ink-200/60 bg-ink-25/80 px-3.5 py-3 text-sm text-ink-800 whitespace-pre-line leading-relaxed text-pretty">{{ claim.description }}</p>
+      <div v-if="claim.evidenceRefs?.length" class="flex flex-wrap gap-2 pt-0.5">
+        <button
+          v-for="(url, idx) in claim.evidenceRefs"
+          :key="url"
+          type="button"
+          class="group relative h-16 w-16 sm:h-18 sm:w-18 overflow-hidden rounded-xl bg-ink-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600"
+          :aria-label="`Xem ảnh đính kèm ${idx + 1}`"
+          @click="lightboxPhoto = { url, label: `Ảnh khách hàng đính kèm (${idx + 1})` }"
+        >
+          <img
+            :src="url"
+            alt="Ảnh đính kèm yêu cầu bảo hành"
+            class="h-full w-full object-cover outline outline-1 -outline-offset-1 outline-black/10 transition-transform duration-150 group-hover:scale-105 motion-reduce:transition-none"
+          />
+        </button>
+      </div>
     </div>
 
-    <div v-if="claim.evidenceRefs?.length" class="flex flex-wrap gap-2">
-      <a
-        v-for="url in claim.evidenceRefs"
-        :key="url"
-        :href="url"
-        target="_blank"
-        rel="noopener noreferrer"
-      >
-        <img :src="url" alt="Ảnh đính kèm yêu cầu bảo hành" class="w-16 h-16 object-cover rounded-lg border border-ink-200" />
-      </a>
-    </div>
-
-    <p v-if="claim.submittedAfterExpiry" class="text-warning-700">
+    <p v-if="claim.submittedAfterExpiry" class="text-xs text-ink-600">
       Yêu cầu được gửi sau khi hạng mục hết hạn bảo hành, quản lý dịch vụ sẽ xem xét.
     </p>
-    <p v-if="claim.resolutionNotes" class="p-2 bg-ink-50 rounded-[var(--radius-sm)] text-ink-800">
-      <span class="font-semibold">Phản hồi:</span> {{ claim.resolutionNotes }}
-    </p>
-    <section v-if="claim.inspection" class="space-y-3 rounded-xl border p-4" :class="resultToneClasses" data-testid="claim-inspection">
-      <h4 class="text-xs font-semibold uppercase tracking-wide opacity-80">Kết quả kiểm tra</h4>
-      <div class="space-y-1">
-        <p class="text-xs font-medium opacity-80">Kết luận</p>
-        <p class="text-[15px] font-semibold leading-snug text-pretty">
+    <div v-if="claim.resolutionNotes" class="border-t border-ink-100 pt-3.5 space-y-1">
+      <p class="text-xs font-semibold text-ink-600">Phản hồi từ quản lý dịch vụ</p>
+      <p class="text-sm leading-relaxed text-ink-800 text-pretty">{{ claim.resolutionNotes }}</p>
+    </div>
+
+    <section v-if="claim.inspection" class="space-y-3 rounded-xl border border-ink-200/80 bg-ink-25/60 p-4" data-testid="claim-inspection">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h3 class="text-sm font-semibold text-ink-900">Kết quả kiểm tra</h3>
+        <span class="inline-flex items-center rounded-[var(--radius-sm)] px-2 py-0.5 text-xs font-semibold" :class="inspectionBadgeClasses">
           {{ inspectionResultLabels[claim.inspection.result as InspectionResult] ?? 'Chưa xác định' }}
-        </p>
+        </span>
       </div>
-      <p v-if="claim.inspection.result === 'not_covered' && claim.inspection.reasonCode" class="text-sm">
-        <span class="font-semibold">Lý do:</span>
+      <p v-if="claim.inspection.result === 'not_covered' && claim.inspection.reasonCode" class="text-sm text-ink-700">
+        <span class="font-medium text-ink-900">Lý do:</span>
         {{ notCoveredReasonLabels[claim.inspection.reasonCode as NotCoveredReason] ?? 'Lý do khác' }}
       </p>
-      <div v-if="claim.outcomeCode" class="rounded-lg bg-white/70 px-3 py-2" data-testid="claim-outcome">
-        <p class="text-xs font-medium text-ink-500">Kết cục</p>
-        <p class="text-sm font-semibold text-ink-900">
-          {{ claimOutcomeLabels[claim.outcomeCode as ClaimOutcome] }}
-          <template v-if="claim.outcomeCode === 'unfixed' && claim.refundAmount"> · Đã hoàn {{ formatCurrencyVND(claim.refundAmount) }} vào ví</template>
-        </p>
-      </div>
-      <div v-if="claim.inspection.findings || claim.inspection.reServiceNotes" class="space-y-2 text-sm text-ink-800">
+      <p v-if="claim.outcomeCode" class="text-sm text-ink-700" data-testid="claim-outcome">
+        <span class="font-medium text-ink-900">Kết cục:</span>
+        {{ claimOutcomeLabels[claim.outcomeCode as ClaimOutcome] }}
+        <template v-if="claim.outcomeCode === 'unfixed' && claim.refundAmount"> · Đã hoàn <span class="font-num font-semibold text-ink-900">{{ formatCurrencyVND(claim.refundAmount) }}</span> vào ví</template>
+      </p>
+      <div v-if="claim.inspection.findings || claim.inspection.reServiceNotes" class="space-y-1.5 text-sm text-ink-700">
         <p v-if="claim.inspection.findings" class="whitespace-pre-line">
-          <span class="font-semibold">Chẩn đoán của kỹ thuật viên:</span> {{ claim.inspection.findings }}
+          <span class="font-medium text-ink-900">Chẩn đoán:</span> {{ claim.inspection.findings }}
         </p>
         <p v-if="claim.inspection.reServiceNotes" class="whitespace-pre-line">
-          <span class="font-semibold">Kỹ thuật viên ghi chú sau khi xử lý:</span> {{ claim.inspection.reServiceNotes }}
+          <span class="font-medium text-ink-900">Ghi chú sau xử lý:</span> {{ claim.inspection.reServiceNotes }}
         </p>
       </div>
-      <div v-if="claim.inspection.evidenceRefs?.length" class="flex flex-wrap gap-2">
-        <a v-for="url in claim.inspection.evidenceRefs" :key="url" :href="url" target="_blank" rel="noopener noreferrer">
-          <img :src="url" alt="Ảnh kiểm tra" class="w-16 h-16 object-cover rounded-lg border border-ink-200" />
-        </a>
+      <div v-if="claim.inspection.evidenceRefs?.length" class="space-y-1.5">
+        <p class="text-xs font-medium text-ink-600">Ảnh kiểm tra</p>
+        <div class="flex flex-wrap gap-2">
+          <button
+            v-for="(url, idx) in claim.inspection.evidenceRefs"
+            :key="url"
+            type="button"
+            class="group relative h-16 w-16 sm:h-18 sm:w-18 overflow-hidden rounded-xl bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600"
+            :aria-label="`Xem ảnh kiểm tra ${idx + 1}`"
+            @click="lightboxPhoto = { url, label: `Ảnh kiểm tra (${idx + 1})` }"
+          >
+            <img :src="url" alt="Ảnh kiểm tra" class="h-full w-full object-cover outline outline-1 -outline-offset-1 outline-black/10 transition-transform duration-150 group-hover:scale-105 motion-reduce:transition-none" />
+          </button>
+        </div>
       </div>
-      <div v-if="claim.inspection.reServiceEvidenceRefs?.length" class="flex flex-wrap gap-2">
-        <a v-for="url in claim.inspection.reServiceEvidenceRefs" :key="url" :href="url" target="_blank" rel="noopener noreferrer">
-          <img :src="url" alt="Ảnh sau xử lý" class="w-16 h-16 object-cover rounded-lg border border-ink-200" />
-        </a>
+      <div v-if="claim.inspection.reServiceEvidenceRefs?.length" class="space-y-1.5">
+        <p class="text-xs font-medium text-ink-600">Ảnh sau xử lý</p>
+        <div class="flex flex-wrap gap-2">
+          <button
+            v-for="(url, idx) in claim.inspection.reServiceEvidenceRefs"
+            :key="url"
+            type="button"
+            class="group relative h-16 w-16 sm:h-18 sm:w-18 overflow-hidden rounded-xl bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600"
+            :aria-label="`Xem ảnh sau xử lý ${idx + 1}`"
+            @click="lightboxPhoto = { url, label: `Ảnh sau xử lý (${idx + 1})` }"
+          >
+            <img :src="url" alt="Ảnh sau xử lý" class="h-full w-full object-cover outline outline-1 -outline-offset-1 outline-black/10 transition-transform duration-150 group-hover:scale-105 motion-reduce:transition-none" />
+          </button>
+        </div>
       </div>
     </section>
+
     <section
       v-if="hasProofContent && proof"
-      class="rounded-xl border border-ink-200/90 bg-ink-50/40 p-4 space-y-2.5"
+      class="border-t border-ink-100 pt-4 space-y-2.5"
       data-testid="warranty-customer-proof"
     >
-      <h4 class="text-xs font-semibold uppercase tracking-wide text-ink-600">Minh chứng tại hiện trường</h4>
-      <ul class="space-y-1 text-xs text-ink-700">
-        <li v-if="proof.enRouteAt">Kỹ thuật viên bắt đầu di chuyển lúc <span class="font-num font-medium">{{ formatDateTimeVN(proof.enRouteAt) }}</span></li>
+      <h3 class="text-sm font-semibold text-ink-900">Minh chứng tại hiện trường</h3>
+      <ul class="space-y-1 text-xs text-ink-600">
+        <li v-if="proof.enRouteAt">Di chuyển lúc <span class="font-num font-medium text-ink-800">{{ formatDateTimeVN(proof.enRouteAt) }}</span></li>
         <li v-if="proof.arrivedAt">
-          Đã có mặt kiểm tra lúc <span class="font-num font-medium">{{ formatDateTimeVN(proof.arrivedAt) }}</span>
+          Đến nơi lúc <span class="font-num font-medium text-ink-800">{{ formatDateTimeVN(proof.arrivedAt) }}</span>
           <template v-if="proof.distanceMeters !== null"> (cách điểm hẹn {{ Math.round(proof.distanceMeters) }} m)</template>
         </li>
-        <li v-if="proof.faceVerified" class="font-medium text-success-700">Đã xác minh khuôn mặt kỹ thuật viên tại điểm hẹn</li>
+        <li v-if="proof.faceVerified" class="text-ink-800 font-medium">Đã xác minh khuôn mặt kỹ thuật viên</li>
       </ul>
-      <div v-if="trackingActive && tracking?.technicianLocation" class="overflow-hidden rounded-lg border border-ink-200" data-testid="warranty-tracking-map">
+      <div v-if="trackingActive && tracking?.technicianLocation" class="overflow-hidden rounded-xl border border-ink-200" data-testid="warranty-tracking-map">
         <MapTilerMap :center="tracking.technicianLocation" :markers="trackingMarkers" height-class="h-44 sm:h-52" />
       </div>
-      <div v-if="proof.beforePhotos.length" class="space-y-1">
+      <div v-if="proof.beforePhotos.length" class="space-y-1.5">
         <p class="text-xs font-medium text-ink-600">Ảnh hiện trường trước sửa</p>
         <div class="flex flex-wrap gap-2">
-          <a v-for="url in proof.beforePhotos" :key="url" :href="url" target="_blank" rel="noopener noreferrer">
-            <img :src="url" alt="Ảnh hiện trường trước sửa" class="w-16 h-16 object-cover rounded-lg border border-ink-200" />
-          </a>
+          <button
+            v-for="(url, idx) in proof.beforePhotos"
+            :key="url"
+            type="button"
+            class="group relative h-16 w-16 sm:h-18 sm:w-18 overflow-hidden rounded-xl bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600"
+            :aria-label="`Xem ảnh hiện trường trước sửa ${idx + 1}`"
+            @click="lightboxPhoto = { url, label: `Ảnh hiện trường trước sửa (${idx + 1})` }"
+          >
+            <img :src="url" alt="Ảnh hiện trường trước sửa" class="h-full w-full object-cover outline outline-1 -outline-offset-1 outline-black/10 transition-transform duration-150 group-hover:scale-105 motion-reduce:transition-none" />
+          </button>
         </div>
       </div>
-      <div v-if="proof.afterPhotos.length" class="space-y-1">
+      <div v-if="proof.afterPhotos.length" class="space-y-1.5">
         <p class="text-xs font-medium text-ink-600">Ảnh sau khi bảo hành</p>
         <div class="flex flex-wrap gap-2">
-          <a v-for="url in proof.afterPhotos" :key="url" :href="url" target="_blank" rel="noopener noreferrer">
-            <img :src="url" alt="Ảnh sau khi bảo hành" class="w-16 h-16 object-cover rounded-lg border border-ink-200" />
-          </a>
+          <button
+            v-for="(url, idx) in proof.afterPhotos"
+            :key="url"
+            type="button"
+            class="group relative h-16 w-16 sm:h-18 sm:w-18 overflow-hidden rounded-xl bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600"
+            :aria-label="`Xem ảnh sau khi bảo hành ${idx + 1}`"
+            @click="lightboxPhoto = { url, label: `Ảnh sau khi bảo hành (${idx + 1})` }"
+          >
+            <img :src="url" alt="Ảnh sau khi bảo hành" class="h-full w-full object-cover outline outline-1 -outline-offset-1 outline-black/10 transition-transform duration-150 group-hover:scale-105 motion-reduce:transition-none" />
+          </button>
         </div>
       </div>
     </section>
-    <!-- The customer's decision sits right under the result it is about, large enough to be the obvious next move -->
-    <div v-if="waitingForMe" class="rounded-xl border-2 border-warning-300 bg-warning-50/60 p-4 space-y-3" data-testid="claim-decision">
+
+    <!-- Single warm focus surface only when customer action is requested -->
+    <div v-if="waitingForMe" class="rounded-xl border border-warning-200 bg-warning-50/55 p-4 space-y-3" data-testid="claim-decision">
       <template v-if="!disputing">
-        <p class="text-base font-semibold text-ink-900 text-pretty">{{ copy.question }}</p>
+        <p class="text-sm font-semibold text-ink-900 text-pretty">{{ copy.question }}</p>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          <FhButton variant="primary" size="lg" block :disabled="submitting" :loading="submitting" @click="respond('agree')">
+          <FhButton variant="primary" size="md" block :disabled="submitting" :loading="submitting" @click="respond('agree')">
             {{ copy.agree }}
           </FhButton>
-          <FhButton variant="secondary" size="lg" block :disabled="submitting" @click="disputing = true">
+          <FhButton variant="secondary" size="md" block :disabled="submitting" @click="disputing = true">
             {{ copy.dispute }}
           </FhButton>
         </div>
       </template>
       <template v-else>
-        <label :for="`dispute-${claim.id}`" class="block text-base font-semibold text-ink-900">{{ copy.reason }}</label>
+        <label :for="`dispute-${claim.id}`" class="block text-sm font-semibold text-ink-900">{{ copy.reason }}</label>
         <textarea
           :id="`dispute-${claim.id}`"
           v-model="note"
           rows="3"
           maxlength="2000"
-          class="w-full p-3 bg-white border border-ink-300 rounded-xl text-sm"
+          class="w-full p-3 bg-white border border-ink-300 rounded-xl text-sm text-ink-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:border-brand-600"
         ></textarea>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          <FhButton variant="secondary" size="lg" block :disabled="submitting" @click="disputing = false">Quay lại</FhButton>
-          <FhButton variant="primary" size="lg" block :loading="submitting" :disabled="submitting" @click="respond('dispute')">
+          <FhButton variant="secondary" size="md" block :disabled="submitting" @click="disputing = false">Quay lại</FhButton>
+          <FhButton variant="primary" size="md" block :loading="submitting" :disabled="submitting" @click="respond('dispute')">
             {{ submitting ? 'Đang gửi yêu cầu…' : copy.send }}
           </FhButton>
         </div>
@@ -304,13 +345,44 @@ async function respond(decision: 'agree' | 'dispute') {
       <p v-if="error" role="alert" class="text-sm text-danger-700">{{ error }}</p>
     </div>
 
-    <p class="text-xs text-ink-600">
+    <p v-if="!hideHeader" class="text-xs text-ink-500">
       Gửi lúc {{ formatDateTimeVN(claim.submittedAt) }}
       <template v-if="claim.resolvedAt"> · Hoàn tất lúc {{ formatDateTimeVN(claim.resolvedAt) }}</template>
       <template v-if="claim.technician"> · Kỹ thuật viên: {{ claim.technician.fullName }}</template>
     </p>
 
-    <p v-if="agreed" role="status" class="rounded-xl bg-ink-50 px-3.5 py-2.5 text-ink-700">{{ copy.agreed }}</p>
+    <p v-if="agreed" role="status" class="rounded-xl border border-ink-200 bg-ink-50 px-3.5 py-2.5 text-sm text-ink-700">{{ copy.agreed }}</p>
 
+    <Teleport to="body">
+      <div
+        v-if="lightboxPhoto"
+        class="fixed inset-0 z-50 flex items-center justify-center bg-ink-950/80 backdrop-blur-xs p-4"
+        @click="lightboxPhoto = null"
+        @keydown.esc="lightboxPhoto = null"
+      >
+        <div
+          role="dialog"
+          aria-modal="true"
+          :aria-label="lightboxPhoto.label"
+          class="relative flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-[var(--radius-lg)] bg-white shadow-(--shadow-e3)"
+          @click.stop
+        >
+          <div class="flex items-center justify-between gap-3 border-b border-ink-100 px-5 py-3.5">
+            <span class="text-sm font-semibold text-ink-900">{{ lightboxPhoto.label }}</span>
+            <button
+              type="button"
+              class="flex h-11 w-11 items-center justify-center rounded-[var(--radius-sm)] text-ink-500 transition-colors hover:bg-ink-100 hover:text-ink-900 focus-visible:outline-2 focus-visible:outline-brand-600"
+              aria-label="Đóng xem ảnh"
+              @click="lightboxPhoto = null"
+            >
+              <X :size="20" aria-hidden="true" />
+            </button>
+          </div>
+          <div class="flex min-h-64 max-h-[75vh] flex-1 items-center justify-center bg-ink-950 p-4">
+            <img :src="lightboxPhoto.url" :alt="lightboxPhoto.label" class="max-h-[68vh] max-w-full rounded-lg object-contain" />
+          </div>
+        </div>
+      </div>
+    </Teleport>
   </div>
 </template>
