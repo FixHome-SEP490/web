@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { displayPartRequestStatus, isW3Delivery } from '../utils/w3-delivery-stage';
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
 import {
   Package,
@@ -9,7 +8,6 @@ import {
   CheckCircle2,
   AlertCircle,
   QrCode,
-  Truck,
   RotateCcw,
   Check,
   Send,
@@ -23,11 +21,6 @@ import {
   Info,
 } from 'lucide-vue-next';
 import { FhButton, FhMoney, FhSkeleton } from './index';
-import ShippingShareBreakdown from './ShippingShareBreakdown.vue';
-import DeliveryPhysicalPreview from './DeliveryPhysicalPreview.vue';
-import DeliveryOperationsPanel from './DeliveryOperationsPanel.vue';
-import DeliveryTermsPanel from './DeliveryTermsPanel.vue';
-import { isDeliveryPhysicalRequestId } from '../api/w3-delivery-physical.api';
 import { toUserFacingMessage, userFacingError } from '../utils/user-facing-error';
 import {
   partRequestsApi,
@@ -36,7 +29,6 @@ import {
   type PartRequest,
   type PartCustodyReturnRecord,
   type DeclareReturnPayload,
-  type FulfillmentMethod,
   type WarehouseAllocation,
 } from '../api/part-requests.api';
 import { usePartsCatalogPicker } from '../composables/usePartsCatalogPicker';
@@ -91,7 +83,6 @@ const { items: searchResults, total: catalogTotal, loading: isSearchingCatalog, 
 // Form state for creating pre-repair parts request
 const showCreateForm = ref(false);
 const preRepairFormRequested = ref(false);
-const fulfillmentMethod = ref<FulfillmentMethod>('pickup');
 const requestReason = ref('');
 
 export interface SelectedPartItem {
@@ -342,14 +333,9 @@ const activePreRepair = computed(() =>
 );
 const hasActivePreRepair = computed(() => !!activePreRepair.value);
 const confirmModifyPreRepairId = ref<string | null>(null);
-const isW3ParcelMoved = (request: PartRequest) =>
-  ['ISSUED_TO_COURIER', 'DISPATCH_RECORDED', 'TECHNICIAN_RECEIVED'].includes(
-    String(request.w3DeliveryStage ?? '').toUpperCase(),
-  );
 const canModifyPreRepair = (request: PartRequest | null): boolean => {
   if (!request || !isAccepted.value || props.disabled) return false;
   if (request.requestType !== 'pre_repair' || request.status !== 'requested') return false;
-  if (isW3ParcelMoved(request)) return false;
   if (request.fulfillmentMethod === 'pickup') {
     if (warehouseAllocationLoading.value[request.id]) return false;
     const allocStatus = warehouseAllocationFor(request)?.status;
@@ -383,8 +369,7 @@ const requestGroups = computed(() => {
     { key: 'resolved', label: 'Đã xử lý', requests: [] as PartRequest[] },
   ];
   for (const request of partRequests.value) {
-    const handoverReady = canReceivePickup(request) ||
-      (request.fulfillmentMethod === 'delivery' && request.status === 'delivering');
+    const handoverReady = canReceivePickup(request);
     const usagePending = request.items.some(item => item.partSource === 'fixhome' && (!item.usageStatus || item.usageStatus === 'pending'));
     const returnNeedsDeclaration = request.items.some(item => {
       const record = returnFor(item.id);
@@ -739,7 +724,7 @@ const submitPreRepairRequest = async () => {
         quantity: i.quantity,
         note: i.note,
       })),
-      fulfillmentMethod: fulfillmentMethod.value,
+      fulfillmentMethod: 'pickup',
       reason: requestReason.value || 'Linh kiện dự kiến trước khi đi kiểm tra',
     });
 
@@ -751,7 +736,7 @@ const submitPreRepairRequest = async () => {
     await loadPartRequests(partRequestsLoaded.value);
     if (warehouseAllocationFor(createdRequest)?.status === 'stock_unavailable') {
       actionSuccess.value = 'Không có kho FixHome nào đủ linh kiện. Bạn cần tự chuẩn bị. Hệ thống không tự động tính phí linh kiện tự mua.';
-    } else if (fulfillmentMethod.value === 'pickup') {
+    } else {
       actionSuccess.value = 'Đã yêu cầu kho FixHome; theo dõi kho được phân bổ trước khi đến nhận.';
     }
     emit('parts-updated');
@@ -806,7 +791,6 @@ const reorderPreRepair = async (request: PartRequest) => {
         note: item.note ?? '',
       };
     });
-  const savedFulfillment = request.fulfillmentMethod;
   const savedReason = requestReasonText(request.reason);
 
   try {
@@ -819,7 +803,6 @@ const reorderPreRepair = async (request: PartRequest) => {
     );
     confirmModifyPreRepairId.value = null;
     await loadPartRequests(partRequestsLoaded.value);
-    fulfillmentMethod.value = savedFulfillment;
     requestReason.value = savedReason;
     selectedItems.value = prefillItems;
     showCreateForm.value = true;
@@ -1522,28 +1505,15 @@ const getStatusBadgeClass = (status: string) => {
             </div>
           </div>
 
-          <!-- Fulfillment & Reason inputs -->
-          <div class="grid sm:grid-cols-2 gap-3">
-            <div>
-              <label class="block font-semibold text-ink-700 mb-1.5 text-xs">Phương thức nhận linh kiện</label>
-              <select
-                v-model="fulfillmentMethod"
-                class="w-full h-11 text-sm rounded-[var(--radius-sm)] border border-ink-200 px-3 bg-white text-ink-900 focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 outline-hidden"
-              >
-                <option value="pickup">Tự lấy tại kho FixHome</option>
-                <option value="delivery">Giao tới địa chỉ</option>
-              </select>
-            </div>
-
-            <div>
-              <label class="block font-semibold text-ink-700 mb-1.5 text-xs">Ghi chú / Lý do yêu cầu linh kiện</label>
-              <input
-                v-model="requestReason"
-                type="text"
-                placeholder="VD: Nghi hỏng bo mạch chính hoặc cảm biến nhiệt độ"
-                class="w-full h-11 text-sm rounded-[var(--radius-sm)] border border-ink-200 px-3 bg-white text-ink-900 placeholder:text-ink-400 focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 outline-hidden"
-              />
-            </div>
+          <!-- Reason input (pickup at warehouse only) -->
+          <div>
+            <label class="block font-semibold text-ink-700 mb-1.5 text-xs">Ghi chú / Lý do yêu cầu linh kiện (Tự lấy tại kho FixHome)</label>
+            <input
+              v-model="requestReason"
+              type="text"
+              placeholder="VD: Nghi hỏng bo mạch chính hoặc cảm biến nhiệt độ"
+              class="w-full h-11 text-sm rounded-[var(--radius-sm)] border border-ink-200 px-3 bg-white text-ink-900 placeholder:text-ink-400 focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 outline-hidden"
+            />
           </div>
 
           <!-- Bottom Action Footer -->
@@ -1590,9 +1560,9 @@ const getStatusBadgeClass = (status: string) => {
             <div class="flex min-w-0 flex-wrap items-center gap-2">
               <span
                 class="px-2.5 py-1 rounded-lg text-xs font-semibold border"
-                :class="getStatusBadgeClass(displayPartRequestStatus(pr))"
+                :class="getStatusBadgeClass(pr.status)"
               >
-                {{ formatStatusText(displayPartRequestStatus(pr)) }}
+                {{ formatStatusText(pr.status) }}
               </span>
 
               <span
@@ -1609,9 +1579,8 @@ const getStatusBadgeClass = (status: string) => {
               </span>
 
               <span class="text-ink-500 text-xs inline-flex items-center gap-1">
-                <Truck v-if="pr.fulfillmentMethod === 'delivery'" :size="13" />
-                <Package v-else :size="13" />
-                {{ pr.fulfillmentMethod === 'delivery' ? 'Giao hàng' : 'Tự lấy tại kho' }}
+                <Package :size="13" />
+                {{ pr.fulfillmentMethod === 'delivery' ? 'Giao tận nơi (cũ)' : 'Tự lấy tại kho' }}
               </span>
 
               <span v-if="pr.receivedAt" class="inline-flex items-center gap-1 text-xs font-medium text-success-700">
@@ -1652,61 +1621,9 @@ const getStatusBadgeClass = (status: string) => {
             </template>
           </section>
 
-          <!-- Delivery Shipping & Terms Panels if applicable -->
-          <div v-if="pr.fulfillmentMethod === 'delivery'" class="space-y-2">
-            <p
-              v-if="pr.serviceOrderId === orderId && pr.requestType === 'additional' && isDeliveryPhysicalRequestId(pr.id)"
-              class="px-0.5 text-xs text-ink-500"
-              data-testid="tech-delivery-flow-hint"
-            >
-              Quy trình giao qua ĐVVC: Quản lý kho đề xuất → Khách &amp; Thợ đồng ý → Kho bàn giao &amp; rời kho → Thợ xác nhận đã nhận.
-            </p>
-            <p
-              v-else-if="pr.requestType !== 'additional'"
-              class="rounded-[var(--radius-sm)] bg-ink-50 px-3 py-2 text-xs text-ink-600"
-              data-testid="tech-delivery-non-additional-hint"
-            >
-              Hình thức giao tận nơi cho phiếu trước sửa chữa hoặc bảo hành chưa có thao tác xác nhận giao nhận trực tuyến; liên hệ Quản lý kho để nhận linh kiện hoặc đặt lại nhận tại kho.
-            </p>
-            <div
-              v-if="pr.serviceOrderId === orderId && isDeliveryPhysicalRequestId(pr.id)"
-              class="rounded-[var(--radius-md)] border border-ink-200/80 bg-ink-25/50 divide-y divide-ink-100 overflow-hidden"
-            >
-              <DeliveryPhysicalPreview
-                :request-id="pr.id"
-                :fulfillment-method="pr.fulfillmentMethod"
-                audience="technician"
-                embedded
-              />
-              <DeliveryOperationsPanel
-                :request-id="pr.id"
-                :fulfillment-method="pr.fulfillmentMethod"
-                :request-type="pr.requestType"
-                :shipping-fee="pr.shippingFee"
-                audience="technician"
-                :source-owner-id="pr.technicianId"
-                embedded
-              />
-              <DeliveryTermsPanel
-                v-if="pr.requestType === 'additional' && pr.shippingFee > 0"
-                :request-id="pr.id"
-                :request-type="pr.requestType"
-                :fulfillment-method="pr.fulfillmentMethod"
-                :shipping-fee="pr.shippingFee"
-                audience="technician"
-                :technician-id="pr.technicianId"
-                embedded
-                :delivery-completed="displayPartRequestStatus(pr) === 'received' || pr.status.toLowerCase() === 'completed'"
-              />
-              <div v-if="pr.shippingFee > 0 || pr.shippingPolicyVersion" class="px-4 py-3 text-xs text-brand-700 font-medium">
-                <ShippingShareBreakdown :snapshot="pr" role="technician" :fulfillment-method="pr.fulfillmentMethod" />
-              </div>
-            </div>
-          </div>
-
           <!-- Pending Preparation State -->
           <div
-            v-if="displayPartRequestStatus(pr) === 'requested' && !isW3Delivery(pr) && warehouseAllocationFor(pr)?.status !== 'stock_unavailable'"
+            v-if="pr.status === 'requested' && warehouseAllocationFor(pr)?.status !== 'stock_unavailable'"
             class="p-2.5 rounded-xl bg-warning-50/80 border border-warning-200 flex flex-wrap items-center justify-between gap-2"
           >
             <div class="flex items-center gap-2 text-xs text-warning-800">
@@ -1724,12 +1641,9 @@ const getStatusBadgeClass = (status: string) => {
             </button>
           </div>
 
-          <!-- QR Handover Action (When READY or DELIVERING) -->
+          <!-- QR Handover Action (When READY) -->
           <div
-            v-if="
-              canReceivePickup(pr) ||
-              (pr.fulfillmentMethod === 'delivery' && pr.status === 'delivering')
-            "
+            v-if="canReceivePickup(pr)"
             class="p-3 rounded-xl bg-brand-50 border border-brand-200 space-y-2"
           >
             <div class="flex items-center justify-between">

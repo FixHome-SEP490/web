@@ -103,7 +103,7 @@ export function consoleNavigation(
     return [
       {
         group: 'Vận hành',
-        items: [overview, orders, warehouses, partRequests, support, warranty, item('Trợ lý AI', '/console/admin/ai-quality', Bot)],
+        items: [overview, orders, warehouses, partRequests, item('Lịch sử hoàn trả', '/console/admin/part-returns', PackageCheck), support, warranty, item('Trợ lý AI', '/console/admin/ai-quality', Bot)],
       },
       {
         group: 'Kỹ thuật viên',
@@ -142,7 +142,6 @@ export function consoleNavigation(
           item('Gửi thông báo', '/console/admin/broadcast', Megaphone),
           item('Đánh giá', '/console/admin/reviews', Star),
           item('Cấu hình', '/console/admin/config', Sliders),
-          item('Cấu hình giao hàng', '/console/admin/w3-delivery-policy', Package),
           item('Nhật ký thao tác', '/console/admin/audit-logs', ScrollText),
         ],
       },

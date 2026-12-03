@@ -34,13 +34,6 @@ import {
 import { coverageKindLabel, describeCoverage, ordersApi, type ServiceOrderItem, type AdditionalCostRecord, type WarrantyClaimView, type EvidenceType, type WarrantyCoverageRecord } from '../../api/orders.api';
 import { bookingsApi, type BookingItem } from '../../api/bookings.api';
 import RebookDialog from '../../components/customer/RebookDialog.vue';
-import ShippingShareBreakdown from '../../components/ShippingShareBreakdown.vue';
-import { hasShippingPolicyData, readInvoiceShippingSnapshot } from '../../utils/shipping-policy';
-import DeliveryPhysicalPreview from '../../components/DeliveryPhysicalPreview.vue';
-import DeliveryOperationsPanel from '../../components/DeliveryOperationsPanel.vue';
-import DeliveryTermsPanel from '../../components/DeliveryTermsPanel.vue';
-import { isDeliveryPhysicalRequestId } from '../../api/w3-delivery-physical.api';
-import { displayPartRequestStatus } from '../../utils/w3-delivery-stage';
 import { invoiceVoucherLines, orderBilling, paymentChannels } from '../../utils/order-billing';
 import { partRequestsApi, type PartRequest } from '../../api/part-requests.api';
 import { customerWalletApi } from '../../api/customer-wallet.api';
@@ -285,8 +278,6 @@ const filteredEvidences = computed(() => {
 });
 
 const partRequests = ref<PartRequest[]>([]);
-const deliveryPhysicalRequests = computed(() => partRequests.value.filter(request =>
-  request.fulfillmentMethod === 'delivery' && request.serviceOrderId === order.value?.id && isDeliveryPhysicalRequestId(request.id)));
 const billing = computed(() => orderBilling(order.value, invoice.value, additionalCosts.value, partRequests.value));
 const laborItems = computed(() => billing.value.items.filter(item => item.type.toUpperCase() === 'LABOR'));
 const partsItems = computed(() => billing.value.items.filter(item => item.type.toUpperCase() !== 'LABOR'));
@@ -310,11 +301,6 @@ const quotePartsUnavailable = computed(() => quoteSourcing.value?.status === 'un
 
 // Additional Cost (Chi phí phát sinh)
 const additionalCosts = ref<AdditionalCostRecord[]>([]);
-const invoiceShippingSnapshot = computed(() => readInvoiceShippingSnapshot(invoice.value));
-const shippingPolicyRequests = computed(() => invoiceShippingSnapshot.value ? [] : partRequests.value.filter(request =>
-  request.fulfillmentMethod === 'delivery' && hasShippingPolicyData(request)
-  && !additionalCosts.value.some(cost => cost.id === request.additionalCostId && hasShippingPolicyData(cost)),
-));
 const acDecidingId = ref('');
 const externalDisclaimerAccepted = ref<Record<string, boolean>>({});
 const hasExternalParts = (cost: AdditionalCostRecord) => {
@@ -1573,9 +1559,6 @@ const parsedReview = computed(() => {
               </span>
               <span class="font-num text-ink-900 whitespace-nowrap"><FhMoney :amount="item.lineTotal" /></span>
             </li>
-            <li v-if="cost.fulfillmentMethod !== 'pickup' && (Number(cost.shippingFee) > 0 || cost.shippingPolicyVersion)" class="list-none py-2">
-              <ShippingShareBreakdown :snapshot="cost" role="customer" :fulfillment-method="cost.fulfillmentMethod" />
-            </li>
           </ul>
 
           <div
@@ -1785,58 +1768,6 @@ const parsedReview = computed(() => {
       </section>
       </div>
 
-      <div v-if="deliveryPhysicalRequests.length" class="order-3 lg:col-start-1 space-y-4" data-testid="customer-delivery-requests">
-        <article
-          v-for="request in deliveryPhysicalRequests"
-          :key="request.id"
-          class="rounded-[var(--radius-lg)] bg-white border border-ink-200/80 shadow-(--shadow-e1) overflow-hidden divide-y divide-ink-100"
-        >
-          <header class="flex flex-wrap items-center justify-between gap-2 bg-ink-25/70 px-4 py-3">
-            <div class="flex min-w-0 items-center gap-2">
-              <span class="text-sm font-semibold text-ink-900">
-                Giao linh kiện {{ request.requestType === 'additional' ? 'phát sinh' : request.requestType === 'pre_repair' ? 'trước sửa' : 'theo báo giá' }}
-              </span>
-              <span class="font-mono text-[11px] text-ink-400">#{{ request.id.slice(0, 8).toUpperCase() }}</span>
-            </div>
-            <span
-              class="rounded-full px-2.5 py-0.5 text-xs font-medium whitespace-nowrap"
-              :class="displayPartRequestStatus(request) === 'received' || displayPartRequestStatus(request) === 'completed'
-                ? 'bg-success-50 text-success-700'
-                : 'bg-brand-50 text-brand-700'"
-            >
-              {{ request.shippingFee > 0 ? `Phí giao ${request.shippingFee.toLocaleString('vi-VN')} ₫` : 'Miễn phí giao' }}
-            </span>
-          </header>
-          <DeliveryPhysicalPreview
-            :request-id="request.id"
-            :fulfillment-method="request.fulfillmentMethod"
-            audience="customer"
-            embedded
-          />
-          <DeliveryOperationsPanel
-            :request-id="request.id"
-            :fulfillment-method="request.fulfillmentMethod"
-            :request-type="request.requestType"
-            :shipping-fee="request.shippingFee"
-            audience="customer"
-            :source-owner-id="bookingDetails?.customerId"
-            embedded
-          />
-          <DeliveryTermsPanel
-            v-if="request.shippingFee > 0"
-            :request-id="request.id"
-            :request-type="request.requestType"
-            :fulfillment-method="request.fulfillmentMethod"
-            :shipping-fee="request.shippingFee"
-            audience="customer"
-            :source-owner-id="bookingDetails?.customerId"
-            :technician-id="request.technicianId"
-            embedded
-            :delivery-completed="displayPartRequestStatus(request) === 'received' || request.status.toLowerCase() === 'completed'"
-          />
-        </article>
-      </div>
-
       <!-- 6. Costs: sticky right column on desktop, clean grouped surfaces -->
       <section
         class="rounded-2xl bg-white border border-ink-200/80 overflow-hidden shadow-2xs text-sm lg:col-start-2 lg:row-start-1 lg:row-span-6 lg:sticky lg:top-20"
@@ -1956,21 +1887,6 @@ const parsedReview = computed(() => {
                   <p v-else class="py-2.5 text-ink-500">Không thay linh kiện.</p>
                 </div>
 
-                <div v-if="invoiceShippingSnapshot" class="space-y-1 border-t border-ink-100 pt-3" data-testid="customer-invoice-shipping-snapshot">
-                  <h3 class="font-medium text-ink-500">Phí giao trong hóa đơn</h3>
-                  <ShippingShareBreakdown :snapshot="invoiceShippingSnapshot" role="customer" fulfillment-method="delivery" />
-                </div>
-
-                <div v-if="shippingPolicyRequests.length" class="space-y-2 border-t border-ink-100 pt-3" data-testid="customer-shipping-policy-breakdowns">
-                  <ShippingShareBreakdown
-                    v-for="request in shippingPolicyRequests"
-                    :key="request.id"
-                    :snapshot="request"
-                    role="customer"
-                    :fulfillment-method="request.fulfillmentMethod"
-                  />
-                </div>
-
                 <div v-if="!billing.final && decidedAdditionalCosts.length > 0" class="space-y-1">
                   <h3 class="font-medium text-ink-500">Phát sinh</h3>
                   <ul class="divide-y divide-ink-100">
@@ -1990,9 +1906,6 @@ const parsedReview = computed(() => {
                             <span v-else-if="item.partSource === 'fixhome'" class="whitespace-nowrap"> · Linh kiện FixHome</span>
                           </span>
                           <span class="font-num whitespace-nowrap"><FhMoney :amount="item.lineTotal" /></span>
-                        </li>
-                        <li v-if="cost.fulfillmentMethod !== 'pickup' && (Number(cost.shippingFee) > 0 || cost.shippingPolicyVersion)" class="list-none">
-                          <ShippingShareBreakdown :snapshot="cost" role="customer" :fulfillment-method="cost.fulfillmentMethod" />
                         </li>
                       </ul>
                       <img
