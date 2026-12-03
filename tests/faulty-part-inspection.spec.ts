@@ -118,7 +118,7 @@ describe('faulty part inspection on the manager page', () => {
     await wrapper.findAll('button').find((b) => b.text() === 'Chuẩn bị mã kho')!.trigger('click');
     await flushPromises();
     expect(api.getById).toHaveBeenCalledWith(request.id);
-    expect(wrapper.get('[data-testid^="part-request-pane-"]').text()).toContain('Sẵn sàng giao');
+    expect(wrapper.get('[data-testid^="part-request-pane-"]').text()).toContain('Sẵn sàng');
     expect(api.getWarehouseTasks).toHaveBeenCalledOnce();
 
     await wrapper.get('[data-testid^="part-request-pane-"]').findAll('button').find((b) => b.text() === 'Xác nhận đã giao trực tiếp')!.trigger('click');
@@ -151,27 +151,6 @@ describe('faulty part inspection on the manager page', () => {
     expect(card('Chờ chuẩn bị')).toBe('Chờ chuẩn bị8');
     expect(card('Sẵn sàng')).toBe('Sẵn sàng1');
     expect(api.getWarehouseTasks).toHaveBeenCalledOnce();
-    draw.mockRestore();
-  });
-
-  it('moves the summary cards when a delivery request is marked ready and then delivering', async () => {
-    const request = { ...warranty({ id: 'pr-ship', requestType: 'pre_repair' }), fulfillmentMethod: 'delivery', status: 'requested' };
-    api.getWarehouseTasks.mockResolvedValue({ data: [request], total: 3, statusCounts: { requested: 3, ready: 0, delivering: 0 } });
-    api.markReady.mockResolvedValue({ ...request, status: 'ready', qrToken: 'FH-PR-x' });
-    api.markDelivering.mockResolvedValue({ ...request, status: 'delivering', qrToken: 'FH-PR-x' });
-    const QRCode = (await import('qrcode')).default as unknown as { toDataURL: (...args: unknown[]) => Promise<string> };
-    const draw = vi.spyOn(QRCode, 'toDataURL').mockResolvedValue('data:image/png;base64,AA==');
-    const wrapper = mount(ConsolePartRequestsPage, { global: { stubs: { ...stubs, teleport: true } } });
-    await flushPromises();
-    const card = (label: string) => wrapper.findAll('[data-stat-card]').find((d) => d.text().startsWith(label))!.text();
-    await wrapper.findAll('button').find((b) => b.text() === 'Chuẩn bị xong')!.trigger('click');
-    await flushPromises();
-    expect(card('Chờ chuẩn bị')).toBe('Chờ chuẩn bị2');
-    expect(card('Sẵn sàng')).toBe('Sẵn sàng1');
-    await wrapper.findAll('button').find((b) => b.text() === 'Giao hàng')!.trigger('click');
-    await flushPromises();
-    expect(card('Sẵn sàng')).toBe('Sẵn sàng0');
-    expect(card('Đang giao')).toBe('Đang giao1');
     draw.mockRestore();
   });
 

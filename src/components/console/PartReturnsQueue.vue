@@ -580,14 +580,13 @@ defineExpose({ reload: loadReturns, reloadLegacy: loadLegacyReview });
                     </td>
                     <td class="py-3.5 px-2"><div class="mx-auto h-5 w-8 rounded-[var(--radius-sm)] bg-ink-200/75" /></td>
                     <td class="py-3.5 px-3"><div class="h-4 w-16 rounded bg-ink-200/75" /></td>
-                    <td class="py-3.5 px-3"><div class="h-4 w-16 rounded bg-ink-200/75" /></td>
                     <td class="py-3.5 px-3"><div class="h-5 w-20 rounded-[var(--radius-sm)] bg-ink-200/75" /></td>
                   </tr>
                 </template>
 
                 <!-- Filtered empty state -->
                 <tr v-else-if="!paginatedOrders.length">
-                  <td colspan="7" class="px-5 py-12 text-center text-sm text-ink-500">
+                  <td colspan="6" class="px-5 py-12 text-center text-sm text-ink-500">
                     Không có đơn hoàn trả linh kiện nào phù hợp.
                   </td>
                 </tr>

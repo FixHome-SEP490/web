@@ -1,13 +1,10 @@
 <script setup lang="ts">
-import { displayPartRequestStatus, isW3Delivery } from '../../utils/w3-delivery-stage';
 import { ref, onMounted, onUnmounted, computed, watch } from 'vue';
 import QRCode from 'qrcode';
 import { useAuthStore } from '../../stores/auth';
 import {
   Boxes,
   Package,
-  Truck,
-  ArrowLeftRight,
   CheckCircle2,
   Check,
   Flag,
@@ -27,10 +24,6 @@ import {
   X,
 } from 'lucide-vue-next';
 import { FhMoney, FhButton, FhConfirmDialog } from '../../components';
-import ShippingShareBreakdown from '../../components/ShippingShareBreakdown.vue';
-import DeliveryOperationsPanel from '../../components/DeliveryOperationsPanel.vue';
-import DeliveryTermsPanel from '../../components/DeliveryTermsPanel.vue';
-import { isDeliveryPhysicalRequestId } from '../../api/w3-delivery-physical.api';
 import ConsoleLoadError from '../../components/console/ConsoleLoadError.vue';
 import ConsoleStatCard, { type ConsoleStatTone } from '../../components/console/ConsoleStatCard.vue';
 import ConsoleTitleArtwork from '../../components/console/ConsoleTitleArtwork.vue';
@@ -43,7 +36,6 @@ import {
   type PartRequestItem,
   type PartRequestStatus,
   type PartRequestType,
-  type FulfillmentMethod,
   type PartCustodyReturnRecord,
   isPartReturnsUnavailableError,
 } from '../../api/part-requests.api';
@@ -71,14 +63,12 @@ const totalPages = computed(() => Math.max(1, Math.ceil(totalCount.value / pageS
 const searchQuery = ref('');
 const statusFilter = ref('ALL');
 const typeFilter = ref('ALL');
-const fulfillmentFilter = ref('ALL');
 const dateFilter = ref<'ALL' | 'today' | '7days' | '30days'>('ALL');
 const warehouseFilter = ref('ALL');
 const warehousesList = ref<Warehouse[]>([]);
 const sortOrder = ref<'newest' | 'oldest'>('newest');
 
 const qrModalRequest = ref<PartRequest | null>(null);
-const deliveryHasQuote = ref<Record<string, boolean>>({});
 
 const selectedId = ref<string | null>(null);
 const selected = computed(() => requests.value.find((row) => row.id === selectedId.value) ?? requests.value[0] ?? null);
@@ -214,12 +204,11 @@ const allStatusTotalCount = computed(() => {
 const stats = computed(() => {
   const reqs = requests.value;
   const counts = serverStatusCounts.value;
-  const count = (status: string) => counts ? (counts[status] ?? 0) : reqs.filter((r) => displayPartRequestStatus(r).toLowerCase() === status).length;
+  const count = (status: string) => counts ? (counts[status] ?? 0) : reqs.filter((r) => r.status.toLowerCase() === status).length;
   return [
     { key: 'all', label: 'Tổng yêu cầu', value: allStatusTotalCount.value, statusValue: 'ALL' },
     { key: 'requested', label: 'Chờ chuẩn bị', value: count('requested'), statusValue: 'REQUESTED' },
     { key: 'ready', label: 'Sẵn sàng', value: count('ready'), statusValue: 'READY' },
-    { key: 'delivering', label: 'Đang giao', value: count('delivering'), statusValue: 'DELIVERING' },
     { key: 'received', label: 'Đã bàn giao', value: count('received'), statusValue: 'RECEIVED' },
     { key: 'completed', label: 'Hoàn tất', value: count('completed'), statusValue: 'COMPLETED' },
   ];
@@ -229,8 +218,7 @@ function statIcon(key: string) {
   switch (key) {
     case 'all': return Boxes;
     case 'requested': return Package;
-    case 'ready': return Truck;
-    case 'delivering': return ArrowLeftRight;
+    case 'ready': return WarehouseIcon;
     case 'received': return CheckCircle2;
     case 'completed': return Flag;
     default: return Package;
@@ -242,7 +230,6 @@ function statTone(key: string): ConsoleStatTone {
     case 'all': return 'brand';
     case 'requested': return 'warning';
     case 'ready': return 'info';
-    case 'delivering': return 'brand';
     case 'received': return 'success';
     case 'completed': return 'brand';
     default: return 'neutral';
@@ -262,7 +249,6 @@ const loadData = async () => {
     const res = await getRequests({
       status: statusFilter.value !== 'ALL' ? statusFilter.value.toLowerCase() as PartRequestStatus : undefined,
       requestType: typeFilter.value !== 'ALL' ? typeFilter.value.toLowerCase() as PartRequestType : undefined,
-      fulfillmentMethod: fulfillmentFilter.value !== 'ALL' ? fulfillmentFilter.value.toLowerCase() as FulfillmentMethod : undefined,
       createdFrom: dateFilter.value === 'ALL' ? undefined : (dateFilter.value === 'today' ? vnKeyAndClockToDate(vnDayKey(), 0, 0) : new Date(Date.now() - (dateFilter.value === '7days' ? 7 : 30) * 86400000)).toISOString(),
       search: searchQuery.value.trim() || undefined,
       page: page.value,
@@ -438,7 +424,7 @@ onUnmounted(() => {
   ++loadVersion; ++custodyReadVersion; ++returnsWaitingVersion;
 });
 
-watch([statusFilter, typeFilter, fulfillmentFilter, dateFilter, searchQuery], (_value, _old, onCleanup) => {
+watch([statusFilter, typeFilter, dateFilter, searchQuery], (_value, _old, onCleanup) => {
   page.value = 1;
   const timer = setTimeout(() => { void loadData(); }, 250);
   onCleanup(() => clearTimeout(timer));
@@ -468,20 +454,6 @@ const handleMarkReady = async (req: PartRequest) => {
     showToast('success', 'Đã chuẩn bị xong, mã bàn giao đã sẵn sàng.');
   } catch (err: unknown) {
     showToast('error', userFacingError(err, 'Chưa cập nhật được trạng thái, vui lòng thử lại.'));
-  } finally {
-    actionLoading.value = false;
-  }
-};
-
-const handleMarkDelivering = async (req: PartRequest) => {
-  if (!canOperate.value || actionLoading.value) return;
-  actionLoading.value = true;
-  try {
-    const updated = await partRequestsApi.markDelivering(req.id);
-    replaceRow(updated);
-    showToast('success', 'Đã chuyển sang đang giao.');
-  } catch (err: unknown) {
-    showToast('error', userFacingError(err, 'Chưa cập nhật được trạng thái giao hàng, vui lòng thử lại.'));
   } finally {
     actionLoading.value = false;
   }
@@ -527,9 +499,8 @@ const regenerateQr = async () => {
 };
 
 const requestCode = (req: PartRequest) => `PR-${req.id.substring(0, 8).toUpperCase()}`;
-const isOpen = (req: PartRequest) => ['requested', 'ready', 'delivering'].includes(req.status.toLowerCase());
-const hasQr = (req: PartRequest) => ['ready', 'delivering'].includes(req.status.toLowerCase()) && !!req.qrToken && (req.fulfillmentMethod === 'delivery' || allocationFor(req)?.mode === 'legacy');
-const canDeliver = (req: PartRequest) => req.status.toLowerCase() === 'ready' && req.fulfillmentMethod === 'delivery';
+const isOpen = (req: PartRequest) => ['requested', 'ready'].includes(req.status.toLowerCase());
+const hasQr = (req: PartRequest) => req.status.toLowerCase() === 'ready' && !!req.qrToken && allocationFor(req)?.mode === 'legacy';
 const canMarkLegacyPickupReady = (req: PartRequest) => req.fulfillmentMethod === 'pickup' && allocationFor(req)?.mode === 'legacy';
 const typeLabel = (type: string) => (type === 'pre_repair' ? 'Trước sửa chữa' : type === 'quotation' ? 'Báo giá tại chỗ' : type === 'warranty' ? 'Bảo hành' : 'Phát sinh');
 const faultyBucketOf = (req: PartRequest) => faultyBucket(req.items);
@@ -544,13 +515,12 @@ const faultyReturnLabel = (req: PartRequest) => {
   if (!req.faultyReturnDueAt) return 'Chờ thợ nhận linh kiện thay thế';
   return `${new Date(req.faultyReturnDueAt).getTime() < Date.now() ? 'Quá hạn nộp' : 'Hạn nộp'} ${vnDateTimeString(req.faultyReturnDueAt)}${req.faultyReturnChargedAt ? ', đã trừ ví phần chưa nhận' : ''}`;
 };
-const methodLabel = (method: string) => (method === 'delivery' ? 'Giao tận nơi' : 'Lấy tại kho');
+const methodLabel = (method?: string) => (method === 'delivery' ? 'Giao tận nơi (cũ)' : 'Lấy tại kho');
 
 const getStatusLabel = (status: PartRequestStatus | string) => {
   switch (status?.toLowerCase()) {
     case 'requested': return 'Chờ chuẩn bị';
-    case 'ready': return 'Sẵn sàng giao';
-    case 'delivering': return 'Đang giao hàng';
+    case 'ready': return 'Sẵn sàng';
     case 'received': return 'Đã nhận / Đang dùng';
     case 'completed': return 'Hoàn tất';
     case 'cancelled': return 'Đã huỷ';
@@ -632,7 +602,7 @@ function formatInfoDate(dateStr?: string | null): string {
 }
 
 function timelineState(req: PartRequest, step: 2 | 3 | 4): { completed: boolean; active: boolean; time: string } {
-  const status = displayPartRequestStatus(req).toLowerCase();
+  const status = req.status.toLowerCase();
   if (step === 2) {
     const completed = !['requested', 'cancelled'].includes(status);
     const active = status === 'requested';
@@ -641,7 +611,7 @@ function timelineState(req: PartRequest, step: 2 | 3 | 4): { completed: boolean;
   }
   if (step === 3) {
     const completed = ['received', 'completed'].includes(status);
-    const active = ['ready', 'delivering'].includes(status);
+    const active = status === 'ready';
     const time = completed
       ? formatTimelineDate(allocationFor(req)?.handedOverAt || req.receivedAt || req.updatedAt)
       : (active ? formatTimelineDate(req.updatedAt) : '');
@@ -657,7 +627,7 @@ function timelineState(req: PartRequest, step: 2 | 3 | 4): { completed: boolean;
 }
 
 function isConfirmedReceived(req: PartRequest) {
-  const status = displayPartRequestStatus(req).toLowerCase();
+  const status = req.status.toLowerCase();
   const allocation = allocationFor(req);
   return status === 'received' || status === 'completed' || allocation?.status === 'received';
 }
@@ -675,8 +645,8 @@ function getIssuedQty(req: PartRequest, item: PartRequestItem) {
   if (record && typeof record.issuedQty === 'number') {
     return record.issuedQty;
   }
-  const status = displayPartRequestStatus(req).toLowerCase();
-  if (status === 'received' || status === 'completed' || status === 'ready' || status === 'delivering') {
+  const status = req.status.toLowerCase();
+  if (status === 'received' || status === 'completed' || status === 'ready') {
     return item.quantity;
   }
   return 0;
@@ -709,8 +679,8 @@ function getIssuedQty(req: PartRequest, item: PartRequestItem) {
       </div>
     </header>
 
-    <!-- 6 Interactive Summary Status Cards (Tổng + 5 trạng thái) -->
-    <section class="animate-slide-up-delay-1 grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3.5" aria-label="Số yêu cầu theo trạng thái" title="Nhấn để lọc theo trạng thái">
+    <!-- 5 Interactive Summary Status Cards (Tổng + 4 trạng thái) -->
+    <section class="animate-slide-up-delay-1 grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-3.5" aria-label="Số yêu cầu theo trạng thái" title="Nhấn để lọc theo trạng thái">
       <ConsoleStatCard
         v-for="stat in stats"
         :key="stat.key"
@@ -782,8 +752,7 @@ function getIssuedQty(req: PartRequest, item: PartRequestItem) {
         >
           <option value="ALL">Tất cả trạng thái</option>
           <option value="REQUESTED">Chờ chuẩn bị</option>
-          <option value="READY">Sẵn sàng giao</option>
-          <option value="DELIVERING">Đang giao hàng</option>
+          <option value="READY">Sẵn sàng</option>
           <option value="RECEIVED">Đã nhận</option>
           <option value="COMPLETED">Hoàn tất</option>
           <option value="CANCELLED">Đã huỷ</option>
@@ -917,8 +886,8 @@ function getIssuedQty(req: PartRequest, item: PartRequestItem) {
                       <span class="text-xs text-slate-400 truncate">
                         {{ typeLabel(row.requestType) }} · {{ methodLabel(row.fulfillmentMethod) }}<template v-if="warehouseLabel(row)"> · {{ warehouseLabel(row) }}</template>
                       </span>
-                      <span class="inline-flex shrink-0 items-center whitespace-nowrap rounded-md px-2 py-0.5 text-xs font-medium" :class="getStatusBadgeClass(displayPartRequestStatus(row))">
-                        {{ getStatusLabel(displayPartRequestStatus(row)) }}
+                      <span class="inline-flex shrink-0 items-center whitespace-nowrap rounded-md px-2 py-0.5 text-xs font-medium" :class="getStatusBadgeClass(row.status)">
+                        {{ getStatusLabel(row.status) }}
                       </span>
                     </div>
 
@@ -1007,7 +976,7 @@ function getIssuedQty(req: PartRequest, item: PartRequestItem) {
                 <div class="flex items-center gap-2 flex-wrap">
                   <h2 id="pr-detail-title" class="font-bold font-mono text-lg text-slate-900 tracking-tight">{{ requestCode(selected) }}</h2>
                   <span class="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
-                    {{ getStatusLabel(displayPartRequestStatus(selected)) }}
+                    {{ getStatusLabel(selected.status) }}
                   </span>
                 </div>
                 <p class="text-xs sm:text-sm text-slate-500 font-normal">
@@ -1033,13 +1002,9 @@ function getIssuedQty(req: PartRequest, item: PartRequestItem) {
                 variant="primary" size="sm" :disabled="actionLoading" @click="prepareWarehouseQr(selected)"
               >{{ allocationFor(selected)?.status === 'handed_over' ? 'Cấp lại mã nhận' : 'Chuẩn bị mã kho' }}</FhButton>
               <FhButton
-                v-else-if="!canPreparePickupQr(selected) && canOperate && selected.status.toLowerCase() === 'requested' && !isW3Delivery(selected) && (selected.fulfillmentMethod === 'delivery' || canMarkLegacyPickupReady(selected))"
+                v-else-if="!canPreparePickupQr(selected) && canOperate && selected.status.toLowerCase() === 'requested' && canMarkLegacyPickupReady(selected)"
                 variant="primary" size="sm" :disabled="actionLoading" @click="handleMarkReady(selected)"
               >Chuẩn bị xong</FhButton>
-              <FhButton
-                v-else-if="!canPreparePickupQr(selected) && canOperate && canDeliver(selected)"
-                variant="primary" size="sm" :disabled="actionLoading" @click="handleMarkDelivering(selected)"
-              >Giao hàng</FhButton>
               <FhButton v-if="hasQr(selected)" variant="secondary" size="sm" @click="qrModalRequest = selected">Mã QR</FhButton>
               <ConsoleMoreMenu v-if="canOperate && isOpen(selected)" label="Thao tác khác với yêu cầu">
                 <ConsoleMenuItem danger :disabled="actionLoading" @click="cancelTarget = selected">Huỷ yêu cầu</ConsoleMenuItem>
@@ -1050,7 +1015,7 @@ function getIssuedQty(req: PartRequest, item: PartRequestItem) {
           <!-- 2. Tiến trình xử lý (Horizontal Stepper) -->
           <div class="py-3 px-2 border-b border-slate-100">
             <!-- Cancelled timeline -->
-            <div v-if="displayPartRequestStatus(selected).toLowerCase() === 'cancelled'" class="flex items-center justify-center gap-8 py-2">
+            <div v-if="selected.status.toLowerCase() === 'cancelled'" class="flex items-center justify-center gap-8 py-2">
               <div class="flex flex-col items-center">
                 <div class="w-8 h-8 rounded-full bg-blue-600 text-white flex items-center justify-center shadow-xs">
                   <Check :size="15" aria-hidden="true" />
@@ -1093,7 +1058,7 @@ function getIssuedQty(req: PartRequest, item: PartRequestItem) {
                   <span v-if="timelineState(selected, 2).time" class="text-[11px] text-slate-500 font-mono">{{ timelineState(selected, 2).time }}</span>
                 </div>
 
-                <!-- Step 3: Đã bàn giao / Đang giao -->
+                <!-- Step 3: Đã bàn giao -->
                 <div class="flex flex-col items-center flex-1 text-center">
                   <div
                     class="w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center shadow-xs transition-colors"
@@ -1103,7 +1068,7 @@ function getIssuedQty(req: PartRequest, item: PartRequestItem) {
                     <span v-else class="w-2 h-2 rounded-full" :class="timelineState(selected, 3).active ? 'bg-white' : 'bg-slate-300'"></span>
                   </div>
                   <span class="mt-1.5 text-xs font-semibold" :class="timelineState(selected, 3).completed || timelineState(selected, 3).active ? 'text-slate-800' : 'text-slate-400'">
-                    {{ selected.fulfillmentMethod === 'delivery' ? 'Đang giao' : 'Đã bàn giao' }}
+                    Đã bàn giao
                   </span>
                   <span v-if="timelineState(selected, 3).time" class="text-[11px] text-slate-500 font-mono">{{ timelineState(selected, 3).time }}</span>
                 </div>
@@ -1144,7 +1109,7 @@ function getIssuedQty(req: PartRequest, item: PartRequestItem) {
                 <div class="flex justify-between items-baseline gap-2">
                   <span class="text-slate-500 shrink-0">Kho xuất</span>
                   <span class="font-medium text-slate-900 text-right truncate">
-                    {{ allocationFor(selected)?.warehouseName || warehouseLabel(selected) || (isConfirmedReceived(selected) && selected.fulfillmentMethod === 'delivery' ? 'Đã xuất kho qua ĐVVC' : selected.fulfillmentMethod === 'delivery' ? 'Chọn ở mục giao hàng bên dưới' : 'Chưa phân bổ kho') }}
+                    {{ allocationFor(selected)?.warehouseName || warehouseLabel(selected) || 'Chưa phân bổ kho' }}
                   </span>
                 </div>
 
@@ -1170,11 +1135,11 @@ function getIssuedQty(req: PartRequest, item: PartRequestItem) {
               </div>
             </div>
 
-            <!-- Right Card: Lấy hàng tại kho / Giao tận nơi -->
+            <!-- Right Card: Lấy hàng tại kho -->
             <div class="rounded-xl border border-slate-100 bg-slate-50/50 p-4 space-y-2.5" :data-testid="`warehouse-allocation-${selected.id}`">
               <div class="flex items-center gap-1.5 text-xs sm:text-sm font-semibold text-slate-900 border-b border-slate-100 pb-2">
                 <MapPin :size="15" class="text-blue-600 shrink-0" aria-hidden="true" />
-                <span>{{ selected.fulfillmentMethod === 'delivery' ? 'Giao hàng tận nơi' : 'Lấy hàng tại kho' }}</span>
+                <span>{{ selected.fulfillmentMethod === 'delivery' ? 'Giao tận nơi (cũ)' : 'Lấy hàng tại kho' }}</span>
               </div>
 
               <div class="space-y-2 text-xs sm:text-sm">
@@ -1197,7 +1162,7 @@ function getIssuedQty(req: PartRequest, item: PartRequestItem) {
                     Không có kho FixHome nào đủ toàn bộ linh kiện yêu cầu.
                   </span>
                   <span v-else class="text-slate-600 font-medium">
-                    {{ selected.fulfillmentMethod === 'delivery' ? 'Đang chuẩn bị giao' : 'Chờ xác nhận lấy hàng' }}
+                    Chờ xác nhận lấy hàng
                   </span>
                 </div>
 
@@ -1205,7 +1170,7 @@ function getIssuedQty(req: PartRequest, item: PartRequestItem) {
                 <div class="flex items-start gap-1.5 text-slate-600">
                   <MapPin :size="14" class="text-slate-400 shrink-0 mt-0.5" aria-hidden="true" />
                   <span class="line-clamp-2">
-                    Địa chỉ: {{ allocationFor(selected)?.warehouseAddress || (isConfirmedReceived(selected) && selected.fulfillmentMethod === 'delivery' ? 'Đã hoàn tất giao qua đơn vị vận chuyển' : selected.fulfillmentMethod === 'delivery' ? 'Xem thông tin kho xử lý giao hàng bên dưới' : 'Chưa có địa chỉ kho phân bổ') }}
+                    Địa chỉ: {{ allocationFor(selected)?.warehouseAddress || 'Chưa có địa chỉ kho phân bổ' }}
                   </span>
                 </div>
 
@@ -1249,59 +1214,6 @@ function getIssuedQty(req: PartRequest, item: PartRequestItem) {
                   </div>
                 </div>
               </div>
-            </div>
-          </div>
-
-          <!-- Delivery operations panels if applicable -->
-          <div v-if="selected.fulfillmentMethod === 'delivery'" class="space-y-3">
-            <ShippingShareBreakdown :snapshot="selected" role="manager" :fulfillment-method="selected.fulfillmentMethod" />
-            <div
-              v-if="!canOperate"
-              class="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-700"
-              data-testid="delivery-manager-role-hint"
-            >
-              Chỉ tài khoản Quản lý dịch vụ được gán phụ trách kho mới có quyền thao tác đề xuất và bàn giao cho đơn vị giao hàng.
-            </div>
-            <div
-              v-else-if="selected.requestType !== 'additional'"
-              class="rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-800"
-              data-testid="delivery-request-type-hint"
-            >
-              Luồng điều phối giao tận nơi trực tuyến hiện chỉ áp dụng cho yêu cầu Phát sinh (đã được khách duyệt). Với phiếu Trước sửa chữa hoặc Bảo hành, kho phối hợp bàn giao trực tiếp.
-            </div>
-            <div
-              v-else-if="!isDeliveryPhysicalRequestId(selected.id)"
-              class="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-700"
-              data-testid="delivery-legacy-id-hint"
-            >
-              Mã yêu cầu này chưa thuộc phạm vi điều phối giao nhận trực tuyến W3.
-            </div>
-            <div
-              v-if="selected.requestType === 'additional' && selected.shippingFee >= 0 && isDeliveryPhysicalRequestId(selected.id)"
-              class="rounded-[var(--radius-md)] border border-slate-200 bg-white divide-y divide-slate-100 overflow-hidden"
-            >
-              <DeliveryOperationsPanel
-                :key="`ops-${selected.id}`"
-                :request-id="selected.id"
-                :fulfillment-method="selected.fulfillmentMethod"
-                :request-type="selected.requestType"
-                :shipping-fee="selected.shippingFee"
-                audience="manager"
-                embedded
-                @quote-state="deliveryHasQuote[selected.id] = $event"
-              />
-              <DeliveryTermsPanel
-                v-if="selected.shippingFee > 0 && deliveryHasQuote[selected.id]"
-                :key="`terms-${selected.id}`"
-                :request-id="selected.id"
-                :request-type="selected.requestType"
-                :fulfillment-method="selected.fulfillmentMethod"
-                :shipping-fee="selected.shippingFee"
-                audience="manager"
-                :technician-id="selected.technicianId"
-                embedded
-                :delivery-completed="isConfirmedReceived(selected)"
-              />
             </div>
           </div>
 

@@ -17,11 +17,10 @@ const code = ref('');
 const busy = ref(false);
 const error = ref('');
 
-// Same rule as the order's parts section: a delivery on its way, or a pickup the warehouse has handed over.
+// Same rule as the order's parts section: a pickup the warehouse has handed over (or legacy ready).
 const receivable = computed(() => {
   const row = request.value;
   if (!row) return false;
-  if (row.fulfillmentMethod === 'delivery') return row.status === 'delivering';
   if (allocation.value?.mode === 'warehouse') return canTechnicianAcknowledgeWarehousePickup(allocation.value);
   return allocation.value?.mode === 'legacy' && row.status === 'ready';
 });

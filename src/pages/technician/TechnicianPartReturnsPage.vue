@@ -25,6 +25,8 @@ import {
   isPartReturnsUnavailableError,
   type MyReturnsPage,
   type PartCustodyReturnRecord,
+  type PartReturnRequestRecord,
+  type TechnicianRestrictionStatus,
 } from '../../api/part-requests.api';
 import { ordersApi, isHistoricalOrder } from '../../api/orders.api';
 import { partCustodyQuantities } from '../../utils/part-custody-quantities';
@@ -62,6 +64,15 @@ const isUnavailable = ref(false);
 
 const orderGroups = ref<OrderReturnGroup[]>([]);
 const selectedOrderId = ref<string | null>(null);
+const restrictionStatus = ref<TechnicianRestrictionStatus | null>(null);
+const submittedRequests = ref<PartReturnRequestRecord[]>([]);
+
+const RETURN_REQUEST_STATUS_LABEL: Record<PartReturnRequestRecord['status'], { label: string; pillStatus: string }> = {
+  PENDING: { label: 'Chờ SM xác nhận', pillStatus: 'PENDING_APPROVAL' },
+  ACCEPTED: { label: 'Đã nhận đủ', pillStatus: 'VERIFIED' },
+  PARTIALLY_ACCEPTED: { label: 'Nhận một phần', pillStatus: 'PENDING_CONFIRMATION' },
+  REJECTED: { label: 'Từ chối nhận', pillStatus: 'REJECTED' },
+};
 
 // Filters and search
 const activeTab = ref<'all' | 'need_declare' | 'awaiting_manager' | 'completed'>('all');
@@ -309,6 +320,8 @@ onBeforeUnmount(() => {
 onMounted(() => {
   void loadData();
   void loadFaulty();
+  void partRequestsApi.getMyPartReturnRestrictions().then((r) => { restrictionStatus.value = r; }).catch(() => {});
+  void partRequestsApi.getReturnRequests({ pageSize: 50 }).then((r) => { submittedRequests.value = r.data; }).catch(() => {});
 });
 
 // Each tab is its own server group: switching reads that group.
@@ -342,6 +355,8 @@ const openDeclareModal = (itemId?: string) => {
 
 const onModalSuccess = () => {
   void loadData(selectedOrderId.value ?? undefined, { silent: true });
+  void partRequestsApi.getMyPartReturnRestrictions().then((r) => { restrictionStatus.value = r; }).catch(() => {});
+  void partRequestsApi.getReturnRequests({ pageSize: 50 }).then((r) => { submittedRequests.value = r.data; }).catch(() => {});
 };
 
 const viewJobDetail = (orderId: string) => {
@@ -462,6 +477,24 @@ const formatOrderTime = (order: OrderReturnGroup) => {
 
     <!-- Main Content when Available -->
     <div v-else class="space-y-6">
+      <!-- Restriction Warning Banner -->
+      <div
+        v-if="restrictionStatus?.restricted"
+        class="rounded-2xl border border-danger-200 bg-danger-50 p-4 text-danger-800 space-y-1.5"
+        role="alert"
+      >
+        <div class="flex items-center gap-2 font-semibold text-sm text-danger-900">
+          <AlertTriangle :size="18" class="text-danger-600 shrink-0" />
+          <span>Tài khoản đang tạm bị hạn chế nhận đơn mới và rút tiền</span>
+        </div>
+        <p v-for="reasonText in restrictionStatus.blockReasons" :key="reasonText" class="text-xs text-danger-700 pl-6">
+          • {{ reasonText }}
+        </p>
+        <p class="text-xs text-danger-700 pl-6">
+          Các đơn đang thực hiện không bị ảnh hưởng và ví không bị tự động trừ tiền. Hạn chế sẽ được gỡ khi toàn bộ vi phạm hoàn trả được giải quyết.
+        </p>
+      </div>
+
       <!-- 3 Stat Cards Row -->
       <div class="grid grid-cols-1 md:grid-cols-3 gap-4" data-testid="stat-cards-row">
         <!-- Card 1: Cần khai trả -->
@@ -987,6 +1020,50 @@ const formatOrderTime = (order: OrderReturnGroup) => {
         </div>
       </div>
     </div>
+
+    <!-- Submitted Return Request History -->
+    <section
+      v-if="submittedRequests.length"
+      class="bg-white rounded-2xl border border-ink-200 p-5 space-y-4 shadow-2xs"
+    >
+      <div class="flex items-center justify-between gap-2">
+        <div>
+          <h2 class="text-base font-bold text-ink-900">Lịch sử khai báo hoàn trả</h2>
+          <p class="text-xs text-ink-500">Theo dõi kết quả SM kiểm tra, số lượng thực nhận, lý do từ chối nếu có.</p>
+        </div>
+        <span class="text-xs font-num font-semibold text-ink-600">{{ submittedRequests.length }} yêu cầu</span>
+      </div>
+      <div class="divide-y divide-ink-100">
+        <div v-for="reqRow in submittedRequests" :key="reqRow.id" class="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+          <div class="space-y-1 min-w-0">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="font-num font-semibold text-brand-700">{{ reqRow.partRequestCode }}</span>
+              <span class="font-semibold text-ink-900 text-sm">{{ reqRow.partNameSnapshot }}</span>
+              <FhStatusPill
+                :status="RETURN_REQUEST_STATUS_LABEL[reqRow.status].pillStatus"
+                :label="RETURN_REQUEST_STATUS_LABEL[reqRow.status].label"
+              />
+            </div>
+            <div class="text-ink-600 font-num">
+              Xuất {{ reqRow.issuedQty }} · Đã dùng {{ reqRow.usedQty }} · Phải trả {{ reqRow.returnDueQty }} · Khai báo trả {{ reqRow.declaredQty }}
+              <template v-if="reqRow.status !== 'PENDING'">
+                · <strong class="text-success-700">SM nhận {{ reqRow.acceptedQty }}</strong>
+                <span v-if="reqRow.rejectedQty > 0" class="text-danger-700"> · Từ chối {{ reqRow.rejectedQty }}</span>
+              </template>
+            </div>
+            <div v-if="reqRow.rejectionReason" class="text-danger-700 bg-danger-50 rounded px-2 py-1 inline-block">
+              Lý do từ chối: {{ reqRow.rejectionReason }} (số lượng từ chối vẫn thuộc trách nhiệm hoàn trả)
+            </div>
+          </div>
+          <div class="text-right text-[11px] text-ink-500 shrink-0">
+            <div>Gửi: {{ vnDateTimeString(reqRow.createdAt) }}</div>
+            <div v-if="reqRow.reviewedAt">
+              Xác nhận: {{ reqRow.reviewedByName || 'Quản lý' }} · {{ vnDateTimeString(reqRow.reviewedAt) }}
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
 
     <!-- Declare Part Return Modal -->
     <DeclarePartReturnModal

@@ -7,6 +7,7 @@ import {
   partRequestsApi,
   createIdempotencyKey,
   type PartCustodyReturnRecord,
+  type PartReturnConditionType,
 } from '../../api/part-requests.api';
 import { partCustodyQuantities } from '../../utils/part-custody-quantities';
 import { userFacingError } from '../../utils/user-facing-error';
@@ -39,6 +40,8 @@ watch(
 
 const selectedItemId = ref<string>('');
 const quantity = ref<number>(1);
+const condition = ref<PartReturnConditionType>('GOOD');
+const note = ref<string>('');
 const step = ref<'form' | 'confirm'>('form');
 const isSubmitting = ref(false);
 const errorText = ref<string | null>(null);
@@ -71,6 +74,8 @@ watch(
       step.value = 'form';
       errorText.value = null;
       conflictRetried.value = false;
+      condition.value = 'GOOD';
+      note.value = '';
       const initial = props.initialItemId
         ? returnableItems.value.find((i) => i.partRequestItemId === props.initialItemId)
         : null;
@@ -145,18 +150,17 @@ const handleSubmit = async () => {
   const idempotencyKey = createIdempotencyKey('tech-return');
 
   try {
-    const res = await partRequestsApi.declareReturn(
-      target.partRequestId,
-      target.partRequestItemId,
-      {
-        quantity: submitQty,
-        expectedVersion: target.version,
-        idempotencyKey,
-      },
-    );
+    await partRequestsApi.submitReturnRequest({
+      partRequestId: target.partRequestId,
+      partRequestItemId: target.partRequestItemId,
+      quantity: submitQty,
+      condition: condition.value,
+      ...(note.value.trim() ? { note: note.value.trim() } : {}),
+      idempotencyKey,
+    });
 
-    toast.success('Đã khai trả linh kiện. Vui lòng chờ quản lý xác nhận thực nhận.');
-    emit('success', res || target);
+    toast.success('Đã gửi khai báo hoàn trả linh kiện. Vui lòng chờ quản lý kiểm tra và xác nhận.');
+    emit('success', target);
     emit('close');
   } catch (err: unknown) {
     // Check for 409 Conflict (version mismatch or state modified)
@@ -327,6 +331,31 @@ const handleSubmit = async () => {
                 <p class="text-xs text-ink-500">
                   Số lượng cho phép khai trả: từ <strong class="font-num">1</strong> đến <strong class="font-num">{{ maxQty }}</strong>.
                 </p>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label for="declare-condition-select" class="block text-xs font-semibold text-ink-700 mb-1">Tình trạng linh kiện</label>
+                  <select
+                    id="declare-condition-select"
+                    v-model="condition"
+                    class="h-10 w-full rounded-xl border border-ink-300 bg-white px-3 text-xs text-ink-900 focus:border-brand-600 focus:outline-none"
+                  >
+                    <option value="GOOD">Nguyên vẹn / còn tốt</option>
+                    <option value="SCRATCHED">Bóc hộp / trầy xước nhẹ</option>
+                    <option value="DAMAGED">Hư hỏng / lỗi</option>
+                  </select>
+                </div>
+                <div>
+                  <label for="declare-note-input" class="block text-xs font-semibold text-ink-700 mb-1">Ghi chú (tùy chọn)</label>
+                  <input
+                    id="declare-note-input"
+                    v-model="note"
+                    type="text"
+                    placeholder="Ví dụ: mang về kho chiều nay..."
+                    class="h-10 w-full rounded-xl border border-ink-300 bg-white px-3 text-xs text-ink-900 focus:border-brand-600 focus:outline-none"
+                  />
+                </div>
               </div>
 
               <!-- Notice Box -->

@@ -977,7 +977,7 @@ function scrollToAudit() {
                       <div class="min-w-0 space-y-0.5">
                         <p class="font-medium text-ink-900 text-pretty">{{ cost.reason }}</p>
                         <p class="font-num text-xs text-ink-500">
-                          {{ cost.fulfillmentMethod === 'delivery' ? 'Giao tận nơi' : 'Lấy tại kho / Thợ tự mang' }}
+                          {{ cost.fulfillmentMethod === 'delivery' ? 'Giao tận nơi (cũ)' : 'Lấy tại kho / Thợ tự mang' }}
                           <template v-if="cost.decidedAt"> · Quyết định lúc {{ vnDateTimeString(cost.decidedAt) }}</template>
                         </p>
                       </div>
