@@ -31,6 +31,7 @@ import type { BookingDraft } from '../../api/booking-drafts.api';
 import BookingDraftBanner from '../../components/booking/BookingDraftBanner.vue';
 import { discardSavedBookingDraft, fetchCurrentBookingDraft } from '../../utils/booking-draft-summary';
 import { isOrderWorkStopped } from '../../utils/order-work-stopped';
+import { getCustomerOrderDisplayStatus } from '../../utils/customer-order-display-status';
 import { visitGroupsApi, type VisitGroupPageDevice, type VisitGroupPageItem } from '../../api/visit-groups.api';
 import RebookDialog from '../../components/customer/RebookDialog.vue';
 import { bookingsApi, type BookingItem } from '../../api/bookings.api';
@@ -433,26 +434,6 @@ onUnmounted(() => {
 
 // ── Filtering ──
 
-const getStatusBadge = (status: string) => {
-  const s = String(status).toUpperCase();
-  switch (s) {
-    case 'EN_ROUTE':
-      return { label: 'Đang di chuyển', tone: 'bg-warning-50 text-warning-800' };
-    case 'UNDER_REPAIR':
-      return { label: 'Đang sửa chữa', tone: 'bg-brand-50 text-brand-700' };
-    case 'IN_PROGRESS':
-      return { label: 'Đang sửa chữa', tone: 'bg-brand-50 text-brand-700' };
-    case 'ACCEPTED':
-      return { label: 'Đã nhận đơn', tone: 'bg-brand-50 text-brand-700' };
-    case 'COMPLETED':
-      return { label: 'Hoàn thành', tone: 'bg-success-50 text-success-700' };
-    case 'CANCELLED':
-      return { label: 'Đã huỷ', tone: 'bg-ink-100 text-ink-600' };
-    default:
-      return { label: 'Trạng thái chưa xác định', tone: 'bg-ink-100 text-ink-600' };
-  }
-};
-
 // An order whose technician stepped off before arriving waits for another one:
 // it is not "on the way" when nobody is assigned. Stopped work keeps its
 // historical status on the server, so check `workStopped` / `STOPPED` first.
@@ -460,12 +441,7 @@ const awaitingReplacement = (order: ServiceOrderItem) =>
   !isOrderWorkStopped(order)
   && ['ACCEPTED', 'EN_ROUTE'].includes(String(order.status).toUpperCase())
   && !order.technician;
-const orderPill = (order: ServiceOrderItem) =>
-  isOrderWorkStopped(order)
-    ? { status: 'CANCELLED', label: 'Đã dừng công việc' }
-    : awaitingReplacement(order)
-      ? { status: 'PENDING', label: 'Đang tìm thợ thay thế' }
-      : { status: order.status, label: getStatusBadge(order.status).label };
+const orderPill = (order: ServiceOrderItem) => getCustomerOrderDisplayStatus(order);
 
 async function handleChat(order: ServiceOrderItem, event: Event) {
   event.stopPropagation();

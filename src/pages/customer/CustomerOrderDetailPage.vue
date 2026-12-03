@@ -66,7 +66,7 @@ import { useQueryClient } from '@tanstack/vue-query';
 import { afterRunningRead, onOrderChange, onOrderLocation, onResync, whileOffline } from '../../services/live-updates';
 import type { OrderChangeKind } from '../../services/chat-socket.service';
 import { formatRating } from '../../utils/formatters';
-import { VISIT_DEVICE_ARRIVED_LABEL } from '../../utils/visit-arrival';
+import { getCustomerOrderDisplayStatus } from '../../utils/customer-order-display-status';
 
 const route = useRoute();
 const showRebook = ref(false);
@@ -342,12 +342,7 @@ const trackingMarkers = computed<MapMarker[]>(() => {
   return markers;
 });
 
-// The technician checked in but the repair has not started: the order still reads EN_ROUTE.
-const arrivedWaiting = computed(() =>
-  !workStopped.value
-  && ['EN_ROUTE', 'en_route'].includes(String(order.value?.status))
-  && !!order.value?.arrivalVerified,
-);
+const displayStatus = computed(() => getCustomerOrderDisplayStatus(order.value));
 
 const showLiveArrival = computed(() =>
   !workStopped.value
@@ -1381,7 +1376,7 @@ const parsedReview = computed(() => {
               </div>
             </div>
             <div class="flex flex-wrap items-center gap-2 shrink-0">
-              <FhStatusPill :status="workStopped ? 'CANCELLED' : order.status" :label="workStopped ? 'Đã dừng công việc' : arrivedWaiting ? VISIT_DEVICE_ARRIVED_LABEL : undefined" data-testid="order-status-pill" />
+              <FhStatusPill :status="displayStatus.status" :label="displayStatus.label" data-testid="order-status-pill" />
               <FhStatusPill
                 v-if="!oldFinanceReview && order.status !== 'CANCELLED'"
                 :status="isPaid ? 'COMPLETED' : 'PENDING'"
