@@ -3,7 +3,7 @@ import { createPinia, setActivePinia } from 'pinia';
 import { reactive } from 'vue';
 import { routeLocationKey, routerKey } from 'vue-router';
 import { toast } from 'vue-sonner';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import apiClient from '../src/api/client';
 import CustomerVouchersPage from '../src/pages/customer/CustomerVouchersPage.vue';
 import ConsoleVouchersPage from '../src/pages/console/ConsoleVouchersPage.vue';
@@ -58,6 +58,7 @@ function session(role = UserRole.CUSTOMER, id = 'customer-1') {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-11-01T00:00:00+07:00'));
   vi.mocked(apiClient.get).mockImplementation(async url => {
     if (url === '/vouchers/wallet') return response([claim]);
     if (url === '/vouchers/general') return response([]);
@@ -67,6 +68,8 @@ beforeEach(() => {
     throw new Error('Unexpected read');
   });
 });
+
+afterEach(() => vi.restoreAllMocks());
 
 describe('authenticated voucher pages', () => {
   it('reads the owned wallet without fabricating quota or eligibility from CLAIMED', async () => {
