@@ -2,11 +2,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 
-// No customer acceptance (PO 09/10/2026): once the technician completed with the after photo,
-// the customer sees the payment straight away and never a "Xác nhận nghiệm thu" button.
-const { getOrder, getInvoice } = vi.hoisted(() => ({ getOrder: vi.fn(), getInvoice: vi.fn() }));
+// Bug #335: 3-step completion flow: Technician requests completion -> Customer confirms acceptance -> Payment.
+const { getOrder, getInvoice, confirmCompletion } = vi.hoisted(() => ({
+  getOrder: vi.fn(),
+  getInvoice: vi.fn(),
+  confirmCompletion: vi.fn(),
+}));
 vi.mock('../src/api/orders.api', () => ({
-  ordersApi: new Proxy({ getOrder, getInvoice } as Record<string, unknown>, {
+  ordersApi: new Proxy({ getOrder, getInvoice, confirmCompletion } as Record<string, unknown>, {
     get: (target, key: string) => target[key] ?? vi.fn().mockRejectedValue(new Error('not needed')),
   }),
 }));
@@ -38,20 +41,42 @@ describe('Customer order after the technician completed', () => {
     getInvoice.mockResolvedValue({ id: 'inv-1', grandTotal: 400000 });
   });
 
-  it('asks to pay right away, with no acceptance step', async () => {
-    getOrder.mockResolvedValue(order());
+  it('TC335-02: asks for acceptance first and hides payment before customer confirmation even when invoice exists', async () => {
+    getOrder.mockResolvedValue(order({ customerConfirmed: false }));
     const w = await mountPage();
-    expect(w.find('[data-testid="pay-after-completion"]').exists()).toBe(true);
-    expect(w.text()).toContain('Kỹ thuật viên đã hoàn thành, mời bạn thanh toán');
-    expect(w.text()).not.toContain('Xác nhận nghiệm thu');
-    expect(w.text()).not.toContain('Cần xác nhận nghiệm thu');
+    expect(w.find('[data-testid="confirm-completion-card"]').exists()).toBe(true);
+    expect(w.find('[data-testid="confirm-completion-btn"]').text()).toContain('Xác nhận nghiệm thu');
+    expect(w.find('[data-testid="pay-after-completion"]').exists()).toBe(false);
+    expect(w.text()).not.toContain('mời bạn thanh toán');
   });
 
-  it('does not ask to pay before the technician completed or once paid', async () => {
-    getOrder.mockResolvedValue(order({ completionRequestedAt: null }));
-    expect((await mountPage()).find('[data-testid="pay-after-completion"]').exists()).toBe(false);
-    getOrder.mockResolvedValue(order({ paymentStatus: 'PAID' }));
-    expect((await mountPage()).find('[data-testid="pay-after-completion"]').exists()).toBe(false);
+  it('TC335-03 / TC335-04 / TC335-10: confirms acceptance via backend and shows payment only after confirmation', async () => {
+    confirmCompletion.mockResolvedValue({ confirmation: { id: 'c1' }, order: order({ customerConfirmed: true }) });
+    getOrder.mockResolvedValueOnce(order({ customerConfirmed: false }));
+    const w = await mountPage();
+    expect(w.find('[data-testid="confirm-completion-card"]').exists()).toBe(true);
+    expect(w.find('[data-testid="pay-after-completion"]').exists()).toBe(false);
+
+    getOrder.mockResolvedValue(order({ customerConfirmed: true, paymentStatus: 'UNPAID' }));
+    await w.get('[data-testid="confirm-completion-btn"]').trigger('click');
+    await flushPromises();
+
+    expect(confirmCompletion).toHaveBeenCalledWith('o1');
+    expect(w.find('[data-testid="confirm-completion-card"]').exists()).toBe(false);
+    expect(w.find('[data-testid="pay-after-completion"]').exists()).toBe(true);
+    expect(w.text()).toContain('Kỹ thuật viên đã hoàn thành, mời bạn thanh toán');
+  });
+
+  it('TC335-07: does not ask to pay before technician requests completion or once already paid', async () => {
+    getOrder.mockResolvedValue(order({ completionRequestedAt: null, customerConfirmed: false }));
+    const beforeCompletion = await mountPage();
+    expect(beforeCompletion.find('[data-testid="confirm-completion-card"]').exists()).toBe(false);
+    expect(beforeCompletion.find('[data-testid="pay-after-completion"]').exists()).toBe(false);
+
+    getOrder.mockResolvedValue(order({ customerConfirmed: true, paymentStatus: 'PAID' }));
+    const paid = await mountPage();
+    expect(paid.find('[data-testid="confirm-completion-card"]').exists()).toBe(false);
+    expect(paid.find('[data-testid="pay-after-completion"]').exists()).toBe(false);
   });
 
   it('uses one classified cancelled action and never renders the completed-order legacy CTA', async () => {

@@ -124,12 +124,12 @@ describe('booking/order HTTP contracts (AI excluded)', () => {
     await ordersApi.checkIn('o',{lat:10.1,lng:106.2,accuracyMeters:3200});
     expect(apiClient.post).toHaveBeenCalledWith('/service-orders/o/check-in',{lat:10.1,lng:106.2,accuracyMeters:3200});
   });
-  it('completes with the technician alone: no customer acceptance call (PO 09/10/2026)', async () => {
+  it('supports request-completion by technician and confirm-completion by customer (Bug #335)', async () => {
     vi.mocked(apiClient.post).mockResolvedValue({data:{data:{}}});
     await ordersApi.completeRepair('o');
     expect(apiClient.post).toHaveBeenCalledWith('/service-orders/o/request-completion',{});
-    expect(vi.mocked(apiClient.post).mock.calls.some(([url]) => String(url).includes('confirm-completion'))).toBe(false);
-    expect('confirmCompletion' in ordersApi).toBe(false);
+    await ordersApi.confirmCompletion('o');
+    expect(apiClient.post).toHaveBeenCalledWith('/service-orders/o/confirm-completion',{});
   });
   it('rejects a past appointment and preserves the selected future window', () => {
     // 16/09 at 15:00 in Vietnam; days and hours are Vietnam ones whatever the machine zone.
