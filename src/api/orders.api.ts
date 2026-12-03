@@ -674,6 +674,17 @@ export const ordersApi = {
     return (res.data?.data || res.data || {}) as Record<string, unknown>;
   },
 
+  async confirmCompletion(
+    orderId: string,
+    body?: { feedback?: string; rating?: number; signatureUrl?: string },
+  ): Promise<Record<string, unknown>> {
+    const res = await apiClient.post<ApiResponse<Record<string, unknown>>>(
+      `/service-orders/${orderId}/confirm-completion`,
+      body || {},
+    );
+    return (res.data?.data || res.data || {}) as Record<string, unknown>;
+  },
+
   /** Whether the technician, still on another job, may release this upcoming order without losing points (PO 20/10/2026). */
   async overrunReleaseStatus(orderId: string): Promise<{ eligible: boolean; currentOrderCode: string | null; currentOrderId: string | null }> {
     const res = await apiClient.get<ApiResponse<{ eligible?: boolean; currentOrderCode?: string | null; currentOrderId?: string | null }>>(`/service-orders/${orderId}/overrun-release`);

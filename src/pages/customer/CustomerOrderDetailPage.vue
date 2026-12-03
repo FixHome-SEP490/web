@@ -758,6 +758,22 @@ const handleConfirmCashPayment = async () => {
   }
 };
 
+const confirmingCompletion = ref(false);
+const handleConfirmCompletion = async () => {
+  if (actionLoading.value || confirmingCompletion.value || !order.value?.id) return;
+  try {
+    confirmingCompletion.value = true;
+    actionMessage.value = null;
+    await ordersApi.confirmCompletion(order.value.id);
+    await loadOrder(true);
+    actionMessage.value = { type: 'success', text: 'Đã xác nhận nghiệm thu công việc.' };
+  } catch (err) {
+    actionMessage.value = { type: 'error', text: userFacingError(err, 'Chưa xác nhận nghiệm thu được. Vui lòng thử lại.') };
+  } finally {
+    confirmingCompletion.value = false;
+  }
+};
+
 const handleChatWithTech = async () => {
   if (!order.value) return;
   const bookingId = (order.value as unknown as { bookingId?: string }).bookingId || orderId;
@@ -1090,8 +1106,11 @@ const claimInWarrantyBlock = computed(() => isCompleted.value && orderWarranties
 const claimInMenu = computed(() => isCompleted.value && isPaid.value && !claimInWarrantyBlock.value);
 const hasMoreMenu = computed(() => canCancel.value || claimInMenu.value);
 const reviewPending = computed(() => isCompleted.value && !existingReview.value);
+const showConfirmCompletion = computed(
+  () => !oldFinanceReview.value && !!order.value?.completionRequestedAt && !order.value?.customerConfirmed && order.value?.status === 'UNDER_REPAIR',
+);
 const showPayAfterCompletion = computed(
-  () => !oldFinanceReview.value && !!order.value?.completionRequestedAt && !isPaid.value && order.value?.status === 'UNDER_REPAIR',
+  () => !oldFinanceReview.value && !!order.value?.completionRequestedAt && !!order.value?.customerConfirmed && !isPaid.value && order.value?.status === 'UNDER_REPAIR',
 );
 const pendingAdditionalCosts = computed(() => oldFinanceReview.value ? [] : additionalCosts.value.filter((c) => c.status === 'PENDING_APPROVAL'));
 const decidedAdditionalCosts = computed(() => additionalCosts.value.filter((c) => c.status !== 'PENDING_APPROVAL'));
@@ -1436,7 +1455,36 @@ const parsedReview = computed(() => {
       </section>
 
       <!-- 2. What needs the customer now -->
-      <!-- No customer acceptance (PO 09/10/2026): once the technician completed with photos, the customer pays. -->
+      <!-- Step 2: customer inspects after-repair evidence and confirms acceptance before payment. -->
+      <section
+        v-if="showConfirmCompletion"
+        data-testid="confirm-completion-card"
+        class="order-1 lg:col-start-1 rounded-2xl bg-brand-50/50 border border-brand-200/80 p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-2xs animate-slide-up-delay-2"
+      >
+        <div class="min-w-0 space-y-1">
+          <h2 class="text-base font-semibold text-ink-900 flex items-center gap-2">
+            <CheckCircle2 :size="20" class="text-brand-600 shrink-0" />
+            <span>Kỹ thuật viên đã hoàn thành, vui lòng kiểm tra và nghiệm thu</span>
+          </h2>
+          <p class="text-sm text-ink-600 text-pretty">
+            Hãy kiểm tra kết quả sửa chữa và ảnh sau sửa bên dưới, sau đó xác nhận nghiệm thu để tiếp tục hoàn tất đơn.
+          </p>
+        </div>
+        <div class="flex items-center gap-3 shrink-0">
+          <FhButton
+            variant="primary"
+            size="md"
+            data-testid="confirm-completion-btn"
+            :disabled="actionLoading || confirmingCompletion"
+            :loading="confirmingCompletion"
+            @click="handleConfirmCompletion"
+          >
+            Xác nhận nghiệm thu
+          </FhButton>
+        </div>
+      </section>
+
+      <!-- Step 3: payment after customer acceptance -->
       <section
         v-if="showPayAfterCompletion"
         data-testid="pay-after-completion"

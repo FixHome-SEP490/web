@@ -912,7 +912,7 @@ const nowStep = computed<NowStep | null>(() => {
     };
   }
 
-  // No customer acceptance (PO 09/10/2026): once completed with the after photo, only the payment is left.
+  // Customer inspects & confirms acceptance first, then proceeds to payment.
   if (completionRequested.value) {
     if (isPaid.value) {
       return {
@@ -2556,7 +2556,7 @@ const confirmCompleteRepair = async () => {
     completionRequested.value = true;
     completionConfirmOpen.value = false;
     await loadJob(id, { silent: true });
-    if (id === jobIdRef.value) notifySuccess('Đã hoàn thành. Chờ khách thanh toán.');
+    if (id === jobIdRef.value) notifySuccess('Đã gửi yêu cầu hoàn thành. Chờ khách hàng kiểm tra và xác nhận nghiệm thu.');
   } catch (err) {
     if (id === jobIdRef.value) notifyError(userFacingError(err, 'Chưa hoàn thành được. Kiểm tra ảnh sau sửa và chi phí đang chờ duyệt.'));
   } finally {
