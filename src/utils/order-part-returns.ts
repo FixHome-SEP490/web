@@ -259,15 +259,9 @@ export function buildOrderReturnSummary(
   const pickupRaw = firstRecord?.handedOverAt || order?.createdAt || new Date().toISOString();
   const pickupDate = formatVnDateOnly(pickupRaw);
 
-  // Due date: if 2 days after handover or specific regulation
-  let dueDate = '—';
-  if (pickupRaw) {
-    const d = new Date(pickupRaw);
-    if (!isNaN(d.getTime())) {
-      d.setDate(d.getDate() + 2);
-      dueDate = formatVnDateOnly(d.toISOString());
-    }
-  }
+  // Due date comes from the backend return_due_at timestamp when stamped.
+  const firstDue = records.map((r) => r.returnDueAt).find((v): v is string => Boolean(v));
+  const dueDate = firstDue ? formatVnDateOnly(firstDue) : '—';
 
   // Code formatting: if code doesn't start with '#', add it for display
   const rawCode = order?.code || `DH-${orderId.substring(0, 8).toUpperCase()}`;

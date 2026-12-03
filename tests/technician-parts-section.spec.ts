@@ -830,11 +830,10 @@ describe('TechnicianPartsSection inside the job page', () => {
     wrapper.unmount();
   });
 
-  it('renders DeliveryTermsPanel for technician when an additional delivery request has shippingFee > 0', async () => {
-    const reqId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  it('keeps technician parts UI pickup-only and never renders delivery panels or shipping options', async () => {
     partRequestsApi.getByOrderId.mockResolvedValue([{
       ...request('requested'),
-      id: reqId,
+      id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
       requestType: 'additional',
       fulfillmentMethod: 'delivery',
       shippingFee: 35000,
@@ -842,51 +841,14 @@ describe('TechnicianPartsSection inside the job page', () => {
 
     const wrapper = mount(TechnicianPartsSection, {
       props: { orderId: 'so-1', orderStatus: 'UNDER_REPAIR' },
-      global: {
-        stubs: {
-          ...stubs,
-          DeliveryPhysicalPreview: true,
-          DeliveryOperationsPanel: true,
-          DeliveryTermsPanel: {
-            props: ['requestId', 'shippingFee', 'audience', 'technicianId'],
-            template: '<div data-testid="tech-delivery-terms-mounted" :data-req="requestId" :data-fee="shippingFee" :data-aud="audience" :data-tech="technicianId" />',
-          },
-        },
-      },
+      global: { stubs },
     });
     await flushPromises();
 
-    const terms = wrapper.get('[data-testid="tech-delivery-terms-mounted"]');
-    expect(terms.attributes('data-req')).toBe(reqId);
-    expect(terms.attributes('data-fee')).toBe('35000');
-    expect(terms.attributes('data-aud')).toBe('technician');
-    expect(terms.attributes('data-tech')).toBe('t-1');
-    expect(wrapper.get('[data-testid="tech-delivery-flow-hint"]').text()).toContain('Quy trình giao qua ĐVVC');
-    wrapper.unmount();
-  });
-
-  it('shows non-additional delivery hint on technician pre-repair delivery requests', async () => {
-    partRequestsApi.getByOrderId.mockResolvedValue([{
-      ...request('requested'),
-      id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
-      requestType: 'pre_repair',
-      fulfillmentMethod: 'delivery',
-      shippingFee: 0,
-    }]);
-
-    const wrapper = mount(TechnicianPartsSection, {
-      props: { orderId: 'so-1', orderStatus: 'ACCEPTED' },
-      global: {
-        stubs: {
-          ...stubs,
-          DeliveryPhysicalPreview: true,
-          DeliveryOperationsPanel: true,
-        },
-      },
-    });
-    await flushPromises();
-
-    expect(wrapper.get('[data-testid="tech-delivery-non-additional-hint"]').text()).toContain('chưa có thao tác xác nhận giao nhận trực tuyến');
+    expect(wrapper.find('[data-testid="tech-delivery-flow-hint"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="tech-delivery-non-additional-hint"]').exists()).toBe(false);
+    expect(wrapper.text()).not.toContain('Giao hàng');
+    expect(wrapper.text()).not.toContain('Giao tới địa chỉ');
     wrapper.unmount();
   });
 });

@@ -17,6 +17,7 @@ import {
   type WalletTransaction,
   type BankAccount,
 } from '../../api/wallet.api';
+import { partRequestsApi, type TechnicianRestrictionStatus } from '../../api/part-requests.api';
 import {
   FhButton,
   FhSkeleton,
@@ -147,9 +148,13 @@ const bankNeededForWithdraw = ref(false);
 
 /** Falls back to the PO's 10.000 ₫ if an older backend omits the field. */
 const minimumWithdrawal = computed(() => wallet.value?.minimumWithdrawal ?? 10000);
+const partReturnRestriction = ref<TechnicianRestrictionStatus | null>(null);
 
 const withdrawBlockedReason = computed<string | null>(() => {
   if (!wallet.value) return 'Đang tải ví';
+  if (partReturnRestriction.value?.restricted) {
+    return 'Bạn đang bị tạm khóa rút tiền do có linh kiện FixHome quá hạn / vi phạm chưa hoàn tất';
+  }
   if ((wallet.value.processingWithdrawal ?? 0) > 0) {
     return 'Bạn có lệnh rút đang được chuyển về ngân hàng';
   }
@@ -206,6 +211,9 @@ const router = useRouter();
 const returnBanner = ref<{ type: 'success' | 'error'; message: string } | null>(null);
 
 onMounted(async () => {
+  void partRequestsApi.getMyPartReturnRestrictions().then((res) => {
+    partReturnRestriction.value = res;
+  }).catch(() => {});
   if (route.query.payment === 'success') {
     returnBanner.value = {
       type: 'success',
@@ -455,6 +463,28 @@ const handleWithdraw = async () => {
     </div>
 
     <template v-else-if="wallet">
+      <div
+        v-if="partReturnRestriction?.restricted"
+        class="px-4 py-3 rounded-2xl bg-danger-50 border border-danger-200 text-danger-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+        role="alert"
+      >
+        <div class="flex items-start gap-2.5 text-sm">
+          <AlertCircle :size="18" class="shrink-0 mt-0.5 text-danger-600" />
+          <div>
+            <p class="font-semibold">Tài khoản đang tạm hạn chế nhận đơn mới và rút tiền do vi phạm hoàn trả linh kiện.</p>
+            <p class="text-xs text-danger-700 mt-0.5">
+              Số dư ví không bị tự động trừ tiền và các đơn đang làm không bị ảnh hưởng. Vui lòng giải quyết toàn bộ nghĩa vụ linh kiện với quản lý để mở khóa.
+            </p>
+          </div>
+        </div>
+        <router-link
+          to="/tech/part-returns"
+          class="shrink-0 h-9 px-3.5 inline-flex items-center justify-center rounded-xl bg-white border border-danger-200 text-xs font-semibold text-danger-700 hover:bg-danger-100"
+        >
+          Xem linh kiện cần trả
+        </router-link>
+      </div>
+
       <!-- One alert at most: a negative balance is the stronger case -->
       <div
         v-if="wallet.balance < 0"
@@ -467,6 +497,7 @@ const handleWithdraw = async () => {
           do khấu trừ phí đơn tiền mặt. Nạp tiền để trả công nợ.
         </p>
       </div>
+
       <div
         v-else-if="!wallet.eligibleForJobs"
         class="px-4 py-3 rounded-2xl bg-warning-50 border border-warning-200 text-warning-800 flex items-start gap-3"

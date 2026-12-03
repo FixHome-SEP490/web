@@ -457,16 +457,18 @@ describe('Technician Part Returns Feature', () => {
       await flushPromises();
 
       expect(apiClientMock.post).toHaveBeenCalledWith(
-        '/part-requests/req-1/items/item-1/declare-return',
+        '/part-returns/requests',
         expect.objectContaining({
+          partRequestId: 'req-1',
+          partRequestItemId: 'item-1',
           quantity: 1,
-          expectedVersion: 1,
+          condition: 'GOOD',
           idempotencyKey: expect.stringMatching(/^tech-return-/),
         }),
       );
 
       expect(toastMock.success).toHaveBeenCalledWith(
-        'Đã khai trả linh kiện. Vui lòng chờ quản lý xác nhận thực nhận.',
+        'Đã gửi khai báo hoàn trả linh kiện. Vui lòng chờ quản lý kiểm tra và xác nhận.',
       );
 
       expect(wrapper.emitted('success')).toBeTruthy();

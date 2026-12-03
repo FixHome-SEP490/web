@@ -124,11 +124,15 @@ describe.each(['solo', 'visit'] as const)('%s quotation approval', kind => {
     expect(http.post.mock.calls[0]?.[0]).toBe('/quotations/q-o1/decision');
   });
 
-  it('says the technician has arrived once the check-in is verified', async () => {
+  it('says the technician has arrived once the check-in is verified without a pending quote, and Chờ duyệt báo giá when SENT', async () => {
     if (kind !== 'solo') return;
-    states.o1 = { ...order('o1'), arrivalVerified: true } as ReturnType<typeof order>;
-    const w = await open();
-    expect(w.get('[data-testid="order-status-pill"]').text()).toBe('Đã đến, chờ sửa');
+    states.o1 = { ...order('o1'), arrivalVerified: true, technician: { id: 't1', fullName: 'Thợ' }, quotation: quote('o1', 'approved') } as unknown as ReturnType<typeof order>;
+    const arrived = await open();
+    expect(arrived.get('[data-testid="order-status-pill"]').text()).toBe('Đã đến nơi');
+
+    states.o1 = { ...order('o1'), arrivalVerified: true, technician: { id: 't1', fullName: 'Thợ' }, quotation: quote('o1', 'sent') } as unknown as ReturnType<typeof order>;
+    const quoted = await open();
+    expect(quoted.get('[data-testid="order-status-pill"]').text()).toBe('Chờ duyệt báo giá');
   });
 
   it('keeps a solo detail and focused control mounted during a socket refresh', async () => {

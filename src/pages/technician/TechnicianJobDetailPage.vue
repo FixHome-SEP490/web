@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import OrderWarrantyLinks from '../../components/common/OrderWarrantyLinks.vue';
-import { displayPartRequestStatus } from '../../utils/w3-delivery-stage';
 import { getServiceArtworkUrl } from '../../utils/service-presentation';
 import TechnicianPrivateNote from '../../components/technician/TechnicianPrivateNote.vue';
 import { canDepartNow, sessionLabel } from '../../utils/booking-session';
@@ -417,8 +416,6 @@ const acReasonError = ref('');
 const acReasonInput = ref<HTMLTextAreaElement | null>(null);
 const acItems = ref<QuotationItemPayload[]>([{ type: 'LABOR', description: '', quantity: 1, unitPrice: 0 }]);
 const acEvidenceUrls = ref<string[]>([]);
-const acFulfillmentMethod = ref<'pickup' | 'delivery'>('pickup');
-const acShippingFee = ref<number>(0);
 const acFile = ref<HTMLInputElement | null>(null);
 const acUploading = ref(false);
 const acSubmitting = ref(false);
@@ -915,7 +912,7 @@ const nowStep = computed<NowStep | null>(() => {
     };
   }
 
-  // No customer acceptance (PO 09/10/2026): once completed with the after photo, only the payment is left.
+  // Customer inspects & confirms acceptance first, then proceeds to payment.
   if (completionRequested.value) {
     if (isPaid.value) {
       return {
@@ -1819,8 +1816,6 @@ watch(
     acReason.value = '';
     acReasonError.value = '';
     acReviseId.value = null;
-    acFulfillmentMethod.value = 'pickup';
-    acShippingFee.value = 0;
     acUploading.value = false;
     acSubmitting.value = false;
     departureChoiceOpen.value = false;
@@ -2121,13 +2116,6 @@ function costLineLabel(item: { type: string; description: string; quantity: numb
 }
 const quotationStatusLabel = computed(() => ({ approved: 'Khách đã duyệt', accepted: 'Khách đã duyệt', sent: 'Chờ khách duyệt', pending: 'Chờ khách duyệt', rejected: 'Khách từ chối', superseded: 'Đã thay bằng bản mới', draft: 'Bản nháp' } as Record<string, string>)[String(job.value?.quotation?.status ?? '').toLowerCase()] ?? '');
 const jobBilling = computed(() => orderBilling(job.value, jobInvoice.value, additionalCosts.value, receivedRequests.value));
-// W-17: a paid W3 delivery puts the shipping fee on the invoice, split customer / technician.
-const invoiceShipping = computed(() => {
-  const fee = Number(jobInvoice.value?.shippingFee ?? 0);
-  if (!jobInvoice.value || !Number.isFinite(fee) || fee <= 0) return null;
-  const share = (value: unknown) => (value === null || value === undefined ? null : Number(value));
-  return { fee, customer: share(jobInvoice.value.customerShippingShare), technician: share(jobInvoice.value.technicianShippingShare) };
-});
 const financialStage = computed(() => jobInvoice.value ? (isPaid.value ? 'Hóa đơn · Đã thanh toán' : 'Hóa đơn cuối cùng')
   : String(job.value?.quotation?.status).toLowerCase() === 'approved' ? 'Báo giá đã duyệt · Tạm tính' : 'Báo giá dự kiến');
 const proposedParts = computed(() => [
@@ -2319,8 +2307,6 @@ function openAdditionalCostForm(revise?: AdditionalCostRecord) {
   acReviseId.value = revise?.id ?? null;
   acReason.value = revise?.reason ?? '';
   acReasonError.value = '';
-  acFulfillmentMethod.value = revise?.fulfillmentMethod || 'pickup';
-  acShippingFee.value = revise?.shippingFee || 0;
   acLegacyParts.value = revise?.items.filter(i => i.type !== 'LABOR' && i.partSource !== 'fixhome') ?? [];
   acItems.value = revise
     ? revise.items.filter(i => i.type === 'LABOR' || i.partSource === 'fixhome').map((i) => ({
@@ -2396,16 +2382,14 @@ async function handleSubmitAdditionalCost() {
   }
   acSubmitting.value = true;
   try {
-    // Parts the technician holds need no delivery (BUG DETECTOR 14).
+    // Parts the technician holds or picks up at FixHome warehouse do not use shipping.
     const hasFixHomeParts = validItems.some((i) => i.type === 'PARTS' && i.partSource === 'fixhome') && acNeedsWarehouse.value;
-    const shipping =
-      hasFixHomeParts && acFulfillmentMethod.value === 'delivery' ? Number(acShippingFee.value || 0) : 0;
     const body = {
       reason: acReason.value.trim(),
       items: validItems,
       evidenceUrls: acEvidenceUrls.value.length > 0 ? acEvidenceUrls.value : undefined,
-      fulfillmentMethod: hasFixHomeParts ? acFulfillmentMethod.value : undefined,
-      shippingFee: shipping,
+      fulfillmentMethod: hasFixHomeParts ? ('pickup' as const) : undefined,
+      shippingFee: 0,
     };
     const saved = reviseId
       ? await ordersApi.reviseAdditionalCost(reviseId, body)
@@ -2572,7 +2556,7 @@ const confirmCompleteRepair = async () => {
     completionRequested.value = true;
     completionConfirmOpen.value = false;
     await loadJob(id, { silent: true });
-    if (id === jobIdRef.value) notifySuccess('Đã hoàn thành. Chờ khách thanh toán.');
+    if (id === jobIdRef.value) notifySuccess('Đã gửi yêu cầu hoàn thành. Chờ khách hàng kiểm tra và xác nhận nghiệm thu.');
   } catch (err) {
     if (id === jobIdRef.value) notifyError(userFacingError(err, 'Chưa hoàn thành được. Kiểm tra ảnh sau sửa và chi phí đang chờ duyệt.'));
   } finally {
@@ -3088,16 +3072,6 @@ const toggleMore = async () => {
                 <span v-else class="font-normal text-ink-500">Chưa xác định</span>
               </dd>
             </div>
-            <template v-if="invoiceShipping">
-              <div class="min-w-0">
-                <dt class="text-ink-500">Phí giao (khách trả)</dt>
-                <dd class="mt-0.5 font-num text-sm font-semibold text-ink-900"><FhMoney :amount="invoiceShipping.customer ?? invoiceShipping.fee" /></dd>
-              </div>
-              <div v-if="invoiceShipping.technician" class="min-w-0">
-                <dt class="text-ink-500">Phí giao (bạn chịu)</dt>
-                <dd class="mt-0.5 font-num text-sm font-semibold text-ink-900"><FhMoney :amount="invoiceShipping.technician" /></dd>
-              </div>
-            </template>
           </dl>
         </div>
         <!-- Every line of the quotation and of each additional cost, after approval too (BUG DETECTOR 13). -->
@@ -3156,7 +3130,7 @@ const toggleMore = async () => {
               <h3 class="font-semibold text-ink-800">Đã cấp và thực tế đã dùng</h3>
               <ul class="space-y-1.5 text-ink-700">
                 <li v-for="request in receivedRequests" :key="request.id">
-                  {{ request.requestType === 'pre_repair' ? 'Trước sửa' : request.requestType === 'quotation' ? 'Theo báo giá' : 'Phát sinh' }} · {{ ({ requested: 'Chờ kho chuẩn bị', ready: 'Sẵn sàng nhận', delivering: 'Đang giao', received: 'Đã nhận', completed: 'Đã hoàn thành', cancelled: 'Đã hủy' } as Record<string, string>)[displayPartRequestStatus(request)] }}
+                  {{ request.requestType === 'pre_repair' ? 'Trước sửa' : request.requestType === 'quotation' ? 'Theo báo giá' : 'Phát sinh' }} · {{ ({ requested: 'Chờ kho chuẩn bị', ready: 'Sẵn sàng nhận', delivering: 'Đang xử lý', received: 'Đã nhận', completed: 'Đã hoàn thành', cancelled: 'Đã hủy' } as Record<string, string>)[request.status] }}
                   <ul class="pl-3 mt-0.5 space-y-0.5"><li v-for="item in request.items" :key="item.id">
                     {{ item.partNameSnapshot }} · Cấp {{ item.quantity }} · {{ item.usageStatus === 'used' ? 'Đã dùng' : item.usageStatus === 'returned' ? 'Không dùng · Hoàn trả' : 'Chưa ghi nhận sử dụng' }}
                     <span v-if="custodyByItem.has(item.id) || item.usageStatus === 'used'"> · Đã dùng {{ custodyByItem.get(item.id)?.usedQty ?? item.quantity }} / Cấp {{ item.quantity }}</span>
@@ -4007,35 +3981,9 @@ const toggleMore = async () => {
                   </button>
                 </div>
 
-                <!-- How FixHome parts reach the technician -->
-                <div v-if="acItems.some((i) => i.type === 'PARTS' && i.partSource === 'fixhome') && acNeedsWarehouse" class="space-y-2">
-                  <p class="font-medium text-ink-700">Nhận linh kiện FixHome</p>
-                  <div class="flex flex-wrap items-center gap-2">
-                    <label
-                      class="inline-flex items-center gap-2 min-h-10 px-3 rounded-xl border text-sm font-medium cursor-pointer transition-colors"
-                      :class="acFulfillmentMethod === 'pickup' ? 'border-brand-600 bg-brand-50 text-brand-700' : 'border-ink-200 bg-white text-ink-700 hover:bg-ink-50'"
-                    >
-                      <input v-model="acFulfillmentMethod" type="radio" value="pickup" class="accent-brand-600" />
-                      <span>Tự lấy tại kho</span>
-                    </label>
-                    <label
-                      class="inline-flex items-center gap-2 min-h-10 px-3 rounded-xl border text-sm font-medium cursor-pointer transition-colors"
-                      :class="acFulfillmentMethod === 'delivery' ? 'border-brand-600 bg-brand-50 text-brand-700' : 'border-ink-200 bg-white text-ink-700 hover:bg-ink-50'"
-                    >
-                      <input v-model="acFulfillmentMethod" type="radio" value="delivery" class="accent-brand-600" />
-                      <span>Giao tới nơi</span>
-                    </label>
-                    <label v-if="acFulfillmentMethod === 'delivery'" class="inline-flex items-center gap-2">
-                      <span class="text-ink-600 whitespace-nowrap">Phí giao (₫)</span>
-                      <input
-                        v-model.number="acShippingFee"
-                        type="number"
-                        step="1"
-                        inputmode="numeric"
-                        class="w-28 h-10 px-3 bg-white border border-ink-200 rounded-xl text-sm font-num focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
-                      />
-                    </label>
-                  </div>
+                <!-- FixHome parts warehouse pickup note -->
+                <div v-if="acItems.some((i) => i.type === 'PARTS' && i.partSource === 'fixhome') && acNeedsWarehouse" class="rounded-xl bg-ink-50 border border-ink-200/70 px-3 py-2 text-xs text-ink-700">
+                  Nhận linh kiện FixHome: <strong class="text-ink-900">Tự lấy tại kho</strong>
                 </div>
 
 
@@ -4067,15 +4015,7 @@ const toggleMore = async () => {
                   <p class="text-ink-600 whitespace-nowrap">
                     Tổng phát sinh:
                     <span class="font-num font-semibold text-ink-900">
-                      <FhMoney
-                        :amount="
-                          acLaborTotal() +
-                          acPartsTotal() +
-                          (acFulfillmentMethod === 'delivery' && acItems.some((i) => i.type === 'PARTS')
-                            ? Number(acShippingFee || 0)
-                            : 0)
-                        "
-                      />
+                      <FhMoney :amount="acLaborTotal() + acPartsTotal()" />
                     </span>
                   </p>
                   <div class="flex gap-2">

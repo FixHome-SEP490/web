@@ -34,13 +34,6 @@ import {
 import { coverageKindLabel, describeCoverage, ordersApi, type ServiceOrderItem, type AdditionalCostRecord, type WarrantyClaimView, type EvidenceType, type WarrantyCoverageRecord } from '../../api/orders.api';
 import { bookingsApi, type BookingItem } from '../../api/bookings.api';
 import RebookDialog from '../../components/customer/RebookDialog.vue';
-import ShippingShareBreakdown from '../../components/ShippingShareBreakdown.vue';
-import { hasShippingPolicyData, readInvoiceShippingSnapshot } from '../../utils/shipping-policy';
-import DeliveryPhysicalPreview from '../../components/DeliveryPhysicalPreview.vue';
-import DeliveryOperationsPanel from '../../components/DeliveryOperationsPanel.vue';
-import DeliveryTermsPanel from '../../components/DeliveryTermsPanel.vue';
-import { isDeliveryPhysicalRequestId } from '../../api/w3-delivery-physical.api';
-import { displayPartRequestStatus } from '../../utils/w3-delivery-stage';
 import { invoiceVoucherLines, orderBilling, paymentChannels } from '../../utils/order-billing';
 import { partRequestsApi, type PartRequest } from '../../api/part-requests.api';
 import { customerWalletApi } from '../../api/customer-wallet.api';
@@ -73,7 +66,7 @@ import { useQueryClient } from '@tanstack/vue-query';
 import { afterRunningRead, onOrderChange, onOrderLocation, onResync, whileOffline } from '../../services/live-updates';
 import type { OrderChangeKind } from '../../services/chat-socket.service';
 import { formatRating } from '../../utils/formatters';
-import { VISIT_DEVICE_ARRIVED_LABEL } from '../../utils/visit-arrival';
+import { getCustomerOrderDisplayStatus } from '../../utils/customer-order-display-status';
 
 const route = useRoute();
 const showRebook = ref(false);
@@ -285,8 +278,6 @@ const filteredEvidences = computed(() => {
 });
 
 const partRequests = ref<PartRequest[]>([]);
-const deliveryPhysicalRequests = computed(() => partRequests.value.filter(request =>
-  request.fulfillmentMethod === 'delivery' && request.serviceOrderId === order.value?.id && isDeliveryPhysicalRequestId(request.id)));
 const billing = computed(() => orderBilling(order.value, invoice.value, additionalCosts.value, partRequests.value));
 const laborItems = computed(() => billing.value.items.filter(item => item.type.toUpperCase() === 'LABOR'));
 const partsItems = computed(() => billing.value.items.filter(item => item.type.toUpperCase() !== 'LABOR'));
@@ -310,11 +301,6 @@ const quotePartsUnavailable = computed(() => quoteSourcing.value?.status === 'un
 
 // Additional Cost (Chi phí phát sinh)
 const additionalCosts = ref<AdditionalCostRecord[]>([]);
-const invoiceShippingSnapshot = computed(() => readInvoiceShippingSnapshot(invoice.value));
-const shippingPolicyRequests = computed(() => invoiceShippingSnapshot.value ? [] : partRequests.value.filter(request =>
-  request.fulfillmentMethod === 'delivery' && hasShippingPolicyData(request)
-  && !additionalCosts.value.some(cost => cost.id === request.additionalCostId && hasShippingPolicyData(cost)),
-));
 const acDecidingId = ref('');
 const externalDisclaimerAccepted = ref<Record<string, boolean>>({});
 const hasExternalParts = (cost: AdditionalCostRecord) => {
@@ -356,12 +342,7 @@ const trackingMarkers = computed<MapMarker[]>(() => {
   return markers;
 });
 
-// The technician checked in but the repair has not started: the order still reads EN_ROUTE.
-const arrivedWaiting = computed(() =>
-  !workStopped.value
-  && ['EN_ROUTE', 'en_route'].includes(String(order.value?.status))
-  && !!order.value?.arrivalVerified,
-);
+const displayStatus = computed(() => getCustomerOrderDisplayStatus(order.value));
 
 const showLiveArrival = computed(() =>
   !workStopped.value
@@ -772,6 +753,22 @@ const handleConfirmCashPayment = async () => {
   }
 };
 
+const confirmingCompletion = ref(false);
+const handleConfirmCompletion = async () => {
+  if (actionLoading.value || confirmingCompletion.value || !order.value?.id) return;
+  try {
+    confirmingCompletion.value = true;
+    actionMessage.value = null;
+    await ordersApi.confirmCompletion(order.value.id);
+    await loadOrder(true);
+    actionMessage.value = { type: 'success', text: 'Đã xác nhận nghiệm thu công việc.' };
+  } catch (err) {
+    actionMessage.value = { type: 'error', text: userFacingError(err, 'Chưa xác nhận nghiệm thu được. Vui lòng thử lại.') };
+  } finally {
+    confirmingCompletion.value = false;
+  }
+};
+
 const handleChatWithTech = async () => {
   if (!order.value) return;
   const bookingId = (order.value as unknown as { bookingId?: string }).bookingId || orderId;
@@ -1104,8 +1101,11 @@ const claimInWarrantyBlock = computed(() => isCompleted.value && orderWarranties
 const claimInMenu = computed(() => isCompleted.value && isPaid.value && !claimInWarrantyBlock.value);
 const hasMoreMenu = computed(() => canCancel.value || claimInMenu.value);
 const reviewPending = computed(() => isCompleted.value && !existingReview.value);
+const showConfirmCompletion = computed(
+  () => !oldFinanceReview.value && !!order.value?.completionRequestedAt && !order.value?.customerConfirmed && order.value?.status === 'UNDER_REPAIR',
+);
 const showPayAfterCompletion = computed(
-  () => !oldFinanceReview.value && !!order.value?.completionRequestedAt && !isPaid.value && order.value?.status === 'UNDER_REPAIR',
+  () => !oldFinanceReview.value && !!order.value?.completionRequestedAt && !!order.value?.customerConfirmed && !isPaid.value && order.value?.status === 'UNDER_REPAIR',
 );
 const pendingAdditionalCosts = computed(() => oldFinanceReview.value ? [] : additionalCosts.value.filter((c) => c.status === 'PENDING_APPROVAL'));
 const decidedAdditionalCosts = computed(() => additionalCosts.value.filter((c) => c.status !== 'PENDING_APPROVAL'));
@@ -1376,7 +1376,7 @@ const parsedReview = computed(() => {
               </div>
             </div>
             <div class="flex flex-wrap items-center gap-2 shrink-0">
-              <FhStatusPill :status="workStopped ? 'CANCELLED' : order.status" :label="workStopped ? 'Đã dừng công việc' : arrivedWaiting ? VISIT_DEVICE_ARRIVED_LABEL : undefined" data-testid="order-status-pill" />
+              <FhStatusPill :status="displayStatus.status" :label="displayStatus.label" data-testid="order-status-pill" />
               <FhStatusPill
                 v-if="!oldFinanceReview && order.status !== 'CANCELLED'"
                 :status="isPaid ? 'COMPLETED' : 'PENDING'"
@@ -1450,7 +1450,36 @@ const parsedReview = computed(() => {
       </section>
 
       <!-- 2. What needs the customer now -->
-      <!-- No customer acceptance (PO 09/10/2026): once the technician completed with photos, the customer pays. -->
+      <!-- Step 2: customer inspects after-repair evidence and confirms acceptance before payment. -->
+      <section
+        v-if="showConfirmCompletion"
+        data-testid="confirm-completion-card"
+        class="order-1 lg:col-start-1 rounded-2xl bg-brand-50/50 border border-brand-200/80 p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-2xs animate-slide-up-delay-2"
+      >
+        <div class="min-w-0 space-y-1">
+          <h2 class="text-base font-semibold text-ink-900 flex items-center gap-2">
+            <CheckCircle2 :size="20" class="text-brand-600 shrink-0" />
+            <span>Kỹ thuật viên đã hoàn thành, vui lòng kiểm tra và nghiệm thu</span>
+          </h2>
+          <p class="text-sm text-ink-600 text-pretty">
+            Hãy kiểm tra kết quả sửa chữa và ảnh sau sửa bên dưới, sau đó xác nhận nghiệm thu để tiếp tục hoàn tất đơn.
+          </p>
+        </div>
+        <div class="flex items-center gap-3 shrink-0">
+          <FhButton
+            variant="primary"
+            size="md"
+            data-testid="confirm-completion-btn"
+            :disabled="actionLoading || confirmingCompletion"
+            :loading="confirmingCompletion"
+            @click="handleConfirmCompletion"
+          >
+            Xác nhận nghiệm thu
+          </FhButton>
+        </div>
+      </section>
+
+      <!-- Step 3: payment after customer acceptance -->
       <section
         v-if="showPayAfterCompletion"
         data-testid="pay-after-completion"
@@ -1572,9 +1601,6 @@ const parsedReview = computed(() => {
                 <span v-else-if="item.partSource === 'fixhome'" class="ml-1 text-xs font-medium text-brand-700 whitespace-nowrap">Linh kiện FixHome</span>
               </span>
               <span class="font-num text-ink-900 whitespace-nowrap"><FhMoney :amount="item.lineTotal" /></span>
-            </li>
-            <li v-if="cost.fulfillmentMethod !== 'pickup' && (Number(cost.shippingFee) > 0 || cost.shippingPolicyVersion)" class="list-none py-2">
-              <ShippingShareBreakdown :snapshot="cost" role="customer" :fulfillment-method="cost.fulfillmentMethod" />
             </li>
           </ul>
 
@@ -1785,58 +1811,6 @@ const parsedReview = computed(() => {
       </section>
       </div>
 
-      <div v-if="deliveryPhysicalRequests.length" class="order-3 lg:col-start-1 space-y-4" data-testid="customer-delivery-requests">
-        <article
-          v-for="request in deliveryPhysicalRequests"
-          :key="request.id"
-          class="rounded-[var(--radius-lg)] bg-white border border-ink-200/80 shadow-(--shadow-e1) overflow-hidden divide-y divide-ink-100"
-        >
-          <header class="flex flex-wrap items-center justify-between gap-2 bg-ink-25/70 px-4 py-3">
-            <div class="flex min-w-0 items-center gap-2">
-              <span class="text-sm font-semibold text-ink-900">
-                Giao linh kiện {{ request.requestType === 'additional' ? 'phát sinh' : request.requestType === 'pre_repair' ? 'trước sửa' : 'theo báo giá' }}
-              </span>
-              <span class="font-mono text-[11px] text-ink-400">#{{ request.id.slice(0, 8).toUpperCase() }}</span>
-            </div>
-            <span
-              class="rounded-full px-2.5 py-0.5 text-xs font-medium whitespace-nowrap"
-              :class="displayPartRequestStatus(request) === 'received' || displayPartRequestStatus(request) === 'completed'
-                ? 'bg-success-50 text-success-700'
-                : 'bg-brand-50 text-brand-700'"
-            >
-              {{ request.shippingFee > 0 ? `Phí giao ${request.shippingFee.toLocaleString('vi-VN')} ₫` : 'Miễn phí giao' }}
-            </span>
-          </header>
-          <DeliveryPhysicalPreview
-            :request-id="request.id"
-            :fulfillment-method="request.fulfillmentMethod"
-            audience="customer"
-            embedded
-          />
-          <DeliveryOperationsPanel
-            :request-id="request.id"
-            :fulfillment-method="request.fulfillmentMethod"
-            :request-type="request.requestType"
-            :shipping-fee="request.shippingFee"
-            audience="customer"
-            :source-owner-id="bookingDetails?.customerId"
-            embedded
-          />
-          <DeliveryTermsPanel
-            v-if="request.shippingFee > 0"
-            :request-id="request.id"
-            :request-type="request.requestType"
-            :fulfillment-method="request.fulfillmentMethod"
-            :shipping-fee="request.shippingFee"
-            audience="customer"
-            :source-owner-id="bookingDetails?.customerId"
-            :technician-id="request.technicianId"
-            embedded
-            :delivery-completed="displayPartRequestStatus(request) === 'received' || request.status.toLowerCase() === 'completed'"
-          />
-        </article>
-      </div>
-
       <!-- 6. Costs: sticky right column on desktop, clean grouped surfaces -->
       <section
         class="rounded-2xl bg-white border border-ink-200/80 overflow-hidden shadow-2xs text-sm lg:col-start-2 lg:row-start-1 lg:row-span-6 lg:sticky lg:top-20"
@@ -1956,21 +1930,6 @@ const parsedReview = computed(() => {
                   <p v-else class="py-2.5 text-ink-500">Không thay linh kiện.</p>
                 </div>
 
-                <div v-if="invoiceShippingSnapshot" class="space-y-1 border-t border-ink-100 pt-3" data-testid="customer-invoice-shipping-snapshot">
-                  <h3 class="font-medium text-ink-500">Phí giao trong hóa đơn</h3>
-                  <ShippingShareBreakdown :snapshot="invoiceShippingSnapshot" role="customer" fulfillment-method="delivery" />
-                </div>
-
-                <div v-if="shippingPolicyRequests.length" class="space-y-2 border-t border-ink-100 pt-3" data-testid="customer-shipping-policy-breakdowns">
-                  <ShippingShareBreakdown
-                    v-for="request in shippingPolicyRequests"
-                    :key="request.id"
-                    :snapshot="request"
-                    role="customer"
-                    :fulfillment-method="request.fulfillmentMethod"
-                  />
-                </div>
-
                 <div v-if="!billing.final && decidedAdditionalCosts.length > 0" class="space-y-1">
                   <h3 class="font-medium text-ink-500">Phát sinh</h3>
                   <ul class="divide-y divide-ink-100">
@@ -1990,9 +1949,6 @@ const parsedReview = computed(() => {
                             <span v-else-if="item.partSource === 'fixhome'" class="whitespace-nowrap"> · Linh kiện FixHome</span>
                           </span>
                           <span class="font-num whitespace-nowrap"><FhMoney :amount="item.lineTotal" /></span>
-                        </li>
-                        <li v-if="cost.fulfillmentMethod !== 'pickup' && (Number(cost.shippingFee) > 0 || cost.shippingPolicyVersion)" class="list-none">
-                          <ShippingShareBreakdown :snapshot="cost" role="customer" :fulfillment-method="cost.fulfillmentMethod" />
                         </li>
                       </ul>
                       <img

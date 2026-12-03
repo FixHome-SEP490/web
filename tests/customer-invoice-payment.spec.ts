@@ -28,7 +28,7 @@ let paidOrder = false;
 const mountPage = async (realChooser = false) => {
   api.get.mockImplementation(async (path: string) => {
     if (path === `/finance/cash-intents/SOLO/${recoveryRoute.id}`) return { data: { success: true, statusCode: 200, message: 'Success', data: state.cashIntent, ...(state.cashFirstEnabled !== null ? { meta: { cashFirstEnabled: state.cashFirstEnabled } } : {}) } };
-    if (path === `/service-orders/${recoveryRoute.id}`) return { data: { data: { id: recoveryRoute.id, code: 'FH-TEST', status: paidOrder ? 'completed' : 'under_repair', paymentStatus: paidOrder ? 'paid' : 'unpaid', completionRequestedAt: '2026-10-20', laborTotal: 0, partsTotal: 0, grandTotal: 0, quotation: state.quote } } };
+    if (path === `/service-orders/${recoveryRoute.id}`) return { data: { data: { id: recoveryRoute.id, code: 'FH-TEST', status: paidOrder ? 'completed' : 'under_repair', paymentStatus: paidOrder ? 'paid' : 'unpaid', completionRequestedAt: '2026-10-20', customerConfirmed: true, laborTotal: 0, partsTotal: 0, grandTotal: 0, quotation: state.quote } } };
     if (path.endsWith('/invoice')) return { data: { data: state.invoice } };
     if (path.endsWith('/cash-settlement')) return { data: { data: state.cash } };
     if (path === '/customer/wallet') return { data: { data: { balance: state.balance } } };

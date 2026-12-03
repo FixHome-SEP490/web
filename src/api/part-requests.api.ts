@@ -189,8 +189,116 @@ export interface PartCustodyReturnRecord {
   warehouseAllocated?: boolean;
   discrepancies?: Array<{ declaredQty: number; observedQty: number; occurredAt: string }>;
   returnStatus?: string;
+  returnDueQty?: number;
+  returnedGoodQty?: number;
+  returnedDamagedQty?: number;
+  compensatedQty?: number;
+  returnDueAt?: string | null;
+  reminderSentAt?: string | null;
+  isOverdue?: boolean;
+  warehouseId?: string | null;
+  warehouseName?: string | null;
   handedOverAt?: string;
   cohortActivatedAt?: string;
+}
+
+export type PartReturnRequestStatus = 'PENDING' | 'ACCEPTED' | 'PARTIALLY_ACCEPTED' | 'REJECTED';
+export type PartReturnConditionType = 'GOOD' | 'SCRATCHED' | 'DAMAGED';
+
+export interface PartReturnRequestRecord {
+  id: string;
+  custodyId: string;
+  serviceOrderId: string;
+  partRequestId: string;
+  partRequestCode: string;
+  partRequestItemId: string;
+  warehouseId: string | null;
+  warehouseName: string | null;
+  technicianId: string;
+  technicianName: string | null;
+  technicianPhone: string | null;
+  partNameSnapshot: string;
+  issuedQty: number;
+  usedQty: number;
+  returnDueQty: number;
+  declaredQty: number;
+  acceptedQty: number;
+  rejectedQty: number;
+  status: PartReturnRequestStatus;
+  condition: PartReturnConditionType | null;
+  rejectionReason: string | null;
+  technicianNote: string | null;
+  reviewNote: string | null;
+  evidenceUrls: string[];
+  reviewedByUserId: string | null;
+  reviewedByName: string | null;
+  reviewedAt: string | null;
+  createdAt: string;
+  custodyOutstandingQty: number;
+  custodyVersion: number;
+  returnDueAt: string | null;
+  isOverdue: boolean;
+}
+
+export interface PartReturnRequestSummaryMeta {
+  pendingCount: number;
+  acceptedCount: number;
+  partiallyAcceptedCount: number;
+  rejectedCount: number;
+}
+
+export interface PartReturnViolationRecord {
+  id: string;
+  custodyId: string;
+  serviceOrderId: string;
+  partRequestId: string;
+  partRequestCode: string;
+  partRequestItemId: string;
+  warehouseId: string | null;
+  warehouseName: string | null;
+  technicianId: string;
+  technicianName: string | null;
+  technicianPhone: string | null;
+  partNameSnapshot: string;
+  outstandingQtySnapshot: number;
+  currentOutstandingQty: number;
+  issuedQty: number;
+  usedQty: number;
+  managerAcceptedQty: number;
+  compensatedQty: number;
+  custodyVersion: number;
+  dueAt: string;
+  status: 'OPEN' | 'RESOLVED' | 'WAIVED';
+  resolutionType: 'RETURNED' | 'COMPENSATED_EXTERNAL' | 'WRITTEN_OFF' | null;
+  resolvedAt: string | null;
+  resolvedByUserId: string | null;
+  resolvedByName: string | null;
+  resolutionReason: string | null;
+  evidenceUrls: string[];
+  createdAt: string;
+}
+
+export interface TechnicianRestrictionStatus {
+  restricted: boolean;
+  canAcceptNewJobs: boolean;
+  canWithdraw: boolean;
+  activeOrdersAffected: boolean;
+  walletAutoDeducted: boolean;
+  blockReasons: string[];
+  openViolationsCount: number;
+  overdueCustodyCount: number;
+  totalOutstandingQty: number;
+  nextDueAt: string | null;
+  openViolations: Array<{
+    id: string;
+    custodyId: string;
+    partRequestId: string;
+    partNameSnapshot: string;
+    outstandingQtySnapshot: number;
+    currentOutstandingQty: number;
+    dueAt: string;
+    createdAt: string;
+  }>;
 }
 
 /** The three groups of the technician's return page (BUG DETECTOR 302, PO). */
@@ -802,5 +910,123 @@ export const partRequestsApi = {
       payload,
     );
     return res.data.data ?? null;
+  },
+
+  async getReturnRequests(params?: {
+    status?: PartReturnRequestStatus | 'ALL';
+    warehouseId?: string;
+    orderId?: string;
+    technicianId?: string;
+    search?: string;
+    page?: number;
+    pageSize?: number;
+  }): Promise<{ data: PartReturnRequestRecord[]; total: number; page: number; pageSize: number; summary: PartReturnRequestSummaryMeta }> {
+    const res = await apiClient.get<{
+      data: PartReturnRequestRecord[];
+      meta?: { total?: number; page?: number; pageSize?: number; summary?: PartReturnRequestSummaryMeta };
+    }>('/part-returns/requests', { params });
+    return {
+      data: res.data.data || [],
+      total: Number(res.data.meta?.total ?? 0),
+      page: Number(res.data.meta?.page ?? params?.page ?? 1),
+      pageSize: Number(res.data.meta?.pageSize ?? params?.pageSize ?? 20),
+      summary: res.data.meta?.summary ?? { pendingCount: 0, acceptedCount: 0, partiallyAcceptedCount: 0, rejectedCount: 0 },
+    };
+  },
+
+  async submitReturnRequest(payload: {
+    partRequestId: string;
+    partRequestItemId: string;
+    quantity: number;
+    condition?: PartReturnConditionType;
+    note?: string;
+    evidenceUrls?: string[];
+    idempotencyKey: string;
+  }): Promise<PartReturnRequestRecord> {
+    const res = await apiClient.post<{ data: PartReturnRequestRecord }>('/part-returns/requests', payload);
+    return res.data.data;
+  },
+
+  async reviewReturnRequest(
+    requestRowId: string,
+    payload: {
+      acceptedQty: number;
+      condition?: PartReturnConditionType;
+      rejectionReason?: string;
+      reviewNote?: string;
+      evidenceUrls?: string[];
+    },
+  ): Promise<PartReturnRequestRecord> {
+    const res = await apiClient.post<{ data: PartReturnRequestRecord }>(
+      `/part-returns/requests/${requestRowId}/review`,
+      payload,
+    );
+    return res.data.data;
+  },
+
+  async getPartReturnViolations(params?: {
+    status?: 'OPEN' | 'RESOLVED' | 'WAIVED' | 'ALL';
+    technicianId?: string;
+    search?: string;
+    page?: number;
+    pageSize?: number;
+  }): Promise<{
+    data: PartReturnViolationRecord[];
+    total: number;
+    page: number;
+    pageSize: number;
+    summary: { openCount: number; resolvedCount: number; waivedCount: number };
+  }> {
+    const res = await apiClient.get<{
+      data: PartReturnViolationRecord[];
+      meta?: { total?: number; page?: number; pageSize?: number; summary?: { openCount: number; resolvedCount: number; waivedCount: number } };
+    }>('/part-returns/violations', { params });
+    return {
+      data: res.data.data || [],
+      total: Number(res.data.meta?.total ?? 0),
+      page: Number(res.data.meta?.page ?? params?.page ?? 1),
+      pageSize: Number(res.data.meta?.pageSize ?? params?.pageSize ?? 20),
+      summary: res.data.meta?.summary ?? { openCount: 0, resolvedCount: 0, waivedCount: 0 },
+    };
+  },
+
+  async resolvePartReturnViolation(
+    violationId: string,
+    payload: {
+      resolutionType: 'COMPENSATED_EXTERNAL' | 'WRITTEN_OFF' | 'WAIVED';
+      reason: string;
+      evidenceUrls?: string[];
+      idempotencyKey: string;
+    },
+  ): Promise<PartReturnViolationRecord> {
+    const res = await apiClient.post<{ data: PartReturnViolationRecord }>(
+      `/part-returns/violations/${violationId}/resolve`,
+      payload,
+    );
+    return res.data.data;
+  },
+
+  async compensateCustody(
+    requestId: string,
+    itemId: string,
+    payload: {
+      quantity: number;
+      expectedVersion: number;
+      idempotencyKey: string;
+      resolutionType: 'COMPENSATED_EXTERNAL' | 'WRITTEN_OFF';
+      reason: string;
+      evidenceUrls?: string[];
+    },
+  ): Promise<PartCustodyReturnRecord> {
+    const res = await apiClient.post<{ data: PartCustodyReturnRecord }>(
+      `/part-requests/${requestId}/items/${itemId}/compensate`,
+      payload,
+    );
+    return res.data.data;
+  },
+
+  async getMyPartReturnRestrictions(): Promise<TechnicianRestrictionStatus> {
+    const res = await apiClient.get<{ data: TechnicianRestrictionStatus }>('/part-returns/restrictions/me');
+    return res.data.data;
   },
 };

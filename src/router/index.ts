@@ -352,6 +352,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: 'Chi tiết hoàn trả linh kiện', roles: ['SERVICE_MANAGER'] },
       },
       {
+        path: 'admin/part-returns',
+        name: 'console-admin-part-returns',
+        component: () => import('../pages/console/admin/AdminPartReturnsPage.vue'),
+        meta: { title: 'Lịch sử hoàn trả linh kiện', roles: ['ADMIN'] },
+      },
+      {
         path: 'part-requests',
         name: 'console-part-requests',
         component: () => import('../pages/console/ConsolePartRequestsPage.vue'),
@@ -526,12 +532,6 @@ const routes: RouteRecordRaw[] = [
         name: 'admin-config',
         component: () => import('../pages/console/admin/AdminConfigPage.vue'),
         meta: { title: 'Cấu hình hệ thống', roles: ['ADMIN'] },
-      },
-      {
-        path: 'admin/w3-delivery-policy',
-        name: 'admin-w3-delivery-policy',
-        component: () => import('../pages/console/admin/AdminW3DeliveryPolicyPage.vue'),
-        meta: { title: 'Cấu hình giao hàng', roles: ['ADMIN'], permission: 'config:read' },
       },
       {
         path: 'admin/parts',

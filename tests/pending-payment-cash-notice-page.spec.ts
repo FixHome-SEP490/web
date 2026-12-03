@@ -46,7 +46,7 @@ describe('BUG #39 — customer cash intent pending conflict UI', () => {
     setActivePinia(createPinia());
     getOrder.mockResolvedValue({
       id: 'o1', code: 'FH-1', status: 'UNDER_REPAIR', paymentStatus: 'UNPAID', grandTotal: 400000,
-      completionRequestedAt: '2026-10-09T10:00:00Z', customerConfirmed: false, bookingId: null,
+      completionRequestedAt: '2026-10-09T10:00:00Z', customerConfirmed: true, bookingId: null,
     });
     getInvoice.mockResolvedValue({ id: 'inv-1', grandTotal: 400000 });
     cashGet.mockResolvedValue({ cashFirstEnabled: true, intent: null });
