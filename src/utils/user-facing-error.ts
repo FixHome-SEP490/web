@@ -68,6 +68,9 @@ const TRANSLATIONS: Record<string, string> = {
   'booking not found': 'Không tìm thấy yêu cầu đặt lịch này.',
   'order not found or access denied': 'Không tìm thấy đơn sửa chữa này.',
   'request payload is too large': 'Tệp hoặc nội dung quá lớn. Vui lòng chọn tệp nhỏ hơn.',
+  'too many requests': 'Bạn thao tác quá nhanh. Vui lòng chờ một chút rồi thử lại.',
+  'too many requests. please try again later': 'Bạn thao tác quá nhanh. Vui lòng chờ một chút rồi thử lại.',
+  'throttlerexception: too many requests': 'Bạn thao tác quá nhanh. Vui lòng chờ một chút rồi thử lại.',
 };
 
 function translate(message: string): string | null {

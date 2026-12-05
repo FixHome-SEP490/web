@@ -136,6 +136,7 @@ export type AiFailureReason =
   | 'image_transport'
   | 'validation'
   | 'rate_limited'
+  | 'quota'
   | 'request_failed';
 
 export interface AiReply {
@@ -211,9 +212,19 @@ function imageTransportFailure(error: unknown, hasImages: boolean): boolean {
   return hasImages && httpStatus(error) === 413;
 }
 
-function failureReason(error: unknown, hasImages: boolean): AiFailureReason {
+/**
+ * The day's allowance is used up, or the assistant is paused for this account (SEP-184, 05/12/2026).
+ * Waiting a minute does not help: the customer reads the server's sentence (until when) and books by hand.
+ */
+const QUOTA_CODES = new Set(['AI_DAILY_QUOTA', 'AI_TEMPORARILY_BLOCKED', 'TEMPORARILY_BLOCKED']);
+export const AI_QUOTA_MESSAGE = 'Trợ lý đang tạm nghỉ với bạn. Bạn vẫn đặt lịch bình thường bằng cách chọn dịch vụ.';
+
+export function failureReason(error: unknown, hasImages: boolean): AiFailureReason {
   const status = httpStatus(error);
-  if (status === 429) return 'rate_limited';
+  if (status === 429) {
+    const code = (error as { response?: { data?: { error?: { code?: unknown } } } } | null)?.response?.data?.error?.code;
+    return QUOTA_CODES.has(String(code)) ? 'quota' : 'rate_limited';
+  }
   if (status === 400 || status === 422) return 'validation';
   if (imageTransportFailure(error, hasImages)) return 'image_transport';
   const code = (error as { code?: unknown } | null)?.code;
@@ -236,7 +247,9 @@ function offline(sessionId: string | null | undefined, error: unknown, hasImages
           ? IMAGE_TRANSPORT_FAILED
           : reason === 'service_unavailable'
             ? AI_UNAVAILABLE
-            : REQUEST_FAILED;
+            : reason === 'quota'
+              ? AI_QUOTA_MESSAGE
+              : REQUEST_FAILED;
   const sentence = reason === 'rate_limited' ? TOO_FAST : userFacingError(error, fallback);
   return {
     sessionId: sessionId ?? null,

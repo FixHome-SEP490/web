@@ -93,10 +93,10 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  async function forgotPassword(email: string) {
+  async function forgotPassword(email: string, captchaToken?: string | null) {
     loading.value = true;
     try {
-      return await authApi.forgotPassword({ email });
+      return await authApi.forgotPassword({ email, captchaToken });
     } finally {
       loading.value = false;
     }

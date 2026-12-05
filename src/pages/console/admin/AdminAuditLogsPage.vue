@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
 import { ChevronRight, RotateCcw, Search, X } from 'lucide-vue-next';
 import { FhSkeleton } from '../../../components';
 import ConsolePageHeader from '../../../components/console/ConsolePageHeader.vue';
@@ -38,7 +39,9 @@ const resourceOptions = Object.entries(auditResourceLabels)
 const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ACTOR_FILTER_DELAY_MS = 400;
 
-const resourceTypeFilter = ref('');
+// "Giám sát bảo mật" links here with ?resourceType=security.
+const initialResource = useRoute()?.query?.resourceType;
+const resourceTypeFilter = ref(typeof initialResource === 'string' && initialResource in auditResourceLabels ? initialResource : '');
 const actorUserIdFilter = ref('');
 const actionFilter = ref('');
 const page = ref(1);

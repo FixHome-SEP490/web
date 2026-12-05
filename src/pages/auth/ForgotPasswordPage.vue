@@ -14,6 +14,7 @@ import {
   KeyRound,
 } from 'lucide-vue-next';
 import { toast } from 'vue-sonner';
+import TurnstileBox from '../../components/auth/TurnstileBox.vue';
 import { extractApiErrorMessage, validateEmail } from '../../utils/input-validation';
 
 const router = useRouter();
@@ -27,6 +28,8 @@ const authStore = useAuthStore();
 const currentStep = ref<1 | 2 | 3 | 4>(1);
 
 const email = ref('');
+const captcha = ref<InstanceType<typeof TurnstileBox> | null>(null);
+const captchaToken = () => (captcha.value ? captcha.value.token() : Promise.resolve(undefined));
 const otpDigits = ref<string[]>(['', '', '', '', '', '']);
 const otpInputRefs = ref<HTMLInputElement[]>([]);
 
@@ -130,7 +133,7 @@ const handleRequestOtp = async () => {
 
   isCooldown.value = true;
   try {
-    const res = await authStore.forgotPassword(email.value.trim().toLowerCase());
+    const res = await authStore.forgotPassword(email.value.trim().toLowerCase(), await captchaToken());
     toast.success('Mã OTP đã được gửi!', {
       description: res?.message || 'Vui lòng kiểm tra email của bạn để lấy mã xác thực 6 số.',
     });
@@ -220,7 +223,7 @@ const handleResendOtp = async () => {
   if (resendCooldown.value > 0 || authStore.loading) return;
 
   try {
-    const res = await authStore.forgotPassword(email.value.trim().toLowerCase());
+    const res = await authStore.forgotPassword(email.value.trim().toLowerCase(), await captchaToken());
     toast.success('Mã OTP mới đã được gửi!', {
       description: res?.message || 'Mã xác thực mới đã được gửi tới email của bạn.',
     });
@@ -666,5 +669,6 @@ const handleResetPassword = async () => {
         <span>Chuyển đến trang Đăng nhập</span>
       </button>
     </div>
+    <TurnstileBox v-show="currentStep <= 2" ref="captcha" class="mt-4" />
   </div>
 </template>

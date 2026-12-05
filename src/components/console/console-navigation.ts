@@ -15,6 +15,7 @@ import {
   Receipt,
   ScanFace,
   ScrollText,
+  ShieldAlert,
   ShieldCheck,
   Sliders,
   Star,
@@ -143,6 +144,7 @@ export function consoleNavigation(
           item('Đánh giá', '/console/admin/reviews', Star),
           item('Cấu hình', '/console/admin/config', Sliders),
           item('Nhật ký thao tác', '/console/admin/audit-logs', ScrollText),
+          item('Giám sát bảo mật', '/console/admin/security', ShieldAlert),
         ],
       },
     ];

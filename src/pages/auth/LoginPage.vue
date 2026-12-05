@@ -5,6 +5,7 @@ import { useAuthStore } from '../../stores/auth';
 import { Eye, EyeOff } from 'lucide-vue-next';
 import { toast } from 'vue-sonner';
 import GoogleSignInButton from '../../components/common/GoogleSignInButton.vue';
+import TurnstileBox from '../../components/auth/TurnstileBox.vue';
 import { extractApiErrorMessage } from '../../utils/input-validation';
 import { usableLoginRedirect } from '../../utils/login-redirect';
 import { userFacingError } from '../../utils/user-facing-error';
@@ -17,6 +18,10 @@ const identifier = ref('');
 const password = ref('');
 const showPassword = ref(false);
 const errorMessage = ref('');
+// SEP-184: the server asks the web for a captcha after 3 wrong passwords from this address.
+const captcha = ref<InstanceType<typeof TurnstileBox> | null>(null);
+const showCaptcha = ref(false);
+const failedLogins = ref(0);
 
 import { technicianOnboardingApi } from '../../api/technician-onboarding.api';
 
@@ -71,14 +76,19 @@ const handleLogin = async () => {
   isCooldown.value = true;
   errorMessage.value = '';
   try {
+    const captchaToken = showCaptcha.value && captcha.value ? await captcha.value.token() : undefined;
     goAfterLogin(
       await authStore.login({
         email: identifier.value,
         identifier: identifier.value,
         password: password.value,
+        captchaToken,
       }),
     );
   } catch (err: unknown) {
+    const status = (err as { response?: { status?: number } })?.response?.status;
+    if (status === 401) failedLogins.value += 1;
+    if (failedLogins.value >= 3 || (err as { response?: { data?: { error?: { code?: unknown } } } })?.response?.data?.error?.code === 'CAPTCHA_REQUIRED') showCaptcha.value = true;
     errorMessage.value = extractApiErrorMessage(
       err,
       'Email/Số điện thoại hoặc mật khẩu không chính xác',
@@ -158,6 +168,8 @@ const handleLogin = async () => {
         </div>
         <label for="remember" class="text-[13px] text-slate-600 font-semibold cursor-pointer select-none">Ghi nhớ đăng nhập</label>
       </div>
+
+      <TurnstileBox v-if="showCaptcha" ref="captcha" />
 
       <!-- Submit Button -->
       <button
