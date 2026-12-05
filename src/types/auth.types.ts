@@ -3,6 +3,8 @@ export interface LoginRequest {
   email?: string;
   identifier?: string;
   password: string;
+  /** Turnstile code; null when Cloudflare could not be loaded (sent without a captcha, like mobile). */
+  captchaToken?: string | null;
 }
 
 export interface RegisterRequest {
@@ -12,6 +14,7 @@ export interface RegisterRequest {
   phoneNumber?: string;
   role?: 'customer' | 'technician';
   verifyChannel?: OtpChannel;
+  captchaToken?: string | null;
 }
 
 /** Kênh nhận mã OTP xác thực. */
@@ -37,6 +40,7 @@ export interface ResendOtpRequest {
 
 export interface ForgotPasswordRequest {
   email: string;
+  captchaToken?: string | null;
 }
 
 export interface ResetPasswordRequest {

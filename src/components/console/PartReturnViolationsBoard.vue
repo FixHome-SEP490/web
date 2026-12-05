@@ -58,7 +58,9 @@ const RESOLUTION_LABELS: Record<string, string> = {
   WRITTEN_OFF: 'Ghi nhận xử lý / miễn trừ',
 };
 
+let requestVersion = 0;
 const loadViolations = async () => {
+  const version = ++requestVersion;
   loading.value = true;
   loadError.value = false;
   unavailable.value = false;
@@ -69,16 +71,18 @@ const loadViolations = async () => {
       page: page.value,
       pageSize,
     });
+    if (version !== requestVersion) return;
     rows.value = res.data;
     total.value = res.total;
     summary.value = res.summary;
     emit('open-count', res.summary.openCount);
   } catch (err: unknown) {
+    if (version !== requestVersion) return;
     rows.value = [];
     if (isPartReturnsUnavailableError(err)) unavailable.value = true;
     else loadError.value = true;
   } finally {
-    loading.value = false;
+    if (version === requestVersion) loading.value = false;
   }
 };
 
@@ -88,6 +92,7 @@ watch(statusFilter, () => {
   void loadViolations();
 });
 watch(searchQuery, () => {
+  requestVersion++;
   if (timer) clearTimeout(timer);
   timer = setTimeout(() => {
     page.value = 1;
@@ -156,9 +161,9 @@ usePartReturnsRefresh(() => loadViolations());
 <template>
   <div class="space-y-5">
     <section class="grid grid-cols-1 gap-3 sm:grid-cols-3">
-      <ConsoleStatCard label="Đang vi phạm (Khóa nhận đơn & rút tiền)" :value="summary.openCount" :icon="ShieldAlert" tone="danger" />
-      <ConsoleStatCard label="Đã giải quyết" :value="summary.resolvedCount" :icon="CheckCircle2" tone="success" />
-      <ConsoleStatCard label="Admin miễn trừ" :value="summary.waivedCount" :icon="AlertTriangle" tone="info" />
+      <ConsoleStatCard label="Đang vi phạm (Khóa nhận đơn & rút tiền)" :value="loadError || unavailable || loading ? '—' : summary.openCount" :icon="ShieldAlert" tone="danger" />
+      <ConsoleStatCard label="Đã giải quyết" :value="loadError || unavailable || loading ? '—' : summary.resolvedCount" :icon="CheckCircle2" tone="success" />
+      <ConsoleStatCard label="Admin miễn trừ" :value="loadError || unavailable || loading ? '—' : summary.waivedCount" :icon="AlertTriangle" tone="info" />
     </section>
 
     <div class="flex flex-wrap items-center gap-3 rounded-xl border border-ink-200/90 bg-white p-3.5 shadow-(--shadow-e1)">

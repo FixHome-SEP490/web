@@ -1,6 +1,6 @@
 # Context repo web — FixHome
 
-> Cập nhật lần cuối: 2026-11-30 14:17 (UTC+7) · Người cập nhật (git): Lạc Vỹ · Nhánh: LacVy
+> Cập nhật lần cuối: 2026-12-05 13:50 (UTC+7) · Người cập nhật (git): ToanAltF4 · Nhánh: sec/captcha-monitor
 
 ## 0. Quy tắc cập nhật file này (bắt buộc)
 
@@ -91,6 +91,13 @@ Ba điều không đổi giữa các repo:
 Luật nghiệp vụ gốc nằm ở tài liệu dự án (bản chính thức của nhóm). Mâu thuẫn giữa code và tài liệu thì ghi vào mục 8 và hỏi PO, không tự quyết.
 
 ## 3. Trạng thái hiện tại
+
+### Captcha và trang Giám sát bảo mật (SEP-184, 05/12/2026)
+
+- Cloudflare Turnstile qua `components/auth/TurnstileBox.vue`: luôn hiện ở Đăng ký và Quên mật khẩu (bước 1 và gửi lại mã), ở Đăng nhập chỉ hiện sau 3 lần sai mật khẩu hoặc khi API trả `CAPTCHA_REQUIRED`. Mỗi request gửi kèm `captchaToken` một lần dùng. Không có `VITE_TURNSTILE_SITE_KEY` thì không hiện gì và không gửi gì. Không tải được Cloudflare thì gửi header `X-Client: web-nocaptcha` để không kẹt đăng ký (giống mobile).
+- `api/client.ts` gửi mặc định header `X-Client: web`; backend chỉ đòi captcha với header này. Mobile không có captcha (PO chốt).
+- Trang ADMIN `/console/admin/security` (menu Hệ thống, "Giám sát bảo mật"): cảnh báo bất thường, số liệu 24 giờ, tình trạng (thời gian phản hồi, AI, captcha), 4 biểu đồ mỗi 5 phút, bảng Đang chặn có nút Gỡ chặn, Bị từ chối nhiều nhất, Sự kiện, Lỗi máy chủ; tự làm mới 15 giây khi tab đang mở. Dữ liệu lấy từ `/admin/security/*` (bộ nhớ API, mất khi API khởi động lại); bản ghi lâu dài nằm ở Nhật ký thao tác lọc "Bảo mật" (`?resourceType=security`).
+- Nhật ký thao tác có nhãn cho các thao tác `SECURITY_*` và đối tượng "Bảo mật".
 
 ### Nâng cấp Hero Section trang Landing Page (28/11/2026)
 
@@ -533,7 +540,7 @@ Role trong web là enum viết hoa `UserRole`; `auth.store` đổi role viết t
 - P012 (owner contract 19/10/2026): `GET /services/:id/catalog-v2-pricing` nhận facts phẳng `acMounting` (`wall|ceiling`), `acHorsepower` (`up_to_1_5|2_to_2_5`), `washerLoadingStyle` (`top|front`), `washerCapacityKg` (web gửi 9 cho ≤9 kg và 10 cho >9 kg) và `selectedVariantCode` (`^[A-Z]{2}-\d{2}-\d{2}$`); trả `{status: FIXED_PRICE|INSPECTION_REQUIRED, bindingReady, selectedVariant, possibleVariants[], missingAttributes[], priceRange}` với tiền công nguyên VND. Preview chỉ tư vấn; `POST /bookings` nhận thêm `deviceAttributes` và `selectedVariantCode` rồi tự khoá variant trong transaction; web chỉ gửi mã sau khi preview trả `FIXED_PRICE`. CHƯA KIỂM CHỨNG với Backend tích hợp.
 - VisitGroup: Web reads `GET /visit-groups/contact` including nullable `hotline`; multi-device submission remains one `POST /visit-groups` with 2–5 device inputs within the server-advertised limit and the existing idempotency key. At the server-advertised device limit, the customer may explicitly send `{message, devices?}` to `POST /visit-groups/consultation`; showing the form alone does not create a SupportCase. The Web parent lists use `GET /visit-groups/my-page?page&pageSize&status&q` and `GET /visit-groups/assigned-page?page&pageSize&tab`; both return `{data:[{id,createdAt,bookingMode,slot,scheduledAt,scheduledEndAt,status,items:[{itemId,sequence,bookingId,serviceId,deviceLabel,outcome,bookingStatus,serviceName,orderId,orderCode,orderStatus}]}],meta:{total,page,pageSize}}`. Customer reads require `booking:read_own`; assigned reads require technician role and `order:read_related`, and include only groups where that technician has every active child assignment. `excludeVisitGroups=true` is opt-in for legacy booking, service-order and repair-history lists; Backend applies it before pagination/count, and calls without the flag retain old behavior. These contracts were checked against the parallel read-only Backend source; shared DEV runtime CHƯA KIỂM CHỨNG. No Backend or database change in this Web slice.
 - Catalog discovery (Backend đang bổ sung, CHƯA KIỂM CHỨNG runtime): `ServiceItem.priceSummary? {kind: fixed_range|inspection_reference|inspection_only, minLaborVnd: number|null, maxLaborVnd: number|null}` trên `/services`, dịch vụ lồng trong `/categories` và chi tiết dịch vụ. Web chỉ dùng cho hiển thị giá; `pricingMode` và preview vẫn quyết định nghiệp vụ như trước. Thiếu trường thì giữ fallback legacy.
-- Biến môi trường (chỉ tên): `VITE_API_BASE_URL`, `VITE_MAPTILER_KEY`, `VITE_GOOGLE_CLIENT_ID` (để trống thì ẩn nút Google), `VITE_APP_TITLE` (hiện không dùng), `DEV_HTTPS` (bật HTTPS khi dev để gọi thoại qua mạng LAN). Mọi biến `VITE_*` đều công khai trong bundle, không đặt bí mật.
+- Biến môi trường (chỉ tên): `VITE_API_BASE_URL`, `VITE_MAPTILER_KEY`, `VITE_GOOGLE_CLIENT_ID` (để trống thì ẩn nút Google), `VITE_TURNSTILE_SITE_KEY` (captcha; backend có `TURNSTILE_SECRET` thì web phải có biến này, deploy lấy từ repo variable cùng tên), `VITE_APP_TITLE` (hiện không dùng), `DEV_HTTPS` (bật HTTPS khi dev để gọi thoại qua mạng LAN). Mọi biến `VITE_*` đều công khai trong bundle, không đặt bí mật.
 
 - Web V5.3 hỗ trợ notification `PART_RETURN_DECLARED` tới Service Manager với `referenceType=PART_REQUEST`, `referenceId` là PartRequest ID; chuông mở `/console/part-returns`, không dùng request ID làm order ID. Đã đối chiếu source Backend writer của đợt này; phụ thuộc release Backend cùng đợt, runtime chưa kiểm chứng. Notification chỉ là tín hiệu đọc GET pending, không tự tăng số chờ nhận hay xác nhận trả kho.
 
@@ -575,6 +582,8 @@ Role trong web là enum viết hoa `UserRole`; `auth.store` đổi role viết t
 - F3 wallet-only source/UX change remains pending backend PR and Web CI verification; not yet available to DEV users.
 
 ## 8. Việc đang dở và rủi ro đã biết
+
+- Hai bảng hoàn trả và vi phạm bỏ kết quả request cũ, hiển thị `—` khi tải hoặc lỗi; kiểm thử trình duyệt CHƯA KIỂM CHỨNG.
 
 - OTP qua SMS (25/11/2026): trang đăng ký có chọn kênh nhận mã Email hoặc SMS (SMS bắt buộc nhập số điện thoại), `VerifyOtpPage` gửi và gửi lại mã theo kênh; thẻ `ContactVerificationCard` trong hồ sơ khách hàng và kỹ thuật viên xác thực email/SĐT qua `/auth/verify-email|verify-phone`. Phụ thuộc backend (migration `UserPhoneVerified` chưa chạy, Twilio trial chỉ gửi tới số đã verify). CHƯA KIỂM CHỨNG với backend thật.
 - Đợt 12–13/11/2026: Các màn redesign UI/UX (Thợ, Khách hàng, Landing/Services) cùng tích hợp mới từ dev (#247: `invoiceShipping`, `TechnicianPrivateNote`, `QuotationPartsSourcingNote` trên `TechnicianJobDetailPage`) đã qua kiểm tra unit test + typecheck + lint, nhưng giao diện render trực tiếp trên trình duyệt thật CHƯA KIỂM CHỨNG.
@@ -644,6 +653,9 @@ Role trong web là enum viết hoa `UserRole`; `auth.store` đổi role viết t
 - Tích hợp Web T4b + T3c trên nhánh `foxonworld/fixhome-platform-first-web-integration-20261029` giữ cả luồng gián đoạn/đặt lại điền sẵn T4b và nhóm linh kiện lịch sử chỉ đọc T3c; conflict chỉ ở `docs/CONTEXT.md`. Focused và full gate đã chạy; chưa push, chưa release, signed-in E2E, Browser và Backend DEV CHƯA KIỂM CHỨNG. Chi tiết `docs/PLATFORM-FIRST-WEB-INTEGRATION-REVIEW.md`.
 
 ## 9. Nhật ký cập nhật context
+- 2026-12-05 13:50 (UTC+7) | ToanAltF4 | sec/captcha-monitor | Captcha Turnstile ở đăng nhập/đăng ký/quên mật khẩu và trang admin Giám sát bảo mật (SEP-184)
+
+- 2026-12-05 12:04 (UTC+7) | hoangtruong01 | hoang_lc | Sửa trạng thái thống kê và kết quả request cũ của hai bảng hoàn trả
 
 - 2026-11-30 14:17 (UTC+7) | Lạc Vỹ | LacVy | Tinh gọn UI chi tiết bảo hành Console sang bố cục 2 cột, bỏ lặp chữ và sửa lỗi timeline khi SM từ chối trên cả Console lẫn Khách hàng
 - 2026-11-30 10:14 (UTC+7) | Lạc Vỹ | LacVy | Sửa skeleton bảng không khớp cột ở Bảo hành Console, sửa skeleton bị giật khi đổi tab ở Linh kiện cần trả của thợ và bổ sung unit test
@@ -683,5 +695,3 @@ Role trong web là enum viết hoa `UserRole`; `auth.store` đổi role viết t
 - 2026-11-22 02:02 (UTC+7) | ToanAltF4 | fix/flow-2211-customer-text | Mô tả dài liền ở bước Kiểm tra lần cuối xuống dòng thay vì đè nút Sửa; ghi chú tự nhận việc trên tiến trình đơn hiện tiếng Việt thay câu tiếng Anh
 - 2026-11-22 01:47 (UTC+7) | ToanAltF4 | fix/flow-2211-parts-warranty | Thợ ghi được linh kiện bảo hành đã dùng/hoàn trả sau khi đơn xong (trước đó không báo hoàn tất bảo hành được), nhãn Bảo hành, ẩn lý do tiếng Anh; số lượng yêu cầu linh kiện nguyên 1-100, Hủy bỏ xoá nháp, mã bàn giao tối đa 128; ẩn khung W3 Chưa đủ điều kiện với đơn giao kiểu cũ
 - 2026-11-22 01:46 (UTC+7) | ToanAltF4 | fix/console-forms-2211 | QA 22/11 console + form ngoài luồng đơn: sửa lỗi kiểm thật trên fixhome.sbs
-- 2026-11-22 01:21 (UTC+7) | Hgnv11 | dev | Ghi hợp đồng mới của view bảo hành khách từ Backend (inspection, outcomeCode, refundAmount); web chưa hiển thị
-- 2026-11-22 00:27 (UTC+7) | ToanAltF4 | fix/part-request-counts-2111 | Ô đếm trạng thái SM đổi theo mọi thao tác trên hàng (chuẩn bị xong, giao hàng, huỷ), trước chỉ đổi khi lấy mã kho

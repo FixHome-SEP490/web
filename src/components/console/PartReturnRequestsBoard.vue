@@ -61,7 +61,9 @@ const CONDITION_LABEL: Record<PartReturnConditionType, string> = {
   DAMAGED: 'Hư hỏng / lỗi',
 };
 
+let requestVersion = 0;
 const loadRequests = async () => {
+  const version = ++requestVersion;
   loading.value = true;
   loadError.value = false;
   unavailable.value = false;
@@ -73,16 +75,18 @@ const loadRequests = async () => {
       page: page.value,
       pageSize,
     });
+    if (version !== requestVersion) return;
     rows.value = res.data;
     total.value = res.total;
     summary.value = res.summary;
     emit('pending-count', res.summary.pendingCount);
   } catch (err: unknown) {
+    if (version !== requestVersion) return;
     rows.value = [];
     if (isPartReturnsUnavailableError(err)) unavailable.value = true;
     else loadError.value = true;
   } finally {
-    loading.value = false;
+    if (version === requestVersion) loading.value = false;
   }
 };
 
@@ -101,6 +105,7 @@ watch([statusFilter, warehouseFilter], () => {
   void loadRequests();
 });
 watch(searchQuery, () => {
+  requestVersion++;
   if (searchTimer) clearTimeout(searchTimer);
   searchTimer = setTimeout(() => {
     page.value = 1;
@@ -132,10 +137,10 @@ usePartReturnsRefresh(() => loadRequests());
   <div class="space-y-5">
     <!-- Summary cards -->
     <section class="grid grid-cols-2 gap-3 sm:grid-cols-4">
-      <ConsoleStatCard label="Chờ SM xác nhận" :value="summary.pendingCount" :icon="Clock" tone="warning" />
-      <ConsoleStatCard label="Đã nhận đủ" :value="summary.acceptedCount" :icon="CheckCircle2" tone="success" />
-      <ConsoleStatCard label="Nhận một phần" :value="summary.partiallyAcceptedCount" :icon="PackageCheck" tone="info" />
-      <ConsoleStatCard label="Từ chối nhận" :value="summary.rejectedCount" :icon="XCircle" tone="danger" />
+      <ConsoleStatCard label="Chờ SM xác nhận" :value="loadError || unavailable || loading ? '—' : summary.pendingCount" :icon="Clock" tone="warning" />
+      <ConsoleStatCard label="Đã nhận đủ" :value="loadError || unavailable || loading ? '—' : summary.acceptedCount" :icon="CheckCircle2" tone="success" />
+      <ConsoleStatCard label="Nhận một phần" :value="loadError || unavailable || loading ? '—' : summary.partiallyAcceptedCount" :icon="PackageCheck" tone="info" />
+      <ConsoleStatCard label="Từ chối nhận" :value="loadError || unavailable || loading ? '—' : summary.rejectedCount" :icon="XCircle" tone="danger" />
     </section>
 
     <!-- Filters -->
