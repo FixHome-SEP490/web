@@ -1,6 +1,6 @@
 # Context repo web — FixHome
 
-> Cập nhật lần cuối: 2026-11-30 14:17 (UTC+7) · Người cập nhật (git): Lạc Vỹ · Nhánh: LacVy
+> Cập nhật lần cuối: 2026-12-05 12:04 (UTC+7) · Người cập nhật (git): hoangtruong01 · Nhánh: hoang_lc
 
 ## 0. Quy tắc cập nhật file này (bắt buộc)
 
@@ -576,6 +576,8 @@ Role trong web là enum viết hoa `UserRole`; `auth.store` đổi role viết t
 
 ## 8. Việc đang dở và rủi ro đã biết
 
+- Hai bảng hoàn trả và vi phạm bỏ kết quả request cũ, hiển thị `—` khi tải hoặc lỗi; kiểm thử trình duyệt CHƯA KIỂM CHỨNG.
+
 - OTP qua SMS (25/11/2026): trang đăng ký có chọn kênh nhận mã Email hoặc SMS (SMS bắt buộc nhập số điện thoại), `VerifyOtpPage` gửi và gửi lại mã theo kênh; thẻ `ContactVerificationCard` trong hồ sơ khách hàng và kỹ thuật viên xác thực email/SĐT qua `/auth/verify-email|verify-phone`. Phụ thuộc backend (migration `UserPhoneVerified` chưa chạy, Twilio trial chỉ gửi tới số đã verify). CHƯA KIỂM CHỨNG với backend thật.
 - Đợt 12–13/11/2026: Các màn redesign UI/UX (Thợ, Khách hàng, Landing/Services) cùng tích hợp mới từ dev (#247: `invoiceShipping`, `TechnicianPrivateNote`, `QuotationPartsSourcingNote` trên `TechnicianJobDetailPage`) đã qua kiểm tra unit test + typecheck + lint, nhưng giao diện render trực tiếp trên trình duyệt thật CHƯA KIỂM CHỨNG.
 
@@ -644,6 +646,7 @@ Role trong web là enum viết hoa `UserRole`; `auth.store` đổi role viết t
 - Tích hợp Web T4b + T3c trên nhánh `foxonworld/fixhome-platform-first-web-integration-20261029` giữ cả luồng gián đoạn/đặt lại điền sẵn T4b và nhóm linh kiện lịch sử chỉ đọc T3c; conflict chỉ ở `docs/CONTEXT.md`. Focused và full gate đã chạy; chưa push, chưa release, signed-in E2E, Browser và Backend DEV CHƯA KIỂM CHỨNG. Chi tiết `docs/PLATFORM-FIRST-WEB-INTEGRATION-REVIEW.md`.
 
 ## 9. Nhật ký cập nhật context
+- 2026-12-05 12:04 (UTC+7) | hoangtruong01 | hoang_lc | Sửa trạng thái thống kê và kết quả request cũ của hai bảng hoàn trả
 
 - 2026-11-30 14:17 (UTC+7) | Lạc Vỹ | LacVy | Tinh gọn UI chi tiết bảo hành Console sang bố cục 2 cột, bỏ lặp chữ và sửa lỗi timeline khi SM từ chối trên cả Console lẫn Khách hàng
 - 2026-11-30 10:14 (UTC+7) | Lạc Vỹ | LacVy | Sửa skeleton bảng không khớp cột ở Bảo hành Console, sửa skeleton bị giật khi đổi tab ở Linh kiện cần trả của thợ và bổ sung unit test
@@ -684,4 +687,3 @@ Role trong web là enum viết hoa `UserRole`; `auth.store` đổi role viết t
 - 2026-11-22 01:47 (UTC+7) | ToanAltF4 | fix/flow-2211-parts-warranty | Thợ ghi được linh kiện bảo hành đã dùng/hoàn trả sau khi đơn xong (trước đó không báo hoàn tất bảo hành được), nhãn Bảo hành, ẩn lý do tiếng Anh; số lượng yêu cầu linh kiện nguyên 1-100, Hủy bỏ xoá nháp, mã bàn giao tối đa 128; ẩn khung W3 Chưa đủ điều kiện với đơn giao kiểu cũ
 - 2026-11-22 01:46 (UTC+7) | ToanAltF4 | fix/console-forms-2211 | QA 22/11 console + form ngoài luồng đơn: sửa lỗi kiểm thật trên fixhome.sbs
 - 2026-11-22 01:21 (UTC+7) | Hgnv11 | dev | Ghi hợp đồng mới của view bảo hành khách từ Backend (inspection, outcomeCode, refundAmount); web chưa hiển thị
-- 2026-11-22 00:27 (UTC+7) | ToanAltF4 | fix/part-request-counts-2111 | Ô đếm trạng thái SM đổi theo mọi thao tác trên hàng (chuẩn bị xong, giao hàng, huỷ), trước chỉ đổi khi lấy mã kho
