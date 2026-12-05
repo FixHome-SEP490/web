@@ -12,6 +12,8 @@ const apiClient: AxiosInstance = axios.create({
   timeout: 15000,
   headers: {
     'Content-Type': 'application/json',
+    // The server asks the web, and only the web, for a captcha on sign-up and sign-in (SEP-184).
+    'X-Client': 'web',
   },
 });
 

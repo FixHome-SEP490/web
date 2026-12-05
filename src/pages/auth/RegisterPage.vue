@@ -7,6 +7,7 @@ import type { OtpChannel } from '../../types';
 import { toast } from 'vue-sonner';
 import { userFacingError } from '../../utils/user-facing-error';
 import GoogleSignInButton from '../../components/common/GoogleSignInButton.vue';
+import TurnstileBox from '../../components/auth/TurnstileBox.vue';
 import {
   extractApiErrorMessage,
   validateEmail,
@@ -41,6 +42,7 @@ const handleGoogleCredential = async (idToken: string) => {
 };
 
 const fullName = ref('');
+const captcha = ref<InstanceType<typeof TurnstileBox> | null>(null);
 const email = ref('');
 const phoneNumber = ref('');
 const password = ref('');
@@ -113,7 +115,9 @@ const handleRegister = async () => {
   isCooldown.value = true;
   errorMessage.value = '';
   try {
+    const captchaToken = captcha.value ? await captcha.value.token() : undefined;
     const res = await authStore.register({
+      captchaToken,
       fullName: fullName.value,
       email: email.value,
       phoneNumber: phoneNumber.value || undefined,
@@ -330,6 +334,8 @@ const handleRegister = async () => {
           </button>
         </div>
       </div>
+
+      <TurnstileBox ref="captcha" class="mt-3" />
 
       <button
         type="submit"

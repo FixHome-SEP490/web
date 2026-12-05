@@ -52,6 +52,7 @@ jobs:
           VITE_APP_TITLE: ${{ vars.VITE_APP_TITLE }}
           VITE_MAPTILER_KEY: ${{ vars.VITE_MAPTILER_KEY }}
           VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID }}
+          VITE_TURNSTILE_SITE_KEY: ${{ vars.VITE_TURNSTILE_SITE_KEY }}
       - name: Upload dist to VPS
         uses: appleboy/scp-action@v0.1.7
         with:

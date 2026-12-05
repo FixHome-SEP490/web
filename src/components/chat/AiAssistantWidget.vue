@@ -52,7 +52,7 @@ const showManualBooking = computed(() => {
   const unavailable = reply?.status === 'unavailable' || reply?.aiAvailable === false;
   return !isThinking.value && !pinnedService.value &&
     reason !== 'validation' && reason !== 'rate_limited' &&
-    (unavailable || reason === 'service_unavailable' || reason === 'image_transport' || reason === 'request_failed');
+    (unavailable || reason === 'service_unavailable' || reason === 'image_transport' || reason === 'request_failed' || reason === 'quota');
 });
 
 async function toggle() {

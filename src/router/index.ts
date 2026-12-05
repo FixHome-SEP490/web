@@ -551,6 +551,12 @@ const routes: RouteRecordRaw[] = [
         component: () => import('../pages/console/admin/AdminAuditLogsPage.vue'),
         meta: { title: 'Nhật ký thao tác', roles: ['ADMIN'] },
       },
+      {
+        path: 'admin/security',
+        name: 'admin-security',
+        component: () => import('../pages/console/admin/AdminSecurityPage.vue'),
+        meta: { title: 'Giám sát bảo mật', roles: ['ADMIN'] },
+      },
     ],
   },
 

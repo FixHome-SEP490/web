@@ -16,14 +16,27 @@ interface ApiResponse<T> {
   data: T;
 }
 
+/**
+ * The body and options for a request that may carry a captcha (SEP-184). A code
+ * goes in the body; null means Cloudflare could not be loaded, so the request is
+ * marked as not asking for a captcha, the way the mobile app is.
+ */
+function withCaptcha<T extends { captchaToken?: string | null }>(data: T) {
+  const { captchaToken, ...rest } = data;
+  if (captchaToken === null) return { body: rest, options: { headers: { 'X-Client': 'web-nocaptcha' } } };
+  return { body: captchaToken ? { ...rest, captchaToken } : rest, options: undefined };
+}
+
 export const authApi = {
   login: async (data: LoginRequest): Promise<LoginResponse> => {
-    const res = await apiClient.post<ApiResponse<LoginResponse> | LoginResponse>('/auth/login', data);
+    const { body, options } = withCaptcha(data);
+    const res = await apiClient.post<ApiResponse<LoginResponse> | LoginResponse>('/auth/login', body, options);
     return 'data' in res.data ? (res.data as ApiResponse<LoginResponse>).data : res.data;
   },
 
   register: async (data: RegisterRequest): Promise<RegisterResponse> => {
-    const res = await apiClient.post<ApiResponse<RegisterResponse> | RegisterResponse>('/auth/register', data);
+    const { body, options } = withCaptcha(data);
+    const res = await apiClient.post<ApiResponse<RegisterResponse> | RegisterResponse>('/auth/register', body, options);
     return 'data' in res.data ? (res.data as ApiResponse<RegisterResponse>).data : res.data;
   },
 
@@ -55,7 +68,8 @@ export const authApi = {
   },
 
   forgotPassword: async (data: ForgotPasswordRequest): Promise<{ message: string }> => {
-    const res = await apiClient.post<ApiResponse<{ message: string }> | { message: string }>('/auth/forgot-password', data);
+    const { body, options } = withCaptcha(data);
+    const res = await apiClient.post<ApiResponse<{ message: string }> | { message: string }>('/auth/forgot-password', body, options);
     return 'data' in res.data ? (res.data as ApiResponse<{ message: string }>).data : res.data;
   },
 

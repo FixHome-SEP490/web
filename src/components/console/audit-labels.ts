@@ -62,6 +62,12 @@ export const auditActionLabels: Record<string, string> = {
   WITHDRAWAL_PAID_OUT: 'Đã chi tiền rút',
   WITHDRAWAL_PAYOUT_FAILED: 'Chi tiền rút thất bại',
   WITHDRAWAL_REQUESTED: 'Yêu cầu rút tiền',
+  SECURITY_TEMP_BLOCKED: 'Chặn tạm vì spam',
+  SECURITY_AI_BLOCKED: 'Chặn tạm trợ lý AI',
+  SECURITY_AI_QUOTA_EXHAUSTED: 'Hết lượt trợ lý AI trong ngày',
+  SECURITY_LOGIN_LOCKED: 'Khoá đăng nhập tạm',
+  SECURITY_ANOMALY_DETECTED: 'Phát hiện bất thường',
+  SECURITY_ADMIN_UNBLOCK: 'Quản trị gỡ chặn',
 };
 
 export const auditResourceLabels: Record<string, string> = {
@@ -79,6 +85,7 @@ export const auditResourceLabels: Record<string, string> = {
   payment: 'Thanh toán',
   quotation: 'Báo giá',
   review: 'Đánh giá',
+  security: 'Bảo mật',
   service: 'Dịch vụ',
   service_area: 'Khu vực phục vụ',
   service_category: 'Danh mục dịch vụ',
