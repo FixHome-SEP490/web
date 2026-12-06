@@ -11,7 +11,7 @@ import {
 } from 'lucide-vue-next';
 import FhButton from '../FhButton.vue';
 import FhSkeleton from '../FhSkeleton.vue';
-import type { OrderPartReturnSummary, PartReturnLineItem } from '../../utils/order-part-returns';
+import { pickReturnTarget, type OrderPartReturnSummary, type PartReturnLineItem } from '../../utils/order-part-returns';
 
 const props = defineProps<{
   order: OrderPartReturnSummary | null;
@@ -27,7 +27,7 @@ const router = useRouter();
 
 const canReturn = computed(() => {
   if (!props.order) return false;
-  return props.order.items.some((i) => i.awaitingManagerQty > 0 || i.maxAcceptQty > 0);
+  return props.order.items.some((i) => i.awaitingManagerQty > 0 || i.maxAcceptQty > 0 || i.pendingRequestQty > 0);
 });
 
 const handleNavigateDetail = () => {
@@ -37,8 +37,8 @@ const handleNavigateDetail = () => {
 
 const handleOpenReturn = () => {
   if (!props.order) return;
-  const targetItem = props.order.items.find((i) => i.maxAcceptQty > 0) || props.order.items[0];
-  emit('return-part', targetItem);
+  const targetItem = pickReturnTarget(props.order.items);
+  if (targetItem) emit('return-part', targetItem);
 };
 
 // Stepper status calculation
@@ -88,13 +88,14 @@ const step4Done = computed(() => props.order?.returnStatus === 'returned');
     <div v-else class="flex-1 overflow-y-auto p-5 space-y-5">
       <!-- 4-step Stepper -->
       <div class="rounded-xl border border-ink-100 bg-ink-50/40 p-4">
-        <div class="relative flex items-center justify-between">
+        <div class="relative flex items-start justify-between">
           <!-- Connecting Line -->
           <div class="absolute left-4 right-4 top-3 h-0.5 bg-ink-200 -z-0"></div>
           <div
             class="absolute left-4 top-3 h-0.5 bg-brand-600 -z-0 transition-all duration-300"
             :style="{
-              width: step4Done ? '100%' : step3Done ? '66%' : step2Done ? '33%' : '0%',
+              // The track runs between the first and last circle (left-4 to right-4), so the fill is a share of that span.
+              width: `calc((100% - 2rem) * ${step4Done ? 1 : step3Done ? 2 / 3 : step2Done ? 1 / 3 : 0})`,
             }"
           ></div>
 

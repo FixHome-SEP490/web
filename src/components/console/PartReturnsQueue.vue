@@ -30,7 +30,7 @@ import ConsolePagination from './ConsolePagination.vue';
 import ConsoleStatCard from './ConsoleStatCard.vue';
 import ConsoleTitleArtwork from './ConsoleTitleArtwork.vue';
 import LegacyManualReviewForm from './LegacyManualReviewForm.vue';
-import PartReturnProcessModal from './PartReturnProcessModal.vue';
+import OrderReturnDialog from './OrderReturnDialog.vue';
 import { consoleField } from './console-ui';
 import { useAuthStore } from '../../stores/auth';
 import {
@@ -43,10 +43,10 @@ import {
 import { ordersApi, type ServiceOrderItem } from '../../api/orders.api';
 import { userFacingError } from '../../utils/user-facing-error';
 import { vnDateTimeString } from '../../utils/vn-time';
-import { partCustodyQuantities } from '../../utils/part-custody-quantities';
 import { usePartReturnsRefresh } from '../../composables/usePartReturnsRefresh';
 import {
   buildOrderReturnSummary,
+  pickReturnTarget,
   type OrderPartReturnSummary,
   type PartReturnLineItem,
 } from '../../utils/order-part-returns';
@@ -103,7 +103,8 @@ const modalOpen = ref(false);
 const activeModalItem = ref<PartReturnLineItem | null>(null);
 
 const returnKey = (row: PartCustodyReturnRecord) => `${row.partRequestId}:${row.partRequestItemId}`;
-const pendingDeclaredQty = (row: PartCustodyReturnRecord) => partCustodyQuantities(row).awaitingManager;
+// Only ledger declarations are accepted here; a declaration request waiting for review is reviewed on the requests tab.
+const pendingDeclaredQty = (row: PartCustodyReturnRecord) => Math.max(0, row.declaredQty - row.managerAcceptedQty);
 const maxAcceptQty = (row: PartCustodyReturnRecord) => Math.max(0, Math.min(row.outstandingQty, pendingDeclaredQty(row)));
 const returnRequestCode = (row: PartCustodyReturnRecord) => `PR-${row.partRequestId.substring(0, 8).toUpperCase()}`;
 
@@ -382,8 +383,10 @@ const handleAcceptReturn = async (row: PartCustodyReturnRecord) => {
 const handleOpenModal = (item?: PartReturnLineItem) => {
   if (item) {
     activeModalItem.value = item;
-  } else if (selectedOrder.value?.items.length) {
-    activeModalItem.value = selectedOrder.value.items.find((i) => i.maxAcceptQty > 0) || selectedOrder.value.items[0];
+  } else {
+    const target = selectedOrder.value ? pickReturnTarget(selectedOrder.value.items) : null;
+    if (!target) return;
+    activeModalItem.value = target;
   }
   modalOpen.value = true;
 };
@@ -1047,7 +1050,7 @@ defineExpose({ reload: loadReturns, reloadLegacy: loadLegacyReview });
     </section>
 
     <!-- Process Return Modal -->
-    <PartReturnProcessModal
+    <OrderReturnDialog
       :is-open="modalOpen"
       :item="activeModalItem"
       :warehouse-allocated="selectedOrder?.items.some(i => i.warehouseAllocated)"

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import OrderWarrantyLinks from '../../components/common/OrderWarrantyLinks.vue';
 import { getServiceArtworkUrl } from '../../utils/service-presentation';
+import { partCustodyQuantities } from '../../utils/part-custody-quantities';
 import TechnicianPrivateNote from '../../components/technician/TechnicianPrivateNote.vue';
 import { canDepartNow, sessionLabel } from '../../utils/booking-session';
 import TechnicianJobStepper from '../../components/technician/TechnicianJobStepper.vue';
@@ -1452,7 +1453,7 @@ async function refreshVisitReturns() {
         || record.managerAcceptedQty > record.declaredQty || record.declaredQty > record.issuedQty - record.usedQty
         || record.outstandingQty !== record.issuedQty - record.usedQty - record.managerAcceptedQty) throw new Error('Invalid return ledger');
       seen.add(record.partRequestItemId);
-      const waiting = Math.min(record.outstandingQty, Math.max(0, record.declaredQty - record.managerAcceptedQty));
+      const waiting = Math.min(record.outstandingQty, partCustodyQuantities(record).awaitingManager);
       summary.needDeclare += record.outstandingQty - waiting;
       summary.awaitingManager += waiting;
     }

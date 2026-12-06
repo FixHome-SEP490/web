@@ -131,7 +131,7 @@ const loadReturnsWaiting = async () => {
     const rows = await partRequestsApi.getPendingReturns();
     if (version !== returnsWaitingVersion || !canOperate.value) return;
     returnsWaitingError.value = false;
-    returnsWaiting.value = rows.filter((row) => row.declaredQty - row.managerAcceptedQty > 0 && row.outstandingQty > 0).length;
+    returnsWaiting.value = rows.filter((row) => (row.declaredQty - row.managerAcceptedQty > 0 || (row.pendingRequestQty ?? 0) > 0) && row.outstandingQty > 0).length;
   } catch (err) {
     if (version !== returnsWaitingVersion || !canOperate.value) return;
     returnsWaitingError.value = !isPartReturnsUnavailableError(err);

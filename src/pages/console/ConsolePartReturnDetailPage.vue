@@ -18,7 +18,7 @@ import {
 } from 'lucide-vue-next';
 import FhButton from '../../components/FhButton.vue';
 import FhSkeleton from '../../components/FhSkeleton.vue';
-import PartReturnProcessModal from '../../components/console/PartReturnProcessModal.vue';
+import OrderReturnDialog from '../../components/console/OrderReturnDialog.vue';
 import {
   partRequestsApi,
   type PartCustodyReturnRecord,
@@ -27,6 +27,7 @@ import { ordersApi, type ServiceOrderItem } from '../../api/orders.api';
 import {
   buildOrderReturnSummary,
   formatVnDateTime,
+  pickReturnTarget,
   type OrderPartReturnSummary,
   type PartReturnLineItem,
 } from '../../utils/order-part-returns';
@@ -102,8 +103,8 @@ const openReturnModal = (item?: PartReturnLineItem) => {
   if (item) {
     activeModalItem.value = item;
   } else {
-    // Pick the first item that has maxAcceptQty > 0 or first pending
-    const candidate = orderSummary.value.items.find((i) => i.maxAcceptQty > 0) || orderSummary.value.items[0];
+    const candidate = pickReturnTarget(orderSummary.value.items);
+    if (!candidate) return;
     activeModalItem.value = candidate;
   }
   modalOpen.value = true;
@@ -271,12 +272,13 @@ onMounted(() => {
           </div>
 
           <!-- Stepper 4 steps -->
-          <div class="mt-4 relative flex items-center justify-between">
+          <div class="mt-4 relative flex items-start justify-between">
             <div class="absolute left-3 right-3 top-3.5 h-0.5 bg-ink-200 -z-0"></div>
             <div
               class="absolute left-3 top-3.5 h-0.5 bg-brand-600 -z-0 transition-all duration-300"
               :style="{
-                width: step4Done ? '100%' : step3Done ? '66%' : step2Done ? '33%' : '0%',
+                // The track runs between the first and last circle (left-3 to right-3), so the fill is a share of that span.
+                width: `calc((100% - 1.5rem) * ${step4Done ? 1 : step3Done ? 2 / 3 : step2Done ? 1 / 3 : 0})`,
               }"
             ></div>
 
@@ -452,7 +454,7 @@ onMounted(() => {
                         variant="secondary"
                         size="sm"
                         class="text-xs"
-                        :disabled="!canOperate || item.maxAcceptQty < 1"
+                        :disabled="!canOperate || (item.maxAcceptQty < 1 && item.pendingRequestQty < 1)"
                         @click="openReturnModal(item)"
                       >
                         <Undo2 :size="13" class="mr-1 text-brand-600" />
@@ -613,7 +615,7 @@ onMounted(() => {
     </template>
 
     <!-- Return Modal -->
-    <PartReturnProcessModal
+    <OrderReturnDialog
       :is-open="modalOpen"
       :item="activeModalItem"
       @close="modalOpen = false"

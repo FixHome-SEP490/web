@@ -658,6 +658,8 @@ Role trong web là enum viết hoa `UserRole`; `auth.store` đổi role viết t
 - 2026-12-05 13:50 (UTC+7) | ToanAltF4 | sec/captcha-monitor | Captcha Turnstile ở đăng nhập/đăng ký/quên mật khẩu và trang admin Giám sát bảo mật (SEP-184)
 
 - 2026-12-05 12:04 (UTC+7) | hoangtruong01 | hoang_lc | Sửa trạng thái thống kê và kết quả request cũ của hai bảng hoàn trả
+- 2026-12-06 22:39 (UTC+7) | Hgnv11 | dev | Console SM nhận khai trả của thợ bằng cách duyệt yêu cầu đang chờ (OrderReturnDialog mở PartReturnReviewModal, dòng cũ khai ở sổ vẫn nhận bằng accept-return); nút Hoàn trả sáng khi có yêu cầu chờ; nhãn dòng "Chờ hoàn trả" và "Cần trả lại".
+- 2026-12-06 21:33 (UTC+7) | Hgnv11 | dev | Mọi khai trả linh kiện của thợ đi qua POST /part-returns/requests (declareReturn chỉ còn là lối gọi tắt), số khai tối đa trừ cả yêu cầu đang chờ (pendingRequestQty); hàng đợi SM chỉ nhận phần khai ở sổ, yêu cầu chờ duyệt ở tab Yêu cầu.
 - 2026-12-06 13:25 (UTC+7) | Hgnv11 | dev | Thẻ và trang chi tiết đơn cũ của thợ hiện tên dịch vụ, giờ hủy và ai hủy/lý do (cancelledBy, cancelReason).
 - 2026-12-04 17:41 (UTC+7) | Hgnv11 | dev | PO 04/12: thiết bị giá cố định trong lượt nhiều thiết bị không còn báo giá chính thức; trang công việc của thợ bỏ form báo giá một dòng tiền công cho máy giá cố định của lượt (skipsQuote áp dụng cho mọi đơn FIXED_PRICE), đồng bộ backend
 
