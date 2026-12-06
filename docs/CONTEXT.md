@@ -1,6 +1,6 @@
 # Context repo web — FixHome
 
-> Cập nhật lần cuối: 2026-12-05 13:50 (UTC+7) · Người cập nhật (git): ToanAltF4 · Nhánh: sec/captcha-monitor
+> Cập nhật lần cuối: 2026-12-06 14:23 (UTC+7) · Người cập nhật (git): ToanAltF4 · Nhánh: chore/web-audit-fix
 
 ## 0. Quy tắc cập nhật file này (bắt buộc)
 
@@ -653,6 +653,8 @@ Role trong web là enum viết hoa `UserRole`; `auth.store` đổi role viết t
 - Tích hợp Web T4b + T3c trên nhánh `foxonworld/fixhome-platform-first-web-integration-20261029` giữ cả luồng gián đoạn/đặt lại điền sẵn T4b và nhóm linh kiện lịch sử chỉ đọc T3c; conflict chỉ ở `docs/CONTEXT.md`. Focused và full gate đã chạy; chưa push, chưa release, signed-in E2E, Browser và Backend DEV CHƯA KIỂM CHỨNG. Chi tiết `docs/PLATFORM-FIRST-WEB-INTEGRATION-REVIEW.md`.
 
 ## 9. Nhật ký cập nhật context
+- 2026-12-06 14:23 (UTC+7) | ToanAltF4 | chore/web-audit-fix | Cập nhật bản vá thư viện (follow-redirects 1.16.3, source-map-js 1.3.0, socket.io-client 4.8.4, engine.io-client 6.6.8) theo npm audit, không đổi code
+
 - 2026-12-05 13:50 (UTC+7) | ToanAltF4 | sec/captcha-monitor | Captcha Turnstile ở đăng nhập/đăng ký/quên mật khẩu và trang admin Giám sát bảo mật (SEP-184)
 
 - 2026-12-05 12:04 (UTC+7) | hoangtruong01 | hoang_lc | Sửa trạng thái thống kê và kết quả request cũ của hai bảng hoàn trả
@@ -694,4 +696,3 @@ Role trong web là enum viết hoa `UserRole`; `auth.store` đổi role viết t
 - 2026-11-22 02:36 (UTC+7) | ToanAltF4 | fix/console-forms-2211 | Gộp dev vào fix/console-forms-2211 (CONTEXT.md: giữ dòng nhật ký hai bên)
 - 2026-11-22 02:02 (UTC+7) | ToanAltF4 | fix/flow-2211-customer-text | Mô tả dài liền ở bước Kiểm tra lần cuối xuống dòng thay vì đè nút Sửa; ghi chú tự nhận việc trên tiến trình đơn hiện tiếng Việt thay câu tiếng Anh
 - 2026-11-22 01:47 (UTC+7) | ToanAltF4 | fix/flow-2211-parts-warranty | Thợ ghi được linh kiện bảo hành đã dùng/hoàn trả sau khi đơn xong (trước đó không báo hoàn tất bảo hành được), nhãn Bảo hành, ẩn lý do tiếng Anh; số lượng yêu cầu linh kiện nguyên 1-100, Hủy bỏ xoá nháp, mã bàn giao tối đa 128; ẩn khung W3 Chưa đủ điều kiện với đơn giao kiểu cũ
-- 2026-11-22 01:46 (UTC+7) | ToanAltF4 | fix/console-forms-2211 | QA 22/11 console + form ngoài luồng đơn: sửa lỗi kiểm thật trên fixhome.sbs
