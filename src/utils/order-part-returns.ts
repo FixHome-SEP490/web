@@ -183,7 +183,7 @@ export function getOrderReturnState(items: PartReturnLineItem[]): {
   return {
     returnStatus: 'in_use',
     returnStatusLabel: 'Đang sử dụng',
-    returnStatusTone: 'bg-amber-50 text-amber-700 border-amber-200/80',
+    returnStatusTone: 'bg-warning-50 text-warning-700 border-warning-200/80',
   };
 }
 
