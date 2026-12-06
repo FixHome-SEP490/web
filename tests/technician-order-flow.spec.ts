@@ -587,7 +587,7 @@ describe('Technician Order Receiving & Execution Workspace', () => {
     wrapper.unmount();
   });
 
-  it('seeds the correct fixed labor draft when switching directly between two quote-ready children', async () => {
+  it('never opens a quotation form for fixed-price children of a visit, whichever one is open', async () => {
     const queryClient = createTestQueryClient({ queries: { gcTime: 60_000 } });
     installQueryClient(queryClient);
     mockGet.mockImplementation(async (path: string) => {
@@ -598,10 +598,10 @@ describe('Technician Order Receiving & Execution Workspace', () => {
     });
     const wrapper = mount(TechnicianJobDetailPage, { global: { stubs } });
     await flushPromises();
-    expect((wrapper.get('[data-testid="quotation-form"] input[aria-label="Đơn giá"]').element as HTMLInputElement).value).toBe('449000');
+    expect(wrapper.find('[data-testid="quotation-form"]').exists()).toBe(false);
     await wrapper.get('[data-testid="tech-visit-device-2"]').trigger('click');
     await flushPromises();
-    expect((wrapper.get('[data-testid="quotation-form"] input[aria-label="Đơn giá"]').element as HTMLInputElement).value).toBe('229000');
+    expect(wrapper.find('[data-testid="quotation-form"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="technician-job-loading-skeleton"]').exists()).toBe(false);
     wrapper.unmount();
     queryClient.clear();

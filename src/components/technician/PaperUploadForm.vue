@@ -14,11 +14,12 @@ import {
 } from './skill-papers';
 import type { SkillEvidenceDetailsInput } from '../../api/technician-profile.api';
 
-defineProps<{ busy?: boolean; submitLabel?: string }>();
+const props = defineProps<{ busy?: boolean; submitLabel?: string; initial?: { file: File; details: SkillEvidenceDetailsInput } }>();
 const emit = defineEmits<{ (e: 'submit', file: File, details: SkillEvidenceDetailsInput): void; (e: 'cancel'): void }>();
 
-const form = ref(emptyPaperForm());
-const file = ref<File | null>(null);
+const form = ref({ ...emptyPaperForm(), ...props.initial?.details, claimedYears: String(props.initial?.details.claimedYears ?? ''), evidenceType: props.initial?.details.evidenceType ?? null });
+// Khi sửa, giữ tệp đã chọn trừ khi chọn tệp khác.
+const file = ref<File | null>(props.initial?.file ?? null);
 const problem = ref('');
 const fields = computed(() => paperFields(form.value.evidenceType));
 
