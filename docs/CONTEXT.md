@@ -1,6 +1,6 @@
 # Context repo web — FixHome
 
-> Cập nhật lần cuối: 2026-12-06 14:23 (UTC+7) · Người cập nhật (git): ToanAltF4 · Nhánh: chore/web-audit-fix
+> Cập nhật lần cuối: 2026-12-06 22:39 (UTC+7) · Người cập nhật (git): Hgnv11 · Nhánh: dev
 
 ## 0. Quy tắc cập nhật file này (bắt buộc)
 
@@ -653,16 +653,13 @@ Role trong web là enum viết hoa `UserRole`; `auth.store` đổi role viết t
 - Tích hợp Web T4b + T3c trên nhánh `foxonworld/fixhome-platform-first-web-integration-20261029` giữ cả luồng gián đoạn/đặt lại điền sẵn T4b và nhóm linh kiện lịch sử chỉ đọc T3c; conflict chỉ ở `docs/CONTEXT.md`. Focused và full gate đã chạy; chưa push, chưa release, signed-in E2E, Browser và Backend DEV CHƯA KIỂM CHỨNG. Chi tiết `docs/PLATFORM-FIRST-WEB-INTEGRATION-REVIEW.md`.
 
 ## 9. Nhật ký cập nhật context
-- 2026-12-06 14:23 (UTC+7) | ToanAltF4 | chore/web-audit-fix | Cập nhật bản vá thư viện (follow-redirects 1.16.3, source-map-js 1.3.0, socket.io-client 4.8.4, engine.io-client 6.6.8) theo npm audit, không đổi code
-
-- 2026-12-05 13:50 (UTC+7) | ToanAltF4 | sec/captcha-monitor | Captcha Turnstile ở đăng nhập/đăng ký/quên mật khẩu và trang admin Giám sát bảo mật (SEP-184)
-
-- 2026-12-05 12:04 (UTC+7) | hoangtruong01 | hoang_lc | Sửa trạng thái thống kê và kết quả request cũ của hai bảng hoàn trả
 - 2026-12-06 22:39 (UTC+7) | Hgnv11 | dev | Console SM nhận khai trả của thợ bằng cách duyệt yêu cầu đang chờ (OrderReturnDialog mở PartReturnReviewModal, dòng cũ khai ở sổ vẫn nhận bằng accept-return); nút Hoàn trả sáng khi có yêu cầu chờ; nhãn dòng "Chờ hoàn trả" và "Cần trả lại".
 - 2026-12-06 21:33 (UTC+7) | Hgnv11 | dev | Mọi khai trả linh kiện của thợ đi qua POST /part-returns/requests (declareReturn chỉ còn là lối gọi tắt), số khai tối đa trừ cả yêu cầu đang chờ (pendingRequestQty); hàng đợi SM chỉ nhận phần khai ở sổ, yêu cầu chờ duyệt ở tab Yêu cầu.
+- 2026-12-06 14:23 (UTC+7) | ToanAltF4 | chore/web-audit-fix | Cập nhật bản vá thư viện (follow-redirects 1.16.3, source-map-js 1.3.0, socket.io-client 4.8.4, engine.io-client 6.6.8) theo npm audit, không đổi code
 - 2026-12-06 13:25 (UTC+7) | Hgnv11 | dev | Thẻ và trang chi tiết đơn cũ của thợ hiện tên dịch vụ, giờ hủy và ai hủy/lý do (cancelledBy, cancelReason).
+- 2026-12-05 13:50 (UTC+7) | ToanAltF4 | sec/captcha-monitor | Captcha Turnstile ở đăng nhập/đăng ký/quên mật khẩu và trang admin Giám sát bảo mật (SEP-184)
+- 2026-12-05 12:04 (UTC+7) | hoangtruong01 | hoang_lc | Sửa trạng thái thống kê và kết quả request cũ của hai bảng hoàn trả
 - 2026-12-04 17:41 (UTC+7) | Hgnv11 | dev | PO 04/12: thiết bị giá cố định trong lượt nhiều thiết bị không còn báo giá chính thức; trang công việc của thợ bỏ form báo giá một dòng tiền công cho máy giá cố định của lượt (skipsQuote áp dụng cho mọi đơn FIXED_PRICE), đồng bộ backend
-
 - 2026-12-04 00:32 (UTC+7) | Hgnv11 | dev | Bước 1 đăng ký thợ khóa số điện thoại đã xác thực OTP (dùng phoneVerified từ onboarding status)
 - 2026-12-03 23:05 (UTC+7) | Hgnv11 | dev | Bước 3 đăng ký thợ gửi các giấy tờ chờ song song thay vì lần lượt; API không đổi
 - 2026-11-30 14:17 (UTC+7) | Lạc Vỹ | LacVy | Tinh gọn UI chi tiết bảo hành Console sang bố cục 2 cột, bỏ lặp chữ và sửa lỗi timeline khi SM từ chối trên cả Console lẫn Khách hàng
@@ -696,9 +693,3 @@ Role trong web là enum viết hoa `UserRole`; `auth.store` đổi role viết t
 - 2026-11-24 20:39 (UTC+7) | Lạc Vỹ | LacVy | Sửa stepper và lỗi 404/409 luồng giao linh kiện W3 có phí/0 ₫ (ConsolePartRequestsPage, DeliveryOperationsPanel, DeliveryTermsPanel), đồng thời mở thêm linh kiện trước sửa và thu gọn UI giao nhận/điều khoản 70/30 cho khách và thợ
 - 2026-11-23 17:00 (UTC+7) | Lạc Vỹ | LacVy | Đồng bộ giao diện và luồng tải lại giữa khách và thợ tại TechnicianJobDetailPage, CustomerOrderDetailPage, CustomerVisitPage, BookingCandidatesPage, TechnicianPartReturnsPage và ReviewTechnicianModal
 - 2026-11-22 16:14 (UTC+7) | Hgnv11 | dev | Trang Linh kiện cần trả của thợ hiện linh kiện hỏng cần nộp của bảo hành
-- 2026-11-22 15:17 (UTC+7) | Hgnv11 | dev | Bảo hành web: thợ nhận và khai dùng linh kiện thay thế, khoá báo xong khi chưa khai, realtime trang chi tiết, khách xem kết quả kiểm tra
-- 2026-11-22 13:12 (UTC+7) | ToanAltF4 | feat/sm-per-account-permissions | BUG 261: trang phân quyền SM chọn từng tài khoản, nút về mặc định theo vai trò; menu SM ẩn theo quyền thực
-- 2026-11-22 11:35 (UTC+7) | ToanAltF4 | fix/final-2211 | Hoá đơn hiện giảm voucher và số thực trả; mô tả bảo hành phải có chữ hoặc số; ô Đã hoàn tất của thợ đọc meta.completedQty; lối Nhận linh kiện bảo hành ở trang bảo hành thợ; console nối socket, trang linh kiện/trả linh kiện/bảo hành/chi tiết đơn của SM tự làm mới; lỗi 5xx không còn in câu của máy chủ, câu chung 'Có lỗi xảy ra, vui lòng thử lại sau.', bỏ (HTTP n) ở hàng hỗ trợ
-- 2026-11-22 02:36 (UTC+7) | ToanAltF4 | fix/console-forms-2211 | Gộp dev vào fix/console-forms-2211 (CONTEXT.md: giữ dòng nhật ký hai bên)
-- 2026-11-22 02:02 (UTC+7) | ToanAltF4 | fix/flow-2211-customer-text | Mô tả dài liền ở bước Kiểm tra lần cuối xuống dòng thay vì đè nút Sửa; ghi chú tự nhận việc trên tiến trình đơn hiện tiếng Việt thay câu tiếng Anh
-- 2026-11-22 01:47 (UTC+7) | ToanAltF4 | fix/flow-2211-parts-warranty | Thợ ghi được linh kiện bảo hành đã dùng/hoàn trả sau khi đơn xong (trước đó không báo hoàn tất bảo hành được), nhãn Bảo hành, ẩn lý do tiếng Anh; số lượng yêu cầu linh kiện nguyên 1-100, Hủy bỏ xoá nháp, mã bàn giao tối đa 128; ẩn khung W3 Chưa đủ điều kiện với đơn giao kiểu cũ
