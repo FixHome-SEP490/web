@@ -11,6 +11,8 @@ import {
   FhSkeleton,
 } from '../../components';
 import AiSummaryDialog from '../../components/technician/AiSummaryDialog.vue';
+import PhoneVerifyNotice from '../../components/account/PhoneVerifyNotice.vue';
+import { isPhoneNotVerified } from '../../utils/phone-verification';
 import { bookingsApi, type InvitationItem } from '../../api/bookings.api';
 import { technicianProfileApi } from '../../api/technician-profile.api';
 import { sessionLabel } from '../../utils/booking-session';
@@ -108,7 +110,8 @@ const handleAccept = async (inv: InvitationItem) => {
     if (!result.serviceOrderId) throw new Error('Missing ServiceOrder ID');
     void cache.refresh(affectedBy.invitationResponse);
     await router.push({ name: 'tech-job-detail', params: { id: result.serviceOrderId } });
-  } catch {
+  } catch (error) {
+    if (isPhoneNotVerified(error)) return; // the global notice already tells them
     toast.error('Chưa xác nhận được trạng thái nhận đơn. Hãy kiểm tra danh sách công việc trước khi thử nhận lại.');
   } finally {
     responding.value = false;
@@ -131,6 +134,7 @@ const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible
 
 <template>
   <div class="w-full mx-auto space-y-5">
+    <PhoneVerifyNotice purpose="accept" />
     <header class="relative overflow-hidden rounded-2xl border border-ink-200/85 bg-white px-5 py-4 sm:px-6 sm:py-5 animate-slide-up">
       <div
         class="pointer-events-none select-none absolute inset-y-0 right-0 w-24 sm:w-36 flex items-center justify-center overflow-hidden opacity-35 sm:opacity-95"

@@ -384,6 +384,11 @@ export const OVERRUN_REASONS = [
 export type OverrunReasonCode = (typeof OVERRUN_REASONS)[number]['code'];
 export interface OverrunReleaseReport { reasonCode: OverrunReasonCode; reason: string; evidenceIds: string[]; confirm: true }
 
+export interface ArrivalProof {
+  checkIn: { result: 'valid' | 'out_of_geofence' | 'low_accuracy' | 'failed'; checkedInAt: string; distanceMeters: number | null; accuracyMeters: number } | null;
+  face: { status: 'retake' | 'pending' | 'approved' | 'rejected'; similarity: number | null; note: string | null; at: string } | null;
+}
+
 export type EvidencePhase = 'BEFORE' | 'AFTER' | 'CHECKIN_FACE';
 
 export interface OrderEvidenceRecord {
@@ -732,6 +737,12 @@ export const ordersApi = {
   async rejectQuotation(quotationId: string, reason?: string): Promise<Record<string, unknown>> { void reason; const res = await apiClient.post<{data: Record<string,unknown>}>(`/quotations/${quotationId}/decision`, {action:'REJECT'}); return res.data.data; },
 
   // ── Chi phí phát sinh (Additional Cost) ──
+
+  /** Manager read: GPS check-in and face match of the technician on the order. */
+  async getArrivalProof(orderId: string): Promise<ArrivalProof> {
+    const res = await apiClient.get<{ data: ArrivalProof }>(`/service-orders/${orderId}/arrival-proof`);
+    return res.data.data;
+  },
 
   async getAdditionalCosts(orderId: string): Promise<AdditionalCostRecord[]> {
     const res = await apiClient.get<{ data: AdditionalCostRecord[] }>(`/service-orders/${orderId}/additional-costs`);

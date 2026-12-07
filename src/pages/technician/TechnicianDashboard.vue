@@ -37,6 +37,7 @@ import TechnicianJobStepper from '../../components/technician/TechnicianJobStepp
 import { availabilityText, type TechnicianAvailability } from '../../utils/availability';
 import { technicianProfileApi, type TechnicianProfileView } from '../../api/technician-profile.api';
 import { userFacingError } from '../../utils/user-facing-error';
+import { isPhoneNotVerified } from '../../utils/phone-verification';
 import { useCacheUpdates, useCachedQuery } from '../../composables/useCachedQuery';
 import { affectedBy, queryKeys } from '../../lib/query-keys';
 import { sharedQueries } from '../../lib/queries';
@@ -119,7 +120,8 @@ const handleAcceptTopInvitation = async () => {
     } else {
       await router.push('/tech/jobs');
     }
-  } catch {
+  } catch (error) {
+    if (isPhoneNotVerified(error)) return; // the global notice already tells them
     toast.error('Không thể nhận đơn lúc này. Vui lòng kiểm tra lại danh sách công việc.');
   } finally {
     acceptingInvitation.value = false;

@@ -1,6 +1,6 @@
 # Context repo web — FixHome
 
-> Cập nhật lần cuối: 2026-12-06 22:39 (UTC+7) · Người cập nhật (git): Hgnv11 · Nhánh: dev
+> Cập nhật lần cuối: 2026-12-07 19:30 (UTC+7) · Người cập nhật (git): Hgnv11 · Nhánh: dev
 
 ## 0. Quy tắc cập nhật file này (bắt buộc)
 
@@ -585,7 +585,7 @@ Role trong web là enum viết hoa `UserRole`; `auth.store` đổi role viết t
 
 - Hai bảng hoàn trả và vi phạm bỏ kết quả request cũ, hiển thị `—` khi tải hoặc lỗi; kiểm thử trình duyệt CHƯA KIỂM CHỨNG.
 
-- OTP qua SMS (25/11/2026): trang đăng ký có chọn kênh nhận mã Email hoặc SMS (SMS bắt buộc nhập số điện thoại), `VerifyOtpPage` gửi và gửi lại mã theo kênh; thẻ `ContactVerificationCard` trong hồ sơ khách hàng và kỹ thuật viên xác thực email/SĐT qua `/auth/verify-email|verify-phone`. Phụ thuộc backend (migration `UserPhoneVerified` chưa chạy, Twilio trial chỉ gửi tới số đã verify). CHƯA KIỂM CHỨNG với backend thật.
+- OTP qua SMS (25/11/2026): trang đăng ký có chọn kênh nhận mã Email hoặc SMS (SMS bắt buộc nhập số điện thoại), `VerifyOtpPage` gửi và gửi lại mã theo kênh; thẻ `ContactVerificationCard` trong hồ sơ khách hàng và kỹ thuật viên xác thực email/SĐT qua `/auth/verify-email|verify-phone`. Phụ thuộc backend (migration `UserPhoneVerified` chưa chạy, Twilio trial chỉ gửi tới số đã verify). CHƯA KIỂM CHỨNG với backend thật. Khi backend trả 403 `PHONE_NOT_VERIFIED` (khách đặt lịch, thợ nhận việc), `api/client.ts` phát sự kiện và `App.vue` hiện toast kèm nút "Xác thực ngay" dẫn tới hồ sơ; banner `PhoneVerifyNotice` hiện ở trang đặt lịch và trang lời mời của thợ khi `isPhoneVerified === false` (không khoá nút, backend quyết định vì khoá có thể tắt). CHƯA KIỂM CHỨNG với backend thật.
 - Đợt 12–13/11/2026: Các màn redesign UI/UX (Thợ, Khách hàng, Landing/Services) cùng tích hợp mới từ dev (#247: `invoiceShipping`, `TechnicianPrivateNote`, `QuotationPartsSourcingNote` trên `TechnicianJobDetailPage`) đã qua kiểm tra unit test + typecheck + lint, nhưng giao diện render trực tiếp trên trình duyệt thật CHƯA KIỂM CHỨNG.
 
 - W3 DELIVERY phí dương và 0 ₫, bằng chứng/đồng thuận, physical handoff và frozen invoice snapshot đã merge/deploy DEV trong ngày 07/11. Đợt sửa W1–W3 auditfix xử lý đổi đơn A→B (remount và hủy subscription cũ) và hiển thị tổng chia 70/30 từ từng shipment làm tròn riêng, không tính lại trên tổng. Focused Web RED→GREEN 22/22, typecheck/lint PASS; PR/DEV deploy của đợt sửa đang chờ. UAT đăng nhập do owner tự kiểm tra, CHƯA KIỂM CHỨNG.
@@ -653,6 +653,8 @@ Role trong web là enum viết hoa `UserRole`; `auth.store` đổi role viết t
 - Tích hợp Web T4b + T3c trên nhánh `foxonworld/fixhome-platform-first-web-integration-20261029` giữ cả luồng gián đoạn/đặt lại điền sẵn T4b và nhóm linh kiện lịch sử chỉ đọc T3c; conflict chỉ ở `docs/CONTEXT.md`. Focused và full gate đã chạy; chưa push, chưa release, signed-in E2E, Browser và Backend DEV CHƯA KIỂM CHỨNG. Chi tiết `docs/PLATFORM-FIRST-WEB-INTEGRATION-REVIEW.md`.
 
 ## 9. Nhật ký cập nhật context
+- 2026-12-07 19:30 (UTC+7) | Hgnv11 | dev | Chi tiết đơn của SM/Admin hiện nhãn trạng thái theo tiến độ (Đã đến nơi, Chờ nghiệm thu, Chờ thanh toán) và thêm mục "Bằng chứng tại hiện trường": check-in GPS, độ khớp khuôn mặt, ảnh khuôn mặt/trước/sau (GET /service-orders/:id/arrival-proof, chỉ SM/Admin); CHƯA KIỂM CHỨNG với backend thật
+- 2026-12-07 13:38 (UTC+7) | Hgnv11 | dev | Banner PhoneVerifyNotice ở trang đặt lịch và lời mời của thợ, toast Xác thực ngay khi backend trả PHONE_NOT_VERIFIED; CHƯA KIỂM CHỨNG với backend thật
 - 2026-12-06 22:39 (UTC+7) | Hgnv11 | dev | Console SM nhận khai trả của thợ bằng cách duyệt yêu cầu đang chờ (OrderReturnDialog mở PartReturnReviewModal, dòng cũ khai ở sổ vẫn nhận bằng accept-return); nút Hoàn trả sáng khi có yêu cầu chờ; nhãn dòng "Chờ hoàn trả" và "Cần trả lại".
 - 2026-12-06 21:33 (UTC+7) | Hgnv11 | dev | Mọi khai trả linh kiện của thợ đi qua POST /part-returns/requests (declareReturn chỉ còn là lối gọi tắt), số khai tối đa trừ cả yêu cầu đang chờ (pendingRequestQty); hàng đợi SM chỉ nhận phần khai ở sổ, yêu cầu chờ duyệt ở tab Yêu cầu.
 - 2026-12-06 14:23 (UTC+7) | ToanAltF4 | chore/web-audit-fix | Cập nhật bản vá thư viện (follow-redirects 1.16.3, source-map-js 1.3.0, socket.io-client 4.8.4, engine.io-client 6.6.8) theo npm audit, không đổi code
@@ -691,5 +693,3 @@ Role trong web là enum viết hoa `UserRole`; `auth.store` đổi role viết t
 - 2026-11-25 15:55 (UTC+7) | Hgnv11 | dev | Drawer duyệt kỹ năng của admin hiện chi tiết bằng chứng thợ khai (loại, độ tin cậy, cơ quan cấp, số hiệu, ngày cấp, hết hạn, số năm, kết quả xem xét); CHƯA KIỂM CHỨNG trên trình duyệt
 - 2026-11-25 11:13 (UTC+7) | Lạc Vỹ | LacVy | Hỗ trợ Admin/SM theo dõi khiếu nại và yêu cầu đổi thợ từ Dashboard/Đơn hàng, gắn nhãn dừng sửa/đổi thợ trên SupportQueuePage, SupportDetailPage và tự chuyển resolve-interruption khi hoàn tất kiểm tra
 - 2026-11-24 20:39 (UTC+7) | Lạc Vỹ | LacVy | Sửa stepper và lỗi 404/409 luồng giao linh kiện W3 có phí/0 ₫ (ConsolePartRequestsPage, DeliveryOperationsPanel, DeliveryTermsPanel), đồng thời mở thêm linh kiện trước sửa và thu gọn UI giao nhận/điều khoản 70/30 cho khách và thợ
-- 2026-11-23 17:00 (UTC+7) | Lạc Vỹ | LacVy | Đồng bộ giao diện và luồng tải lại giữa khách và thợ tại TechnicianJobDetailPage, CustomerOrderDetailPage, CustomerVisitPage, BookingCandidatesPage, TechnicianPartReturnsPage và ReviewTechnicianModal
-- 2026-11-22 16:14 (UTC+7) | Hgnv11 | dev | Trang Linh kiện cần trả của thợ hiện linh kiện hỏng cần nộp của bảo hành

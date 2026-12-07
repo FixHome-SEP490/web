@@ -1,6 +1,7 @@
 // src/api/client.ts
 import axios, { type AxiosInstance, type InternalAxiosRequestConfig, type AxiosResponse, type AxiosError } from 'axios';
 import { transportMessage } from '../utils/user-facing-error';
+import { isPhoneNotVerified, PHONE_NOT_VERIFIED_EVENT } from '../utils/phone-verification';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:3000/api/v1';
 
@@ -91,6 +92,7 @@ apiClient.interceptors.response.use(
     return response;
   },
   async (error: AxiosError) => {
+    if (isPhoneNotVerified(error) && typeof window !== 'undefined') window.dispatchEvent(new Event(PHONE_NOT_VERIFIED_EVENT));
     if (getHttpStatus(error) !== 401) return Promise.reject(humanize(error));
     const original = error.config as (InternalAxiosRequestConfig & { _retry?: boolean }) | undefined;
     if (original?.url === '/auth/login' || original?.url === '/auth/register') return Promise.reject(humanize(error));
