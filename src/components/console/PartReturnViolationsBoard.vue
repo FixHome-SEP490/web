@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
-import { AlertCircle, AlertTriangle, CheckCircle2, ImagePlus, Search, ShieldAlert, X } from 'lucide-vue-next';
+import { computed, onMounted, ref, toRef, watch } from 'vue';
+import { AlertCircle, AlertTriangle, CheckCircle2, ImagePlus, Search, ShieldAlert, ShieldCheck, X } from 'lucide-vue-next';
 import { toast } from 'vue-sonner';
 import { FhButton, FhSkeleton, FhStatusPill } from '..';
 import ConsolePagination from './ConsolePagination.vue';
 import ConsoleStatCard from './ConsoleStatCard.vue';
-import { consoleField } from './console-ui';
+import { consoleField, consoleSearchField } from './console-ui';
 import { useAuthStore } from '../../stores/auth';
 import { mediaApi } from '../../api/media.api';
 import {
@@ -18,17 +18,24 @@ import { usePartReturnsRefresh } from '../../composables/usePartReturnsRefresh';
 import { userFacingError } from '../../utils/user-facing-error';
 import { vnDateTimeString } from '../../utils/vn-time';
 
+const props = withDefaults(defineProps<{ active?: boolean }>(), { active: true });
 const emit = defineEmits<{ (e: 'open-count', count: number): void }>();
 
 const auth = useAuthStore();
 const isAdmin = computed(() => auth.hasRole('ADMIN'));
 const canResolve = computed(() => auth.hasRole('ADMIN') || auth.hasRole('SERVICE_MANAGER'));
+const isActive = toRef(props, 'active');
 
+const hasLoaded = ref(false);
 const loading = ref(true);
+const refreshing = ref(false);
 const loadError = ref(false);
 const unavailable = ref(false);
 const rows = ref<PartReturnViolationRecord[]>([]);
 const summary = ref({ openCount: 0, resolvedCount: 0, waivedCount: 0 });
+const totalViolationsCount = computed(
+  () => summary.value.openCount + summary.value.resolvedCount + summary.value.waivedCount,
+);
 const total = ref(0);
 const page = ref(1);
 const pageSize = 20;
@@ -61,7 +68,12 @@ const RESOLUTION_LABELS: Record<string, string> = {
 let requestVersion = 0;
 const loadViolations = async () => {
   const version = ++requestVersion;
-  loading.value = true;
+  const isInitial = !hasLoaded.value;
+  if (isInitial) {
+    loading.value = true;
+  } else {
+    refreshing.value = true;
+  }
   loadError.value = false;
   unavailable.value = false;
   try {
@@ -75,15 +87,28 @@ const loadViolations = async () => {
     rows.value = res.data;
     total.value = res.total;
     summary.value = res.summary;
+    hasLoaded.value = true;
     emit('open-count', res.summary.openCount);
   } catch (err: unknown) {
     if (version !== requestVersion) return;
-    rows.value = [];
+    if (!hasLoaded.value) rows.value = [];
     if (isPartReturnsUnavailableError(err)) unavailable.value = true;
-    else loadError.value = true;
+    else if (!hasLoaded.value) loadError.value = true;
+    else toast.error('Chưa làm mới được danh sách vi phạm.');
   } finally {
-    if (version === requestVersion) loading.value = false;
+    if (version === requestVersion) {
+      loading.value = false;
+      refreshing.value = false;
+    }
   }
+};
+
+const toggleStatusFilter = (target: 'ALL' | 'OPEN' | 'RESOLVED' | 'WAIVED') => {
+  if (target === 'ALL') {
+    statusFilter.value = 'ALL';
+    return;
+  }
+  statusFilter.value = statusFilter.value === target ? 'ALL' : target;
 };
 
 let timer: ReturnType<typeof setTimeout> | null = null;
@@ -155,25 +180,68 @@ const handleSubmitResolve = async () => {
 };
 
 onMounted(() => void loadViolations());
-usePartReturnsRefresh(() => loadViolations());
+usePartReturnsRefresh(() => loadViolations(), { active: isActive });
 </script>
 
 <template>
   <div class="space-y-5">
-    <section class="grid grid-cols-1 gap-3 sm:grid-cols-3">
-      <ConsoleStatCard label="Đang vi phạm (Khóa nhận đơn & rút tiền)" :value="loadError || unavailable || loading ? '—' : summary.openCount" :icon="ShieldAlert" tone="danger" />
-      <ConsoleStatCard label="Đã giải quyết" :value="loadError || unavailable || loading ? '—' : summary.resolvedCount" :icon="CheckCircle2" tone="success" />
-      <ConsoleStatCard label="Admin miễn trừ" :value="loadError || unavailable || loading ? '—' : summary.waivedCount" :icon="AlertTriangle" tone="info" />
+    <section class="animate-slide-up-delay-1 grid grid-cols-2 gap-3.5 sm:grid-cols-4" aria-label="Thống kê vi phạm hoàn trả">
+      <ConsoleStatCard
+        compact
+        interactive
+        :active="statusFilter === 'ALL'"
+        :loading="loading && !hasLoaded"
+        label="Tổng vi phạm"
+        :value="totalViolationsCount"
+        :icon="ShieldAlert"
+        tone="neutral"
+        @click="toggleStatusFilter('ALL')"
+      />
+      <ConsoleStatCard
+        compact
+        interactive
+        :active="statusFilter === 'OPEN'"
+        :loading="loading && !hasLoaded"
+        label="Đang vi phạm"
+        sublabel="Khóa nhận đơn & rút tiền"
+        :value="summary.openCount"
+        :icon="AlertTriangle"
+        tone="danger"
+        @click="toggleStatusFilter('OPEN')"
+      />
+      <ConsoleStatCard
+        compact
+        interactive
+        :active="statusFilter === 'RESOLVED'"
+        :loading="loading && !hasLoaded"
+        label="Đã giải quyết"
+        :value="summary.resolvedCount"
+        :icon="CheckCircle2"
+        tone="success"
+        @click="toggleStatusFilter('RESOLVED')"
+      />
+      <ConsoleStatCard
+        compact
+        interactive
+        :active="statusFilter === 'WAIVED'"
+        :loading="loading && !hasLoaded"
+        label="Admin miễn trừ"
+        :value="summary.waivedCount"
+        :icon="ShieldCheck"
+        tone="info"
+        @click="toggleStatusFilter('WAIVED')"
+      />
     </section>
 
-    <div class="flex flex-wrap items-center gap-3 rounded-xl border border-ink-200/90 bg-white p-3.5 shadow-(--shadow-e1)">
+    <div class="animate-slide-up-delay-2 flex flex-wrap items-center gap-3 rounded-xl border border-ink-200/90 bg-white p-3.5 shadow-(--shadow-e1)">
       <div class="relative min-w-[220px] flex-1">
         <Search :size="15" class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-400" />
         <input
           v-model="searchQuery"
           type="search"
           placeholder="Tìm theo tên kỹ thuật viên, SĐT, linh kiện, mã PR..."
-          :class="[consoleField, 'w-full pl-9']"
+          :class="consoleSearchField"
+          aria-label="Tìm vi phạm hoàn trả"
         />
       </div>
       <select v-model="statusFilter" :class="[consoleField, 'min-w-[170px]']" aria-label="Lọc trạng thái vi phạm">
@@ -182,18 +250,25 @@ usePartReturnsRefresh(() => loadViolations());
         <option value="RESOLVED">Đã giải quyết</option>
         <option value="WAIVED">Đã miễn trừ</option>
       </select>
+      <FhButton variant="secondary" size="sm" :loading="refreshing" :disabled="loading" @click="loadViolations">
+        Làm mới
+      </FhButton>
     </div>
 
-    <div v-if="unavailable" class="rounded-xl border border-ink-200 bg-white p-8 text-center text-sm text-ink-600">
+    <div v-if="unavailable" class="animate-slide-up-delay-3 rounded-xl border border-ink-200 bg-white p-8 text-center text-sm text-ink-600">
       Chức năng theo dõi vi phạm hoàn trả linh kiện chưa được bật.
     </div>
 
-    <div v-else-if="loadError" class="rounded-xl border border-danger-200 bg-danger-50/40 p-6 text-center">
+    <div v-else-if="loadError" class="animate-slide-up-delay-3 rounded-xl border border-danger-200 bg-danger-50/40 p-6 text-center">
       <p class="text-sm font-medium text-danger-800">Không thể tải danh sách vi phạm.</p>
       <FhButton variant="secondary" size="sm" class="mt-3" @click="loadViolations">Thử lại</FhButton>
     </div>
 
-    <div v-else class="overflow-hidden rounded-xl border border-ink-200/90 bg-white shadow-(--shadow-e1)">
+    <div
+      v-else
+      class="animate-slide-up-delay-3 overflow-hidden rounded-xl border border-ink-200/90 bg-white shadow-(--shadow-e1) transition-opacity duration-150"
+      :class="{ 'opacity-65 pointer-events-none': refreshing }"
+    >
       <div class="overflow-x-auto">
         <table class="w-full text-left text-xs">
           <thead class="border-b border-ink-100 bg-ink-50/70 text-[11px] font-semibold uppercase tracking-wider text-ink-600">
@@ -207,9 +282,28 @@ usePartReturnsRefresh(() => loadViolations());
             </tr>
           </thead>
           <tbody class="divide-y divide-ink-100">
-            <template v-if="loading">
-              <tr v-for="n in 3" :key="`v-skel-${n}`" class="animate-pulse">
-                <td :colspan="canResolve ? 6 : 5" class="px-4 py-3.5"><FhSkeleton height="24px" rounded="sm" /></td>
+            <template v-if="loading && !hasLoaded">
+              <tr v-for="n in 4" :key="`v-skel-${n}`" aria-busy="true">
+                <td class="px-4 py-3.5 space-y-1.5">
+                  <FhSkeleton width="112px" height="14px" />
+                  <FhSkeleton width="84px" height="12px" />
+                </td>
+                <td class="px-3 py-3.5 space-y-1.5">
+                  <FhSkeleton width="86px" height="13px" />
+                  <FhSkeleton width="136px" height="13px" />
+                  <FhSkeleton width="90px" height="12px" />
+                </td>
+                <td class="px-3 py-3.5">
+                  <FhSkeleton width="96px" height="14px" class="mx-auto" />
+                </td>
+                <td class="px-3 py-3.5"><FhSkeleton width="98px" height="13px" /></td>
+                <td class="px-3 py-3.5 space-y-1.5">
+                  <FhSkeleton width="96px" height="22px" rounded="full" />
+                  <FhSkeleton width="128px" height="12px" />
+                </td>
+                <td v-if="canResolve" class="px-4 py-3.5 text-right">
+                  <FhSkeleton width="108px" height="30px" rounded="md" class="ml-auto" />
+                </td>
               </tr>
             </template>
             <tr v-else-if="!rows.length">
