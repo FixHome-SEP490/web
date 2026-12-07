@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import OrderWarrantyLinks from '../../components/common/OrderWarrantyLinks.vue';
 import { getServiceArtworkUrl } from '../../utils/service-presentation';
+import { partCustodyQuantities } from '../../utils/part-custody-quantities';
 import TechnicianPrivateNote from '../../components/technician/TechnicianPrivateNote.vue';
 import { canDepartNow, sessionLabel } from '../../utils/booking-session';
 import TechnicianJobStepper from '../../components/technician/TechnicianJobStepper.vue';
@@ -55,6 +56,7 @@ import {
   type OverrunReasonCode,
   historicalPill,
   isHistoricalOrder,
+  historicalCancelNote,
   type HistoricalOrderItem,
   type ServiceOrderItem,
   type QuotationItemPayload,
@@ -132,8 +134,8 @@ const isFixedPriceOrder = computed(() => String(job.value?.pricingMode ?? '').to
  * once, cash included, and left as a whole.
  */
 const visitGroupId = computed(() => job.value?.visitGroupId ?? null);
-const fixedVisitBase = computed(() => isFixedPriceOrder.value && !!visitGroupId.value);
-const skipsQuote = computed(() => isFixedPriceOrder.value && !visitGroupId.value);
+// A fixed-price order, alone or in a visit, has no official quotation: the listed price is the price (PO 04/12/2026).
+const skipsQuote = computed(() => isFixedPriceOrder.value);
 const visitCheckout = ref<VisitCheckout | null>(null);
 const historicalSiblingLinks = ref<Array<{ id: string; sequence: number }>>([]);
 const cashIntentCapability = ref<CashIntentCapability | null>(null);
@@ -1451,7 +1453,7 @@ async function refreshVisitReturns() {
         || record.managerAcceptedQty > record.declaredQty || record.declaredQty > record.issuedQty - record.usedQty
         || record.outstandingQty !== record.issuedQty - record.usedQty - record.managerAcceptedQty) throw new Error('Invalid return ledger');
       seen.add(record.partRequestItemId);
-      const waiting = Math.min(record.outstandingQty, Math.max(0, record.declaredQty - record.managerAcceptedQty));
+      const waiting = Math.min(record.outstandingQty, partCustodyQuantities(record).awaitingManager);
       summary.needDeclare += record.outstandingQty - waiting;
       summary.awaitingManager += waiting;
     }
@@ -1878,7 +1880,6 @@ const partsTotal = () =>
     .reduce((sum, i) => sum + i.unitPrice * i.quantity, 0);
 
 const addItem = (type: 'LABOR' | 'PARTS') => {
-  if (fixedVisitBase.value) return;
   if (type === 'PARTS') {
     openQuotationPartPicker();
     return;
@@ -2094,14 +2095,8 @@ const quoteLaborWarrantyValid = computed(() => {
   return days === '' || (Number.isInteger(days) && days >= 0 && days <= 3650);
 });
 
-// A fixed-price device of a visit is quoted at its listed price; the line is filled in for the technician (PO 21/10/2026).
-watch([showQuotationForm, () => job.value?.id, fixedPriceTotal], ([open]) => {
-  if (!open || !visitGroupId.value || !isFixedPriceOrder.value || fixedPriceTotal.value == null || quotationItems.value.length) return;
-  quotationItems.value.push({ type: 'LABOR', description: job.value?.serviceName || 'Tiền công theo giá niêm yết', quantity: 1, unitPrice: fixedPriceTotal.value });
-}, { immediate: true });
-
 watch([showQuotationForm, stockCatalog, receivedRequests], () => {
-  if (!showQuotationForm.value || fixedVisitBase.value || String(job.value?.quotation?.status).toLowerCase() === 'approved') return;
+  if (!showQuotationForm.value || String(job.value?.quotation?.status).toLowerCase() === 'approved') return;
   const requests = receivedRequests.value.map(request => ({ ...request, items: request.items.filter(item => !suggestedStockIds.has(item.partCatalogId ?? '')) }));
   quotationItems.value = suggestReceivedStock(quotationItems.value, requests, stockCatalog.value);
   for (const request of requests) for (const item of request.items) {
@@ -2126,8 +2121,7 @@ const invoicePartLines = computed(() => jobInvoice.value
   ? jobBilling.value.items.filter(item => String(item.type).toUpperCase() !== 'LABOR')
   : []);
 
-const fixedBaseValid = computed(() => !fixedVisitBase.value || (fixedPriceTotal.value !== null && quotationItems.value.length === 1 && quotationItems.value[0]?.type === 'LABOR' && quotationItems.value[0].quantity === 1 && quotationItems.value[0].unitPrice === fixedPriceTotal.value));
-const quotationValid = computed(() => fixedBaseValid.value && (fixedVisitBase.value || (!quoteStockError.value && !quoteStockLoading.value)) && quotationItems.value.length > 0 && quotationItems.value.every(item =>
+const quotationValid = computed(() => !quoteStockError.value && !quoteStockLoading.value && quotationItems.value.length > 0 && quotationItems.value.every(item =>
   !!item.description.trim() && item.description.length <= 2000 && Number.isInteger(item.quantity) && item.quantity > 0 && item.quantity <= 1000 &&
   Number.isInteger(item.unitPrice) && item.unitPrice >= 0 && item.unitPrice <= 999999999 &&
   (item.type !== 'PARTS' || (item.partSource === 'fixhome' && !!item.partCatalogId)),
@@ -2898,6 +2892,8 @@ const toggleMore = async () => {
         <FhStatusPill :status="historicalPill(historicalJob).status" :label="historicalPill(historicalJob).label" />
       </div>
       <p class="text-sm text-ink-600">Ngày ghi nhận: <span class="font-num whitespace-nowrap">{{ vnDateString(historicalJob.createdAt) }}</span></p>
+      <p v-if="historicalJob.serviceName" class="text-sm text-ink-700">{{ historicalJob.serviceName }}</p>
+      <p v-if="historicalCancelNote(historicalJob)" class="text-sm text-ink-700" data-testid="historical-cancel-note">{{ historicalCancelNote(historicalJob) }}<template v-if="historicalJob.status === 'CANCELLED' && historicalJob.cancelledAt"> · <span class="font-num whitespace-nowrap">{{ vnDateTimeString(historicalJob.cancelledAt) }}</span></template></p>
       <p v-if="historicalJob.workStopped" class="text-sm text-ink-600">Công việc đã dừng và phân công đã được nhả. Nghĩa vụ tiền và linh kiện cũ được đối soát riêng.</p>
       <p class="text-sm text-ink-600">Bạn không còn phụ trách đơn này nên không xem được thông tin của khách.</p>
       <CancelledOrderPartReturns :order-id="historicalJob.id" />
@@ -3203,10 +3199,8 @@ const toggleMore = async () => {
         <p v-if="additionalCosts.length" class="mt-3 text-sm text-ink-700" data-testid="additional-history-summary">Báo giá bổ sung: {{ additionalHistorySummary }}</p>
         <!-- Quotation form (inspection jobs, after check-in with a photo) -->
         <div v-if="showQuotationForm" class="mt-4 space-y-3" data-testid="quotation-form">
-          <p v-if="fixedVisitBase" class="text-sm text-ink-700" data-testid="fixed-base-guidance">Báo giá gốc chỉ gồm tiền công cố định, không gồm linh kiện hay công ngoài phạm vi. Mọi khoản phát sinh được báo riêng và khách phải duyệt trước khi thực hiện.</p>
-          <p v-if="fixedVisitBase && fixedPriceTotal === null" role="alert" class="text-sm text-danger-700">Chưa đọc được tiền công cố định. Vui lòng tải lại công việc trước khi gửi báo giá.</p>
-          <p v-if="quoteStockLoading && !fixedVisitBase" role="status" class="text-sm text-ink-600">Đang đối chiếu linh kiện đã nhận…</p>
-          <p v-if="quoteStockError && !fixedVisitBase" data-testid="quote-stock-error" role="alert" class="text-sm text-danger-700">
+          <p v-if="quoteStockLoading" role="status" class="text-sm text-ink-600">Đang đối chiếu linh kiện đã nhận…</p>
+          <p v-if="quoteStockError" data-testid="quote-stock-error" role="alert" class="text-sm text-danger-700">
             {{ quoteStockError }} <button type="button" class="font-semibold underline" @click="retryQuoteStock">Thử lại</button>
           </p>
           <details class="text-xs text-ink-600 rounded-xl border border-ink-200/70 bg-ink-50/75 px-3 py-2">
@@ -3245,7 +3239,7 @@ const toggleMore = async () => {
               />
               <input
                 v-model.number="item.unitPrice"
-                :disabled="fixedVisitBase || (item.type === 'PARTS' && item.partSource === 'fixhome')"
+                :disabled="item.type === 'PARTS' && item.partSource === 'fixhome'"
                 type="number"
                 min="0"
                 step="1"
@@ -3257,7 +3251,7 @@ const toggleMore = async () => {
               <button
                 type="button"
                 class="shrink-0 w-10 h-10 rounded-xl text-ink-400 hover:text-danger-600 hover:bg-danger-50 inline-flex items-center justify-center ml-auto sm:ml-0 transition-colors"
-                v-if="!fixedVisitBase" aria-label="Xoá dòng này"
+                aria-label="Xoá dòng này"
                 @click="removeItem(idx)"
               >
                 <Trash2 :size="16" />
@@ -3265,10 +3259,10 @@ const toggleMore = async () => {
             </div>
           </div>
           <div class="flex flex-wrap gap-2">
-            <button type="button" class="h-10 px-3 rounded-xl text-sm font-medium text-brand-700 hover:bg-brand-50 inline-flex items-center gap-1.5 whitespace-nowrap" v-if="!fixedVisitBase" @click="addItem('LABOR')">
+            <button type="button" class="h-10 px-3 rounded-xl text-sm font-medium text-brand-700 hover:bg-brand-50 inline-flex items-center gap-1.5 whitespace-nowrap" @click="addItem('LABOR')">
               <Plus :size="16" /> Thêm tiền công
             </button>
-            <button type="button" class="h-10 px-3 rounded-xl text-sm font-medium text-brand-700 hover:bg-brand-50 inline-flex items-center gap-1.5 whitespace-nowrap" v-if="!fixedVisitBase" @click="addItem('PARTS')">
+            <button type="button" class="h-10 px-3 rounded-xl text-sm font-medium text-brand-700 hover:bg-brand-50 inline-flex items-center gap-1.5 whitespace-nowrap" @click="addItem('PARTS')">
               <Plus :size="16" /> Thêm linh kiện
             </button>
             <button type="button" class="h-10 px-3 rounded-xl text-sm text-ink-600" @click="cancelQuotation">Hủy báo giá</button>

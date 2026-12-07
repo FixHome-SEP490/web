@@ -8,7 +8,7 @@
  * - Panel xem nhanh chi tiết đơn bên phải (độc lập loading)
  * - Tương thích 100% các nghiệp vụ custody, bảo hành, lịch sử và unit test.
  */
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref, toRef } from 'vue';
 import {
   AlertTriangle,
   Check,
@@ -22,16 +22,13 @@ import {
   Undo2,
   User,
   X,
-  ChevronLeft,
-  ChevronRight,
 } from 'lucide-vue-next';
 import { FhButton, FhSkeleton } from '..';
 import ConsolePagination from './ConsolePagination.vue';
 import ConsoleStatCard from './ConsoleStatCard.vue';
-import ConsoleTitleArtwork from './ConsoleTitleArtwork.vue';
 import LegacyManualReviewForm from './LegacyManualReviewForm.vue';
-import PartReturnProcessModal from './PartReturnProcessModal.vue';
-import { consoleField } from './console-ui';
+import { consoleField, consoleSearchField } from './console-ui';
+import OrderReturnDialog from './OrderReturnDialog.vue';
 import { useAuthStore } from '../../stores/auth';
 import {
   partRequestsApi,
@@ -43,23 +40,27 @@ import {
 import { ordersApi, type ServiceOrderItem } from '../../api/orders.api';
 import { userFacingError } from '../../utils/user-facing-error';
 import { vnDateTimeString } from '../../utils/vn-time';
-import { partCustodyQuantities } from '../../utils/part-custody-quantities';
 import { usePartReturnsRefresh } from '../../composables/usePartReturnsRefresh';
 import {
   buildOrderReturnSummary,
+  pickReturnTarget,
   type OrderPartReturnSummary,
   type PartReturnLineItem,
 } from '../../utils/order-part-returns';
 
+const props = withDefaults(defineProps<{ active?: boolean }>(), { active: true });
 const emit = defineEmits<{ (e: 'count', value: number | null): void }>();
 
 const auth = useAuthStore();
 const canOperate = computed(() => auth.hasRole('SERVICE_MANAGER'));
+const isActive = toRef(props, 'active');
 
 // Custody Return Queue state
 const returnQueue = ref<PartCustodyReturnRecord[]>([]);
 const warehouseAcceptedRequests = ref<Record<string, boolean>>({});
+const hasLoadedReturns = ref(false);
 const returnsLoading = ref(true);
+const returnsRefreshing = ref(false);
 const returnsUnavailable = ref(false);
 const returnsLoadError = ref(false);
 let returnsLoadVersion = 0;
@@ -96,14 +97,15 @@ const pageSize = 10;
 
 // Quick view panel state
 const selectedOrderId = ref<string | null>(null);
-const panelLoading = ref(false);
+const panelDismissed = ref(false);
 
 // Return modal state
 const modalOpen = ref(false);
 const activeModalItem = ref<PartReturnLineItem | null>(null);
 
 const returnKey = (row: PartCustodyReturnRecord) => `${row.partRequestId}:${row.partRequestItemId}`;
-const pendingDeclaredQty = (row: PartCustodyReturnRecord) => partCustodyQuantities(row).awaitingManager;
+// Only ledger declarations are accepted here; a declaration request waiting for review is reviewed on the requests tab.
+const pendingDeclaredQty = (row: PartCustodyReturnRecord) => Math.max(0, row.declaredQty - row.managerAcceptedQty);
 const maxAcceptQty = (row: PartCustodyReturnRecord) => Math.max(0, Math.min(row.outstandingQty, pendingDeclaredQty(row)));
 const returnRequestCode = (row: PartCustodyReturnRecord) => `PR-${row.partRequestId.substring(0, 8).toUpperCase()}`;
 
@@ -203,7 +205,7 @@ const statReturnedOrders = computed(() => orderGroups.value.filter((o) => o.retu
 
 // Selected Order for quick view panel
 const selectedOrder = computed<OrderPartReturnSummary | null>(() => {
-  if (!orderGroups.value.length) return null;
+  if (!orderGroups.value.length || panelDismissed.value) return null;
   if (!selectedOrderId.value) return orderGroups.value[0] || null;
   return orderGroups.value.find((o) => o.orderId === selectedOrderId.value) || orderGroups.value[0] || null;
 });
@@ -258,21 +260,22 @@ const paginatedOrders = computed(() => {
 
 // Row selection
 const handleSelectOrder = (orderId: string) => {
-  if (selectedOrderId.value === orderId) return;
-  panelLoading.value = true;
+  panelDismissed.value = false;
   selectedOrderId.value = orderId;
-  setTimeout(() => {
-    panelLoading.value = false;
-  }, 100);
 };
 
 // Load Returns Data
 const loadReturns = async () => {
   const version = ++returnsLoadVersion;
-  returnsLoading.value = true;
+  const isInitial = !hasLoadedReturns.value;
+  if (isInitial) {
+    returnsLoading.value = true;
+    emit('count', null);
+  } else {
+    returnsRefreshing.value = true;
+  }
   returnsUnavailable.value = false;
   returnsLoadError.value = false;
-  emit('count', null);
   try {
     const rows = await partRequestsApi.getPendingReturns();
     if (version !== returnsLoadVersion) return;
@@ -308,6 +311,7 @@ const loadReturns = async () => {
     }
     returnQueue.value = rows;
     acceptDrafts.value = drafts;
+    hasLoadedReturns.value = true;
     emit('count', awaiting.value.length);
 
     // Fetch order metadata in background
@@ -327,18 +331,27 @@ const loadReturns = async () => {
       );
     }
 
-    if (!selectedOrderId.value && rows.length > 0) {
+    if (!selectedOrderId.value && !panelDismissed.value && rows.length > 0) {
       selectedOrderId.value = rows[0].orderId || rows[0].partRequestId;
     }
   } catch (err: unknown) {
     if (version !== returnsLoadVersion) return;
-    returnQueue.value = [];
-    acceptDrafts.value = {};
-    if (isPartReturnsUnavailableError(err)) returnsUnavailable.value = true;
-    else returnsLoadError.value = true;
-    emit('count', null);
+    if (!hasLoadedReturns.value) {
+      returnQueue.value = [];
+      acceptDrafts.value = {};
+      if (isPartReturnsUnavailableError(err)) returnsUnavailable.value = true;
+      else returnsLoadError.value = true;
+      emit('count', null);
+    } else if (isPartReturnsUnavailableError(err)) {
+      returnsUnavailable.value = true;
+    } else {
+      showToast('error', 'Chưa làm mới được danh sách linh kiện đang giữ.');
+    }
   } finally {
-    if (version === returnsLoadVersion) returnsLoading.value = false;
+    if (version === returnsLoadVersion) {
+      returnsLoading.value = false;
+      returnsRefreshing.value = false;
+    }
   }
 };
 
@@ -382,8 +395,10 @@ const handleAcceptReturn = async (row: PartCustodyReturnRecord) => {
 const handleOpenModal = (item?: PartReturnLineItem) => {
   if (item) {
     activeModalItem.value = item;
-  } else if (selectedOrder.value?.items.length) {
-    activeModalItem.value = selectedOrder.value.items.find((i) => i.maxAcceptQty > 0) || selectedOrder.value.items[0];
+  } else {
+    const target = selectedOrder.value ? pickReturnTarget(selectedOrder.value.items) : null;
+    if (!target) return;
+    activeModalItem.value = target;
   }
   modalOpen.value = true;
 };
@@ -401,7 +416,7 @@ onMounted(() => {
 
 usePartReturnsRefresh(() => {
   return loadReturns();
-});
+}, { active: isActive });
 
 onUnmounted(() => {
   ++returnsLoadVersion;
@@ -412,16 +427,7 @@ defineExpose({ reload: loadReturns, reloadLegacy: loadLegacyReview });
 </script>
 
 <template>
-  <div class="space-y-6">
-    <!-- Header banner & icon -->
-    <header class="animate-slide-up flex items-center gap-3.5">
-      <ConsoleTitleArtwork src="/images/ui/console-part-returns.png" />
-      <div>
-        <h1 class="text-2xl font-bold tracking-tight text-ink-900">Hoàn trả linh kiện</h1>
-        <p class="text-sm text-ink-500">Quản lý và theo dõi việc hoàn trả các linh kiện sau khi hoàn thành đơn sửa chữa.</p>
-      </div>
-    </header>
-
+  <div class="space-y-5">
     <!-- Global Toast Alert with status / alert role -->
     <Transition name="fh-fade-slide">
       <div
@@ -443,41 +449,49 @@ defineExpose({ reload: loadReturns, reloadLegacy: loadLegacyReview });
     </Transition>
 
     <!-- 4 Interactive Stat Cards (Real system numbers) -->
-    <section class="animate-slide-up-delay-1 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4" aria-label="Thống kê hoàn trả linh kiện">
+    <section class="animate-slide-up-delay-1 grid grid-cols-2 gap-3.5 sm:grid-cols-4" aria-label="Thống kê hoàn trả linh kiện">
       <ConsoleStatCard
+        compact
         interactive
         :active="activeTab === 'all'"
-        :loading="returnsLoading && !returnQueue.length"
+        :loading="returnsLoading && !hasLoadedReturns"
         label="Đơn đã lấy linh kiện"
         :value="statTotalOrders"
         :icon="Package"
+        tone="neutral"
         @click="selectStatFilter('all')"
       />
       <ConsoleStatCard
+        compact
         interactive
         :active="activeTab === 'in_use'"
-        :loading="returnsLoading && !returnQueue.length"
+        :loading="returnsLoading && !hasLoadedReturns"
         label="Đang sử dụng"
         :value="statInUseOrders"
         :icon="Hourglass"
+        tone="warning"
         @click="selectStatFilter('in_use')"
       />
       <ConsoleStatCard
+        compact
         interactive
         :active="activeTab === 'awaiting'"
-        :loading="returnsLoading && !returnQueue.length"
+        :loading="returnsLoading && !hasLoadedReturns"
         label="Chờ hoàn trả"
         :value="statAwaitingOrders"
         :icon="Clock"
+        tone="info"
         @click="selectStatFilter('awaiting')"
       />
       <ConsoleStatCard
+        compact
         interactive
         :active="activeTab === 'returned'"
-        :loading="returnsLoading && !returnQueue.length"
+        :loading="returnsLoading && !hasLoadedReturns"
         label="Đã hoàn trả"
         :value="statReturnedOrders"
         :icon="CheckCircle2"
+        tone="success"
         @click="selectStatFilter('returned')"
       />
     </section>
@@ -489,59 +503,78 @@ defineExpose({ reload: loadReturns, reloadLegacy: loadLegacyReview });
       aria-label="Linh kiện chờ nhận hoàn trả"
       class="space-y-4"
     >
-      <!-- Search, Time Filter & Refresh Bar -->
-      <div class="animate-slide-up-delay-2 relative z-20 flex flex-wrap items-center gap-3 rounded-2xl border border-ink-100 bg-white p-3 shadow-2xs">
-        <div class="relative flex-1 min-w-[240px]">
-          <Search :size="16" class="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-400" />
+      <!-- Search, Status, Time Filter & Refresh Bar -->
+      <div class="animate-slide-up-delay-2 flex flex-wrap items-center gap-3 rounded-xl border border-ink-200/90 bg-white p-3.5 shadow-(--shadow-e1)">
+        <div class="relative min-w-[220px] flex-1">
+          <Search :size="15" class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-400" />
           <input
             v-model="searchQuery"
-            type="text"
+            type="search"
             placeholder="Tìm theo mã đơn, tên khách hàng, kỹ thuật viên..."
-            class="h-10 w-full rounded-xl border border-ink-200 bg-white pl-10 pr-4 text-xs sm:text-sm text-ink-900 placeholder:text-ink-400 focus:border-brand-500 focus:outline-none focus:ring-1 focus:ring-brand-500"
+            :class="consoleSearchField"
+            aria-label="Tìm kiếm đơn hoàn trả linh kiện"
           />
         </div>
 
-        <div class="flex items-center gap-2 shrink-0">
-          <!-- Time Filter -->
-          <select
-            v-model="timeFilter"
-            class="h-10 rounded-xl border border-ink-200 bg-white px-3 pr-8 text-xs sm:text-sm text-ink-700 focus:border-brand-500 focus:outline-none focus:ring-1 focus:ring-brand-500 cursor-pointer"
-          >
-            <option value="all">Tất cả thời gian</option>
-            <option value="today">Hôm nay</option>
-            <option value="7d">7 ngày qua</option>
-            <option value="30d">30 ngày qua</option>
-          </select>
+        <select
+          v-model="activeTab"
+          :class="[consoleField, 'min-w-[170px]']"
+          aria-label="Lọc trạng thái đơn"
+          @change="currentPage = 1"
+        >
+          <option value="all">Tất cả trạng thái</option>
+          <option value="in_use">Đang sử dụng</option>
+          <option value="awaiting">Chờ hoàn trả</option>
+          <option value="returned">Đã hoàn trả</option>
+        </select>
 
-          <FhButton variant="secondary" size="sm" :disabled="returnsLoading" @click="loadReturns">
-            Làm mới
-          </FhButton>
-        </div>
+        <select
+          v-model="timeFilter"
+          :class="[consoleField, 'min-w-[160px]']"
+          aria-label="Lọc thời gian lấy linh kiện"
+          @change="currentPage = 1"
+        >
+          <option value="all">Tất cả thời gian</option>
+          <option value="today">Hôm nay</option>
+          <option value="7d">7 ngày qua</option>
+          <option value="30d">30 ngày qua</option>
+        </select>
+
+        <FhButton variant="secondary" size="sm" :loading="returnsRefreshing" :disabled="returnsLoading && !hasLoadedReturns" @click="loadReturns">
+          Làm mới
+        </FhButton>
       </div>
 
       <!-- Error State -->
-      <div v-if="returnsLoadError" role="alert" class="flex flex-wrap items-center justify-between gap-3 p-5 bg-white rounded-xl border border-ink-200 text-sm text-ink-600">
+      <div v-if="returnsLoadError" role="alert" class="animate-slide-up-delay-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-danger-200 bg-danger-50/40 p-5 text-sm text-danger-800">
         <span>Chưa tải được danh sách chờ nhận.</span>
-        <FhButton variant="secondary" size="md" @click="loadReturns">Thử lại</FhButton>
+        <FhButton variant="secondary" size="sm" @click="loadReturns">Thử lại</FhButton>
       </div>
 
       <!-- Empty Queue State (only when not loading and genuinely no custody orders exist) -->
-      <div v-else-if="!returnsLoading && !orderGroups.length && !heldGroups.length" class="p-8 text-center bg-white rounded-xl border border-ink-200">
-        <Package :size="36" class="mx-auto text-ink-300 mb-2" />
+      <div v-else-if="!returnsLoading && !orderGroups.length && !heldGroups.length" class="animate-slide-up-delay-3 rounded-xl border border-ink-200/90 bg-white p-8 text-center shadow-(--shadow-e1)">
+        <Package :size="36" class="mx-auto mb-2 text-ink-300" />
         <p class="text-sm font-medium text-ink-700">Không có linh kiện nào đang chờ xác nhận hoàn trả.</p>
         <p class="mt-1 text-xs text-ink-500">Hàng chờ này chỉ gồm các dòng có sổ custody; trống không có nghĩa là mọi linh kiện đã được trả đủ.</p>
       </div>
 
       <!-- Orders exist, but none match the tab, search or filters -->
-      <div v-else-if="totalFiltered === 0" class="p-8 text-center bg-white rounded-xl border border-ink-200">
-        <Package :size="36" class="mx-auto text-ink-300 mb-2" />
+      <div v-else-if="!returnsLoading && totalFiltered === 0" class="animate-slide-up-delay-3 rounded-xl border border-ink-200/90 bg-white p-8 text-center shadow-(--shadow-e1)">
+        <Package :size="36" class="mx-auto mb-2 text-ink-300" />
         <p class="text-sm font-medium text-ink-700">Không có đơn nào khớp bộ lọc hiện tại.</p>
       </div>
 
       <!-- 2 Columns Layout: Orders Table (Left) + Quick View Panel (Right) -->
-      <div v-else class="animate-slide-up-delay-3 relative z-10 grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-        <!-- Left Orders Table (8 Columns) -->
-        <div class="xl:col-span-8 rounded-xl border border-ink-200/90 bg-white overflow-hidden shadow-(--shadow-e1)">
+      <div
+        v-else
+        class="animate-slide-up-delay-3 relative z-10 grid grid-cols-1 xl:grid-cols-12 gap-6 items-start transition-opacity duration-150"
+        :class="{ 'opacity-65 pointer-events-none': returnsRefreshing }"
+      >
+        <!-- Left Orders Table (8 or 12 Columns) -->
+        <div
+          class="rounded-xl border border-ink-200/90 bg-white overflow-hidden shadow-(--shadow-e1)"
+          :class="selectedOrder ? 'xl:col-span-8' : 'xl:col-span-12'"
+        >
           <div class="border-b border-ink-100 bg-ink-50/70 px-5 py-3.5 flex items-center justify-between">
             <div class="flex items-center gap-2">
               <h2 class="text-sm font-semibold text-ink-900">Chờ nhận linh kiện hoàn trả</h2>
@@ -549,7 +582,10 @@ defineExpose({ reload: loadReturns, reloadLegacy: loadLegacyReview });
                 {{ totalFiltered }}
               </span>
             </div>
-            <span class="text-xs text-ink-500 font-num">
+            <span v-if="returnsLoading && !hasLoadedReturns" class="inline-block">
+              <FhSkeleton width="140px" height="14px" />
+            </span>
+            <span v-else class="text-xs text-ink-500 font-num">
               Hiển thị {{ totalFiltered === 0 ? 0 : Math.min(1 + (currentPage - 1) * pageSize, totalFiltered) }} - {{ Math.min(currentPage * pageSize, totalFiltered) }} trên {{ totalFiltered }} đơn
             </span>
           </div>
@@ -568,19 +604,22 @@ defineExpose({ reload: loadReturns, reloadLegacy: loadLegacyReview });
               </thead>
               <tbody class="divide-y divide-ink-100">
                 <!-- Skeleton loading rows in table -->
-                <template v-if="returnsLoading">
-                  <tr v-for="n in 4" :key="`pr-skel-${n}`" class="animate-pulse">
-                    <td class="py-3.5 pl-4 pr-3"><div class="h-4 w-24 rounded bg-ink-200/75" /></td>
-                    <td class="py-3.5 px-3"><div class="h-4 w-24 rounded bg-ink-200/75" /></td>
+                <template v-if="returnsLoading && !hasLoadedReturns">
+                  <tr v-for="n in 4" :key="`pr-skel-${n}`" aria-busy="true">
+                    <td class="py-3.5 pl-4 pr-3"><FhSkeleton width="96px" height="14px" /></td>
+                    <td class="py-3.5 px-3"><FhSkeleton width="96px" height="14px" /></td>
                     <td class="py-3.5 px-3">
                       <div class="flex items-center gap-2">
-                        <div class="h-6 w-6 rounded-[var(--radius-sm)] bg-ink-200/75 shrink-0" />
-                        <div class="h-4 w-20 rounded bg-ink-200/75" />
+                        <FhSkeleton width="24px" height="24px" rounded="sm" />
+                        <FhSkeleton width="84px" height="14px" />
                       </div>
                     </td>
-                    <td class="py-3.5 px-2"><div class="mx-auto h-5 w-8 rounded-[var(--radius-sm)] bg-ink-200/75" /></td>
-                    <td class="py-3.5 px-3"><div class="h-4 w-16 rounded bg-ink-200/75" /></td>
-                    <td class="py-3.5 px-3"><div class="h-5 w-20 rounded-[var(--radius-sm)] bg-ink-200/75" /></td>
+                    <td class="py-3.5 px-2"><FhSkeleton width="28px" height="16px" class="mx-auto" /></td>
+                    <td class="py-3.5 px-3 space-y-1">
+                      <FhSkeleton width="76px" height="13px" />
+                      <FhSkeleton width="64px" height="11px" />
+                    </td>
+                    <td class="py-3.5 px-3"><FhSkeleton width="88px" height="22px" rounded="sm" /></td>
                   </tr>
                 </template>
 
@@ -662,39 +701,18 @@ defineExpose({ reload: loadReturns, reloadLegacy: loadLegacyReview });
           </div>
 
           <!-- Pagination Bar -->
-          <div class="flex flex-wrap items-center justify-between gap-3 border-t border-ink-100 bg-ink-50/50 px-5 py-3">
+          <div v-if="totalFiltered > pageSize" class="flex flex-wrap items-center justify-between gap-3 border-t border-ink-100 bg-ink-50/50 px-5 py-3">
             <span class="text-xs text-ink-500 font-num">
-              Hiển thị {{ Math.min(1 + (currentPage - 1) * pageSize, totalFiltered) }} - {{ Math.min(currentPage * pageSize, totalFiltered) }} trên {{ totalFiltered }} đơn
+              Trang {{ currentPage }}/{{ totalPages }} · {{ totalFiltered }} đơn
             </span>
-
-            <div class="flex items-center gap-1 font-num text-xs">
-              <button
-                type="button"
-                class="flex h-7 w-7 items-center justify-center rounded-md border border-ink-200 bg-white hover:bg-ink-50 disabled:opacity-40 cursor-pointer"
-                :disabled="currentPage <= 1"
-                @click="currentPage--"
-              >
-                <ChevronLeft :size="14" />
-              </button>
-              <button
-                v-for="p in totalPages"
-                :key="p"
-                type="button"
-                class="flex h-7 min-w-[28px] items-center justify-center rounded-md text-xs font-medium cursor-pointer"
-                :class="currentPage === p ? 'bg-brand-600 text-white font-bold' : 'border border-ink-200 bg-white text-ink-700 hover:bg-ink-50'"
-                @click="currentPage = p"
-              >
-                {{ p }}
-              </button>
-              <button
-                type="button"
-                class="flex h-7 w-7 items-center justify-center rounded-md border border-ink-200 bg-white hover:bg-ink-50 disabled:opacity-40 cursor-pointer"
-                :disabled="currentPage >= totalPages"
-                @click="currentPage++"
-              >
-                <ChevronRight :size="14" />
-              </button>
-            </div>
+            <ConsolePagination
+              :page="currentPage"
+              :total-pages="totalPages"
+              :total="totalFiltered"
+              :page-size="pageSize"
+              :disabled="returnsRefreshing"
+              @update:page="currentPage = $event"
+            />
           </div>
 
           <!-- Held parts expandable section matching test contract -->
@@ -719,9 +737,8 @@ defineExpose({ reload: loadReturns, reloadLegacy: loadLegacyReview });
         </div>
 
         <!-- Right Quick-View Panel (4 Columns) -->
-        <div class="xl:col-span-4 sticky top-6">
+        <div v-if="selectedOrder" class="xl:col-span-4 sticky top-6">
           <div
-            v-if="selectedOrder"
             class="flex flex-col bg-white border border-ink-200/90 rounded-[var(--radius-md)] shadow-(--shadow-e1) overflow-hidden"
             aria-label="Panel xem nhanh chi tiết đơn hoàn trả"
           >
@@ -736,27 +753,20 @@ defineExpose({ reload: loadReturns, reloadLegacy: loadLegacyReview });
                 type="button"
                 class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-ink-400 hover:bg-ink-100 hover:text-ink-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 cursor-pointer"
                 aria-label="Đóng panel xem nhanh"
-                @click="selectedOrderId = null"
+                @click="panelDismissed = true; selectedOrderId = null"
               >
                 <X :size="18" />
               </button>
             </div>
 
-            <!-- Loading Skeleton State -->
-            <div v-if="panelLoading" class="p-5 space-y-4" aria-busy="true">
-              <FhSkeleton height="60px" rounded="md" />
-              <FhSkeleton height="140px" rounded="md" />
-              <FhSkeleton height="160px" rounded="md" />
-            </div>
-
             <!-- Panel Content -->
-            <div v-else class="p-5 space-y-5 max-h-[75vh] overflow-y-auto">
+            <div class="p-5 space-y-5 max-h-[75vh] overflow-y-auto overscroll-contain">
               <!-- Stepper -->
               <div class="rounded-xl border border-ink-100 bg-ink-50/40 p-4">
                 <div class="relative flex items-center justify-between">
                   <div class="absolute left-4 right-4 top-3 h-0.5 bg-ink-200 -z-0"></div>
                   <div
-                    class="absolute left-4 top-3 h-0.5 bg-brand-600 -z-0 transition-all duration-300"
+                    class="absolute left-4 top-3 h-0.5 bg-brand-600 -z-0 transition-[width] duration-300 motion-reduce:transition-none"
                     :style="{
                       width: selectedOrder.returnStatus === 'returned' ? '100%' : selectedOrder.returnStatus === 'awaiting_return' ? '66%' : '33%',
                     }"
@@ -920,7 +930,7 @@ defineExpose({ reload: loadReturns, reloadLegacy: loadLegacyReview });
                           class="shrink-0 text-xs"
                           :aria-label="`Xác nhận đã nhận ${item.partNameSnapshot}`"
                           :loading="acceptingKey === returnKey(item.raw)"
-                          :disabled="!!acceptingKey || returnsLoading || item.maxAcceptQty < 1"
+                          :disabled="!!acceptingKey || (returnsLoading && !hasLoadedReturns) || item.maxAcceptQty < 1"
                           @click="handleAcceptReturn(item.raw)"
                         >
                           Xác nhận đã nhận
@@ -1047,7 +1057,7 @@ defineExpose({ reload: loadReturns, reloadLegacy: loadLegacyReview });
     </section>
 
     <!-- Process Return Modal -->
-    <PartReturnProcessModal
+    <OrderReturnDialog
       :is-open="modalOpen"
       :item="activeModalItem"
       :warehouse-allocated="selectedOrder?.items.some(i => i.warehouseAllocated)"

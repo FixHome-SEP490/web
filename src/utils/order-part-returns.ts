@@ -1,6 +1,6 @@
 import type { PartCustodyReturnRecord } from '../api/part-requests.api';
 import type { ServiceOrderItem } from '../api/orders.api';
-import { partCustodyQuantities } from './part-custody-quantities';
+import { ledgerCustodyQuantities } from './part-custody-quantities';
 
 export interface PartReturnLineItem {
   id: string; // custody id or compound id
@@ -16,6 +16,8 @@ export interface PartReturnLineItem {
   declaredQty: number;
   outstandingQty: number;
   awaitingManagerQty: number;
+  /** Quantity in declaration requests the manager has not reviewed yet (reviewed, not accepted through the ledger). */
+  pendingRequestQty: number;
   remainingToDeclareQty: number;
   version: number;
   warehouseAllocated?: boolean;
@@ -102,7 +104,7 @@ export function getItemReturnState(record: PartCustodyReturnRecord): {
   statusTone: string;
   maxAcceptQty: number;
 } {
-  const { awaitingManager } = partCustodyQuantities(record);
+  const { awaitingManager } = ledgerCustodyQuantities(record);
   const maxAcceptQty = Math.max(0, Math.min(record.outstandingQty, awaitingManager));
 
   if (record.outstandingQty === 0) {
@@ -122,7 +124,8 @@ export function getItemReturnState(record: PartCustodyReturnRecord): {
     };
   }
 
-  if (awaitingManager > 0) {
+  // A declaration request still waiting for review is reviewed on the requests tab, so there is nothing to accept here yet.
+  if (awaitingManager > 0 || (record.pendingRequestQty ?? 0) > 0) {
     return {
       status: 'awaiting_return',
       statusLabel: 'Chờ hoàn trả',
@@ -140,9 +143,10 @@ export function getItemReturnState(record: PartCustodyReturnRecord): {
     };
   }
 
+  // The technician already recorded what was used: what is left is owed, not "in use".
   return {
     status: 'in_use',
-    statusLabel: 'Đang sử dụng',
+    statusLabel: record.usageRecorded === true ? 'Cần trả lại' : 'Đang sử dụng',
     statusTone: 'bg-warning-50 text-warning-700 border-warning-200/80',
     maxAcceptQty: 0,
   };
@@ -162,7 +166,7 @@ export function getOrderReturnState(items: PartReturnLineItem[]): {
     };
   }
 
-  const hasAwaiting = items.some((i) => i.awaitingManagerQty > 0);
+  const hasAwaiting = items.some((i) => i.awaitingManagerQty > 0 || (i.raw.pendingRequestQty ?? 0) > 0);
   if (hasAwaiting) {
     return {
       returnStatus: 'awaiting_return',
@@ -183,7 +187,7 @@ export function getOrderReturnState(items: PartReturnLineItem[]): {
   return {
     returnStatus: 'in_use',
     returnStatusLabel: 'Đang sử dụng',
-    returnStatusTone: 'bg-amber-50 text-amber-700 border-amber-200/80',
+    returnStatusTone: 'bg-warning-50 text-warning-700 border-warning-200/80',
   };
 }
 
@@ -228,7 +232,7 @@ export function buildOrderReturnSummary(
   const firstRecord = records[0];
   const items: PartReturnLineItem[] = records.map((r) => {
     const state = getItemReturnState(r);
-    const { awaitingManager, remainingToDeclare } = partCustodyQuantities(r);
+    const { awaitingManager, remainingToDeclare } = ledgerCustodyQuantities(r);
     return {
       id: r.id || `${r.partRequestId}:${r.partRequestItemId}`,
       partRequestId: r.partRequestId,
@@ -242,6 +246,7 @@ export function buildOrderReturnSummary(
       declaredQty: r.declaredQty,
       outstandingQty: r.outstandingQty,
       awaitingManagerQty: awaitingManager,
+      pendingRequestQty: r.pendingRequestQty ?? 0,
       remainingToDeclareQty: remainingToDeclare,
       version: r.version,
       warehouseAllocated: r.warehouseAllocated,
@@ -346,4 +351,9 @@ export function buildOrderReturnSummary(
     notes,
     history,
   };
+}
+
+/** The line the manager's "Xác nhận hoàn trả" opens: one that can be received now (declared in the ledger or as a waiting request), else one still owed; null when nothing is left to return. */
+export function pickReturnTarget(items: PartReturnLineItem[]): PartReturnLineItem | null {
+  return items.find((i) => i.maxAcceptQty > 0 || i.pendingRequestQty > 0) ?? items.find((i) => i.outstandingQty > 0) ?? null;
 }

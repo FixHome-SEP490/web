@@ -31,6 +31,10 @@ export interface HistoricalOrderItem {
   completedAt?: string | null;
   cancelledAt?: string | null;
   historical: true;
+  /** Who ended the order; the reason only for a system sentence or this technician's own words. */
+  cancelledBy?: 'customer' | 'system' | 'technician' | 'service_manager' | 'admin' | null;
+  cancelReason?: string | null;
+  serviceName?: string | null;
 }
 
 export type TechnicianOrderItem = ServiceOrderItem | HistoricalOrderItem;
@@ -58,6 +62,17 @@ export const isHistoricalOrder = (order: TechnicianOrderItem): order is Historic
  */
 export const isReleasedJob = (order: HistoricalOrderItem): boolean =>
   !['completed', 'cancelled'].includes(String(order.status).toLowerCase());
+/** One line telling a technician why a historical order ended; null when nothing is known. */
+export const historicalCancelNote = (order: HistoricalOrderItem): string | null => {
+  switch (order.cancelledBy) {
+    case 'system': return 'Hệ thống tự hủy vì bạn chưa bấm "Bắt đầu di chuyển" sau khi được nhắc.';
+    case 'customer': return 'Khách hàng đã hủy đơn.';
+    case 'service_manager': return 'Quản lý dịch vụ đã hủy đơn.';
+    case 'admin': return 'Quản trị viên đã hủy đơn.';
+    case 'technician': return order.cancelReason ? `Bạn đã rút khỏi đơn. Lý do: ${order.cancelReason}` : 'Bạn đã rút khỏi đơn.';
+    default: return null;
+  }
+};
 /** The pill for an order the technician no longer holds. */
 export const historicalPill = (order: HistoricalOrderItem): { status: string; label: string } =>
   isOrderWorkStopped(order)
@@ -468,6 +483,9 @@ function readWithdrawnOrder(value: unknown): HistoricalOrderItem {
     id: row.id, code: row.code, status: status as CanonicalOrderStatus, historical: true,
     createdAt: row.createdAt, completedAt: row.completedAt as string | null ?? null,
     cancelledAt: row.cancelledAt as string | null ?? null,
+    ...(typeof row.cancelledBy === 'string' ? { cancelledBy: row.cancelledBy as HistoricalOrderItem['cancelledBy'] } : {}),
+    ...(typeof row.cancelReason === 'string' && row.cancelReason ? { cancelReason: row.cancelReason.slice(0, 500) } : {}),
+    ...(typeof row.serviceName === 'string' && row.serviceName ? { serviceName: row.serviceName.slice(0, 200) } : {}),
     ...(row.workStopped === true && row.operationalDisposition === 'STOPPED'
       ? { workStopped: true, operationalDisposition: 'STOPPED' as const } : {}),
   };

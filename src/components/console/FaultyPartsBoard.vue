@@ -4,15 +4,16 @@
  * The manager counts faulty units in line by line, sends them to the manufacturer and records its verdict.
  * The manager never judges the part: the manufacturer does.
  */
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, toRef } from 'vue';
 import { toast } from 'vue-sonner';
-import { AlertTriangle, Check, ChevronRight, PackageCheck, Search, Truck } from 'lucide-vue-next';
+import { AlertTriangle, Check, ChevronRight, Clock, Package, PackageCheck, Search, ShieldAlert, Truck } from 'lucide-vue-next';
 import FhButton from '../FhButton.vue';
 import FhConfirmDialog from '../FhConfirmDialog.vue';
 import FhSkeleton from '../FhSkeleton.vue';
+import ConsoleStatCard, { type ConsoleStatTone } from './ConsoleStatCard.vue';
 import FaultyReceiveModal from './FaultyReceiveModal.vue';
 import ManufacturerResultModal from './ManufacturerResultModal.vue';
-import { consoleSearchField, CONSOLE_LOAD_ERROR } from './console-ui';
+import { consoleField, consoleSearchField, CONSOLE_LOAD_ERROR } from './console-ui';
 import { partRequestsApi, type PartRequest, type PartRequestItem } from '../../api/part-requests.api';
 import { useAuthStore } from '../../stores/auth';
 import { usePartReturnsRefresh } from '../../composables/usePartReturnsRefresh';
@@ -25,13 +26,17 @@ import { vnDateTimeString } from '../../utils/vn-time';
 const PAGE_SIZE = 50;
 type Bucket = ReturnType<typeof faultyBucket> | 'overdue';
 
+const props = withDefaults(defineProps<{ active?: boolean }>(), { active: true });
 const auth = useAuthStore();
 const canOperate = computed(() => auth.hasRole('SERVICE_MANAGER'));
+const isActive = toRef(props, 'active');
 
 const rows = ref<PartRequest[]>([]);
 const page = ref(1);
 const hasMore = ref(false);
+const hasLoaded = ref(false);
 const loading = ref(true);
+const refreshing = ref(false);
 const loadingMore = ref(false);
 const error = ref('');
 
@@ -54,7 +59,8 @@ const bucketOf = (r: PartRequest): Bucket => (isOverdue(r) ? 'overdue' : faultyB
 
 const load = async (more = false) => {
   if (more) loadingMore.value = true;
-  else if (!rows.value.length) loading.value = true;
+  else if (!hasLoaded.value) loading.value = true;
+  else refreshing.value = true;
   try {
     const nextPage = more ? page.value + 1 : 1;
     const result = await partRequestsApi.getAll({ requestType: 'warranty', pageSize: PAGE_SIZE, page: nextPage });
@@ -63,11 +69,14 @@ const load = async (more = false) => {
     rows.value = more ? [...rows.value, ...open] : open;
     page.value = nextPage;
     hasMore.value = nextPage * PAGE_SIZE < result.total;
+    hasLoaded.value = true;
     error.value = '';
   } catch {
-    error.value = CONSOLE_LOAD_ERROR;
+    if (!hasLoaded.value) error.value = CONSOLE_LOAD_ERROR;
+    else toast.error('Chưa làm mới được danh sách linh kiện hỏng.');
   } finally {
     loading.value = false;
+    refreshing.value = false;
     loadingMore.value = false;
   }
 };
@@ -75,12 +84,19 @@ const load = async (more = false) => {
 const tiles = computed(() => {
   const count = (bucket: Bucket) => rows.value.filter((r) => bucketOf(r) === bucket).length;
   return [
-    { key: 'waiting' as const, label: 'Chờ xác nhận nhận', value: count('waiting'), tone: 'text-ink-900' },
-    { key: 'partial' as const, label: 'Nhận thiếu', value: count('partial'), tone: 'text-warning-700' },
-    { key: 'to_ship' as const, label: 'Chờ gửi hãng', value: count('to_ship'), tone: 'text-warning-700' },
-    { key: 'at_manufacturer' as const, label: 'Đang ở hãng', value: count('at_manufacturer'), tone: 'text-info-600' },
-    { key: 'overdue' as const, label: 'Quá hạn nộp', value: count('overdue'), tone: 'text-danger-700' },
+    { key: 'waiting' as const, label: 'Chờ xác nhận nhận', value: count('waiting'), tone: 'neutral' as ConsoleStatTone, icon: Clock },
+    { key: 'partial' as const, label: 'Nhận thiếu', value: count('partial'), tone: 'warning' as ConsoleStatTone, icon: AlertTriangle },
+    { key: 'to_ship' as const, label: 'Chờ gửi hãng', value: count('to_ship'), tone: 'warning' as ConsoleStatTone, icon: Package },
+    { key: 'at_manufacturer' as const, label: 'Đang ở hãng', value: count('at_manufacturer'), tone: 'info' as ConsoleStatTone, icon: Truck },
+    { key: 'overdue' as const, label: 'Quá hạn nộp', value: count('overdue'), tone: 'danger' as ConsoleStatTone, icon: ShieldAlert },
   ];
+});
+
+const selectFilter = computed<string>({
+  get: () => filter.value ?? 'ALL',
+  set: (val) => {
+    filter.value = val === 'ALL' ? null : (val as Bucket);
+  },
 });
 
 const visibleRows = computed(() => {
@@ -180,39 +196,57 @@ const onJudged = (updated: PartRequest) => {
   toast.success('Đã ghi kết quả của hãng.');
 };
 
-usePartReturnsRefresh(() => load());
+usePartReturnsRefresh(() => load(), { active: isActive });
 onMounted(() => void load());
 </script>
 
 <template>
-  <section class="space-y-4" data-testid="faulty-parts-board" aria-label="Linh kiện hỏng bảo hành">
-    <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
-      <button
+  <section class="space-y-5" data-testid="faulty-parts-board" aria-label="Linh kiện hỏng bảo hành">
+    <div class="animate-slide-up-delay-1 grid grid-cols-2 gap-3.5 sm:grid-cols-3 xl:grid-cols-5" aria-label="Thống kê linh kiện hỏng bảo hành">
+      <ConsoleStatCard
         v-for="tile in tiles"
         :key="tile.key"
-        type="button"
-        :aria-pressed="filter === tile.key"
-        class="flex min-h-[76px] flex-col items-start justify-between rounded-xl border bg-white px-4 py-3 text-left shadow-(--shadow-e1) transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
-        :class="filter === tile.key ? 'border-brand-600 bg-brand-50/60' : 'border-ink-200/90 hover:bg-ink-50'"
+        compact
+        interactive
+        :active="filter === tile.key"
+        :loading="loading && !hasLoaded"
+        :label="tile.label"
+        :value="tile.value"
+        :icon="tile.icon"
+        :tone="tile.tone"
         @click="toggleTile(tile.key)"
-      >
-        <span class="text-xs font-medium text-ink-600">{{ tile.label }}</span>
-        <span class="font-num text-2xl font-bold" :class="tile.tone">{{ tile.value }}</span>
-      </button>
+      />
     </div>
 
-    <div class="relative max-w-md">
-      <Search :size="15" class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-400" aria-hidden="true" />
-      <input v-model="search" type="search" :class="consoleSearchField" placeholder="Tìm mã PR hoặc tên linh kiện" aria-label="Tìm linh kiện hỏng" />
+    <div class="animate-slide-up-delay-2 flex flex-wrap items-center gap-3 rounded-xl border border-ink-200/90 bg-white p-3.5 shadow-(--shadow-e1)">
+      <div class="relative min-w-[220px] flex-1">
+        <Search :size="15" class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-400" aria-hidden="true" />
+        <input v-model="search" type="search" :class="consoleSearchField" placeholder="Tìm mã PR hoặc tên linh kiện" aria-label="Tìm linh kiện hỏng" />
+      </div>
+      <select v-model="selectFilter" :class="[consoleField, 'min-w-[180px]']" aria-label="Lọc trạng thái linh kiện hỏng">
+        <option value="ALL">Tất cả trạng thái</option>
+        <option value="waiting">Chờ xác nhận nhận</option>
+        <option value="partial">Nhận thiếu</option>
+        <option value="to_ship">Chờ gửi hãng</option>
+        <option value="at_manufacturer">Đang ở hãng</option>
+        <option value="overdue">Quá hạn nộp</option>
+      </select>
+      <FhButton variant="secondary" size="sm" :loading="refreshing" :disabled="loading" @click="load(false)">
+        Làm mới
+      </FhButton>
     </div>
 
-    <div v-if="loading" class="space-y-3"><FhSkeleton height="76px" :count="3" /></div>
-    <p v-else-if="error" role="alert" class="rounded-xl border border-danger-200 bg-danger-50 px-4 py-3 text-sm text-danger-700">{{ error }}</p>
-    <div v-else-if="!visibleRows.length" class="rounded-xl border border-dashed border-ink-200 bg-white px-5 py-10 text-center text-sm text-ink-500">
+    <div v-if="loading && !hasLoaded" class="animate-slide-up-delay-3 space-y-3"><FhSkeleton height="76px" :count="3" /></div>
+    <p v-else-if="error" role="alert" class="animate-slide-up-delay-3 rounded-xl border border-danger-200 bg-danger-50 px-4 py-3 text-sm text-danger-700">{{ error }}</p>
+    <div v-else-if="!visibleRows.length" class="animate-slide-up-delay-3 rounded-xl border border-dashed border-ink-200 bg-white px-5 py-10 text-center text-sm text-ink-500">
       {{ filter || search ? 'Không có yêu cầu nào khớp bộ lọc.' : 'Chưa có linh kiện hỏng nào cần xử lý.' }}
     </div>
 
-    <div v-else class="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,24rem)]">
+    <div
+      v-else
+      class="animate-slide-up-delay-3 grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,24rem)] transition-opacity duration-150"
+      :class="{ 'opacity-65 pointer-events-none': refreshing }"
+    >
       <ul class="divide-y divide-ink-100 overflow-hidden rounded-xl border border-ink-200/90 bg-white shadow-(--shadow-e1)">
         <li v-for="r in visibleRows" :key="r.id">
           <button

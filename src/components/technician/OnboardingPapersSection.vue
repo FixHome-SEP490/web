@@ -16,6 +16,7 @@ const props = defineProps<{ categories: { id: string; name: string }[]; sent: Se
 const pending = defineModel<PendingPaper[]>({ required: true });
 
 const adding = ref(false);
+const editing = ref<number | null>(null);
 const chosen = ref<string[]>([]);
 const problem = ref('');
 
@@ -26,17 +27,22 @@ const add = (file: File, details: SkillEvidenceDetailsInput) => {
   }
   const held = [
     ...props.sent,
-    ...pending.value.map((p) => ({ ...p.details, categories: p.categoryIds.map((id) => ({ id, name: '' })) })),
+    ...pending.value.filter((_, i) => i !== editing.value).map((p) => ({ ...p.details, categories: p.categoryIds.map((id) => ({ id, name: '' })) })),
   ] as SentSkillEvidence[];
   if (coveredByExistingCategories(held, details, chosen.value)) {
     problem.value = 'Bạn đã nộp giấy tờ này cho các nhóm đã chọn (cùng loại, cùng số hiệu). Không cần tải lại.';
     return;
   }
-  pending.value = [...pending.value, { file, details, categoryIds: chosen.value }];
+  const paper = { file, details, categoryIds: chosen.value };
+  pending.value = editing.value === null ? [...pending.value, paper] : pending.value.map((p, i) => (i === editing.value ? paper : p));
+  editing.value = null;
   problem.value = '';
   chosen.value = [];
   adding.value = false;
 };
+
+const edit = (i: number) => { chosen.value = [...pending.value[i].categoryIds]; problem.value = ''; editing.value = i; adding.value = true; };
+const cancel = () => { adding.value = false; editing.value = null; chosen.value = []; };
 
 const names = (ids: string[]) => props.categories.filter((c) => ids.includes(c.id)).map((c) => c.name).join(', ');
 </script>
@@ -57,17 +63,20 @@ const names = (ids: string[]) => props.categories.filter((c) => ids.includes(c.i
       </li>
       <li v-for="(p, i) in pending" :key="i" class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-brand-200 bg-brand-50" data-testid="onboarding-paper-pending">
         <span>{{ paperTypeLabel(p.details.evidenceType) }} <span class="text-xs text-ink-500">· {{ names(p.categoryIds) }} · Sẽ gửi khi lưu bước này</span></span>
-        <button type="button" class="text-xs font-semibold text-danger-700" @click="pending = pending.filter((_, j) => j !== i)">Bỏ</button>
+        <span class="flex gap-3">
+          <button type="button" class="text-xs font-semibold text-brand-700" data-testid="onboarding-paper-edit" @click="edit(i)">Sửa</button>
+          <button type="button" class="text-xs font-semibold text-danger-700" @click="pending = pending.filter((_, j) => j !== i)">Bỏ</button>
+        </span>
       </li>
     </ul>
 
-    <FhButton v-if="!adding" variant="secondary" size="md" :disabled="!categories.length" data-testid="onboarding-paper-add" @click="adding = true">Thêm giấy tờ</FhButton>
+    <FhButton v-if="!adding" variant="secondary" size="md" :disabled="!categories.length" data-testid="onboarding-paper-add" @click="editing = null; adding = true">Thêm giấy tờ</FhButton>
     <div v-else class="space-y-3 p-4 rounded-2xl border border-ink-200">
       <p class="font-medium text-ink-700 text-sm">Áp dụng cho nhóm dịch vụ</p>
       <label v-for="c in categories" :key="c.id" class="flex items-center gap-2 text-sm">
         <input v-model="chosen" type="checkbox" :value="c.id" /> {{ c.name }}
       </label>
-      <PaperUploadForm submit-label="Thêm vào hồ sơ" @submit="add" @cancel="adding = false" />
+      <PaperUploadForm :key="editing ?? 'new'" :initial="editing === null ? undefined : pending[editing]" :submit-label="editing === null ? 'Thêm vào hồ sơ' : 'Lưu thay đổi'" @submit="add" @cancel="cancel" />
       <p v-if="problem" role="alert" class="text-sm text-danger-700" data-testid="onboarding-paper-problem">{{ problem }}</p>
     </div>
   </section>

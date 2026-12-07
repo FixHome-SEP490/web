@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onMounted, ref, toRef, watch } from 'vue';
 import { AlertTriangle, CheckCircle2, Clock, PackageCheck, Search, XCircle } from 'lucide-vue-next';
 import { toast } from 'vue-sonner';
 import { FhButton, FhSkeleton, FhStatusPill } from '..';
 import ConsolePagination from './ConsolePagination.vue';
 import ConsoleStatCard from './ConsoleStatCard.vue';
 import PartReturnReviewModal from './PartReturnReviewModal.vue';
-import { consoleField } from './console-ui';
+import { consoleField, consoleSearchField } from './console-ui';
 import { useAuthStore } from '../../stores/auth';
 import {
   isPartReturnsUnavailableError,
@@ -20,13 +20,17 @@ import { warehousesApi, type Warehouse } from '../../api/warehouses.api';
 import { usePartReturnsRefresh } from '../../composables/usePartReturnsRefresh';
 import { vnDateTimeString } from '../../utils/vn-time';
 
+const props = withDefaults(defineProps<{ active?: boolean }>(), { active: true });
 const emit = defineEmits<{ (e: 'pending-count', count: number): void }>();
 
 const auth = useAuthStore();
 const isAdmin = computed(() => auth.hasRole('ADMIN'));
 const canReview = computed(() => auth.hasRole('SERVICE_MANAGER'));
+const isActive = toRef(props, 'active');
 
+const hasLoaded = ref(false);
 const loading = ref(true);
+const refreshing = ref(false);
 const loadError = ref(false);
 const unavailable = ref(false);
 const rows = ref<PartReturnRequestRecord[]>([]);
@@ -64,7 +68,12 @@ const CONDITION_LABEL: Record<PartReturnConditionType, string> = {
 let requestVersion = 0;
 const loadRequests = async () => {
   const version = ++requestVersion;
-  loading.value = true;
+  const isInitial = !hasLoaded.value;
+  if (isInitial) {
+    loading.value = true;
+  } else {
+    refreshing.value = true;
+  }
   loadError.value = false;
   unavailable.value = false;
   try {
@@ -79,15 +88,24 @@ const loadRequests = async () => {
     rows.value = res.data;
     total.value = res.total;
     summary.value = res.summary;
+    hasLoaded.value = true;
     emit('pending-count', res.summary.pendingCount);
   } catch (err: unknown) {
     if (version !== requestVersion) return;
-    rows.value = [];
+    if (!hasLoaded.value) rows.value = [];
     if (isPartReturnsUnavailableError(err)) unavailable.value = true;
-    else loadError.value = true;
+    else if (!hasLoaded.value) loadError.value = true;
+    else toast.error('Chưa làm mới được lịch sử hoàn trả linh kiện.');
   } finally {
-    if (version === requestVersion) loading.value = false;
+    if (version === requestVersion) {
+      loading.value = false;
+      refreshing.value = false;
+    }
   }
+};
+
+const toggleStatusFilter = (target: PartReturnRequestStatus) => {
+  statusFilter.value = statusFilter.value === target ? 'ALL' : target;
 };
 
 const loadWarehouses = async () => {
@@ -130,28 +148,69 @@ onMounted(() => {
   void loadRequests();
 });
 
-usePartReturnsRefresh(() => loadRequests());
+usePartReturnsRefresh(() => loadRequests(), { active: isActive });
 </script>
 
 <template>
   <div class="space-y-5">
     <!-- Summary cards -->
-    <section class="grid grid-cols-2 gap-3 sm:grid-cols-4">
-      <ConsoleStatCard label="Chờ SM xác nhận" :value="loadError || unavailable || loading ? '—' : summary.pendingCount" :icon="Clock" tone="warning" />
-      <ConsoleStatCard label="Đã nhận đủ" :value="loadError || unavailable || loading ? '—' : summary.acceptedCount" :icon="CheckCircle2" tone="success" />
-      <ConsoleStatCard label="Nhận một phần" :value="loadError || unavailable || loading ? '—' : summary.partiallyAcceptedCount" :icon="PackageCheck" tone="info" />
-      <ConsoleStatCard label="Từ chối nhận" :value="loadError || unavailable || loading ? '—' : summary.rejectedCount" :icon="XCircle" tone="danger" />
+    <section class="animate-slide-up-delay-1 grid grid-cols-2 gap-3.5 sm:grid-cols-4" aria-label="Thống kê yêu cầu hoàn trả">
+      <ConsoleStatCard
+        compact
+        interactive
+        :active="statusFilter === 'PENDING'"
+        :loading="loading && !hasLoaded"
+        label="Chờ SM xác nhận"
+        :value="summary.pendingCount"
+        :icon="Clock"
+        tone="warning"
+        @click="toggleStatusFilter('PENDING')"
+      />
+      <ConsoleStatCard
+        compact
+        interactive
+        :active="statusFilter === 'ACCEPTED'"
+        :loading="loading && !hasLoaded"
+        label="Đã nhận đủ"
+        :value="summary.acceptedCount"
+        :icon="CheckCircle2"
+        tone="success"
+        @click="toggleStatusFilter('ACCEPTED')"
+      />
+      <ConsoleStatCard
+        compact
+        interactive
+        :active="statusFilter === 'PARTIALLY_ACCEPTED'"
+        :loading="loading && !hasLoaded"
+        label="Nhận một phần"
+        :value="summary.partiallyAcceptedCount"
+        :icon="PackageCheck"
+        tone="info"
+        @click="toggleStatusFilter('PARTIALLY_ACCEPTED')"
+      />
+      <ConsoleStatCard
+        compact
+        interactive
+        :active="statusFilter === 'REJECTED'"
+        :loading="loading && !hasLoaded"
+        label="Từ chối nhận"
+        :value="summary.rejectedCount"
+        :icon="XCircle"
+        tone="danger"
+        @click="toggleStatusFilter('REJECTED')"
+      />
     </section>
 
     <!-- Filters -->
-    <div class="flex flex-wrap items-center gap-3 rounded-xl border border-ink-200/90 bg-white p-3.5 shadow-(--shadow-e1)">
+    <div class="animate-slide-up-delay-2 flex flex-wrap items-center gap-3 rounded-xl border border-ink-200/90 bg-white p-3.5 shadow-(--shadow-e1)">
       <div class="relative min-w-[220px] flex-1">
         <Search :size="15" class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-400" />
         <input
           v-model="searchQuery"
           type="search"
           placeholder="Tìm tên linh kiện, thợ, mã phiếu PR..."
-          :class="[consoleField, 'w-full pl-9']"
+          :class="consoleSearchField"
+          aria-label="Tìm yêu cầu hoàn trả"
         />
       </div>
       <select v-model="statusFilter" :class="[consoleField, 'min-w-[170px]']" aria-label="Lọc trạng thái">
@@ -170,20 +229,27 @@ usePartReturnsRefresh(() => loadRequests());
         <option value="ALL">Tất cả kho ({{ warehouses.length }})</option>
         <option v-for="w in warehouses" :key="w.id" :value="w.id">{{ w.name }}</option>
       </select>
+      <FhButton variant="secondary" size="sm" :loading="refreshing" :disabled="loading" @click="loadRequests">
+        Làm mới
+      </FhButton>
     </div>
 
-    <div v-if="unavailable" class="rounded-xl border border-ink-200 bg-white p-8 text-center text-sm text-ink-600">
+    <div v-if="unavailable" class="animate-slide-up-delay-3 rounded-xl border border-ink-200 bg-white p-8 text-center text-sm text-ink-600">
       Tính năng theo dõi hoàn trả linh kiện chưa được bật ở máy chủ.
     </div>
 
-    <div v-else-if="loadError" class="rounded-xl border border-danger-200 bg-danger-50/40 p-6 text-center">
+    <div v-else-if="loadError" class="animate-slide-up-delay-3 rounded-xl border border-danger-200 bg-danger-50/40 p-6 text-center">
       <AlertTriangle :size="24" class="mx-auto mb-2 text-danger-600" />
       <p class="text-sm font-medium text-danger-800">Không thể tải lịch sử hoàn trả linh kiện.</p>
       <FhButton variant="secondary" size="sm" class="mt-3" @click="loadRequests">Thử lại</FhButton>
     </div>
 
     <!-- Table -->
-    <div v-else class="overflow-hidden rounded-xl border border-ink-200/90 bg-white shadow-(--shadow-e1)">
+    <div
+      v-else
+      class="animate-slide-up-delay-3 overflow-hidden rounded-xl border border-ink-200/90 bg-white shadow-(--shadow-e1) transition-opacity duration-150"
+      :class="{ 'opacity-65 pointer-events-none': refreshing }"
+    >
       <div class="overflow-x-auto">
         <table class="w-full text-left text-xs">
           <thead class="border-b border-ink-100 bg-ink-50/70 text-[11px] font-semibold uppercase tracking-wider text-ink-600">
@@ -198,9 +264,34 @@ usePartReturnsRefresh(() => loadRequests());
             </tr>
           </thead>
           <tbody class="divide-y divide-ink-100">
-            <template v-if="loading">
-              <tr v-for="n in 4" :key="`rr-skel-${n}`" class="animate-pulse">
-                <td :colspan="canReview ? 7 : 6" class="px-4 py-3.5"><FhSkeleton height="24px" rounded="sm" /></td>
+            <template v-if="loading && !hasLoaded">
+              <tr v-for="n in 4" :key="`rr-skel-${n}`" aria-busy="true">
+                <td class="px-4 py-3.5 space-y-1.5">
+                  <FhSkeleton width="84px" height="14px" />
+                  <FhSkeleton width="136px" height="13px" />
+                </td>
+                <td class="px-3 py-3.5 space-y-1.5">
+                  <FhSkeleton width="110px" height="14px" />
+                  <FhSkeleton width="90px" height="12px" />
+                </td>
+                <td class="px-3 py-3.5">
+                  <div class="mx-auto flex flex-col items-center gap-1.5">
+                    <FhSkeleton width="108px" height="13px" />
+                    <FhSkeleton width="88px" height="13px" />
+                  </div>
+                </td>
+                <td class="px-3 py-3.5 space-y-1.5">
+                  <FhSkeleton width="96px" height="13px" />
+                  <FhSkeleton width="132px" height="12px" />
+                </td>
+                <td class="px-3 py-3.5"><FhSkeleton width="104px" height="22px" rounded="full" /></td>
+                <td class="px-3 py-3.5 space-y-1.5">
+                  <FhSkeleton width="92px" height="13px" />
+                  <FhSkeleton width="76px" height="12px" />
+                </td>
+                <td v-if="canReview" class="px-4 py-3.5 text-right">
+                  <FhSkeleton width="112px" height="30px" rounded="md" class="ml-auto" />
+                </td>
               </tr>
             </template>
             <tr v-else-if="!rows.length">

@@ -857,6 +857,8 @@ const isApproved = computed(() => statusData.value?.onboardingStatus === 'approv
 const kycRejected = computed(() => isKycRejected(statusData.value));
 // Đã nộp KYC (và chưa bị từ chối) thì khóa thông tin cá nhân: CCCD đã khớp với ảnh đã nộp.
 const personalLocked = computed(() => !!statusData.value?.kycSubmitted && !kycRejected.value);
+// Số đã xác thực OTP thì giữ nguyên ở bước này.
+const phoneLocked = computed(() => personalLocked.value || !!statusData.value?.phoneVerified);
 const stage = computed(() => stageView(statusData.value));
 const openStageAction = () => {
   const action = stage.value?.action;
@@ -1071,7 +1073,8 @@ const handleSaveStep3 = async () => {
     toast.success('Đã lưu kỹ năng chuyên môn thành công');
     // Kỹ năng đã lưu rồi mới gắn giấy tờ được; giấy tờ nào lỗi thì giữ lại và ở bước này để thử lại.
     const failed: PendingPaper[] = [];
-    for (const paper of pendingPapers.value) {
+    // Mỗi giấy tờ tự upload rồi gắn riêng, nên gửi cùng lúc thay vì lần lượt.
+    await Promise.all(pendingPapers.value.map(async (paper) => {
       try {
         const { storageObjectPath, uploadUrl } = await technicianProfileApi.requestCategoryEvidenceUploadUrl(paper.file.type);
         await technicianProfileApi.uploadSkillEvidenceFile(uploadUrl, paper.file.type, paper.file);
@@ -1082,7 +1085,7 @@ const handleSaveStep3 = async () => {
         failed.push(paper);
         toast.error(getErrorMessage(err, 'Không gửi được một giấy tờ. Kỹ năng đã lưu, bạn có thể thử lại.'));
       }
-    }
+    }));
     pendingPapers.value = failed;
     await loadSentPapers();
     if (!failed.length) currentStep.value = 4;
@@ -1511,13 +1514,14 @@ const handleLogout = async () => {
               </label>
               <input
                 v-model="phoneNumber"
-                :disabled="personalLocked"
+                :disabled="phoneLocked"
                 type="text"
                 maxlength="10"
                 placeholder="0912345678"
                 class="w-full h-11 px-4 text-sm bg-ink-50 border border-ink-200 rounded-xl font-mono focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-500"
               />
               <span v-if="step1Errors.phoneNumber" class="text-xs text-danger-500 mt-1 block">{{ step1Errors.phoneNumber }}</span>
+              <span v-if="statusData?.phoneVerified && !personalLocked" class="text-xs text-ink-500 mt-1 block" data-testid="phone-verified-note">Số điện thoại đã xác thực bằng OTP nên không đổi được ở bước này.</span>
             </div>
           </div>
 

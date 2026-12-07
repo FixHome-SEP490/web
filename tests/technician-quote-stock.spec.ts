@@ -34,22 +34,13 @@ const open = async (approved = false, fixedVisit = false) => {
 };
 describe('technician base quote stock integration', () => {
   beforeEach(() => { vi.clearAllMocks(); missingCatalog = false; requestFixture = requests; custodyFixture = new Map(); catalogFixture = []; invoiceFixture = null; additionalCostsFixture = []; quotationFixture = undefined; });
-  it('keeps a fixed visit base labor-only even with received stock and unavailable catalog', async () => {
+  it('has no quotation for a fixed-price device of a visit: the listed price is the price (PO 04/12/2026)', async () => {
     missingCatalog = true;
     api.post.mockResolvedValue({ data: { data: {} } });
     const w = await open(false, true);
-    const form = w.get('[data-testid="quotation-form"]');
-    expect(form.text()).toContain('chỉ gồm tiền công');
-    expect(form.find('input[aria-label="Số lượng linh kiện"]').exists()).toBe(false);
-    expect(form.findAll('input[aria-label="Đơn giá"]')).toHaveLength(1);
-    expect(form.get('input[aria-label="Đơn giá"]').attributes('disabled')).toBeDefined();
-    expect(form.text()).not.toContain('Thêm linh kiện');
-    expect(w.find('[data-testid="quote-stock-error"]').exists()).toBe(false);
-    await w.findAll('button').find(b => b.text() === 'Gửi báo giá cho khách duyệt')!.trigger('click');
-    await flushPromises();
-    expect(api.post).toHaveBeenCalledWith('/service-orders/o1/quotations', expect.objectContaining({
-      items: [expect.objectContaining({ type: 'labor', quantity: 1, unitPrice: 449000 })],
-    }));
+    expect(w.find('[data-testid="quotation-form"]').exists()).toBe(false);
+    expect(w.findAll('button').some(b => b.text() === 'Gửi báo giá cho khách duyệt')).toBe(false);
+    expect(api.post).not.toHaveBeenCalledWith('/service-orders/o1/quotations', expect.anything());
     w.unmount();
   });
   it('suggests stock with locked warehouse price/warranty once, preserves edited quantity and removal', async () => {

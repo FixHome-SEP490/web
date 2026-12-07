@@ -175,6 +175,8 @@ export interface PartCustodyReturnRecord {
   issuedQty: number;
   usedQty: number;
   declaredQty: number;
+  /** Quantity in declaration requests still waiting for the manager; not in the ledger until the manager reviews them. */
+  pendingRequestQty?: number;
   managerAcceptedQty: number;
   outstandingQty: number;
   version: number;
@@ -881,19 +883,21 @@ export const partRequestsApi = {
   },
 
   /**
-   * P1: the technician declares unused quantity. This is never a completed
-   * return: the Service Manager still has to accept the parts physically.
+   * The technician declares unused quantity: one request the Service Manager reviews
+   * (the same one every declaration makes). This is never a completed return.
    */
   async declareReturn(
     requestId: string,
     itemId: string,
     payload: DeclareReturnPayload,
   ): Promise<PartCustodyReturnRecord | null> {
-    const res = await apiClient.post<{ data?: PartCustodyReturnRecord | null }>(
-      `/part-requests/${requestId}/items/${itemId}/declare-return`,
-      payload,
-    );
-    return res.data.data ?? null;
+    await apiClient.post('/part-returns/requests', {
+      partRequestId: requestId,
+      partRequestItemId: itemId,
+      quantity: payload.quantity,
+      idempotencyKey: payload.idempotencyKey,
+    });
+    return null;
   },
 
   /**

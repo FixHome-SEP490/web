@@ -32,7 +32,7 @@ watch(
   () => props.item,
   (newItem) => {
     if (newItem) {
-      quantity.value = newItem.maxAcceptQty > 0 ? newItem.maxAcceptQty : 1;
+      quantity.value = Math.max(0, newItem.maxAcceptQty);
       condition.value = 'normal';
       note.value = '';
       errorMessage.value = null;
