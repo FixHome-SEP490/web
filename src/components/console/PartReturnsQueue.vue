@@ -27,7 +27,6 @@ import { FhButton, FhSkeleton } from '..';
 import ConsolePagination from './ConsolePagination.vue';
 import ConsoleStatCard from './ConsoleStatCard.vue';
 import LegacyManualReviewForm from './LegacyManualReviewForm.vue';
-import PartReturnProcessModal from './PartReturnProcessModal.vue';
 import { consoleField, consoleSearchField } from './console-ui';
 import OrderReturnDialog from './OrderReturnDialog.vue';
 import { useAuthStore } from '../../stores/auth';
