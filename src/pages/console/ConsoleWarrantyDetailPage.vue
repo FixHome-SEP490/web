@@ -52,6 +52,7 @@ import {
   faultyReceivedText,
   faultyToneClasses,
   inspectionResultLabels,
+  coverageStanding,
   invoiceLineTypeLabels,
   notCoveredReasonLabels,
   paymentStatusLabels,
@@ -83,6 +84,7 @@ const meta = computed(() => (claim.value ? managerClaimDisplayMeta(claim.value) 
 const detail = computed(() => claim.value?.detail ?? null);
 const visit = computed(() => claim.value?.visit ?? claim.value?.detail.visits?.[0] ?? null);
 const visitProof = computed(() => visit.value?.proof ?? null);
+const proofFaceUrls = computed(() => proofEvidences.value.filter((e) => e.type === 'checkin_face').map((e) => e.url));
 const proofBeforeUrls = computed(() => proofEvidences.value.filter((e) => e.type === 'before').map((e) => e.url));
 const proofAfterUrls = computed(() => proofEvidences.value.filter((e) => e.type === 'after').map((e) => e.url));
 const closed = computed(() => !!claim.value && ['resolved', 'rejected'].includes(claim.value.status));
@@ -147,6 +149,12 @@ const originalTechName = computed(() => {
 
 /** Every labour and part line that carries a warranty; the term ends warranty days after the job was completed. */
 const warrantyLines = computed(() => {
+  // The real warranty lines of the order (status, hạn and which ones were found faulty); older backends fall back to the invoice lines.
+  const real = claim.value?.order.warrantyLines;
+  if (real?.length) {
+    const faultyIds = new Set([...(claim.value?.coveredCoverageIds ?? []), ...(claim.value?.coveredCoverages ?? []).map((c) => c.id)]);
+    return real.map((line) => ({ id: line.id, name: line.name, type: line.kind === 'part' ? 'Linh kiện' : 'Công sửa', days: line.warrantyDays, standing: coverageStanding(line), faulty: faultyIds.has(line.id) }));
+  }
   const job = detail.value?.originalJob;
   if (!job?.completedAt) return [];
   const done = new Date(job.completedAt).getTime();
@@ -154,7 +162,7 @@ const warrantyLines = computed(() => {
     .filter((line) => line.warrantyDays > 0)
     .map((line) => {
       const until = new Date(done + line.warrantyDays * 86_400_000).toISOString();
-      return { id: line.id, name: line.description, type: invoiceLineTypeLabels[line.type] ?? 'Khác', days: line.warrantyDays, until, expired: new Date(until).getTime() < Date.now(), faulty: !!line.faulty };
+      return { id: line.id, name: line.description, type: invoiceLineTypeLabels[line.type] ?? 'Khác', days: line.warrantyDays, standing: coverageStanding({ status: null, expiresAt: until }), faulty: !!line.faulty };
     });
 });
 
@@ -648,7 +656,7 @@ onMounted(load);
                   <div class="mt-0.5 text-ink-900">{{ reasonLabel(visit.notCoveredReasonCode) }}</div>
                 </div>
                 <div v-if="faultyLines.length">
-                  <div class="text-xs text-ink-500">Linh kiện bị báo hỏng</div>
+                  <div class="text-xs text-ink-500">Hạng mục bị lỗi (linh kiện kèm số lượng)</div>
                   <ul class="mt-1 flex flex-wrap gap-1.5">
                     <li v-for="line in faultyLines" :key="line.id" class="inline-flex items-center gap-1.5 rounded-lg border border-ink-200 bg-ink-50 px-2.5 py-1 text-xs text-ink-900">
                       {{ line.description }}
@@ -719,7 +727,7 @@ onMounted(load);
                 </dd>
               </div>
               <div v-if="claim.outcomeCode">
-                <dt class="text-xs text-ink-500">Kết cục</dt>
+                <dt class="text-xs text-ink-500">Kết quả xử lý</dt>
                 <dd class="mt-0.5 font-medium text-ink-900">{{ claimOutcomeLabels[claim.outcomeCode] ?? 'Khác' }}</dd>
               </div>
               <div v-if="showRefund">
@@ -885,6 +893,8 @@ onMounted(load);
                 <div class="flex justify-between gap-2">
                   <dt class="text-ink-500">Khuôn mặt</dt>
                   <dd class="text-ink-900 text-right">
+                    <span v-if="visitProof.faceSimilarity != null" class="mr-1.5 font-num font-semibold" data-testid="warranty-face-similarity">{{ visitProof.faceSimilarity }}% khớp</span>
+                    <span v-else-if="proofFaceUrls.length" class="mr-1.5 text-ink-500" data-testid="warranty-face-no-match">Chưa so khớp (chụp 1 ảnh)</span>
                     <template v-if="visitProof.faceClearedAt">Đã xác minh ({{ date(visitProof.faceClearedAt) }})</template>
                     <template v-else-if="visitProof.faceStatus === 'pending'">
                       <router-link to="/console/checkin-faces" class="font-medium text-brand-700 hover:underline">Chờ duyệt ›</router-link>
@@ -895,6 +905,10 @@ onMounted(load);
                 </div>
                 <div v-if="visitProof.completeDistanceMeters !== null" class="flex justify-between gap-2"><dt class="text-ink-500">Cách điểm hẹn</dt><dd class="font-num text-ink-900 text-right">{{ Math.round(visitProof.completeDistanceMeters) }} m</dd></div>
               </dl>
+              <div v-if="proofFaceUrls.length" class="pt-1" data-testid="warranty-face-photos">
+                <div class="mb-1 text-ink-500">Ảnh khuôn mặt check-in ({{ proofFaceUrls.length }})</div>
+                <WarrantyPhotoStrip :urls="proofFaceUrls" label="Ảnh khuôn mặt check-in" />
+              </div>
               <div v-if="proofBeforeUrls.length" class="pt-1">
                 <div class="mb-1 text-ink-500">Ảnh trước kiểm tra ({{ proofBeforeUrls.length }})</div>
                 <WarrantyPhotoStrip :urls="proofBeforeUrls" label="Ảnh trước kiểm tra" />
@@ -909,30 +923,18 @@ onMounted(load);
           <div class="rounded-xl border border-ink-100 bg-white p-4 shadow-xs sm:p-5">
             <h2 class="mb-3 flex items-center gap-2 text-sm font-semibold text-ink-900">
               <ShieldCheck :size="15" class="text-ink-500" aria-hidden="true" />
-              <span>Thông tin bảo hành</span>
+              <span>Bảo hành của đơn này</span>
             </h2>
-            <div class="text-[13px]" data-testid="warranty-claimed-part">
-              <div class="text-xs text-ink-500">Linh kiện kỹ thuật viên báo hỏng</div>
-              <ul v-if="faultyWarranty.length" class="mt-1.5 space-y-1.5">
-                <li v-for="line in faultyWarranty" :key="line.id" class="flex flex-wrap items-baseline justify-between gap-1.5">
-                  <span class="font-medium text-ink-900">{{ line.name }}</span>
-                  <span class="font-num text-xs text-ink-600">{{ line.days }} ngày · đến {{ date(line.until) }}<span :class="line.expired ? 'text-danger-700' : 'text-success-700'"> · {{ line.expired ? 'Hết hạn' : 'Còn hạn' }}</span></span>
-                </li>
-              </ul>
-              <p v-else class="mt-1 text-xs text-ink-600">Chưa xác định, kỹ thuật viên sẽ kiểm tra rồi báo lại.</p>
-            </div>
-            <div v-if="warrantyLines.length" class="mt-3.5 border-t border-ink-100 pt-3" data-testid="warranty-lines">
-              <div class="mb-1.5 text-xs font-medium text-ink-500">Bảo hành của đơn này</div>
-              <ul class="space-y-1.5 text-xs">
-                <li v-for="line in warrantyLines" :key="line.id" class="flex flex-wrap items-baseline justify-between gap-1.5">
-                  <span class="text-ink-900">
-                    <span class="text-ink-500">{{ line.type }} · </span>{{ line.name }}
-                    <span v-if="line.faulty" class="ml-1 rounded-full bg-brand-100 px-1.5 py-0.5 text-[11px] font-medium text-brand-700">Báo hỏng</span>
-                  </span>
-                  <span class="font-num text-ink-600">{{ line.days }} ngày · đến {{ date(line.until) }}</span>
-                </li>
-              </ul>
-            </div>
+            <p v-if="!faultyWarranty.length" class="mb-2.5 text-xs text-ink-600" data-testid="warranty-claimed-part">Chưa xác định: khách chưa biết lỗi ở đâu, kỹ thuật viên kiểm tra rồi báo lại hạng mục bị lỗi.</p>
+            <ul v-if="warrantyLines.length" class="space-y-1.5 text-xs" data-testid="warranty-lines">
+              <li v-for="line in warrantyLines" :key="line.id" class="flex flex-wrap items-baseline justify-between gap-1.5 rounded-lg px-2.5 py-1.5" :class="line.faulty ? 'border border-brand-200/80 bg-brand-50/60' : 'bg-ink-50/60'">
+                <span class="text-ink-900">
+                  <span class="text-ink-500">{{ line.type }} · </span>{{ line.name }}
+                  <span v-if="line.faulty" class="ml-1 rounded-full bg-brand-100 px-1.5 py-0.5 text-[11px] font-medium text-brand-700">Bị lỗi</span>
+                </span>
+                <span class="font-num" :class="line.standing.active ? 'text-success-700' : 'text-ink-500'">{{ line.days ? line.days + ' ngày · ' : '' }}{{ line.standing.label }}</span>
+              </li>
+            </ul>
           </div>
 
           <div v-if="detail.partRequest" class="rounded-xl border border-ink-100 bg-white p-4 shadow-xs sm:p-5" data-testid="warranty-part-card">

@@ -29,6 +29,7 @@ import WarrantyNextStep from '../../components/WarrantyNextStep.vue';
 import {
   claimPartsPending,
   claimToneToPillStatus,
+  coverageStanding,
   technicianClaimDisplayMeta,
   technicianNextStep,
   faultyPartStatusLabels,
@@ -61,6 +62,10 @@ const proof = computed(() => claim.value?.visit?.proof ?? null);
 const proofRequired = computed(() => !!proof.value?.proofRequired);
 const evidences = ref<WarrantyEvidenceItem[]>([]);
 const orderCoverages = ref<WarrantyCoverageRecord[]>([]);
+// A line is marked once the technician named it at the inspection; a claim filed before that change shows the line the customer picked.
+const isFaultyLine = (coverageId: string) => (claim.value?.coveredCoverages?.length
+  ? claim.value.coveredCoverages.some((line) => line.id === coverageId)
+  : coverageId === claim.value?.coverage?.id);
 const cameraOpen = ref<null | { kind: 'face-plain' | 'face-challenge' | 'before' | 'after'; title: string }>(null);
 const cameraKey = ref(0);
 const pendingFace = ref<{ challenge: WarrantyFaceChallenge; plainFile: File | null } | null>(null);
@@ -584,6 +589,25 @@ onBeforeUnmount(() => {
         <!-- Left Main Details -->
         <div class="min-w-0 space-y-5">
 
+          <!-- Yêu cầu của khách -->
+          <section class="bg-white rounded-2xl border border-ink-200/80 p-5 sm:p-6 shadow-(--shadow-e1) space-y-3.5">
+            <h2 class="text-base font-semibold text-ink-900">Yêu cầu của khách</h2>
+            <p class="whitespace-pre-line rounded-xl bg-ink-50/80 border border-ink-200/70 p-4 text-ink-800 leading-relaxed text-pretty">{{ claim.description }}</p>
+            <div v-if="claim.evidenceRefs?.length" class="flex flex-wrap gap-2.5 pt-1">
+              <button
+                v-for="(url, idx) in claim.evidenceRefs"
+                :key="url"
+                type="button"
+                class="group w-20 h-20 rounded-xl overflow-hidden bg-ink-50"
+                :class="focusRing"
+                :aria-label="`Xem ảnh khách hàng gửi kèm ${idx + 1}`"
+                @click="previewPhoto = { url, label: `Ảnh khách hàng gửi kèm (${idx + 1})` }"
+              >
+                <img :src="url" alt="Ảnh khách hàng gửi kèm" class="w-full h-full object-cover outline outline-1 -outline-offset-1 outline-black/10 transition-transform duration-150 group-hover:scale-105 motion-reduce:transition-none" />
+              </button>
+            </div>
+          </section>
+
           <!-- Camera-only field proof BEFORE / AFTER when proofRequired (kept at top when active so it stays easy to reach) -->
           <section
             v-if="proofRequired && (canCaptureBefore || checkedIn || claim.status === 'in_progress' || beforeEvidences.length || afterEvidences.length)"
@@ -657,114 +681,58 @@ onBeforeUnmount(() => {
             </div>
           </section>
 
-          <!-- Customer description & media -->
-          <section class="bg-white rounded-2xl border border-ink-200/80 p-5 sm:p-6 shadow-(--shadow-e1) space-y-3.5">
-            <h2 class="text-base font-semibold text-ink-900">Khách mô tả sự cố</h2>
-            <p class="whitespace-pre-line rounded-xl bg-ink-50/80 border border-ink-200/70 p-4 text-ink-800 leading-relaxed text-pretty">{{ claim.description }}</p>
-            <div v-if="claim.evidenceRefs?.length" class="flex flex-wrap gap-2.5 pt-1">
-              <button
-                v-for="(url, idx) in claim.evidenceRefs"
-                :key="url"
-                type="button"
-                class="group w-20 h-20 rounded-xl overflow-hidden bg-ink-50"
-                :class="focusRing"
-                :aria-label="`Xem ảnh khách hàng gửi kèm ${idx + 1}`"
-                @click="previewPhoto = { url, label: `Ảnh khách hàng gửi kèm (${idx + 1})` }"
-              >
-                <img :src="url" alt="Ảnh khách hàng gửi kèm" class="w-full h-full object-cover outline outline-1 -outline-offset-1 outline-black/10 transition-transform duration-150 group-hover:scale-105 motion-reduce:transition-none" />
-              </button>
-            </div>
-          </section>
-
-          <!-- Warranty info -->
-          <section class="bg-white rounded-2xl border border-ink-200/80 p-5 sm:p-6 shadow-(--shadow-e1) space-y-3.5">
-            <h2 class="text-base font-semibold text-ink-900">Thông tin bảo hành</h2>
-            <dl class="grid gap-4 sm:grid-cols-2">
-              <div class="space-y-0.5">
-                <dt class="text-xs text-ink-500">Dịch vụ</dt>
-                <dd class="flex items-center gap-1.5 font-medium text-ink-900">
-                  <span class="flex h-5 w-5 shrink-0 items-center justify-center rounded border border-brand-100 bg-brand-50/60 p-0.5 overflow-hidden">
-                    <img
-                      :src="getServiceArtworkUrl({ name: claim.order.serviceName })"
-                      :alt="claim.order.serviceName"
-                      class="h-full w-full object-contain"
-                      loading="lazy"
-                    />
-                  </span>
-                  <span>{{ claim.order.serviceName }}</span>
-                </dd>
-              </div>
-              <div v-if="claim.coverage" class="space-y-0.5 sm:col-span-2">
-                <dt class="text-xs text-ink-500">Hạng mục khách yêu cầu bảo hành</dt>
-                <dd class="flex flex-wrap items-center gap-x-2 gap-y-1 font-medium text-ink-900">
-                  <span>{{ claim.coverage.itemDescription }}</span>
-                  <span class="font-num text-xs font-normal text-ink-600">
-                    · Bảo hành đến {{ formatDateTimeVN(claim.coverage.expiresAt) }}
-                  </span>
-                </dd>
-              </div>
-              <div v-if="chosenSessionLabel(claim) || claim.visit?.scheduledAt" class="space-y-0.5">
-                <dt class="text-xs text-ink-500">Lịch kiểm tra</dt>
-                <dd class="inline-flex items-center gap-1.5 font-num font-semibold text-brand-700">
-                  <CalendarClock :size="14" aria-hidden="true" />
-                  <span>{{ chosenSessionLabel(claim) || formatDateTimeVN(claim.visit!.scheduledAt!) }}</span>
-                </dd>
-              </div>
-              <div v-if="claim.visit?.checkedInAt" class="space-y-0.5">
-                <dt class="text-xs text-ink-500">Đã có mặt lúc</dt>
-                <dd class="font-num font-medium text-ink-900">{{ formatDateTimeVN(claim.visit.checkedInAt) }}</dd>
-              </div>
-            </dl>
-            <div v-if="orderCoverages.length" class="border-t border-ink-100 pt-3 space-y-2" data-testid="warranty-order-coverages">
-              <p class="text-xs font-semibold text-ink-600">Chi tiết bảo hành theo từng hạng mục của đơn</p>
-              <ul class="space-y-1.5 text-xs">
-                <li
-                  v-for="cov in orderCoverages"
-                  :key="cov.id"
-                  class="flex flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2"
-                  :class="cov.id === claim.coverage?.id ? 'bg-brand-50/70 border border-brand-200/80' : 'bg-ink-50/70'"
-                >
-                  <span class="flex flex-wrap items-center gap-1.5 font-medium text-ink-900">
-                    <span v-if="coverageKindLabel(describeCoverage(cov).kind)" class="text-ink-500 font-normal">
-                      {{ coverageKindLabel(describeCoverage(cov).kind) }} ·
-                    </span>
-                    <span>{{ describeCoverage(cov).itemDescription }}</span>
-                    <span
-                      v-if="cov.id === claim.coverage?.id"
-                      class="rounded-full bg-brand-100 px-2 py-0.5 text-[11px] font-semibold text-brand-700"
-                    >Đang yêu cầu</span>
-                  </span>
-                  <span class="font-num text-ink-600">
-                    <template v-if="cov.warrantyDaysSnapshot">{{ cov.warrantyDaysSnapshot }} ngày · </template>
-                    đến {{ formatDateTimeVN(cov.expiresAt) }}
-                    <span :class="cov.status === 'active' ? 'text-success-700' : 'text-danger-700'">
-                      · {{ cov.status === 'voided' ? 'Đã hủy' : cov.status === 'expired' ? 'Hết hạn' : 'Còn hạn' }}
-                    </span>
-                  </span>
-                </li>
-              </ul>
-            </div>
-            <p v-if="claim.submittedAfterExpiry" class="rounded-xl bg-warning-50 border border-warning-200 px-3.5 py-2.5 text-xs text-warning-800">
-              Gửi sau khi hết hạn bảo hành. Quản lý dịch vụ sẽ quyết định.
-            </p>
-          </section>
-
-          <!-- Findings & Manager feedback -->
+          <!-- Kết luận kiểm tra: what you proposed, the lines you found faulty, and the manager's answer -->
           <section v-if="claim.visit?.proposedResult || claim.resolutionNotes" class="bg-white rounded-2xl border border-ink-200/80 p-5 sm:p-6 shadow-(--shadow-e1) space-y-4">
             <div v-if="claim.visit?.proposedResult" class="space-y-1.5">
-              <h2 class="text-base font-semibold text-ink-900">Kết luận bạn đã đề xuất</h2>
+              <h2 class="text-base font-semibold text-ink-900">Kết luận kiểm tra của bạn</h2>
               <p class="font-medium text-ink-900">{{ inspectionResultLabels[claim.visit.proposedResult as InspectionResult] }}</p>
               <p v-if="claim.autoApproved" class="text-xs text-ink-500">Hệ thống đã duyệt tự động: bạn sửa lại miễn phí cho khách.</p>
               <p v-if="claim.visit.notCoveredReasonCode" class="text-ink-700">
                 Lý do: <span class="font-medium text-ink-900">{{ notCoveredReasonLabels[claim.visit.notCoveredReasonCode as NotCoveredReason] || claim.visit.notCoveredReasonCode }}</span>
               </p>
-              <p v-if="claim.visit.findings" class="text-ink-700 whitespace-pre-line pt-1">{{ claim.visit.findings }}</p>
+              <div v-if="claim.coveredCoverages?.length" class="space-y-1 pt-1" data-testid="warranty-covered-lines">
+                <p class="text-xs font-semibold text-ink-600">Hạng mục bị lỗi</p>
+                <ul class="space-y-1">
+                  <li v-for="line in claim.coveredCoverages" :key="line.id" class="flex flex-wrap items-baseline justify-between gap-x-3 rounded-lg bg-ink-50/70 px-3 py-1.5 text-sm">
+                    <span class="font-medium text-ink-900">{{ line.itemDescription }}</span>
+                    <span class="font-num text-xs text-ink-600">Bảo hành đến {{ formatDateTimeVN(line.expiresAt) }}</span>
+                  </li>
+                </ul>
+              </div>
+              <p v-if="claim.visit.findings" class="text-ink-700 whitespace-pre-line pt-1"><span class="font-medium text-ink-900">Chẩn đoán:</span> {{ claim.visit.findings }}</p>
             </div>
 
             <div v-if="claim.resolutionNotes" class="space-y-1" :class="{ 'pt-4 border-t border-ink-100': claim.visit?.proposedResult }">
               <h2 class="text-base font-semibold text-ink-900">Phản hồi của quản lý dịch vụ</h2>
               <p class="text-ink-700 leading-relaxed">{{ claim.resolutionNotes }}</p>
             </div>
+          </section>
+
+          <!-- Bảo hành của đơn này: every line, still covered or not; the faulty ones the technician named are marked -->
+          <section v-if="orderCoverages.length || claim.coverage || claim.coveredCoverages?.length" class="bg-white rounded-2xl border border-ink-200/80 p-5 sm:p-6 shadow-(--shadow-e1) space-y-3" data-testid="warranty-order-coverages">
+            <h2 class="text-base font-semibold text-ink-900">Bảo hành của đơn này</h2>
+            <p v-if="!claim.coveredCoverages?.length && !claim.coverage" class="text-xs text-ink-600">Khách chưa biết lỗi ở đâu. Bạn kiểm tra rồi xác định hạng mục bị lỗi khi gửi kết luận.</p>
+            <p v-else-if="!claim.coveredCoverages?.length && claim.coverage" class="text-xs text-ink-600">Yêu cầu gửi trước đây, khách đã chọn: <span class="font-medium text-ink-900">{{ claim.coverage.itemDescription }}</span>. Bạn vẫn xác định hạng mục bị lỗi khi gửi kết luận.</p>
+            <ul class="space-y-1.5 text-xs">
+              <li
+                v-for="cov in orderCoverages"
+                :key="cov.id"
+                class="flex flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2"
+                :class="isFaultyLine(cov.id) ? 'bg-brand-50/70 border border-brand-200/80' : 'bg-ink-50/70'"
+              >
+                <span class="flex flex-wrap items-center gap-1.5 font-medium text-ink-900">
+                  <span v-if="coverageKindLabel(describeCoverage(cov).kind)" class="text-ink-500 font-normal">{{ coverageKindLabel(describeCoverage(cov).kind) }} ·</span>
+                  <span>{{ describeCoverage(cov).itemDescription }}</span>
+                  <span v-if="isFaultyLine(cov.id)" class="rounded-full bg-brand-100 px-2 py-0.5 text-[11px] font-semibold text-brand-700">{{ claim.coveredCoverages?.length ? 'Bị lỗi' : 'Khách chọn (cũ)' }}</span>
+                </span>
+                <span class="font-num" :class="coverageStanding(cov).active ? 'text-success-700' : 'text-ink-500'">
+                  <template v-if="cov.warrantyDaysSnapshot">{{ cov.warrantyDaysSnapshot }} ngày · </template>{{ coverageStanding(cov).label }}
+                </span>
+              </li>
+            </ul>
+            <p v-if="claim.submittedAfterExpiry" class="rounded-xl bg-warning-50 border border-warning-200 px-3.5 py-2.5 text-xs text-warning-800">
+              Gửi sau khi hết hạn bảo hành. Quản lý dịch vụ sẽ quyết định.
+            </p>
           </section>
         </div>
 

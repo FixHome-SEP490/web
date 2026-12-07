@@ -5,19 +5,18 @@ import FhButton from '../FhButton.vue';
 import FhStatusPill from '../FhStatusPill.vue';
 import MapTilerMap, { type MapMarker } from '../common/MapTilerMap.vue';
 import WarrantyNextStep from '../WarrantyNextStep.vue';
-import { ordersApi, type WarrantyClaimView } from '../../api/orders.api';
+import { coverageKindLabel, describeCoverage, ordersApi, type WarrantyClaimView, type WarrantyCoverageRecord } from '../../api/orders.api';
 import { warrantyClaimsApi, type WarrantyTrackingResponse } from '../../api/warranty-claims.api';
 import { onWarrantyLocation, whileOffline } from '../../services/live-updates';
 import { getSupportErrorMessage } from '../../pages/console/support-cases.utils';
-import { formatCurrencyVND, formatDateTimeVN } from '../../utils/formatters';
+import { formatDateTimeVN } from '../../utils/formatters';
 import {
   claimDisplayMeta,
-  claimOutcomeLabels,
   claimToneToPillStatus,
+  coverageStanding,
+  customerInspectionLabels,
   customerNextStep,
-  inspectionResultLabels,
   notCoveredReasonLabels,
-  type ClaimOutcome,
   type InspectionResult,
   type NotCoveredReason,
 } from '../../utils/warranty-claim';
@@ -26,8 +25,11 @@ const props = withDefaults(defineProps<{
   claim: WarrantyClaimView;
   coverageLabel?: string;
   hideHeader?: boolean;
+  /** The warranty lines of the order: shows which are still covered and which the technician found faulty. */
+  coverages?: WarrantyCoverageRecord[];
 }>(), {
   hideHeader: false,
+  coverages: () => [],
 });
 
 const emit = defineEmits<{ (e: 'updated', claim: WarrantyClaimView): void }>();
@@ -41,6 +43,19 @@ const inspectionBadgeClasses = computed(() =>
     : 'border border-success-200 bg-success-50 text-success-700',
 );
 const nextStep = computed(() => customerNextStep(props.claim));
+
+// Every line of the order with its standing, and the ones the technician found faulty (named only once a manager decided).
+const lineRows = computed(() => props.coverages
+  .filter((coverage) => coverage.status?.toUpperCase() !== 'VOIDED' || props.claim.coveredCoverageIds?.includes(coverage.id))
+  .map((coverage) => ({
+    id: coverage.id,
+    kind: coverageKindLabel(describeCoverage(coverage).kind),
+    name: describeCoverage(coverage).itemDescription,
+    days: coverage.warrantyDaysSnapshot,
+    standing: coverageStanding(coverage),
+    faulty: !!props.claim.coveredCoverageIds?.includes(coverage.id),
+  })));
+const faultyRows = computed(() => lineRows.value.filter((row) => row.faulty));
 const waitingForMe = computed(
   () => props.claim.status === 'awaiting_customer' && !props.claim.customerResponse,
 );
@@ -180,7 +195,7 @@ async function respond(decision: 'agree' | 'dispute') {
     <WarrantyNextStep :step="nextStep" />
 
     <div class="space-y-2">
-      <h3 class="text-sm font-semibold text-ink-900">Mô tả sự cố</h3>
+      <h3 class="text-sm font-semibold text-ink-900">Sự cố bạn báo</h3>
       <p class="rounded-xl border border-ink-200/60 bg-ink-25/80 px-3.5 py-3 text-sm text-ink-800 whitespace-pre-line leading-relaxed text-pretty">{{ claim.description }}</p>
       <div v-if="claim.evidenceRefs?.length" class="flex flex-wrap gap-2 pt-0.5">
         <button
@@ -208,30 +223,30 @@ async function respond(decision: 'agree' | 'dispute') {
       <p class="text-sm leading-relaxed text-ink-800 text-pretty">{{ claim.resolutionNotes }}</p>
     </div>
 
+    <!-- Kết luận kiểm tra: only after a manager decided. What the technician concluded, which lines are faulty, why. -->
     <section v-if="claim.inspection" class="space-y-3 rounded-xl border border-ink-200/80 bg-ink-25/60 p-4" data-testid="claim-inspection">
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <h3 class="text-sm font-semibold text-ink-900">Kết quả kiểm tra</h3>
+        <h3 class="text-sm font-semibold text-ink-900">Kết luận kiểm tra</h3>
         <span class="inline-flex items-center rounded-[var(--radius-sm)] px-2 py-0.5 text-xs font-semibold" :class="inspectionBadgeClasses">
-          {{ inspectionResultLabels[claim.inspection.result as InspectionResult] ?? 'Chưa xác định' }}
+          {{ customerInspectionLabels[claim.inspection.result as InspectionResult] ?? 'Chưa xác định' }}
         </span>
       </div>
       <p v-if="claim.inspection.result === 'not_covered' && claim.inspection.reasonCode" class="text-sm text-ink-700">
         <span class="font-medium text-ink-900">Lý do:</span>
         {{ notCoveredReasonLabels[claim.inspection.reasonCode as NotCoveredReason] ?? 'Lý do khác' }}
       </p>
-      <p v-if="claim.outcomeCode" class="text-sm text-ink-700" data-testid="claim-outcome">
-        <span class="font-medium text-ink-900">Kết cục:</span>
-        {{ claimOutcomeLabels[claim.outcomeCode as ClaimOutcome] }}
-        <template v-if="claim.outcomeCode === 'unfixed' && claim.refundAmount"> · Đã hoàn <span class="font-num font-semibold text-ink-900">{{ formatCurrencyVND(claim.refundAmount) }}</span> vào ví</template>
-      </p>
-      <div v-if="claim.inspection.findings || claim.inspection.reServiceNotes" class="space-y-1.5 text-sm text-ink-700">
-        <p v-if="claim.inspection.findings" class="whitespace-pre-line">
-          <span class="font-medium text-ink-900">Chẩn đoán:</span> {{ claim.inspection.findings }}
-        </p>
-        <p v-if="claim.inspection.reServiceNotes" class="whitespace-pre-line">
-          <span class="font-medium text-ink-900">Ghi chú sau xử lý:</span> {{ claim.inspection.reServiceNotes }}
-        </p>
+      <div v-if="faultyRows.length" class="space-y-1.5" data-testid="claim-faulty-lines">
+        <p class="text-xs font-semibold text-ink-600">Hạng mục bị lỗi</p>
+        <ul class="space-y-1.5">
+          <li v-for="row in faultyRows" :key="row.id" class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 rounded-lg border border-ink-200/70 bg-white px-3 py-2 text-sm">
+            <span class="font-medium text-ink-900"><span v-if="row.kind" class="mr-1.5 text-xs font-normal text-ink-500">{{ row.kind }} ·</span>{{ row.name }}</span>
+            <span class="text-xs" :class="row.standing.active ? 'text-success-700' : 'text-ink-500'">{{ row.standing.label }}</span>
+          </li>
+        </ul>
       </div>
+      <p v-if="claim.inspection.findings" class="whitespace-pre-line text-sm text-ink-700">
+        <span class="font-medium text-ink-900">Chẩn đoán:</span> {{ claim.inspection.findings }}
+      </p>
       <div v-if="claim.inspection.evidenceRefs?.length" class="space-y-1.5">
         <p class="text-xs font-medium text-ink-600">Ảnh kiểm tra</p>
         <div class="flex flex-wrap gap-2">
@@ -247,21 +262,45 @@ async function respond(decision: 'agree' | 'dispute') {
           </button>
         </div>
       </div>
-      <div v-if="claim.inspection.reServiceEvidenceRefs?.length" class="space-y-1.5">
-        <p class="text-xs font-medium text-ink-600">Ảnh sau xử lý</p>
-        <div class="flex flex-wrap gap-2">
-          <button
-            v-for="(url, idx) in claim.inspection.reServiceEvidenceRefs"
-            :key="url"
-            type="button"
-            class="group relative h-16 w-16 sm:h-18 sm:w-18 overflow-hidden rounded-xl bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600"
-            :aria-label="`Xem ảnh sau xử lý ${idx + 1}`"
-            @click="lightboxPhoto = { url, label: `Ảnh sau xử lý (${idx + 1})` }"
-          >
-            <img :src="url" alt="Ảnh sau xử lý" class="h-full w-full object-cover outline outline-1 -outline-offset-1 outline-black/10 transition-transform duration-150 group-hover:scale-105 motion-reduce:transition-none" />
-          </button>
-        </div>
+    </section>
+
+    <!-- Sau khi xử lý: what the technician did and the photos of the result -->
+    <section v-if="claim.inspection?.reServiceNotes || claim.inspection?.reServiceEvidenceRefs?.length" class="space-y-2.5 rounded-xl border border-ink-200/80 bg-ink-25/60 p-4" data-testid="claim-after-service">
+      <h3 class="text-sm font-semibold text-ink-900">Sau khi xử lý</h3>
+      <p v-if="claim.inspection?.reServiceNotes" class="whitespace-pre-line text-sm text-ink-700">{{ claim.inspection.reServiceNotes }}</p>
+      <div v-if="claim.inspection?.reServiceEvidenceRefs?.length" class="flex flex-wrap gap-2">
+        <button
+          v-for="(url, idx) in claim.inspection.reServiceEvidenceRefs"
+          :key="url"
+          type="button"
+          class="group relative h-16 w-16 sm:h-18 sm:w-18 overflow-hidden rounded-xl bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600"
+          :aria-label="`Xem ảnh sau xử lý ${idx + 1}`"
+          @click="lightboxPhoto = { url, label: `Ảnh sau xử lý (${idx + 1})` }"
+        >
+          <img :src="url" alt="Ảnh sau xử lý" class="h-full w-full object-cover outline outline-1 -outline-offset-1 outline-black/10 transition-transform duration-150 group-hover:scale-105 motion-reduce:transition-none" />
+        </button>
       </div>
+    </section>
+
+    <!-- Bảo hành của đơn này: every line, still covered or not -->
+    <section v-if="lineRows.length" class="space-y-2" data-testid="claim-order-lines">
+      <h3 class="text-sm font-semibold text-ink-900">Bảo hành của đơn này</h3>
+      <ul class="space-y-1.5">
+        <li
+          v-for="row in lineRows"
+          :key="row.id"
+          class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 rounded-lg px-3 py-2 text-sm"
+          :class="row.faulty ? 'border border-brand-200/80 bg-brand-50/60' : 'bg-ink-25/80'"
+        >
+          <span class="font-medium text-ink-900">
+            <span v-if="row.kind" class="mr-1.5 text-xs font-normal text-ink-500">{{ row.kind }} ·</span>{{ row.name }}
+            <span v-if="row.faulty" class="ml-1.5 rounded-full bg-brand-100 px-2 py-0.5 text-[11px] font-semibold text-brand-700">Bị lỗi</span>
+          </span>
+          <span class="text-xs font-num" :class="row.standing.active ? 'text-success-700' : 'text-ink-500'">
+            <template v-if="row.days">{{ row.days }} ngày · </template>{{ row.standing.label }}
+          </span>
+        </li>
+      </ul>
     </section>
 
     <section

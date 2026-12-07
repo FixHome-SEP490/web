@@ -20,6 +20,8 @@ export interface WarrantyVisitProof {
   arrivalResult: 'valid' | 'out_of_geofence' | 'low_accuracy' | 'failed' | null;
   distanceMeters: number | null;
   faceStatus: 'pending' | 'approved' | 'rejected' | null;
+  /** Match with the registered face, 0-100; null when it was not compared (the single-photo upload). */
+  faceSimilarity?: number | null;
   faceClearedAt: string | null;
   beforeCount: number;
   afterCount: number;
@@ -76,8 +78,13 @@ export interface StaffWarrantyClaim extends WarrantyClaimView {
     customerPhone: string;
     /** Part lines of the original invoice: the technician picks the faulty ones for a part fault. */
     partLines?: { id: string; name: string; quantity: number; partSource: string | null }[];
+    /** Every warranty line of the order; the technician ticks the faulty ones, a manager can change them. */
+    warrantyLines?: { id: string; kind: 'labor' | 'part'; name: string; invoiceItemId: string | null; quantity: number; warrantyDays: number; expiresAt: string; status: string; eligible: boolean }[];
   };
+  /** Only claims filed before claims became order-level carry the line the customer picked. */
   coverage: { id: string; itemDescription: string; expiresAt: string } | null;
+  /** The lines the technician found faulty at the inspection (empty until then). */
+  coveredCoverages?: { id: string; itemDescription: string; expiresAt: string }[];
   visit: WarrantyVisitView | null;
   /** The free warranty part and the return of the faulty one. */
   partRequest?: {

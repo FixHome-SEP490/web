@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import { warrantyClaimsApi } from '../src/api/warranty-claims.api';
 import WarrantyClaimCard from '../src/components/customer/WarrantyClaimCard.vue';
-import type { WarrantyClaimView } from '../src/api/orders.api';
+import type { WarrantyClaimView, WarrantyCoverageRecord } from '../src/api/orders.api';
 
 vi.mock('../src/api/warranty-claims.api', () => ({
   warrantyClaimsApi: { getTracking: vi.fn() },
@@ -29,16 +29,46 @@ describe('customer warranty claim card', () => {
   it('shows what the technician found and did once the claim is decided', () => {
     const wrapper = mount(WarrantyClaimCard, { props: { claim: claim({ inspection, outcomeCode: 'fixed' }) } });
     const text = wrapper.get('[data-testid="claim-inspection"]').text();
-    for (const expected of ['Kết quả kiểm tra', 'Được bảo hành: lỗi do linh kiện đã thay', 'Van xả bị hỏng', 'Đã thay van mới', 'Đã khắc phục']) expect(text).toContain(expected);
+    for (const expected of ['Kết luận kiểm tra', 'Được bảo hành miễn phí: lỗi do linh kiện', 'Chẩn đoán', 'Van xả bị hỏng']) expect(text).toContain(expected);
+    expect(wrapper.get('[data-testid="claim-after-service"]').text()).toContain('Đã thay van mới');
+    // The result is said once, in the banner: no separate "Kết cục" line.
+    expect(wrapper.get('[data-testid="warranty-next-step"]').text()).toContain('Đã khắc phục xong');
+    expect(wrapper.text()).not.toContain('Kết cục');
     expect(wrapper.find('img[alt="Ảnh kiểm tra"]').exists()).toBe(true);
     expect(wrapper.find('img[alt="Ảnh sau xử lý"]').exists()).toBe(true);
   });
 
+  it('names the faulty lines and the standing of every line of the order, in the customer\'s words', () => {
+    const FUTURE = new Date(Date.now() + 90 * 86_400_000).toISOString();
+    const PAST = new Date(Date.now() - 86_400_000).toISOString();
+    const coverages = [
+      { id: 'cov-labor', itemType: 'labor', itemDescription: 'Việc 1', warrantyDaysSnapshot: 30, expiresAt: PAST, status: 'active' },
+      { id: 'cov-bearing', itemType: 'parts_equipment', itemDescription: 'Bạc đạn quạt trần', warrantyDaysSnapshot: 90, expiresAt: FUTURE, status: 'active' },
+      { id: 'cov-fan', itemType: 'parts_equipment', itemDescription: 'Bạc thau quạt đứng', warrantyDaysSnapshot: 90, expiresAt: FUTURE, status: 'voided' },
+    ] as unknown as WarrantyCoverageRecord[];
+    const decided = mount(WarrantyClaimCard, { props: { claim: claim({ inspection, outcomeCode: 'fixed', coveredCoverageIds: ['cov-bearing'] }), coverages } });
+    const faulty = decided.get('[data-testid="claim-faulty-lines"]').text();
+    expect(faulty).toContain('Hạng mục bị lỗi');
+    expect(faulty).toContain('Bạc đạn quạt trần');
+    expect(faulty).not.toContain('Việc 1');
+    const lines = decided.get('[data-testid="claim-order-lines"]').text();
+    expect(lines).toMatch(/Bạc đạn quạt trần[\s\S]*Bị lỗi/);
+    expect(lines).toContain('Còn bảo hành đến');
+    expect(lines).toContain('Đã hết hạn');
+    expect(lines).not.toContain('Bạc thau quạt đứng'); // a voided line is not shown unless it is the faulty one
+
+    // Before a manager decided the API sends no faulty lines: nothing is named, the lines are only listed.
+    const pending = mount(WarrantyClaimCard, { props: { claim: claim({ status: 'inspected', inspection: undefined, resolvedAt: null, coveredCoverageIds: [] }), coverages } });
+    expect(pending.find('[data-testid="claim-faulty-lines"]').exists()).toBe(false);
+    expect(pending.get('[data-testid="claim-order-lines"]').text()).not.toContain('Bị lỗi');
+  });
+
   it('gives the reason and the refund when the item could not be fixed or is not covered', () => {
     const unfixed = mount(WarrantyClaimCard, { props: { claim: claim({ inspection, outcomeCode: 'unfixed', refundAmount: 250000 }) } });
-    expect(unfixed.get('[data-testid="claim-inspection"]').text()).toMatch(/Đã hoàn .*250\.000/);
+    expect(unfixed.get('[data-testid="warranty-next-step"]').text()).toContain('Chưa khắc phục được');
+    expect(unfixed.get('[data-testid="warranty-next-step"]').text()).toMatch(/Đã hoàn .*250\.000/);
     const rejected = mount(WarrantyClaimCard, { props: { claim: claim({ status: 'rejected', inspection: { ...inspection, result: 'not_covered', reasonCode: 'customer_misuse', reServiceNotes: null, reServiceEvidenceRefs: null }, outcomeCode: 'rejected' }) } });
-    expect(rejected.get('[data-testid="claim-inspection"]').text()).toContain('Không được bảo hành');
+    expect(rejected.get('[data-testid="claim-inspection"]').text()).toContain('Không thuộc phạm vi bảo hành');
     expect(rejected.get('[data-testid="claim-inspection"]').text()).toContain('Lý do');
     expect(rejected.get('[data-testid="warranty-next-step"]').text()).toContain('Kết quả');
     expect(rejected.get('[data-testid="warranty-next-step"]').text()).not.toContain('Bước tiếp theo');

@@ -95,12 +95,35 @@ describe('technician warranty claim page', () => {
     expect(wrapper.get('[data-testid="tech-warranty-detail-artwork"]').attributes('src')).toBe('/images/ui/warranty-shield.png');
     const text = wrapper.get('[data-testid="warranty-claim-detail"]').text();
     for (const expected of ['#SO-1', 'Sửa đường nước', 'Khách A', '0911222333', '12 Lê Lợi, Quận 1', 'Nhắn tin', 'Gọi điện',
-      'Sửa đường nước', 'Vòi nước lại rò rỉ sau ba ngày', 'Kết luận bạn đã đề xuất', 'Khách sử dụng sai cách', 'Khách tự tháo van', 'Đã ghi nhận kết luận.']) {
+      'Sửa đường nước', 'Vòi nước lại rò rỉ sau ba ngày', 'Kết luận kiểm tra của bạn', 'Khách sử dụng sai cách', 'Khách tự tháo van', 'Đã ghi nhận kết luận.']) {
       expect(text).toContain(expected);
     }
     expect(wrapper.find('img[alt="Ảnh khách hàng gửi kèm"]').exists()).toBe(true);
     expect(text).toContain('Chờ quản lý duyệt kết luận');
     expect(text).toContain('Vòi sen');
+  });
+
+  it('puts the customer request first and names the lines found faulty and the diagnosis in the conclusion', async () => {
+    const wrapper = await mountPage(claim({
+      status: 'inspected',
+      warrantyCoverageId: null,
+      coverage: null,
+      coveredCoverages: [{ id: 'cov-bearing', itemDescription: 'Bạc đạn quạt trần', expiresAt: '2027-03-07T00:00:00.000Z' }],
+      visit: {
+        id: 'v1', status: 'inspected', scheduledAt: null, checkedInAt: '2026-09-30T02:00:00.000Z', proposedResult: 'covered_part',
+        notCoveredReasonCode: null, findings: 'Vòng bi bị mòn', evidenceRefs: null, reServiceNotes: null, reServiceEvidenceRefs: null, completedAt: null,
+      },
+    }));
+    const text = wrapper.get('[data-testid="warranty-claim-detail"]').text();
+    expect(text.indexOf('Yêu cầu của khách')).toBeGreaterThan(-1);
+    expect(text.indexOf('Yêu cầu của khách')).toBeLessThan(text.indexOf('Kết luận kiểm tra của bạn'));
+    const lines = wrapper.get('[data-testid="warranty-covered-lines"]').text();
+    expect(lines).toContain('Hạng mục bị lỗi');
+    expect(lines).toContain('Bạc đạn quạt trần');
+    expect(text).toContain('Chẩn đoán: Vòng bi bị mòn');
+    expect(text).not.toContain('Hạng mục khách yêu cầu');
+    expect(text).not.toContain('Đang yêu cầu');
+    apiClientMock.get.mockReset();
   });
 
   it('lists each warranted item of the order with its own expiry date', async () => {
@@ -123,10 +146,10 @@ describe('technician warranty claim page', () => {
     const list = wrapper.get('[data-testid="warranty-order-coverages"]').text();
     expect(list).toContain('Vòi sen');
     expect(list).toContain('180 ngày');
-    expect(list).toContain('Đang yêu cầu');
+    expect(list).toContain('Khách chọn (cũ)');
     expect(list).toContain('Công lắp đặt');
     expect(list).toContain('30 ngày');
-    expect(list).toContain('Hết hạn');
+    expect(list).toContain('Đã hết hạn');
     apiClientMock.get.mockReset();
   });
 

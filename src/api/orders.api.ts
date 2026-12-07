@@ -280,6 +280,19 @@ export function describeCoverage(coverage: Pick<WarrantyCoverageRecord, 'itemTyp
   return { kind, itemDescription: name || (kind === 'part' ? 'Bảo hành linh kiện' : 'Bảo hành dịch vụ') };
 }
 
+/** The lines a claim covers, by name ("Công sửa, Bạc đạn quạt trần"); undefined while the technician has not named any. */
+export function claimLineLabel(
+  claim: Pick<WarrantyClaimView, 'warrantyCoverageId' | 'coveredCoverageIds'>,
+  coverages: Pick<WarrantyCoverageRecord, 'id' | 'itemType' | 'itemDescription' | 'note'>[],
+): string | undefined {
+  const ids = claim.coveredCoverageIds?.length ? claim.coveredCoverageIds : claim.warrantyCoverageId ? [claim.warrantyCoverageId] : [];
+  const names = ids
+    .map((id) => coverages.find((coverage) => coverage.id === id))
+    .filter((coverage): coverage is NonNullable<typeof coverage> => !!coverage)
+    .map((coverage) => describeCoverage(coverage).itemDescription);
+  return names.length ? names.join(', ') : undefined;
+}
+
 export const coverageKindLabel = (kind: CoverageKind | undefined): string =>
   kind === 'labor' ? 'Công sửa' : kind === 'part' ? 'Linh kiện' : '';
 
@@ -323,7 +336,10 @@ export interface WarrantyCustomerProof {
 export interface WarrantyClaimView {
   id: string;
   serviceOrderId: string;
-  warrantyCoverageId: string;
+  /** Only claims filed before claims became order-level carry a line; the technician names the faulty lines at the inspection. */
+  warrantyCoverageId: string | null;
+  /** The warranty lines the technician found faulty (empty until the inspection). */
+  coveredCoverageIds?: string[];
   status: WarrantyClaimStatus | string;
   description: string;
   evidenceRefs: string[] | null;
@@ -350,7 +366,7 @@ export interface WarrantyClaimView {
   /** The customer may still move the visit (not yet on the way, within the allowed number of moves). */
   canReschedule?: boolean;
   /** Only on the single-claim read: the order the claim is about. */
-  order?: { id: string; code: string } | null;
+  order?: { id: string; code: string; serviceName?: string } | null;
 }
 
 export interface WarrantyInspectionResult {
@@ -365,7 +381,6 @@ export interface WarrantyInspectionResult {
 }
 
 export interface CreateWarrantyClaimPayload {
-  warrantyCoverageId: string;
   description: string;
   evidenceRefs?: string[];
   preferredDate: string;

@@ -9,7 +9,7 @@ import { toast } from 'vue-sonner';
 import { FhButton, FhSkeleton, FhStatusPill, FhTimeline } from '../../components';
 import BookingSessionPicker from '../../components/customer/BookingSessionPicker.vue';
 import WarrantyClaimCard from '../../components/customer/WarrantyClaimCard.vue';
-import { describeCoverage, ordersApi, type WarrantyClaimView, type WarrantyCoverageRecord } from '../../api/orders.api';
+import { claimLineLabel, ordersApi, type WarrantyClaimView, type WarrantyCoverageRecord } from '../../api/orders.api';
 import { useCachedQuery } from '../../composables/useCachedQuery';
 import { queryKeys } from '../../lib/query-keys';
 import { onResync, whileOffline } from '../../services/live-updates';
@@ -59,10 +59,7 @@ watch(
   },
   { immediate: true },
 );
-const coverageLabel = computed(() => {
-  const cov = orderCoverages.value.find((item) => item.id === claim.value?.warrantyCoverageId);
-  return cov ? describeCoverage(cov).itemDescription : undefined;
-});
+const coverageLabel = computed(() => (claim.value ? claimLineLabel(claim.value, orderCoverages.value) : undefined));
 
 // Moving the visit: the same free calendar as when filing, leaving the claim's own session out.
 const moving = ref(false);
@@ -174,7 +171,7 @@ const onCardUpdated = (updated: WarrantyClaimView) => {
               />
               <div class="min-w-0 flex-1">
                 <h1 class="text-[19px] font-bold text-ink-900 text-balance leading-snug tracking-tight sm:text-[22px]">
-                  {{ coverageLabel || 'Yêu cầu bảo hành' }}
+                  {{ claim.order?.serviceName || 'Yêu cầu bảo hành' }}
                 </h1>
                 <p class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-ink-500 sm:text-[13px]">
                   <span v-if="claim.order" class="font-num font-medium text-ink-600 whitespace-nowrap">#{{ claim.order.code }}</span>
@@ -246,7 +243,7 @@ const onCardUpdated = (updated: WarrantyClaimView) => {
       <!-- 2-column responsive workspace matching CustomerOrderDetailPage -->
       <div class="animate-slide-up-delay-2 grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1.45fr)_minmax(20rem,1fr)]">
         <div class="min-w-0 space-y-5">
-          <WarrantyClaimCard :claim="claim" :coverage-label="coverageLabel" hide-header @updated="onCardUpdated" />
+          <WarrantyClaimCard :claim="claim" :coverage-label="coverageLabel" :coverages="orderCoverages" hide-header @updated="onCardUpdated" />
         </div>
 
         <section

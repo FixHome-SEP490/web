@@ -12,7 +12,7 @@ import { useRouter } from 'vue-router';
 import { FhButton, FhPagination, FhSkeleton, FhStatusPill } from '../../components';
 import WarrantyClaimLink from '../../components/customer/WarrantyClaimLink.vue';
 import WarrantyClaimModal from '../../components/customer/WarrantyClaimModal.vue';
-import { ordersApi, type OrderWarrantyGroup, type WarrantyClaimView } from '../../api/orders.api';
+import { claimLineLabel, ordersApi, type OrderWarrantyGroup, type WarrantyClaimView } from '../../api/orders.api';
 import { usePagedList } from '../../composables/usePagedList';
 import { useCacheUpdates } from '../../composables/useCachedQuery';
 import { affectedBy, queryKeys } from '../../lib/query-keys';
@@ -153,12 +153,7 @@ const handleKeydown = (event: KeyboardEvent) => {
     closeHistoryModal();
   }
 };
-const busyCoverageIds = (order: OrderWarrantyGroup) =>
-  order.claims.filter((claim) => isOpenClaim(claim.status)).map((claim) => claim.warrantyCoverageId);
-const allCoveragesBusy = (order: OrderWarrantyGroup) =>
-  order.coverages.every((coverage) => busyCoverageIds(order).includes(coverage.id));
-const coverageLabel = (order: OrderWarrantyGroup, claim: WarrantyClaimView) =>
-  order.coverages.find((coverage) => coverage.id === claim.warrantyCoverageId)?.itemDescription;
+const coverageLabel = (order: OrderWarrantyGroup, claim: WarrantyClaimView) => claimLineLabel(claim, order.coverages);
 
 const needsReply = (order: OrderWarrantyGroup) => order.claims.some(claimNeedsCustomerResponse);
 
@@ -573,8 +568,8 @@ onUnmounted(() => {
             variant="secondary"
             size="sm"
             class="shrink-0"
-            :disabled="allCoveragesBusy(order)"
-            :title="allCoveragesBusy(order) ? 'Mọi hạng mục đang có yêu cầu chưa xử lý xong' : 'Gửi yêu cầu bảo hành'"
+            :disabled="hasOpenClaim(order)"
+            :title="hasOpenClaim(order) ? 'Đơn này đang có yêu cầu bảo hành chưa xử lý xong' : 'Gửi yêu cầu bảo hành'"
             @click="openClaimModal(order)"
           >
             {{ order.hasActiveCoverage ? 'Yêu cầu bảo hành' : 'Gửi yêu cầu (sau hạn)' }}
@@ -600,7 +595,7 @@ onUnmounted(() => {
       :service-name="selectedOrderForClaim.serviceName"
       :technician-name="selectedOrderForClaim.technicianName"
       :coverages="selectedOrderForClaim.coverages"
-      :busy-coverage-ids="busyCoverageIds(selectedOrderForClaim)"
+      :has-open-claim="hasOpenClaim(selectedOrderForClaim)"
       @close="showClaimModal = false"
       @submitted="onClaimSubmitted"
     />

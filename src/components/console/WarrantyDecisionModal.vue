@@ -34,6 +34,9 @@ const overrideReason = ref('');
 const reviewValid = ref(true);
 const reviewNote = ref('');
 const partSearch = ref('');
+// The warranty lines the claim covers: what the technician named, which the manager can change.
+const coveredIds = ref<string[]>([]);
+const initialCoveredIds = ref<string[]>([]);
 // The manager normally just approves what the technician proposed; changing it is the exception.
 const changing = ref(false);
 const partOptions = ref<FixHomePart[]>([]);
@@ -57,6 +60,20 @@ const workmanship = computed(() => result.value === 'covered_workmanship');
 const faultyLines = computed(() => {
   const ids = new Set(props.claim?.visit?.faultyInvoiceItemIds ?? []);
   return (props.claim?.order.partLines ?? []).filter((line) => ids.has(line.id));
+});
+const eligibleLines = computed(() => (props.claim?.order.warrantyLines ?? []).filter((line) => line.eligible));
+const showCoveredLines = computed(() => props.mode === 'approve' && !notCovered.value && eligibleLines.value.length > 0);
+const coveredChanged = computed(() => {
+  const now = [...coveredIds.value].sort().join(',');
+  return now !== [...initialCoveredIds.value].sort().join(',');
+});
+// A manager who changes the result starts that result's lines again (workmanship: the labor lines; part: none until picked).
+watch(result, (value) => {
+  if (!open.value || value === proposal.value) {
+    coveredIds.value = [...initialCoveredIds.value];
+    return;
+  }
+  coveredIds.value = value === 'covered_workmanship' ? eligibleLines.value.filter((line) => line.kind === 'labor').map((line) => line.id) : [];
 });
 const unfixed = computed(() => outcome.value === 'unfixed');
 // A claim concluded "not covered" can only be closed as rejected (the backend enforces it too). The queue row has no decision block, so this only shows on the detail page.
@@ -87,6 +104,8 @@ watch(open, (isOpen) => {
   reviewNote.value = '';
   changing.value = false;
   partSearch.value = '';
+  initialCoveredIds.value = (props.claim.coveredCoverages ?? []).map((line) => line.id);
+  coveredIds.value = [...initialCoveredIds.value];
   partOptions.value = [];
   partId.value = '';
   partQty.value = 1;
@@ -128,6 +147,10 @@ function validate(mode: WarrantyDecisionMode): string {
   if (mode === 'reject' && customerNote.value.trim().length < MIN_NOTE) {
     return `Vui lòng nhập nội dung giải thích cho khách hàng (ít nhất ${MIN_NOTE} ký tự).`;
   }
+  if (mode === 'approve' && showCoveredLines.value) {
+    if (!coveredIds.value.length) return 'Chọn ít nhất một hạng mục được bảo hành.';
+    if (result.value === 'covered_part' && !eligibleLines.value.some((line) => line.kind === 'part' && coveredIds.value.includes(line.id))) return 'Lỗi linh kiện cần chọn ít nhất một linh kiện.';
+  }
   if (mode === 'approve' && overriding.value && overrideReason.value.trim().length < MIN_NOTE) {
     return `Vui lòng ghi lý do đổi kết luận của kỹ thuật viên (ít nhất ${MIN_NOTE} ký tự).`;
   }
@@ -150,6 +173,7 @@ async function run(claim: StaffWarrantyClaim, mode: WarrantyDecisionMode): Promi
       ...(notCovered.value ? { reasonCode: reasonCode.value } : {}),
       ...(customerNote.value.trim() ? { customerNote: customerNote.value.trim() } : {}),
       ...(overriding.value ? { overrideReason: overrideReason.value.trim() } : {}),
+      ...(showCoveredLines.value && (coveredChanged.value || overriding.value) ? { coveredCoverageIds: coveredIds.value } : {}),
       ...(workmanship.value && partId.value ? { replacementParts: [{ partCatalogId: partId.value, quantity: partQty.value }] } : {}),
     });
   }
@@ -284,6 +308,19 @@ async function submit() {
                 :class="consoleTextarea"
               ></textarea>
             </div>
+            <fieldset v-if="showCoveredLines" class="space-y-1.5" data-testid="approve-covered-lines">
+              <legend class="text-xs font-medium text-ink-700 mb-1">Hạng mục được bảo hành (tiền hoàn mặc định tính theo các dòng này)</legend>
+              <label
+                v-for="line in eligibleLines"
+                :key="line.id"
+                class="flex items-center gap-2 p-2.5 rounded-[var(--radius-sm)] border text-xs cursor-pointer"
+                :class="coveredIds.includes(line.id) ? 'border-brand-600 bg-brand-50/70' : 'border-ink-200 bg-white'"
+              >
+                <input v-model="coveredIds" type="checkbox" :value="line.id" class="accent-brand-600" />
+                <span class="min-w-0 flex-1"><span class="mr-1 text-ink-500">{{ line.kind === 'part' ? 'Linh kiện' : 'Công sửa' }} ·</span>{{ line.name }}</span>
+                <span v-if="initialCoveredIds.includes(line.id)" class="text-ink-500">Thợ chọn</span>
+              </label>
+            </fieldset>
             <div v-if="result === 'covered_part' && faultyLines.length" class="space-y-1 p-3 rounded-[var(--radius-sm)] border border-ink-200 bg-ink-50/40" data-testid="faulty-lines">
               <p class="text-xs font-medium text-ink-700">Kỹ thuật viên báo linh kiện hỏng</p>
               <ul class="text-sm text-ink-900">

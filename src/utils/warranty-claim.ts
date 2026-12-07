@@ -1,5 +1,6 @@
-import type { FaultyPartStatus } from '../api/part-requests.api';
-import { formatDateTimeVN } from './formatters';
+import type { FaultyPartStatus, PartRequest, PartRequestItem } from '../api/part-requests.api';
+import { vnDateTimeString } from './vn-time';
+import { formatCurrencyVND, formatDateTimeVN, formatDateVN } from './formatters';
 
 export type WarrantyClaimStatus =
   | 'submitted'
@@ -202,6 +203,76 @@ export const faultyBucket = (lines: FaultyLine[]): 'waiting' | 'partial' | 'to_s
   return 'done';
 };
 
+const FAULTY_OPEN: FaultyPartStatus[] = ['awaiting', 'partial'];
+
+export const faultyStatusOf = (item: Pick<PartRequestItem, 'faultyStatus'>): FaultyPartStatus => item.faultyStatus ?? 'awaiting';
+
+/** Faulty units the warehouse has not counted in yet. */
+export const faultyMissingUnits = (r: Pick<PartRequest, 'items'>) =>
+  r.items.reduce((sum, item) => sum + (FAULTY_OPEN.includes(faultyStatusOf(item)) ? item.quantity - (item.faultyReceivedQty ?? 0) : 0), 0);
+
+export const isFaultyOverdue = (r: Pick<PartRequest, 'items' | 'faultyReturnDueAt'>) =>
+  !!r.faultyReturnDueAt && new Date(r.faultyReturnDueAt).getTime() < Date.now() && faultyMissingUnits(r) > 0;
+
+export type FaultyListBucket = ReturnType<typeof faultyBucket> | 'overdue';
+export const faultyBucketOf = (r: Pick<PartRequest, 'items' | 'faultyReturnDueAt'>): FaultyListBucket =>
+  (isFaultyOverdue(r) ? 'overdue' : faultyBucket(r.items));
+
+export const faultyBucketLabels: Record<FaultyListBucket, string> = {
+  overdue: 'Quá hạn nộp', waiting: 'Chờ xác nhận nhận', partial: 'Nhận thiếu', to_ship: 'Chờ gửi hãng', at_manufacturer: 'Đang ở hãng', done: 'Đã có kết quả',
+};
+
+export const faultyBucketTone = (r: Pick<PartRequest, 'items' | 'faultyReturnDueAt'>): string => {
+  const bucket = faultyBucketOf(r);
+  return faultyToneClasses[bucket === 'overdue' ? 'danger' : bucket === 'waiting' ? 'neutral' : bucket === 'at_manufacturer' ? 'info' : bucket === 'done' ? 'success' : 'warning'];
+};
+
+export const faultyProgress = (r: Pick<PartRequest, 'items'>) => {
+  const total = r.items.reduce((sum, i) => sum + i.quantity, 0);
+  const got = r.items.reduce((sum, i) => sum + (i.faultyReceivedQty ?? 0), 0);
+  return { got, total, pct: total ? Math.round((got / total) * 100) : 0 };
+};
+
+export const faultyDueText = (r: Pick<PartRequest, 'items' | 'faultyReturnDueAt' | 'faultyReturnChargedAt'>) => {
+  if (!r.faultyReturnDueAt) return 'Chờ thợ nhận linh kiện thay thế';
+  if (faultyMissingUnits(r) === 0) return 'Đã nhận đủ';
+  const overdue = isFaultyOverdue(r);
+  return `${overdue ? 'Quá hạn nộp' : 'Hạn nộp'} ${vnDateTimeString(r.faultyReturnDueAt)}${overdue && r.faultyReturnChargedAt ? ', đã trừ ví phần chưa nhận' : ''}`;
+};
+
+/** The four steps a faulty part goes through; the first one not done is the current step. */
+export const faultySteps = (r: Pick<PartRequest, 'items' | 'faultyReturnedAt'>) => {
+  const all = r.items.map(faultyStatusOf);
+  const counted = all.every((s) => !FAULTY_OPEN.includes(s));
+  const sent = all.every((s) => ['sent_to_manufacturer', 'manufacturer_accepted', 'manufacturer_rejected'].includes(s));
+  const judged = all.every((s) => ['manufacturer_accepted', 'manufacturer_rejected'].includes(s));
+  const flags = [!!r.faultyReturnedAt || counted, counted, sent, judged];
+  const current = flags.findIndex((done) => !done);
+  return ['Thợ nộp', 'Kho nhận', 'Gửi hãng', 'Kết quả hãng'].map((label, index) => ({ label, done: flags[index], current: index === current }));
+};
+
+export type FaultyHistoryEntry = { id: string; at: string; action: string; description: string; partName?: string; quantity?: number; tone: FaultyTone };
+
+/** Timeline built from the timestamps already on the request and its lines, newest first. */
+export const buildFaultyHistory = (r: PartRequest): FaultyHistoryEntry[] => {
+  const out: FaultyHistoryEntry[] = [];
+  if (r.faultyReturnedAt) out.push({ id: 'returned', at: r.faultyReturnedAt, action: 'Thợ báo đã nộp linh kiện hỏng', description: 'Chờ kho đếm và xác nhận nhận.', tone: 'info' });
+  for (const item of r.items) {
+    const name = item.partNameSnapshot;
+    if (item.faultyReceivedAt && (item.faultyReceivedQty ?? 0) > 0) {
+      out.push({ id: `recv-${item.id}`, at: item.faultyReceivedAt, action: 'Kho xác nhận đã nhận', description: faultyReceivedText(item), partName: name, quantity: item.faultyReceivedQty, tone: 'success' });
+    }
+    if (item.faultySentAt) out.push({ id: `sent-${item.id}`, at: item.faultySentAt, action: 'Đã gửi hãng', description: 'Chờ hãng phán quyết.', partName: name, quantity: item.faultyReceivedQty, tone: 'info' });
+    if (item.faultyResolvedAt) {
+      const ok = item.faultyStatus === 'manufacturer_accepted';
+      out.push({ id: `done-${item.id}`, at: item.faultyResolvedAt, action: ok ? 'Hãng chấp nhận (lỗi nhà sản xuất)' : 'Hãng từ chối (lỗi lắp đặt)', description: item.faultyResultNote || '', partName: name, tone: ok ? 'success' : 'danger' });
+    }
+  }
+  if (r.faultyInspectedAt) out.push({ id: 'inspected', at: r.faultyInspectedAt, action: 'Kết luận kiểm tra', description: r.faultyInspectionNote || '', tone: 'neutral' });
+  if (r.faultyReturnChargedAt) out.push({ id: 'charged', at: r.faultyReturnChargedAt, action: 'Quá hạn nộp, đã trừ ví', description: 'Giá linh kiện chưa nhận được trừ vào ví thợ; kho nhận sẽ hoàn lại phần tương ứng.', tone: 'danger' });
+  return out.sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime());
+};
+
 export const faultyInspectionLabels = {
   manufacturer: 'Lỗi nhà sản xuất, FixHome chịu',
   installation: 'Do lắp đặt, kỹ thuật viên trả tiền',
@@ -232,6 +303,23 @@ export const claimOutcomeLabels: Record<ClaimOutcome, string> = {
   rejected: 'Không được bảo hành',
 };
 
+/** The inspection result in the customer's words (the labels above are the technician's and the manager's). */
+export const customerInspectionLabels: Record<InspectionResult, string> = {
+  covered_workmanship: 'Được bảo hành miễn phí: lỗi do công sửa chữa',
+  covered_part: 'Được bảo hành miễn phí: lỗi do linh kiện',
+  not_covered: 'Không thuộc phạm vi bảo hành',
+};
+
+/** One warranty line's standing today: "Còn bảo hành đến 07/03/2027 (còn 90 ngày)", "Đã hết hạn", "Đã hủy bảo hành". */
+export function coverageStanding(coverage: { status?: string | null; expiresAt: string }, now = Date.now()): { label: string; active: boolean } {
+  const status = String(coverage.status ?? '').toLowerCase();
+  if (status === 'voided') return { label: 'Đã hủy bảo hành', active: false };
+  const until = Date.parse(coverage.expiresAt);
+  if (status === 'expired' || !Number.isFinite(until) || until <= now) return { label: `Đã hết hạn (${formatDateVN(coverage.expiresAt)})`, active: false };
+  const left = Math.max(1, Math.ceil((until - now) / 86_400_000));
+  return { label: `Còn bảo hành đến ${formatDateVN(coverage.expiresAt)} (còn ${left} ngày)`, active: true };
+}
+
 export type NextStep = { title: string; text: string; tone: ClaimTone; urgent: boolean; done?: boolean };
 
 /** What the customer should expect or do next, in one place for the card and the order summary. */
@@ -240,6 +328,8 @@ export function customerNextStep(claim: {
   customerResponse?: 'agreed' | 'disputed' | null;
   awaitingPrompt?: 'conclusion' | 'completion' | null;
   inspectionScheduledAt?: string | null;
+  outcomeCode?: ClaimOutcome | null;
+  refundAmount?: number | null;
 }): NextStep {
   const step = (title: string, text: string, tone: ClaimTone, urgent = false): NextStep => ({ title, text, tone, urgent });
   switch (claim.status) {
@@ -262,10 +352,13 @@ export function customerNextStep(claim: {
         : step('Cần bạn phản hồi kết luận', 'Hãy xem kết luận kiểm tra bên dưới rồi đồng ý hoặc phản đối.', 'warning', true);
     case 'disputed':
       return step('Đang xem xét phản đối của bạn', 'Quản lý dịch vụ sẽ liên hệ khi có hướng xử lý.', 'info');
+    // A closed claim says how it ended, once: this banner is the result (there is no second "outcome" line).
     case 'resolved':
-      return { ...step('Đã hoàn tất bảo hành', '', 'success'), done: true };
+      return claim.outcomeCode === 'unfixed'
+        ? { ...step('Chưa khắc phục được', claim.refundAmount ? `Đã hoàn ${formatCurrencyVND(claim.refundAmount)} vào ví FixHome của bạn.` : 'Quản lý dịch vụ đã hoàn tiền cho bạn.', 'warning'), done: true }
+        : { ...step('Đã khắc phục xong', 'Yêu cầu bảo hành đã hoàn tất.', 'success'), done: true };
     case 'rejected':
-      return { ...step('Yêu cầu không được bảo hành', '', 'neutral'), done: true };
+      return { ...step('Không thuộc phạm vi bảo hành', 'Yêu cầu đã được đóng, xem lý do ở phần kết luận bên dưới.', 'neutral'), done: true };
     default:
       return step('Trạng thái chưa xác định', '', 'neutral');
   }
