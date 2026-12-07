@@ -554,7 +554,7 @@ describe('part-requests.api P1 return contract', () => {
     expect(rows[0].partRequestItemId).toBe('i-1');
   });
 
-  it('POST declare-return and accept-return send quantity, expectedVersion and idempotencyKey', async () => {
+  it('declaring sends a return request; accept-return sends quantity, expectedVersion and idempotencyKey', async () => {
     const { partRequestsApi: api } = await loadActualApi();
     apiClientMock.post.mockResolvedValue({ data: { data: null } });
 
@@ -563,9 +563,11 @@ describe('part-requests.api P1 return contract', () => {
       expectedVersion: 4,
       idempotencyKey: 'declare-test-key',
     });
-    expect(apiClientMock.post).toHaveBeenCalledWith('/part-requests/pr-1/items/i-1/declare-return', {
+    // Every declaration is one request the manager reviews.
+    expect(apiClientMock.post).toHaveBeenCalledWith('/part-returns/requests', {
+      partRequestId: 'pr-1',
+      partRequestItemId: 'i-1',
       quantity: 2,
-      expectedVersion: 4,
       idempotencyKey: 'declare-test-key',
     });
 

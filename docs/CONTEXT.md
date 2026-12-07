@@ -1,6 +1,6 @@
 # Context repo web — FixHome
 
-> Cập nhật lần cuối: 2026-12-06 14:23 (UTC+7) · Người cập nhật (git): ToanAltF4 · Nhánh: chore/web-audit-fix
+> Cập nhật lần cuối: 2026-12-06 22:39 (UTC+7) · Người cập nhật (git): Hgnv11 · Nhánh: dev
 
 ## 0. Quy tắc cập nhật file này (bắt buộc)
 
@@ -508,7 +508,7 @@ Role trong web là enum viết hoa `UserRole`; `auth.store` đổi role viết t
 
 - W3 Admin B3a source-only, đối chiếu controller/DTO/service/store Backend và mục 14 `WAREHOUSE_W3_FINANCE_CONTRACT.md`: `/admin/w3-delivery-policy/{current,history,drafts,preview}`; PATCH `/drafts/:id` tạo snapshot UUID mới. Create dùng `expectedRevision:0`, revise/preview dùng revision đã đọc. Preview gửi draftId và mẫu nhập thủ công với tuổi bằng chứng nullable; không đọc hóa đơn/đề xuất thật. History trả tối đa 20 snapshot mới nhất, phân trang cũ hơn bằng `beforeRevision`; Web kiểm thứ tự revision, ID, status DRAFT và blockers trước khi hiển thị. Không có ACTIVE/RETIRED/effective API. Mọi phản hồi giữ mode preview, finance BLOCKED, effectivePolicy null và đủ sáu blockers. Backend PR #197 vẫn là draft; DEV, migration 0006, HTTP/DB và financial activation NOT VERIFIED.
 
-- Lịch sử cựu phân công: `GET /service-orders/my?page&pageSize&history=withdrawn` chỉ kỹ thuật viên, không kết hợp status/stage hoặc `excludeVisitGroups`. Backend trả từng HistoricalOrderSummary kể cả child trong VisitGroup, không chạy sweep trễ ở nhánh này. Web chỉ giữ `id, code, status, createdAt, completedAt, cancelledAt, historical` và cặp `workStopped=true/operationalDisposition=STOPPED` có chứng cứ; từ chối ID/status/shape lạ, không fallback sang live order. Không có group/customer/booking metadata trong DTO mới. Đối chiếu source Backend writer; rollout Backend trước Web, runtime chưa kiểm chứng.
+- Lịch sử cựu phân công: `GET /service-orders/my?page&pageSize&history=withdrawn` chỉ kỹ thuật viên, không kết hợp status/stage hoặc `excludeVisitGroups`. Backend trả từng HistoricalOrderSummary kể cả child trong VisitGroup, không chạy sweep trễ ở nhánh này. Web chỉ giữ `id, code, status, createdAt, completedAt, cancelledAt, historical, serviceName, cancelledBy, cancelReason` và cặp `workStopped=true/operationalDisposition=STOPPED` có chứng cứ; từ chối ID/status/shape lạ, không fallback sang live order. Không có group/customer/booking metadata trong DTO mới. Đối chiếu source Backend writer; rollout Backend trước Web, runtime chưa kiểm chứng.
 
 - Group stop (nguồn worktree Backend đang viết ngày 01/11/2026): `GET /visit-groups/:id/contact-readiness?selectedOrderId=...` trả `contactCount`, `notificationSent`, `callsSpaced`, `nextCallAt`, `nextEligibleAt`, `serverNow`, `ready`. `POST /visit-groups/:id/contact-attempt` nhận `selectedOrderId, commandId, kind` (`CALL_ATTEMPT|IN_APP_NOTIFICATION`), trả thêm `evidenceId, recordedAt, callConnectionVerified=false`. `POST /visit-groups/:id/cannot-continue` nhận `selectedOrderId, commandId, reasonClass, reasonCode, reason, photoEvidenceIds`; Web chỉ gửi hai lý do nhóm với `non_technician_exception`, mô tả trim 10–2.000 ký tự, tối đa 3 UUID ảnh. Kết quả xác minh `groupId/commandId`, `stopped`, `preserved`, giữ nghĩa vụ cũ và không tự áp trách nhiệm. GET `/:id/stop-incidents` chỉ cho SM/Admin; Web không dùng endpoint này cho thợ.
 - Đặt lại gián đoạn: `GET /bookings/:id/interruption-draft?sourceBookingIds=<UUID,UUID>` dùng subset 1–5 ID không trùng, chứa anchor; Web từ chối draft thiếu/thừa nguồn. POST `interruption-rebook` dùng `items` tương ứng đúng subset cùng `sourceCaseId`, địa chỉ, phạm vi/giá mới và idempotency hiện có. `mode` tùy chọn: bỏ trống/`scheduled` cần `date` + `slot`; `urgent` phải bỏ cả hai, Backend tự tính cửa sổ tới ngay như booking thường. Đã đối chiếu source Backend writer, runtime CHƯA KIỂM CHỨNG. Không đưa máy đang mở hoặc máy được bảo vệ vào subset.
@@ -653,12 +653,15 @@ Role trong web là enum viết hoa `UserRole`; `auth.store` đổi role viết t
 - Tích hợp Web T4b + T3c trên nhánh `foxonworld/fixhome-platform-first-web-integration-20261029` giữ cả luồng gián đoạn/đặt lại điền sẵn T4b và nhóm linh kiện lịch sử chỉ đọc T3c; conflict chỉ ở `docs/CONTEXT.md`. Focused và full gate đã chạy; chưa push, chưa release, signed-in E2E, Browser và Backend DEV CHƯA KIỂM CHỨNG. Chi tiết `docs/PLATFORM-FIRST-WEB-INTEGRATION-REVIEW.md`.
 
 ## 9. Nhật ký cập nhật context
+- 2026-12-06 22:39 (UTC+7) | Hgnv11 | dev | Console SM nhận khai trả của thợ bằng cách duyệt yêu cầu đang chờ (OrderReturnDialog mở PartReturnReviewModal, dòng cũ khai ở sổ vẫn nhận bằng accept-return); nút Hoàn trả sáng khi có yêu cầu chờ; nhãn dòng "Chờ hoàn trả" và "Cần trả lại".
+- 2026-12-06 21:33 (UTC+7) | Hgnv11 | dev | Mọi khai trả linh kiện của thợ đi qua POST /part-returns/requests (declareReturn chỉ còn là lối gọi tắt), số khai tối đa trừ cả yêu cầu đang chờ (pendingRequestQty); hàng đợi SM chỉ nhận phần khai ở sổ, yêu cầu chờ duyệt ở tab Yêu cầu.
 - 2026-12-06 14:23 (UTC+7) | ToanAltF4 | chore/web-audit-fix | Cập nhật bản vá thư viện (follow-redirects 1.16.3, source-map-js 1.3.0, socket.io-client 4.8.4, engine.io-client 6.6.8) theo npm audit, không đổi code
-
+- 2026-12-06 13:25 (UTC+7) | Hgnv11 | dev | Thẻ và trang chi tiết đơn cũ của thợ hiện tên dịch vụ, giờ hủy và ai hủy/lý do (cancelledBy, cancelReason).
 - 2026-12-05 13:50 (UTC+7) | ToanAltF4 | sec/captcha-monitor | Captcha Turnstile ở đăng nhập/đăng ký/quên mật khẩu và trang admin Giám sát bảo mật (SEP-184)
-
 - 2026-12-05 12:04 (UTC+7) | hoangtruong01 | hoang_lc | Sửa trạng thái thống kê và kết quả request cũ của hai bảng hoàn trả
-
+- 2026-12-04 17:41 (UTC+7) | Hgnv11 | dev | PO 04/12: thiết bị giá cố định trong lượt nhiều thiết bị không còn báo giá chính thức; trang công việc của thợ bỏ form báo giá một dòng tiền công cho máy giá cố định của lượt (skipsQuote áp dụng cho mọi đơn FIXED_PRICE), đồng bộ backend
+- 2026-12-04 00:32 (UTC+7) | Hgnv11 | dev | Bước 1 đăng ký thợ khóa số điện thoại đã xác thực OTP (dùng phoneVerified từ onboarding status)
+- 2026-12-03 23:05 (UTC+7) | Hgnv11 | dev | Bước 3 đăng ký thợ gửi các giấy tờ chờ song song thay vì lần lượt; API không đổi
 - 2026-11-30 14:17 (UTC+7) | Lạc Vỹ | LacVy | Tinh gọn UI chi tiết bảo hành Console sang bố cục 2 cột, bỏ lặp chữ và sửa lỗi timeline khi SM từ chối trên cả Console lẫn Khách hàng
 - 2026-11-30 10:14 (UTC+7) | Lạc Vỹ | LacVy | Sửa skeleton bảng không khớp cột ở Bảo hành Console, sửa skeleton bị giật khi đổi tab ở Linh kiện cần trả của thợ và bổ sung unit test
 - 2026-11-30 09:12 (UTC+7) | Lạc Vỹ | LacVy | Đồng bộ và thu gọn UI chi tiết bảo hành Khách hàng & Kỹ thuật viên, thêm ảnh badge bảo hành 3D và làm gọn cột tiến trình
@@ -690,9 +693,3 @@ Role trong web là enum viết hoa `UserRole`; `auth.store` đổi role viết t
 - 2026-11-24 20:39 (UTC+7) | Lạc Vỹ | LacVy | Sửa stepper và lỗi 404/409 luồng giao linh kiện W3 có phí/0 ₫ (ConsolePartRequestsPage, DeliveryOperationsPanel, DeliveryTermsPanel), đồng thời mở thêm linh kiện trước sửa và thu gọn UI giao nhận/điều khoản 70/30 cho khách và thợ
 - 2026-11-23 17:00 (UTC+7) | Lạc Vỹ | LacVy | Đồng bộ giao diện và luồng tải lại giữa khách và thợ tại TechnicianJobDetailPage, CustomerOrderDetailPage, CustomerVisitPage, BookingCandidatesPage, TechnicianPartReturnsPage và ReviewTechnicianModal
 - 2026-11-22 16:14 (UTC+7) | Hgnv11 | dev | Trang Linh kiện cần trả của thợ hiện linh kiện hỏng cần nộp của bảo hành
-- 2026-11-22 15:17 (UTC+7) | Hgnv11 | dev | Bảo hành web: thợ nhận và khai dùng linh kiện thay thế, khoá báo xong khi chưa khai, realtime trang chi tiết, khách xem kết quả kiểm tra
-- 2026-11-22 13:12 (UTC+7) | ToanAltF4 | feat/sm-per-account-permissions | BUG 261: trang phân quyền SM chọn từng tài khoản, nút về mặc định theo vai trò; menu SM ẩn theo quyền thực
-- 2026-11-22 11:35 (UTC+7) | ToanAltF4 | fix/final-2211 | Hoá đơn hiện giảm voucher và số thực trả; mô tả bảo hành phải có chữ hoặc số; ô Đã hoàn tất của thợ đọc meta.completedQty; lối Nhận linh kiện bảo hành ở trang bảo hành thợ; console nối socket, trang linh kiện/trả linh kiện/bảo hành/chi tiết đơn của SM tự làm mới; lỗi 5xx không còn in câu của máy chủ, câu chung 'Có lỗi xảy ra, vui lòng thử lại sau.', bỏ (HTTP n) ở hàng hỗ trợ
-- 2026-11-22 02:36 (UTC+7) | ToanAltF4 | fix/console-forms-2211 | Gộp dev vào fix/console-forms-2211 (CONTEXT.md: giữ dòng nhật ký hai bên)
-- 2026-11-22 02:02 (UTC+7) | ToanAltF4 | fix/flow-2211-customer-text | Mô tả dài liền ở bước Kiểm tra lần cuối xuống dòng thay vì đè nút Sửa; ghi chú tự nhận việc trên tiến trình đơn hiện tiếng Việt thay câu tiếng Anh
-- 2026-11-22 01:47 (UTC+7) | ToanAltF4 | fix/flow-2211-parts-warranty | Thợ ghi được linh kiện bảo hành đã dùng/hoàn trả sau khi đơn xong (trước đó không báo hoàn tất bảo hành được), nhãn Bảo hành, ẩn lý do tiếng Anh; số lượng yêu cầu linh kiện nguyên 1-100, Hủy bỏ xoá nháp, mã bàn giao tối đa 128; ẩn khung W3 Chưa đủ điều kiện với đơn giao kiểu cũ

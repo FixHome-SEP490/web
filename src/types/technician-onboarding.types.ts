@@ -80,6 +80,8 @@ export interface OnboardingStatusResponse {
   gender?: Gender;
   citizenIdNumber?: string;
   phoneNumber?: string;
+  /** Số đã xác thực OTP: bước 1 giữ nguyên. */
+  phoneVerified?: boolean;
   yearsExperience?: number;
   bio?: string;
   selectedServiceIds?: string[];

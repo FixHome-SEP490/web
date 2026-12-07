@@ -395,7 +395,7 @@ const pendingUsage = computed(() => partRequests.value
   .reduce((count, pr) => count + pr.items.filter(item => item.partSource === 'fixhome' && (!item.usageStatus || item.usageStatus === 'pending')).length, 0));
 watch(pendingUsage, count => emit('pending-usage', count), { immediate: true });
 const returnSummary = computed(() => returnRecords.value.reduce((totals, record) => {
-  const declaredWaiting = Math.max(0, record.declaredQty - record.managerAcceptedQty);
+  const declaredWaiting = partCustodyQuantities(record).awaitingManager;
   totals.needDeclare += Math.max(0, record.outstandingQty - declaredWaiting);
   totals.awaitingManager += Math.min(record.outstandingQty, declaredWaiting);
   return totals;

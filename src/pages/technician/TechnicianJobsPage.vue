@@ -15,7 +15,7 @@ import {
   FhSkeleton,
   FhStatusPill,
 } from '../../components';
-import { ordersApi, historicalPill, isHistoricalOrder, isReleasedJob, type HistoricalOrderItem, type ServiceOrderItem, type TechnicianOrderItem } from '../../api/orders.api';
+import { ordersApi, historicalPill, historicalCancelNote, isHistoricalOrder, isReleasedJob, type HistoricalOrderItem, type ServiceOrderItem, type TechnicianOrderItem } from '../../api/orders.api';
 import { visitGroupsApi, type VisitGroupAssignedPageItem, type VisitGroupPageDevice } from '../../api/visit-groups.api';
 import { usePagedList } from '../../composables/usePagedList';
 import { useCacheUpdates, useCachedQuery } from '../../composables/useCachedQuery';
@@ -558,7 +558,9 @@ onUnmounted(() => {
                     <FhStatusPill :status="historicalPill(row.old).status" :label="historicalPill(row.old).label" />
                     <span class="font-num text-xs text-ink-500 whitespace-nowrap">{{ vnDateString(row.old.createdAt) }}</span>
                   </span>
-                  <span class="block text-sm text-ink-500">{{ isReleasedJob(row.old) ? 'Bạn không còn phụ trách đơn này, chỉ xem tóm tắt.' : 'Đơn cũ, chỉ xem tóm tắt.' }}</span>
+                  <span v-if="row.old.serviceName" class="block text-sm text-ink-700">{{ row.old.serviceName }}</span>
+                  <span v-if="row.old.status === 'CANCELLED' && row.old.cancelledAt" class="block font-num text-xs text-ink-500">Hủy lúc: {{ vnDateTimeString(row.old.cancelledAt) }}</span>
+                  <span class="block text-sm text-ink-500">{{ historicalCancelNote(row.old) ?? (isReleasedJob(row.old) ? 'Bạn không còn phụ trách đơn này, chỉ xem tóm tắt.' : 'Đơn cũ, chỉ xem tóm tắt.') }}</span>
                 </span>
                 <ChevronRight :size="18" class="shrink-0 text-ink-400" aria-hidden="true" />
               </button>
