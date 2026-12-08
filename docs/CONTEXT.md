@@ -1,6 +1,6 @@
 # Context repo web — FixHome
 
-> Cập nhật lần cuối: 2026-12-08 04:10 (UTC+7) · Người cập nhật (git): Hgnv11 · Nhánh: dev
+> Cập nhật lần cuối: 2026-12-08 22:40 (UTC+7) · Người cập nhật (git): ToanAltF4 · Nhánh: feat/admin-personal-vouchers
 
 ## 0. Quy tắc cập nhật file này (bắt buộc)
 
@@ -653,6 +653,7 @@ Role trong web là enum viết hoa `UserRole`; `auth.store` đổi role viết t
 - Tích hợp Web T4b + T3c trên nhánh `foxonworld/fixhome-platform-first-web-integration-20261029` giữ cả luồng gián đoạn/đặt lại điền sẵn T4b và nhóm linh kiện lịch sử chỉ đọc T3c; conflict chỉ ở `docs/CONTEXT.md`. Focused và full gate đã chạy; chưa push, chưa release, signed-in E2E, Browser và Backend DEV CHƯA KIỂM CHỨNG. Chi tiết `docs/PLATFORM-FIRST-WEB-INTEGRATION-REVIEW.md`.
 
 ## 9. Nhật ký cập nhật context
+- 2026-12-08 22:40 (UTC+7) | ToanAltF4 | feat/admin-personal-vouchers | Tab Cấp cá nhân: chọn nhiều khách (tên/email/SĐT) cấp một lần, danh sách Voucher đã cấp có tìm, lọc chiến dịch/trạng thái, xoá voucher chưa dùng; menu chiến dịch có Xoá chiến dịch kèm hộp xác nhận.
 - 2026-12-08 04:10 (UTC+7) | Hgnv11 | dev | Thẻ nộp linh kiện hỏng bảo hành dùng chung ở chi tiết bảo hành, mục linh kiện của đơn và trang Trả linh kiện, có ghi chú và ảnh; dòng đã khai Trả lại không còn bị đòi nộp
 - 2026-12-07 21:57 (UTC+7) | Hgnv11 | dev | Trang chi tiết bảo hành của khách, thợ và quản lý sắp xếp lại: tiêu đề là tên dịch vụ, một dải kết quả, khối "Kết luận kiểm tra" (hạng mục bị lỗi, chẩn đoán), "Bảo hành của đơn này" (còn/hết hạn từng dòng); thợ tick các dòng bảo hành lỗi khi gửi kết luận, quản lý chỉnh ở hộp duyệt; quản lý thấy % khớp và ảnh khuôn mặt check-in; khách không còn chọn hạng mục khi tạo yêu cầu; CHƯA KIỂM CHỨNG với backend thật
 - 2026-12-07 19:30 (UTC+7) | Hgnv11 | dev | Chi tiết đơn của SM/Admin hiện nhãn trạng thái theo tiến độ (Đã đến nơi, Chờ nghiệm thu, Chờ thanh toán) và thêm mục "Bằng chứng tại hiện trường": check-in GPS, độ khớp khuôn mặt, ảnh khuôn mặt/trước/sau (GET /service-orders/:id/arrival-proof, chỉ SM/Admin); CHƯA KIỂM CHỨNG với backend thật
@@ -692,4 +693,3 @@ Role trong web là enum viết hoa `UserRole`; `auth.store` đổi role viết t
 - 2026-11-25 20:01 (UTC+7) | Hgnv11 | dev | Chuông thông báo của SM: TECHNICIAN_PROFILE_SUBMITTED dẫn tới Duyệt danh tính; CHƯA KIỂM CHỨNG trên trình duyệt
 - 2026-11-25 16:58 (UTC+7) | Hgnv11 | dev | Duyệt hồ sơ duyệt kỹ năng theo nhóm kèm giấy tờ, Xác nhận tất cả; Duyệt kỹ năng chỉ còn kỹ năng thêm sau khi duyệt hồ sơ; CHƯA KIỂM CHỨNG trên trình duyệt
 - 2026-11-25 16:20 (UTC+7) | Hgnv11 | dev | Chuyển duyệt danh tính, hồ sơ, kỹ năng và lịch hẹn trụ sở sang quản lý dịch vụ, admin chỉ xem (khớp backend); menu SM có nhóm Kỹ thuật viên; CHƯA KIỂM CHỨNG trên trình duyệt
-- 2026-11-25 15:55 (UTC+7) | Hgnv11 | dev | Drawer duyệt kỹ năng của admin hiện chi tiết bằng chứng thợ khai (loại, độ tin cậy, cơ quan cấp, số hiệu, ngày cấp, hết hạn, số năm, kết quả xem xét); CHƯA KIỂM CHỨNG trên trình duyệt

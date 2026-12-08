@@ -149,6 +149,13 @@ function transitionCampaign(id: string, next: 'PUBLISHED' | 'PAUSED' | 'ARCHIVED
     if (session === sessionSequence) campaigns.value = campaigns.value.map(c => c.id === id ? updated : c);
   }, next === 'PUBLISHED' ? 'Đã phát hành hoặc mở lại chiến dịch.' : next === 'PAUSED' ? 'Đã tạm dừng chiến dịch.' : 'Đã lưu trữ chiến dịch.');
 }
+function deleteCampaign(id: string) {
+  const session = sessionSequence;
+  return runAction(async () => {
+    await vouchersApi.deleteCampaign(id);
+    if (session === sessionSequence) campaigns.value = campaigns.value.filter(c => c.id !== id);
+  }, 'Đã xoá chiến dịch ưu đãi.');
+}
 function setCampaignStatus(id: string, active: boolean) {
   const session = sessionSequence;
   return runAction(async () => {
@@ -182,6 +189,7 @@ function setCampaignStatus(id: string, active: boolean) {
         @set-campaign-status="setCampaignStatus"
         @update-draft-campaign="updateDraftCampaign"
         @transition-campaign="transitionCampaign"
+        @delete-campaign="deleteCampaign"
       />
     </div>
   </div>
