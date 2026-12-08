@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { ArrowLeft, CalendarClock, Camera, Check, ClipboardCheck, CircleCheck, MapPin, MapPinCheck, Navigation, PackageCheck, Trash2, User, X } from 'lucide-vue-next';
+import { ArrowLeft, CalendarClock, Camera, Check, ClipboardCheck, CircleCheck, MapPin, MapPinCheck, Navigation, Trash2, User, X } from 'lucide-vue-next';
 import { FhButton, FhSkeleton, FhStatusPill } from '../../components';
 import TechnicianWarrantyActionModal, {
   type WarrantyActionMode,
 } from '../../components/technician/TechnicianWarrantyActionModal.vue';
 import TechnicianJobStepper, { type JobStepperStep } from '../../components/technician/TechnicianJobStepper.vue';
 import CameraCapture from '../../components/technician/CameraCapture.vue';
+import FaultyReturnCard from '../../components/technician/FaultyReturnCard.vue';
 import WarrantyPartReceive from '../../components/technician/WarrantyPartReceive.vue';
 import WarrantyContactActions from '../../components/technician/WarrantyContactActions.vue';
 import { warrantyClaimsApi, type StaffWarrantyClaim, type WarrantyEvidenceItem, type WarrantyFaceChallenge } from '../../api/warranty-claims.api';
@@ -32,10 +33,6 @@ import {
   coverageStanding,
   technicianClaimDisplayMeta,
   technicianNextStep,
-  faultyPartStatusLabels,
-  faultyPartStatusTones,
-  faultyReceivedText,
-  faultyToneClasses,
   inspectionResultLabels,
   notCoveredReasonLabels,
   type InspectionResult,
@@ -158,9 +155,6 @@ const partToCollect = computed(() => {
   if (status === 'delivering') return 'Linh kiện thay thế đang được giao tới bạn. Nhập mã bàn giao khi nhận được.';
   return '';
 });
-// Only the manager counting units in stops the clock, so a reported hand-in is still overdue until then.
-const partMissing = computed(() => !part.value?.items?.length || part.value.items.some((item) => ['awaiting', 'partial'].includes(item.faultyStatus ?? 'awaiting')));
-const partOverdue = computed(() => !!part.value && partMissing.value && !!part.value.faultyReturnDueAt && new Date(part.value.faultyReturnDueAt).getTime() < Date.now());
 
 // The free replacement part: received with the code, then declared fitted or returned before the warranty can be reported done.
 // The faulty part may still be handed in afterwards.
@@ -210,6 +204,7 @@ async function markUsage(itemId: string, usageStatus: 'used' | 'returned') {
   try {
     await partRequestsApi.updateItemUsage(part.value.id, itemId, { usageStatus });
     await reloadClaim();
+    if (usageStatus === 'used') notice.value = { type: 'success', text: 'Đã ghi nhận lắp linh kiện. Nhớ nộp linh kiện hỏng về kho trước hạn nộp ở bên dưới.' };
   } catch (reason) {
     notice.value = { type: 'error', text: getSupportErrorMessage(reason, 'Không ghi nhận được. Vui lòng thử lại.') };
   } finally {
@@ -217,19 +212,9 @@ async function markUsage(itemId: string, usageStatus: 'used' | 'returned') {
   }
 }
 
-async function returnFaultyPart() {
-  if (!part.value || busy.value) return;
-  busy.value = true;
-  notice.value = null;
-  try {
-    await partRequestsApi.returnFaultyPart(part.value.id);
-    notice.value = { type: 'success', text: 'Đã ghi nhận bạn nộp linh kiện hỏng về kho.' };
-    claim.value = await warrantyClaimsApi.get(claimId.value);
-  } catch (reason) {
-    notice.value = { type: 'error', text: getSupportErrorMessage(reason, 'Không ghi nhận được. Vui lòng thử lại.') };
-  } finally {
-    busy.value = false;
-  }
+async function onFaultyReturned() {
+  notice.value = { type: 'success', text: 'Đã ghi nhận bạn nộp linh kiện hỏng về kho.' };
+  try { await reloadClaim(); } catch { /* the next event, reconnect or poll reads again */ }
 }
 const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2';
 
@@ -825,44 +810,7 @@ onBeforeUnmount(() => {
             </ul>
           </section>
 
-          <!-- Faulty Part Return Card -->
-          <section
-            v-if="part"
-            class="rounded-2xl border p-5 shadow-(--shadow-e1) space-y-3"
-            :class="partOverdue ? 'bg-danger-50/40 border-danger-200' : 'bg-white border-ink-200/80'"
-            data-testid="faulty-part-return"
-          >
-            <h2 class="text-base font-semibold text-ink-900">Nộp linh kiện hỏng về kho</h2>
-            <template v-if="part.faultyReturnedAt">
-            <p class="text-ink-700 leading-relaxed">
-              Đã nộp lúc <span class="font-num font-medium text-ink-900">{{ formatDateTimeVN(part.faultyReturnedAt) }}</span>.
-              <template v-if="partMissing">Chờ kho xác nhận đã nhận linh kiện hỏng.</template>
-              <template v-else>Kho đã nhận đủ linh kiện hỏng.</template>
-            </p>
-            <p v-if="part.faultyReturnChargedAt && partMissing" class="text-danger-700 font-medium leading-relaxed">
-              Quá hạn nộp nên giá phần chưa được kho nhận đã bị trừ vào ví. Kho nhận linh kiện sẽ hoàn lại phần tương ứng.
-            </p>
-            <ul v-if="part.items?.some((item) => item.faultyStatus)" class="divide-y divide-ink-100 rounded-xl border border-ink-200" data-testid="faulty-line-status">
-              <li v-for="item in part.items" :key="item.id" class="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-sm">
-                <span class="min-w-0 break-words font-medium text-ink-900">{{ item.name }}</span>
-                <span v-if="item.faultyStatus" class="flex flex-wrap items-center gap-2">
-                  <span class="inline-flex rounded-[var(--radius-sm)] px-2 py-0.5 text-xs font-medium" :class="faultyToneClasses[faultyPartStatusTones[item.faultyStatus]]">{{ faultyPartStatusLabels[item.faultyStatus] }}</span>
-                  <span class="font-num text-xs text-ink-600">{{ faultyReceivedText(item) }}</span>
-                </span>
-              </li>
-            </ul>
-            </template>
-            <template v-else>
-              <p :class="partOverdue ? 'text-danger-700 font-medium' : 'text-ink-700'" class="leading-relaxed">
-                <template v-if="part.faultyReturnChargedAt">Quá hạn nộp nên giá linh kiện chưa được kho nhận đã bị trừ vào ví. Kho nhận linh kiện sẽ hoàn lại phần tương ứng.</template>
-                <template v-else-if="partOverdue">Đã quá hạn nộp. Giá linh kiện thay thế sẽ bị trừ vào ví.</template>
-                <template v-else>Hạn nộp: <span class="font-num font-semibold text-ink-900">{{ part.faultyReturnDueAt ? formatDateTimeVN(part.faultyReturnDueAt) : '' }}</span>. Quá hạn, giá linh kiện thay thế sẽ bị trừ vào ví.</template>
-              </p>
-              <FhButton variant="secondary" size="md" block :loading="busy" :disabled="busy" @click="returnFaultyPart">
-                <PackageCheck :size="16" aria-hidden="true" /> Đã nộp linh kiện hỏng
-              </FhButton>
-            </template>
-          </section>
+          <FaultyReturnCard v-if="part" :request="part" @returned="onFaultyReturned" />
         </aside>
       </div>
     </article>

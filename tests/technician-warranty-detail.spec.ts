@@ -195,11 +195,20 @@ describe('technician warranty claim page', () => {
     apiClientMock.post.mockResolvedValueOnce({ data: { data: { id: 'pr-1' } } });
     apiClientMock.get.mockResolvedValueOnce({ data: { data: claim({ status: 'in_progress', partRequest: { ...received, faultyReturnedAt: '2026-11-05T08:00:00.000Z' } }) } });
     await button(wrapper, 'Đã nộp linh kiện hỏng')!.trigger('click');
+    await wrapper.get('#faulty-return-note').setValue(' Đã giao thủ kho ');
+    await wrapper.get('[data-testid="faulty-return-form"]').trigger('submit');
     await flushPromises();
 
-    expect(apiClientMock.post).toHaveBeenCalledWith('/part-requests/pr-1/faulty-return', {});
+    expect(apiClientMock.post).toHaveBeenCalledWith('/part-requests/pr-1/faulty-return', { note: 'Đã giao thủ kho' });
     expect(wrapper.get('[data-testid="faulty-part-return"]').text()).toContain('Chờ kho xác nhận đã nhận');
     expect(button(wrapper, 'Đã nộp linh kiện hỏng')).toBeUndefined();
+  });
+
+  it('owes no faulty part for a replacement that was returned unused', async () => {
+    const items = [{ id: 'i1', name: 'Van', quantity: 1, usageStatus: 'returned', faultyStatus: null, faultyReceivedQty: 0 }];
+    const part = { id: 'pr-1', status: 'received', faultyReturnDueAt: '2099-01-01T00:00:00.000Z', faultyReturnedAt: null, faultyReturnChargedAt: null, faultyInspectionResult: null, chargeTechnician: false, items };
+    const wrapper = await mountPage(claim({ status: 'in_progress', partRequest: part }));
+    expect(wrapper.find('[data-testid="faulty-part-return"]').exists()).toBe(false);
   });
 
   it('warns that the new part was charged when the faulty part is overdue, and shows nothing before the part is received', async () => {

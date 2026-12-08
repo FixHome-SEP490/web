@@ -21,6 +21,7 @@ import {
   Info,
 } from 'lucide-vue-next';
 import { FhButton, FhMoney, FhSkeleton } from './index';
+import FaultyReturnCard from './technician/FaultyReturnCard.vue';
 import { toUserFacingMessage, userFacingError } from '../utils/user-facing-error';
 import {
   partRequestsApi,
@@ -1594,6 +1595,7 @@ const getStatusBadgeClass = (status: string) => {
               <span aria-hidden="true">{{ isRequestExpanded(pr.id, group.key) ? '⌃' : '⌄' }}</span>
             </button>
           </div>
+          <FaultyReturnCard v-if="pr.requestType === 'warranty'" :request="pr" @returned="refreshParts" />
           <div v-show="isRequestExpanded(pr.id, group.key)" class="space-y-3.5">
           <!-- Reason & Notes -->
           <p v-if="requestReasonText(pr.reason)" class="text-xs text-ink-700" data-testid="part-request-reason">

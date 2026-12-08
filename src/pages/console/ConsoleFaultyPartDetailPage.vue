@@ -251,21 +251,21 @@ onMounted(() => void load());
         <!-- Card 3: Tiến trình -->
         <div class="flex flex-col justify-between rounded-xl border border-ink-200/90 bg-white p-5 shadow-(--shadow-e1)">
           <h3 class="text-xs font-bold uppercase tracking-wider text-ink-500">Tiến trình xử lý linh kiện hỏng</h3>
-          <ol class="relative mt-4 flex items-start justify-between" aria-label="Tiến trình">
-            <div class="absolute left-3 right-3 top-3.5 -z-0 h-0.5 bg-ink-200" aria-hidden="true"></div>
-            <div
-              class="absolute left-3 top-3.5 -z-0 h-0.5 bg-brand-600 transition-all duration-300"
-              aria-hidden="true"
-              :style="{ width: `calc((100% - 1.5rem) * ${stepDone(3) ? 1 : stepDone(2) ? 2 / 3 : stepDone(1) ? 1 / 3 : 0})` }"
-            ></div>
+          <ol class="mt-4 grid grid-cols-4 items-start" aria-label="Tiến trình">
             <li
               v-for="(step, index) in steps"
               :key="step.label"
-              class="relative z-10 flex flex-col items-center text-center"
+              class="relative flex flex-col items-center px-1 text-center"
               :aria-current="step.current ? 'step' : undefined"
             >
               <div
-                class="flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold transition-colors"
+                v-if="index < steps.length - 1"
+                aria-hidden="true"
+                class="absolute left-1/2 top-3.5 z-0 h-0.5 w-full transition-colors duration-300"
+                :class="stepDone(index + 1) ? 'bg-brand-600' : 'bg-ink-200'"
+              ></div>
+              <div
+                class="relative z-10 flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold transition-colors"
                 :class="
                   step.done
                     ? index === 3 ? 'bg-success-600 text-white' : 'bg-brand-600 text-white'
@@ -277,7 +277,7 @@ onMounted(() => void load());
                 <Check v-if="step.done" :size="14" stroke-width="3" aria-hidden="true" />
                 <span v-else>{{ index + 1 }}</span>
               </div>
-              <span class="mt-1.5 text-[11px] font-semibold text-ink-800">{{ step.label }}</span>
+              <span class="mt-1.5 text-[11px] font-semibold leading-tight text-ink-800">{{ step.label }}</span>
             </li>
           </ol>
         </div>

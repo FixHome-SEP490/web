@@ -207,16 +207,20 @@ const FAULTY_OPEN: FaultyPartStatus[] = ['awaiting', 'partial'];
 
 export const faultyStatusOf = (item: Pick<PartRequestItem, 'faultyStatus'>): FaultyPartStatus => item.faultyStatus ?? 'awaiting';
 
+/** A replacement returned unused leaves no faulty part to hand in. */
+export const owedFaultyLines = <T extends { usageStatus?: string | null }>(items: T[] | undefined): T[] =>
+  (items ?? []).filter((item) => item.usageStatus !== 'returned');
+
 /** Faulty units the warehouse has not counted in yet. */
 export const faultyMissingUnits = (r: Pick<PartRequest, 'items'>) =>
-  r.items.reduce((sum, item) => sum + (FAULTY_OPEN.includes(faultyStatusOf(item)) ? item.quantity - (item.faultyReceivedQty ?? 0) : 0), 0);
+  owedFaultyLines(r.items).reduce((sum, item) => sum + (FAULTY_OPEN.includes(faultyStatusOf(item)) ? item.quantity - (item.faultyReceivedQty ?? 0) : 0), 0);
 
 export const isFaultyOverdue = (r: Pick<PartRequest, 'items' | 'faultyReturnDueAt'>) =>
   !!r.faultyReturnDueAt && new Date(r.faultyReturnDueAt).getTime() < Date.now() && faultyMissingUnits(r) > 0;
 
 export type FaultyListBucket = ReturnType<typeof faultyBucket> | 'overdue';
 export const faultyBucketOf = (r: Pick<PartRequest, 'items' | 'faultyReturnDueAt'>): FaultyListBucket =>
-  (isFaultyOverdue(r) ? 'overdue' : faultyBucket(r.items));
+  (isFaultyOverdue(r) ? 'overdue' : faultyBucket(owedFaultyLines(r.items)));
 
 export const faultyBucketLabels: Record<FaultyListBucket, string> = {
   overdue: 'Quá hạn nộp', waiting: 'Chờ xác nhận nhận', partial: 'Nhận thiếu', to_ship: 'Chờ gửi hãng', at_manufacturer: 'Đang ở hãng', done: 'Đã có kết quả',
@@ -228,8 +232,9 @@ export const faultyBucketTone = (r: Pick<PartRequest, 'items' | 'faultyReturnDue
 };
 
 export const faultyProgress = (r: Pick<PartRequest, 'items'>) => {
-  const total = r.items.reduce((sum, i) => sum + i.quantity, 0);
-  const got = r.items.reduce((sum, i) => sum + (i.faultyReceivedQty ?? 0), 0);
+  const owed = owedFaultyLines(r.items);
+  const total = owed.reduce((sum, i) => sum + i.quantity, 0);
+  const got = owed.reduce((sum, i) => sum + (i.faultyReceivedQty ?? 0), 0);
   return { got, total, pct: total ? Math.round((got / total) * 100) : 0 };
 };
 
@@ -242,7 +247,7 @@ export const faultyDueText = (r: Pick<PartRequest, 'items' | 'faultyReturnDueAt'
 
 /** The four steps a faulty part goes through; the first one not done is the current step. */
 export const faultySteps = (r: Pick<PartRequest, 'items' | 'faultyReturnedAt'>) => {
-  const all = r.items.map(faultyStatusOf);
+  const all = owedFaultyLines(r.items).map(faultyStatusOf);
   const counted = all.every((s) => !FAULTY_OPEN.includes(s));
   const sent = all.every((s) => ['sent_to_manufacturer', 'manufacturer_accepted', 'manufacturer_rejected'].includes(s));
   const judged = all.every((s) => ['manufacturer_accepted', 'manufacturer_rejected'].includes(s));

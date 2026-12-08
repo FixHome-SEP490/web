@@ -45,6 +45,7 @@ describe('faulty warranty parts on the technician returns page', () => {
       claim('soon', part({ faultyReturnDueAt: '2099-02-01T00:00:00.000Z' })),
       claim('done', part({ faultyReturnedAt: '2026-11-20T00:00:00.000Z' })),
       claim('waiting', part({ status: 'ready' })),
+      claim('unused', part({ items: [{ id: 'i1', name: 'Van', quantity: 1, usageStatus: 'returned', faultyStatus: null, faultyReceivedQty: 0 }] })),
       claim('none', null),
     ]);
     const section = wrapper.get('[data-testid="faulty-warranty-returns"]');
