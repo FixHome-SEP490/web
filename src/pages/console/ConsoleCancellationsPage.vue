@@ -64,8 +64,12 @@ function pointsLabel(row: CancellationRow): string {
   return typeof delta === 'number' && delta < 0 ? `Trừ ${-delta} điểm uy tín` : 'Không trừ điểm';
 }
 
-/** BRX-034: Boost chỉ cho lần khách huỷ sau khi thợ đã đến và check-in (đơn đang sửa). */
+/**
+ * BRX-034: Boost chỉ cho lần khách huỷ sau khi thợ đã đến và check-in. Server quyết định
+ * (kể cả quản lý huỷ theo yêu cầu của khách, PO 09/12/2026); bản cũ chưa có cờ thì tự xét.
+ */
 function boostEligible(row: CancellationRow): boolean {
+  if (typeof row.boostEligible === 'boolean') return row.boostEligible;
   return String(row.actor).toLowerCase() === 'customer' && String(row.stateAtCancel).toLowerCase() === 'under_repair';
 }
 

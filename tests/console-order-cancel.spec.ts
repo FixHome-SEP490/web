@@ -59,9 +59,25 @@ describe('Service Manager cancels an order', () => {
     await Promise.all([confirm.trigger('click'), confirm.trigger('click')]);
     await flushPromises();
     expect(mocks.cancelOrder).toHaveBeenCalledTimes(1);
-    expect(mocks.cancelOrder).toHaveBeenCalledWith('order-1', 'Khách báo đã tự sửa được máy');
+    expect(mocks.cancelOrder).toHaveBeenCalledWith('order-1', 'Khách báo đã tự sửa được máy', { onBehalfOfCustomer: false });
     expect(wrapper.text()).toContain('Đã huỷ đơn');
     expect(wrapper.find('[data-testid="order-cancel-open"]').exists()).toBe(false);
+  });
+
+  it('marks a cancellation made at the customer request (PO 09/12/2026)', async () => {
+    mocks.cancelOrder.mockResolvedValue({});
+    mocks.getConsoleOrderContext.mockResolvedValue(order('en_route'));
+    const wrapper = await mountPage();
+    await wrapper.get('[data-testid="order-cancel-open"]').trigger('click');
+    expect(wrapper.text()).toContain('Huỷ theo yêu cầu của khách');
+    await wrapper.get('[data-testid="order-cancel-reason"]').setValue('Khách gọi tổng đài nhờ huỷ đơn');
+    await wrapper.get('[data-testid="order-cancel-for-customer"]').setValue(true);
+    await wrapper.get('[data-testid="order-cancel-confirm"]').trigger('click');
+    await flushPromises();
+    expect(mocks.cancelOrder).toHaveBeenCalledWith('order-1', 'Khách gọi tổng đài nhờ huỷ đơn', { onBehalfOfCustomer: true });
+    // Opening the dialog again starts unticked.
+    await wrapper.get('[data-testid="order-cancel-open"]').trigger('click');
+    expect((wrapper.get('[data-testid="order-cancel-for-customer"]').element as HTMLInputElement).checked).toBe(false);
   });
 
   it('shows the server refusal and keeps the dialog open', async () => {
