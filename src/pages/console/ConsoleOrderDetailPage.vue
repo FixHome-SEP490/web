@@ -238,9 +238,13 @@ const cancelReason = ref('');
 const cancelBusy = ref(false);
 const cancelError = ref('');
 const cancelDone = ref('');
+// The customer cancels through a Service Manager (they call in): marked so the
+// manager can grant the technician a Priority Boost after a check-in (PO 09/12/2026).
+const cancelForCustomer = ref(false);
 
 function openCancel() {
   cancelReason.value = '';
+  cancelForCustomer.value = false;
   cancelError.value = '';
   cancelOpen.value = true;
 }
@@ -255,7 +259,7 @@ async function submitCancel() {
   cancelBusy.value = true;
   cancelError.value = '';
   try {
-    await ordersApi.cancelOrder(order.value.id, reason);
+    await ordersApi.cancelOrder(order.value.id, reason, { onBehalfOfCustomer: cancelForCustomer.value });
     cancelOpen.value = false;
     cancelDone.value = 'Đã huỷ đơn. Khách hàng và kỹ thuật viên đã được báo.';
     await loadOrder(order.value.id);
@@ -720,6 +724,18 @@ function scrollToAudit() {
             <p class="text-sm text-ink-600">Đơn sẽ kết thúc, kỹ thuật viên rời đơn. Huỷ bởi quản lý không trừ điểm uy tín của khách hay thợ.</p>
             <label class="flex flex-col gap-1.5 text-sm font-medium text-ink-700">Lý do huỷ (10–2.000 ký tự)
               <textarea v-model="cancelReason" rows="3" maxlength="2000" :class="consoleTextarea" data-testid="order-cancel-reason" />
+            </label>
+            <label class="flex items-start gap-2.5 text-sm text-ink-700">
+              <input
+                v-model="cancelForCustomer"
+                type="checkbox"
+                class="mt-0.5 h-4 w-4 shrink-0 rounded border-ink-300 accent-brand-600"
+                data-testid="order-cancel-for-customer"
+              />
+              <span>
+                <span class="font-medium text-ink-900">Huỷ theo yêu cầu của khách</span>
+                <span class="block text-xs text-ink-500">Thợ đã check-in thì có thể cấp Priority Boost cho thợ ở trang Huỷ đơn.</span>
+              </span>
             </label>
             <Transition name="fh-fade-slide">
               <p v-if="cancelError" class="text-sm text-danger-700" role="alert">{{ cancelError }}</p>
