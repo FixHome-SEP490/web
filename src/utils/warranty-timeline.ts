@@ -75,7 +75,7 @@ export function warrantyTimelineSteps(claim: WarrantyClaimView): TimelineStep[] 
     { key: 'submitted', label: 'Đã gửi yêu cầu bảo hành', timestamp: formatDateTimeVN(claim.submittedAt), completed: true },
     {
       key: 'accepted',
-      label: 'Kỹ thuật viên đã nhận lịch hẹn',
+      label: accepted ? 'Kỹ thuật viên đã nhận lịch hẹn' : 'Chờ kỹ thuật viên nhận lịch hẹn',
       note: accepted && (session || claim.inspectionScheduledAt) ? `Hẹn ${session || formatDateTimeVN(claim.inspectionScheduledAt!)}` : undefined,
       completed: accepted,
     },

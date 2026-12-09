@@ -185,8 +185,8 @@ describe('ConsoleOrderDetail read-only regression', () => {
   });
 
   it('keeps exception handling in support and cancels only through the real cancel API (PO 12/11/2026)', () => {
-    // The only write on this page: a Service Manager cancels before repair starts (getAdditionalCosts is read-only).
-    const writeCalls = (source.match(/ordersApi\.\w+/g) ?? []).filter((call) => call !== 'ordersApi.getAdditionalCosts');
+    // The only write on this page: a Service Manager cancels before repair starts (the get* reads are read-only).
+    const writeCalls = (source.match(/ordersApi\.\w+/g) ?? []).filter((call) => !/^ordersApi\.get/.test(call));
     expect(writeCalls).toEqual(['ordersApi.cancelOrder']);
     expect(source).toMatch(/isServiceManager\.value\s*&& \['accepted', 'en_route'\]/);
     expect(source).toContain('/console/support');

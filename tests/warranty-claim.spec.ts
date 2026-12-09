@@ -101,7 +101,7 @@ describe('what each coverage covers', () => {
     expect(describeCoverage({})).toEqual({ kind: null, itemDescription: 'Bảo hành dịch vụ' });
   });
 
-  it('the claim dialog never asks the customer to pick labor or a part: one claim for the order, with the longest cover shown', async () => {
+  it('the claim dialog never asks the customer to pick labor or a part: one claim for the order', async () => {
     const wrapper = mount(WarrantyClaimModal, {
       props: {
         open: true, orderId: 'order-1', orderCode: 'SO-1', serviceName: 'Thay ổ cắm điện', technicianName: 'Kỹ thuật viên A',
@@ -109,14 +109,14 @@ describe('what each coverage covers', () => {
           { id: 'l', kind: 'labor' as const, itemDescription: 'Thay ổ cắm điện - tiền công', warrantyDaysSnapshot: 30, expiresAt: FUTURE, status: 'ACTIVE' as const },
           { id: 'p', kind: 'part' as const, itemDescription: 'Ổ cắm Panasonic', warrantyDaysSnapshot: 90, expiresAt: PAST, status: 'EXPIRED' as const },
         ],
-        busyCoverageIds: [],
+        hasOpenClaim: false,
       },
       attachTo: document.body,
     });
     await flushPromises();
     expect(wrapper.find('[data-testid="coverage-kind"]').exists()).toBe(false);
     expect(wrapper.find('input[type="radio"]').exists()).toBe(false);
-    // Every item says its own days and expiry; only the active one is still covered, so the claim is filed on it.
+    // Every item says its own days and expiry; the claim is for the whole order, no line is chosen for the customer.
     const terms = wrapper.findAll('[data-testid="coverage-term"]').map((el) => el.text());
     expect(terms[0]).toMatch(/^Bảo hành 30 ngày · đến \d{2}\/\d{2}\/\d{4} · còn 10 ngày$/);
     expect(terms[1]).toMatch(/^Bảo hành 90 ngày · hết hạn \d{2}\/\d{2}\/\d{4}$/);
@@ -146,7 +146,7 @@ describe('WarrantyClaimModal', () => {
         serviceName: 'Sửa đường nước',
         technicianName: 'Kỹ thuật viên A',
         coverages,
-        busyCoverageIds: ['cov-busy'],
+        hasOpenClaim: false,
       },
       attachTo: document.body,
     });
@@ -156,14 +156,33 @@ describe('WarrantyClaimModal', () => {
 
   beforeEach(() => vi.clearAllMocks());
 
-  it('files the claim on the free active coverage and never on one that already has an open claim', async () => {
-    apiClientMock.post.mockResolvedValueOnce({ data: { data: claim({ warrantyCoverageId: 'cov-active' }) } });
+  it('files the claim for the order and never names a coverage line (the technician finds the fault)', async () => {
+    apiClientMock.post.mockResolvedValueOnce({ data: { data: claim({ warrantyCoverageId: null }) } });
     const wrapper = await mountModal();
     await wrapper.get('#warranty-claim-description').setValue('Vòi sen lại chảy nước yếu sau vài ngày');
     await wrapper.get('[data-testid="pick-session"]').trigger('click');
     await wrapper.findAll('button').find((b) => b.text().includes('Gửi yêu cầu bảo hành'))!.trigger('click');
     await flushPromises();
-    expect(apiClientMock.post).toHaveBeenCalledWith('/service-orders/order-1/warranty-claims', expect.objectContaining({ warrantyCoverageId: 'cov-active' }));
+    expect(apiClientMock.post).toHaveBeenCalledTimes(1);
+    expect(apiClientMock.post.mock.calls[0][1]).not.toHaveProperty('warrantyCoverageId');
+    wrapper.unmount();
+  });
+
+  it('does not send a second claim while the order has one open', async () => {
+    const wrapper = mount(WarrantyClaimModal, {
+      global: { stubs: { BookingSessionPicker: sessionPicker } },
+      props: { open: true, orderId: 'order-1', orderCode: 'SO-1', serviceName: 'Sửa', technicianName: 'A', coverages, hasOpenClaim: true },
+      attachTo: document.body,
+    });
+    await flushPromises();
+    await wrapper.get('#warranty-claim-description').setValue('Vòi sen lại chảy nước yếu sau vài ngày');
+    await wrapper.get('[data-testid="pick-session"]').trigger('click');
+    const send = wrapper.findAll('button').find((b) => b.text().includes('Gửi yêu cầu bảo hành'))!;
+    expect(send.attributes('disabled')).toBeDefined();
+    await send.trigger('click');
+    await flushPromises();
+    expect(apiClientMock.post).not.toHaveBeenCalled();
+    expect(wrapper.get('[data-testid="open-claim-notice"]').text()).toContain('đang có yêu cầu bảo hành chưa xử lý xong');
     wrapper.unmount();
   });
 
@@ -206,8 +225,8 @@ describe('WarrantyClaimModal', () => {
     wrapper.unmount();
   });
 
-  it('submits the chosen coverage once and emits the created claim', async () => {
-    apiClientMock.post.mockResolvedValueOnce({ data: { data: claim({ warrantyCoverageId: 'cov-active' }) } });
+  it('submits once, without a coverage line, and emits the created claim', async () => {
+    apiClientMock.post.mockResolvedValueOnce({ data: { data: claim({ warrantyCoverageId: null }) } });
     const wrapper = await mountModal();
     await wrapper.get('#warranty-claim-description').setValue('Vòi sen lại chảy nước yếu sau vài ngày');
     await wrapper.get('[data-testid="pick-session"]').trigger('click');
@@ -216,7 +235,6 @@ describe('WarrantyClaimModal', () => {
 
     expect(apiClientMock.post).toHaveBeenCalledTimes(1);
     expect(apiClientMock.post).toHaveBeenCalledWith('/service-orders/order-1/warranty-claims', {
-      warrantyCoverageId: 'cov-active',
       description: 'Vòi sen lại chảy nước yếu sau vài ngày',
       preferredDate: '2030-01-02',
       preferredSlot: 'afternoon',

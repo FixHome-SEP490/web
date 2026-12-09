@@ -31,7 +31,7 @@ import {
   type MapMarker,
   type TimelineStep,
 } from '../../components';
-import { coverageKindLabel, describeCoverage, ordersApi, type ServiceOrderItem, type AdditionalCostRecord, type WarrantyClaimView, type EvidenceType, type WarrantyCoverageRecord } from '../../api/orders.api';
+import { claimLineLabel, coverageKindLabel, describeCoverage, ordersApi, type ServiceOrderItem, type AdditionalCostRecord, type WarrantyClaimView, type EvidenceType, type WarrantyCoverageRecord } from '../../api/orders.api';
 import { bookingsApi, type BookingItem } from '../../api/bookings.api';
 import RebookDialog from '../../components/customer/RebookDialog.vue';
 import { invoiceVoucherLines, orderBilling, paymentChannels } from '../../utils/order-billing';
@@ -177,9 +177,8 @@ const warrantyClaims = ref<WarrantyClaimView[]>([]);
 const activeWarrantyClaim = computed(
   () => warrantyClaims.value.find((claim) => isOpenClaim(claim.status)) ?? null,
 );
-const busyCoverageIds = computed(() =>
-  warrantyClaims.value.filter((claim) => isOpenClaim(claim.status)).map((claim) => claim.warrantyCoverageId),
-);
+// One claim at a time per order (the technician names the faulty lines at the inspection).
+const hasOpenClaim = computed(() => activeWarrantyClaim.value !== null);
 const claimableCoverages = computed<ClaimableCoverage[]>(() =>
   orderWarranties.value
     .filter((w) => w.status?.toUpperCase() !== 'VOIDED')
@@ -193,11 +192,8 @@ const claimableCoverages = computed<ClaimableCoverage[]>(() =>
         new Date(w.expiresAt).getTime() > Date.now() && w.status?.toUpperCase() === 'ACTIVE' ? 'ACTIVE' : 'EXPIRED',
     })),
 );
-const hasClaimableCoverage = computed(() =>
-  claimableCoverages.value.some((coverage) => !busyCoverageIds.value.includes(coverage.id)),
-);
-const claimCoverageLabel = (claim: WarrantyClaimView) =>
-  claimableCoverages.value.find((coverage) => coverage.id === claim.warrantyCoverageId)?.itemDescription;
+const hasClaimableCoverage = computed(() => claimableCoverages.value.length > 0 && !hasOpenClaim.value);
+const claimCoverageLabel = (claim: WarrantyClaimView) => claimLineLabel(claim, orderWarranties.value);
 
 const isOrderWarrantyActive = computed(() => {
   const now = new Date();
@@ -2141,7 +2137,7 @@ const parsedReview = computed(() => {
       :service-name="order.serviceName || ''"
       :technician-name="order.technician?.fullName || 'Kỹ thuật viên FixHome'"
       :coverages="claimableCoverages"
-      :busy-coverage-ids="busyCoverageIds"
+      :has-open-claim="hasOpenClaim"
       @close="showWarrantyClaimModal = false"
       @submitted="onWarrantyClaimSubmitted"
     />

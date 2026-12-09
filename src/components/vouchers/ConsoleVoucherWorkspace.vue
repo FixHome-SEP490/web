@@ -29,6 +29,7 @@ import {
   Users,
 } from 'lucide-vue-next';
 import FhButton from '../FhButton.vue';
+import FhConfirmDialog from '../FhConfirmDialog.vue';
 import ConsoleStatCard from '../console/ConsoleStatCard.vue';
 import ConsoleTitleArtwork from '../console/ConsoleTitleArtwork.vue';
 import VoucherGrantForm from './VoucherGrantForm.vue';
@@ -77,7 +78,19 @@ const emit = defineEmits<{
   setCampaignStatus: [id: string, active: boolean];
   updateDraftCampaign: [id: string, draft: VoucherCampaignDraft];
   transitionCampaign: [id: string, next: 'PUBLISHED' | 'PAUSED' | 'ARCHIVED'];
+  deleteCampaign: [id: string];
 }>();
+
+// PO 08/12/2026: Admin can delete a campaign; confirmed first because customers lose its unused vouchers.
+const campaignToDelete = ref<VoucherOffer | null>(null);
+function askDeleteCampaign(campaign: VoucherOffer) {
+  campaignToDelete.value = campaign;
+  openMenuId.value = null;
+}
+function confirmDeleteCampaign() {
+  if (campaignToDelete.value) emit('deleteCampaign', campaignToDelete.value.id);
+  campaignToDelete.value = null;
+}
 
 const activeTab = ref<'campaigns' | 'compensation'>('campaigns');
 const showCreate = ref(false);
@@ -846,6 +859,19 @@ function tabKey(event: KeyboardEvent) {
                     <component :is="campaign.status === 'ACTIVE' ? Pause : Play" :size="15" class="text-ink-500" aria-hidden="true" />
                     <span>{{ campaign.status === 'ACTIVE' ? 'Tạm dừng' : 'Bật chiến dịch' }}</span>
                   </button>
+
+                  <!-- Xoá chiến dịch (any state, PO 08/12/2026) -->
+                  <button
+                    type="button"
+                    data-testid="voucher-campaign-delete"
+                    class="w-full flex items-center gap-2 px-3.5 py-2 text-left text-danger-600 hover:bg-danger-50 transition-colors"
+                    :disabled="!canWrite"
+                    :aria-label="`Xoá chiến dịch ${campaign.title}`"
+                    @click.stop="askDeleteCampaign(campaign)"
+                  >
+                    <Trash2 :size="15" aria-hidden="true" />
+                    <span>Xoá chiến dịch</span>
+                  </button>
                 </div>
               </div>
             </div>
@@ -1429,6 +1455,16 @@ function tabKey(event: KeyboardEvent) {
         </div>
       </div>
     </template>
+    <FhConfirmDialog
+      :open="Boolean(campaignToDelete)"
+      :loading="busy"
+      title="Xoá chiến dịch ưu đãi"
+      :consequence="campaignToDelete ? `Chiến dịch ${campaignToDelete.code} sẽ biến mất khỏi danh sách. Khách không lưu hay dùng được nữa, voucher chưa dùng biến mất khỏi ví khách. Đơn đã thanh toán, hoá đơn và tiền của thợ giữ nguyên.` : ''"
+      confirm-text="Xoá chiến dịch"
+      cancel-text="Quay lại"
+      @confirm="confirmDeleteCampaign"
+      @cancel="campaignToDelete = null"
+    />
   </div>
 </template>
 

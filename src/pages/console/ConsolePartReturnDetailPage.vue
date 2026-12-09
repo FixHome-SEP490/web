@@ -75,7 +75,7 @@ const loadOrderDetail = async () => {
     return;
   }
 
-  loading.value = true;
+  if (!orderSummary.value) loading.value = true;
   loadError.value = null;
 
   try {
@@ -212,8 +212,13 @@ onMounted(() => {
                   {{ orderSummary.returnStatusLabel }}
                 </span>
               </div>
-              <h2 class="mt-0.5 text-base font-bold font-num text-ink-900 truncate">
-                {{ orderSummary.orderCode }}
+              <h2 class="mt-0.5 text-base font-bold font-num truncate">
+                <router-link
+                  :to="`/console/orders/${orderId}`"
+                  class="text-ink-900 hover:text-brand-600 hover:underline transition-colors"
+                >
+                  {{ orderSummary.orderCode }}
+                </router-link>
               </h2>
             </div>
           </div>
@@ -254,11 +259,11 @@ onMounted(() => {
           </div>
 
           <div class="mt-4 pt-3 border-t border-ink-100 space-y-1.5 text-xs">
-            <div class="flex items-center gap-2 text-ink-600">
+            <div v-if="orderSummary.technicianPhone" class="flex items-center gap-2 text-ink-600">
               <Phone :size="13" class="text-ink-400" />
               <span class="font-num font-medium text-ink-800">{{ orderSummary.technicianPhone }}</span>
             </div>
-            <div class="flex items-center gap-2 text-ink-600 truncate">
+            <div v-if="orderSummary.technicianEmail" class="flex items-center gap-2 text-ink-600 truncate">
               <Mail :size="13" class="text-ink-400 shrink-0" />
               <span class="text-ink-800 truncate font-num">{{ orderSummary.technicianEmail }}</span>
             </div>

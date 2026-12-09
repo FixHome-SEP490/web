@@ -2,7 +2,9 @@ import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 enableAutoUnmount(afterEach);
 
-const { api, auth } = vi.hoisted(() => ({
+const { api, auth, router, orders } = vi.hoisted(() => ({
+  router: { push: vi.fn() },
+  orders: { getOrder: vi.fn() },
   api: {
     getAll: vi.fn(), getWarehouseTasks: vi.fn(), getWarehouseAllocation: vi.fn(), getPendingReturns: vi.fn(), getLegacyManualReview: vi.fn(), getReturnsByOrderId: vi.fn(),
     markReady: vi.fn(), markDelivering: vi.fn(), receiveFaultyParts: vi.fn(), sendFaultyToManufacturer: vi.fn(), recordFaultyResult: vi.fn(), prepareWarehouseQr: vi.fn(), confirmWarehouseHandover: vi.fn(), getById: vi.fn(),
@@ -12,6 +14,8 @@ const { api, auth } = vi.hoisted(() => ({
 vi.mock('../src/api/part-requests.api', async (original) => ({ ...await original<typeof import('../src/api/part-requests.api')>(), partRequestsApi: api }));
 vi.mock('../src/api/parts-catalog.api', () => ({ partsCatalogApi: { getCatalog: vi.fn().mockResolvedValue({ data: [] }) } }));
 vi.mock('../src/api/media.api', () => ({ mediaApi: { upload: vi.fn() }, ALLOWED_MEDIA_MIME_TYPES: ['image/jpeg'], MAX_MEDIA_SIZE_BYTES: 10_000_000 }));
+vi.mock('vue-router', () => ({ useRouter: () => router, useRoute: () => ({ params: { requestId: 'pr-w' } }) }));
+vi.mock('../src/api/orders.api', async (original) => ({ ...await original<typeof import('../src/api/orders.api')>(), ordersApi: orders }));
 vi.mock('../src/stores/auth', () => ({ useAuthStore: () => auth }));
 vi.mock('../src/services/live-updates', () => ({
   onOrderChange: () => () => undefined, whileOffline: () => () => undefined, onResync: () => () => undefined,
@@ -19,6 +23,7 @@ vi.mock('../src/services/live-updates', () => ({
 vi.mock('../src/services/chat-socket.service', () => ({ chatSocketService: { subscribe: () => () => undefined } }));
 
 import ConsolePartRequestsPage from '../src/pages/console/ConsolePartRequestsPage.vue';
+import ConsoleFaultyPartDetailPage from '../src/pages/console/ConsoleFaultyPartDetailPage.vue';
 import FaultyPartsBoard from '../src/components/console/FaultyPartsBoard.vue';
 import ManufacturerResultModal from '../src/components/console/ManufacturerResultModal.vue';
 
@@ -196,7 +201,6 @@ describe('faulty part inspection on the manager page', () => {
 });
 
 describe('faulty part board on the manager page', () => {
-  const button = (wrapper: ReturnType<typeof mount>, label: string) => wrapper.findAll('button').find((b) => b.text().replace(/\s+/g, ' ').trim() === label);
   const line = (overrides: Record<string, unknown> = {}) => ({
     id: 'i-1', partRequestId: 'pr-w', partSource: 'fixhome', partNameSnapshot: 'Bo mạch', quantity: 2, unitPriceSnapshot: 400000,
     usageStatus: 'pending', faultyStatus: 'awaiting', faultyReceivedQty: 0, ...overrides,
@@ -218,37 +222,73 @@ describe('faulty part board on the manager page', () => {
     expect(text(wrapper)).toContain('Nhận thiếu');
   });
 
-  it('counts units in per line and updates the row', async () => {
+  it('opens the detail page of the clicked request', async () => {
     const wrapper = await mountBoard([faulty()]);
+    await wrapper.get('li button').trigger('click');
+    expect(router.push).toHaveBeenCalledWith('/console/part-returns/warranty/pr-w');
+  });
+});
+
+describe('faulty part detail page', () => {
+  const button = (wrapper: ReturnType<typeof mount>, label: string) => wrapper.findAll('button').find((b) => b.text().replace(/\s+/g, ' ').trim() === label);
+  const line = (overrides: Record<string, unknown> = {}) => ({
+    id: 'i-1', partRequestId: 'pr-w', partSource: 'fixhome', partNameSnapshot: 'Bo mạch', quantity: 2, unitPriceSnapshot: 400000,
+    usageStatus: 'pending', faultyStatus: 'awaiting', faultyReceivedQty: 0, ...overrides,
+  });
+  const faulty = (items: unknown[] = [line()], overrides: Record<string, unknown> = {}) => warranty({
+    status: 'received', faultyReturnDueAt: '2099-01-01T00:00:00Z', items, ...overrides,
+  });
+  const mountPage = async (request: unknown) => {
+    api.getById.mockResolvedValue(request);
+    orders.getOrder.mockResolvedValue({ id: 'so-1', code: 'FH-1', serviceName: 'Sửa điều hòa', technician: { id: 't1', fullName: 'Ngo Viet Hoang', phoneNumber: '0394060729' } });
+    const wrapper = mount(ConsoleFaultyPartDetailPage, { global: { stubs }, attachTo: document.body });
+    await flushPromises();
+    return wrapper;
+  };
+
+  it('shows the order, the technician and how many units the warehouse counted in', async () => {
+    const wrapper = await mountPage(faulty([line({ faultyStatus: 'partial', faultyReceivedQty: 1 })]));
+    expect(text(wrapper)).toContain('FH-1');
+    expect(text(wrapper)).toContain('Ngo Viet Hoang');
+    expect(text(wrapper)).toContain('0394060729');
+    expect(text(wrapper)).toContain('Bo mạch');
+    expect(wrapper.get('a[href="/console/orders/so-1"]').text()).toBe('FH-1');
+  });
+
+  it('counts units in per line and updates the page without reloading it', async () => {
+    const wrapper = await mountPage(faulty());
     api.receiveFaultyParts.mockResolvedValueOnce(faulty([line({ faultyStatus: 'partial', faultyReceivedQty: 1 })]));
 
-    await wrapper.get('li button').trigger('click');
     await button(wrapper, 'Xác nhận đã nhận')!.trigger('click');
     await wrapper.get('input[type="number"]').setValue('1');
     await button(wrapper, 'Xác nhận đã nhận 1')!.trigger('click');
     await flushPromises();
 
     expect(api.receiveFaultyParts).toHaveBeenCalledWith('pr-w', { items: [{ itemId: 'i-1', quantity: 1 }] });
-    expect(text(wrapper)).toContain('Đã nhận 1/2');
+    expect(api.getById).toHaveBeenCalledTimes(1);
+    expect(text(wrapper)).toContain('Đã nhận một phần');
   });
 
-  it('sends only ticked, counted-in lines to the manufacturer, and a rejection needs a note and a photo', async () => {
-    const received = line({ faultyStatus: 'received', faultyReceivedQty: 2 });
-    api.getAll.mockResolvedValue({ data: [faulty([received])], total: 1 });
-    const wrapper = mount(FaultyPartsBoard, { global: { stubs }, attachTo: document.body });
-    await flushPromises();
+  it('sends only ticked, counted-in lines to the manufacturer', async () => {
+    const wrapper = await mountPage(faulty([line({ faultyStatus: 'received', faultyReceivedQty: 2 })]));
     api.sendFaultyToManufacturer.mockResolvedValueOnce(faulty([line({ faultyStatus: 'sent_to_manufacturer', faultyReceivedQty: 2 })]));
 
-    await wrapper.get('li button').trigger('click');
     expect(button(wrapper, 'Gửi hãng')!.attributes('disabled')).toBeDefined();
     await wrapper.get('input[type="checkbox"]').setValue(true);
     await button(wrapper, 'Gửi hãng')!.trigger('click');
     await flushPromises();
-    const confirm = Array.from(document.body.querySelectorAll('button')).filter((b) => b.textContent?.trim() === 'Gửi hãng').at(-1)!;
-    confirm.click();
+    Array.from(document.body.querySelectorAll('button')).filter((b) => b.textContent?.trim() === 'Gửi hãng').at(-1)!.click();
     await flushPromises();
+
     expect(api.sendFaultyToManufacturer).toHaveBeenCalledWith('pr-w', { itemIds: ['i-1'] });
     expect(text(wrapper)).toContain('Đã gửi hãng');
+  });
+
+  it('builds the history from the timestamps on the request', async () => {
+    const wrapper = await mountPage(faulty([line({ faultyStatus: 'received', faultyReceivedQty: 2, faultyReceivedAt: '2026-11-05T08:00:00Z' })], { faultyReturnedAt: '2026-11-04T08:00:00Z' }));
+    await wrapper.findAll('[role="tab"]').find((t) => t.text() === 'Lịch sử xử lý')!.trigger('click');
+    expect(text(wrapper)).toContain('Thợ báo đã nộp linh kiện hỏng');
+    expect(text(wrapper)).toContain('Kho xác nhận đã nhận');
   });
 });
 

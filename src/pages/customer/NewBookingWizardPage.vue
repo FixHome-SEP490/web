@@ -30,6 +30,8 @@ import BookingDeviceDetails from '../../components/booking/BookingDeviceDetails.
 import BookingStepDock from '../../components/booking/BookingStepDock.vue';
 import BookingSummary, { type SummaryDevice } from '../../components/booking/BookingSummary.vue';
 import BookingNoticeBanner from '../../components/booking/BookingNoticeBanner.vue';
+import PhoneVerifyNotice from '../../components/account/PhoneVerifyNotice.vue';
+import { isPhoneNotVerified } from '../../utils/phone-verification';
 import { summarizeVisitDevicePrices, type SummaryPrice } from '../../components/booking/visit-device-pricing';
 import { useStepHistory } from '../../components/booking/use-step-history';
 import { catalogPriceLabel, deviceFactsText, readableScope } from '../../components/booking/booking-price';
@@ -1716,6 +1718,7 @@ async function retrySavedDraftSubmit() {
       draftNotice.value = 'Chưa nhận được kết quả đặt lịch hợp lệ. Bạn có thể kiểm tra lại bằng cùng yêu cầu.';
     }
   } catch (error: unknown) {
+    if (isPhoneNotVerified(error)) { submitOutcomeUnknown.value = false; return; } // the global notice already tells them
     const quotaCheck = isPendingVisitLimitError(error);
     if (quotaCheck.isLimit) {
       pendingVisitLimitReached.value = true;
@@ -2315,6 +2318,7 @@ async function submitVisit(current: VisitDeviceInput[]) {
     const visit = await visitGroupsApi.create(request);
     router.push(`/app/visits/${visit.id}`);
   } catch (error: unknown) {
+    if (isPhoneNotVerified(error)) { submitOutcomeUnknown.value = false; return; } // the global notice already tells them
     const quotaCheck = isPendingVisitLimitError(error);
     if (quotaCheck.isLimit) {
       pendingVisitLimitReached.value = true;
@@ -2467,6 +2471,7 @@ async function createAndFindTech() {
     router.push(`/app/bookings/${booking.id}/candidates`);
   } catch (error: unknown) {
     console.error('[NewBookingWizardPage] createBooking failed:', error);
+    if (isPhoneNotVerified(error)) { submitOutcomeUnknown.value = false; return; } // the global notice already tells them
     const quotaCheck = isPendingVisitLimitError(error);
     if (quotaCheck.isLimit) {
       pendingVisitLimitReached.value = true;
@@ -2638,6 +2643,7 @@ async function createAndFindTech() {
     <p v-if="draftWarning" role="status" class="rounded-lg border border-warning-200 bg-warning-50 p-3 text-sm text-warning-900" data-testid="booking-draft-warning">{{ draftWarning }}</p>
     <p v-if="restoredPhotoNotice" role="note" class="text-xs text-ink-600" data-testid="booking-draft-photo-note">Ảnh không được khôi phục từ bản nháp. Hãy tải lại ảnh cần thiết trước khi gửi yêu cầu.</p>
     <p v-if="draftNotice" role="status" class="text-sm text-ink-600" data-testid="booking-draft-notice">{{ draftNotice }}</p>
+    <PhoneVerifyNotice purpose="book" />
 
     <!-- Catalog failed: its own retry; addresses are loaded separately below. -->
     <div

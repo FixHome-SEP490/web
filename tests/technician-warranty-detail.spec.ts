@@ -95,12 +95,35 @@ describe('technician warranty claim page', () => {
     expect(wrapper.get('[data-testid="tech-warranty-detail-artwork"]').attributes('src')).toBe('/images/ui/warranty-shield.png');
     const text = wrapper.get('[data-testid="warranty-claim-detail"]').text();
     for (const expected of ['#SO-1', 'Sửa đường nước', 'Khách A', '0911222333', '12 Lê Lợi, Quận 1', 'Nhắn tin', 'Gọi điện',
-      'Sửa đường nước', 'Vòi nước lại rò rỉ sau ba ngày', 'Kết luận bạn đã đề xuất', 'Khách sử dụng sai cách', 'Khách tự tháo van', 'Đã ghi nhận kết luận.']) {
+      'Sửa đường nước', 'Vòi nước lại rò rỉ sau ba ngày', 'Kết luận kiểm tra của bạn', 'Khách sử dụng sai cách', 'Khách tự tháo van', 'Đã ghi nhận kết luận.']) {
       expect(text).toContain(expected);
     }
     expect(wrapper.find('img[alt="Ảnh khách hàng gửi kèm"]').exists()).toBe(true);
     expect(text).toContain('Chờ quản lý duyệt kết luận');
     expect(text).toContain('Vòi sen');
+  });
+
+  it('puts the customer request first and names the lines found faulty and the diagnosis in the conclusion', async () => {
+    const wrapper = await mountPage(claim({
+      status: 'inspected',
+      warrantyCoverageId: null,
+      coverage: null,
+      coveredCoverages: [{ id: 'cov-bearing', itemDescription: 'Bạc đạn quạt trần', expiresAt: '2027-03-07T00:00:00.000Z' }],
+      visit: {
+        id: 'v1', status: 'inspected', scheduledAt: null, checkedInAt: '2026-09-30T02:00:00.000Z', proposedResult: 'covered_part',
+        notCoveredReasonCode: null, findings: 'Vòng bi bị mòn', evidenceRefs: null, reServiceNotes: null, reServiceEvidenceRefs: null, completedAt: null,
+      },
+    }));
+    const text = wrapper.get('[data-testid="warranty-claim-detail"]').text();
+    expect(text.indexOf('Yêu cầu của khách')).toBeGreaterThan(-1);
+    expect(text.indexOf('Yêu cầu của khách')).toBeLessThan(text.indexOf('Kết luận kiểm tra của bạn'));
+    const lines = wrapper.get('[data-testid="warranty-covered-lines"]').text();
+    expect(lines).toContain('Hạng mục bị lỗi');
+    expect(lines).toContain('Bạc đạn quạt trần');
+    expect(text).toContain('Chẩn đoán: Vòng bi bị mòn');
+    expect(text).not.toContain('Hạng mục khách yêu cầu');
+    expect(text).not.toContain('Đang yêu cầu');
+    apiClientMock.get.mockReset();
   });
 
   it('lists each warranted item of the order with its own expiry date', async () => {
@@ -123,10 +146,10 @@ describe('technician warranty claim page', () => {
     const list = wrapper.get('[data-testid="warranty-order-coverages"]').text();
     expect(list).toContain('Vòi sen');
     expect(list).toContain('180 ngày');
-    expect(list).toContain('Đang yêu cầu');
+    expect(list).toContain('Khách chọn (cũ)');
     expect(list).toContain('Công lắp đặt');
     expect(list).toContain('30 ngày');
-    expect(list).toContain('Hết hạn');
+    expect(list).toContain('Đã hết hạn');
     apiClientMock.get.mockReset();
   });
 
@@ -172,11 +195,20 @@ describe('technician warranty claim page', () => {
     apiClientMock.post.mockResolvedValueOnce({ data: { data: { id: 'pr-1' } } });
     apiClientMock.get.mockResolvedValueOnce({ data: { data: claim({ status: 'in_progress', partRequest: { ...received, faultyReturnedAt: '2026-11-05T08:00:00.000Z' } }) } });
     await button(wrapper, 'Đã nộp linh kiện hỏng')!.trigger('click');
+    await wrapper.get('#faulty-return-note').setValue(' Đã giao thủ kho ');
+    await wrapper.get('[data-testid="faulty-return-form"]').trigger('submit');
     await flushPromises();
 
-    expect(apiClientMock.post).toHaveBeenCalledWith('/part-requests/pr-1/faulty-return', {});
+    expect(apiClientMock.post).toHaveBeenCalledWith('/part-requests/pr-1/faulty-return', { note: 'Đã giao thủ kho' });
     expect(wrapper.get('[data-testid="faulty-part-return"]').text()).toContain('Chờ kho xác nhận đã nhận');
     expect(button(wrapper, 'Đã nộp linh kiện hỏng')).toBeUndefined();
+  });
+
+  it('owes no faulty part for a replacement that was returned unused', async () => {
+    const items = [{ id: 'i1', name: 'Van', quantity: 1, usageStatus: 'returned', faultyStatus: null, faultyReceivedQty: 0 }];
+    const part = { id: 'pr-1', status: 'received', faultyReturnDueAt: '2099-01-01T00:00:00.000Z', faultyReturnedAt: null, faultyReturnChargedAt: null, faultyInspectionResult: null, chargeTechnician: false, items };
+    const wrapper = await mountPage(claim({ status: 'in_progress', partRequest: part }));
+    expect(wrapper.find('[data-testid="faulty-part-return"]').exists()).toBe(false);
   });
 
   it('warns that the new part was charged when the faulty part is overdue, and shows nothing before the part is received', async () => {

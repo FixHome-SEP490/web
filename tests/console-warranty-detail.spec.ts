@@ -206,11 +206,33 @@ describe('service manager warranty claim page', () => {
     const base = claim();
     const lines = [...base.detail.originalJob.lines.map((l) => ({ ...l, faulty: false })), { ...base.detail.originalJob.lines[1], id: 'line-3', description: 'Cầu dao 16A', faulty: true }];
     const wrapper = await mountPage(claim({}, { originalJob: { ...base.detail.originalJob, lines } }));
-    const card = wrapper.get('[data-testid="warranty-claimed-part"]').text();
-    expect(card).toContain('Cầu dao 16A');
-    expect(card).not.toContain('Board X');
+    const list = wrapper.get('[data-testid="warranty-lines"]').text();
+    expect(list).toMatch(/Cầu dao 16A[\s\S]*Bị lỗi/);
+    expect(wrapper.find('[data-testid="warranty-claimed-part"]').exists()).toBe(false);
+    expect(list).not.toMatch(/Board X[\s\S]{0,20}Bị lỗi/);
     const none = await mountPage(claim({}, { originalJob: { ...base.detail.originalJob, lines: base.detail.originalJob.lines.map((l) => ({ ...l, faulty: false })) } }));
     expect(none.get('[data-testid="warranty-claimed-part"]').text()).toContain('Chưa xác định');
+  });
+
+  it('lists every warranty line of the order with its standing, marks the faulty ones, and merges the two cards', async () => {
+    const FUTURE = new Date(Date.now() + 90 * 86_400_000).toISOString();
+    const base = claim();
+    const wrapper = await mountPage(claim({
+      order: {
+        ...base.order,
+        warrantyLines: [
+          { id: 'cov-labor', kind: 'labor', name: 'Việc 1', invoiceItemId: null, quantity: 1, warrantyDays: 30, expiresAt: '2020-01-01T00:00:00Z', status: 'expired', eligible: true },
+          { id: 'cov-part', kind: 'part', name: 'Bạc đạn quạt trần', invoiceItemId: 'it-1', quantity: 1, warrantyDays: 90, expiresAt: FUTURE, status: 'active', eligible: true },
+        ],
+      } as never,
+      coveredCoverages: [{ id: 'cov-part', itemDescription: 'Bạc đạn quạt trần', expiresAt: FUTURE }],
+    }));
+    const list = wrapper.get('[data-testid="warranty-lines"]').text();
+    expect(list).toMatch(/Bạc đạn quạt trần[\s\S]*Bị lỗi/);
+    expect(list).toContain('Còn bảo hành đến');
+    expect(list).toContain('Đã hết hạn');
+    expect(wrapper.text()).toContain('Bảo hành của đơn này');
+    expect(wrapper.text()).not.toContain('Kết cục');
   });
 
   it('shows a retryable error when the claim cannot be loaded', async () => {

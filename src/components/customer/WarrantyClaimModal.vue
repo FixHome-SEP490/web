@@ -39,8 +39,8 @@ const props = defineProps<{
   serviceName: string;
   technicianName: string;
   coverages: ClaimableCoverage[];
-  /** Coverages that already have an unresolved claim cannot be claimed again. */
-  busyCoverageIds: string[];
+  /** The order already has an unresolved claim: it cannot be claimed again until that one is closed. */
+  hasOpenClaim: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -51,7 +51,6 @@ const emit = defineEmits<{
 const MIN_LENGTH = 10;
 const evidence = useEvidencePhotos();
 
-const selectedId = ref('');
 const description = ref('');
 const submitting = ref(false);
 const error = ref('');
@@ -74,15 +73,8 @@ async function loadSessions() {
   }
 }
 
-const selectable = computed(() => props.coverages.filter((c) => !c.voided && !props.busyCoverageIds.includes(c.id)));
-const selected = computed(() => props.coverages.find((c) => c.id === selectedId.value) ?? null);
-
-// The customer cannot tell a workmanship fault from a faulty part (the technician decides at inspection):
-// one claim for the whole order, filed on the free item that is covered longest.
-function bestCoverageId(): string {
-  const rank = (c: ClaimableCoverage) => (c.status === 'ACTIVE' ? 1e15 : 0) + (Date.parse(c.expiresAt) || 0);
-  return [...selectable.value].sort((a, b) => rank(b) - rank(a))[0]?.id ?? '';
-}
+// The customer cannot tell a workmanship fault from a faulty part (the technician decides at the inspection):
+// one claim for the whole order, with no line chosen; the technician names the faulty lines after checking.
 
 /** A long order shows its first items; the rest open on request. */
 const VISIBLE_COVERAGES = 3;
@@ -96,7 +88,6 @@ watch(
   () => props.open,
   (open) => {
     if (!open) return;
-    selectedId.value = bestCoverageId();
     showAllCoverages.value = false;
     description.value = '';
     evidence.reset();
@@ -115,7 +106,7 @@ function close() {
 async function submit() {
   if (submitting.value || evidence.uploading.value) return;
   const text = description.value.trim();
-  if (!selected.value) {
+  if (props.hasOpenClaim) {
     error.value = 'Đơn này đang có yêu cầu bảo hành chưa xử lý xong.';
     return;
   }
@@ -136,7 +127,6 @@ async function submit() {
   error.value = '';
   try {
     const claim = await ordersApi.createWarrantyClaim(props.orderId, {
-      warrantyCoverageId: selected.value.id,
       description: text,
       preferredDate: session.value.date,
       preferredSlot: session.value.slot,
@@ -234,16 +224,20 @@ async function submit() {
       <!-- Expired coverage note -->
       <Transition name="fh-fade-slide">
         <div
-          v-if="selected && selected.status !== 'ACTIVE'"
+          v-if="!listedCoverages.some((item) => item.status === 'ACTIVE')"
           role="status"
           class="p-3 rounded-xl bg-warning-50 border border-warning-200 text-warning-800 text-xs flex items-start gap-2"
         >
           <AlertTriangle :size="16" class="text-warning-600 shrink-0 mt-0.5" />
           <span class="text-pretty">
-            Hạng mục này <strong>đã hết hạn bảo hành</strong>. Bạn vẫn có thể gửi yêu cầu, quản lý dịch vụ FixHome sẽ xem xét và phản hồi hướng hỗ trợ.
+            Các hạng mục của đơn này <strong>đã hết hạn bảo hành</strong>. Bạn vẫn có thể gửi yêu cầu, quản lý dịch vụ FixHome sẽ xem xét và phản hồi hướng hỗ trợ.
           </span>
         </div>
       </Transition>
+
+      <div v-if="hasOpenClaim" role="status" class="p-3 rounded-xl bg-warning-50 border border-warning-200 text-warning-800 text-xs" data-testid="open-claim-notice">
+        Đơn này đang có yêu cầu bảo hành chưa xử lý xong. Bạn có thể gửi yêu cầu mới sau khi yêu cầu đó được đóng.
+      </div>
 
       <!-- Problem Description Textarea -->
       <div class="space-y-1.5">
@@ -341,7 +335,7 @@ async function submit() {
           size="md"
           class="flex-1"
           :loading="submitting"
-          :disabled="submitting || evidence.uploading.value || !selectable.length || !session || description.trim().length < MIN_LENGTH"
+          :disabled="submitting || evidence.uploading.value || hasOpenClaim || !session || description.trim().length < MIN_LENGTH"
           @click="submit"
         >
           Gửi yêu cầu bảo hành

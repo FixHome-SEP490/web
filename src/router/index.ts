@@ -352,6 +352,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: 'Chi tiết hoàn trả linh kiện', roles: ['SERVICE_MANAGER'] },
       },
       {
+        path: 'part-returns/warranty/:requestId',
+        name: 'console-part-return-warranty-detail',
+        component: () => import('../pages/console/ConsoleFaultyPartDetailPage.vue'),
+        meta: { title: 'Chi tiết linh kiện hỏng bảo hành', roles: ['SERVICE_MANAGER'] },
+      },
+      {
         path: 'admin/part-returns',
         name: 'console-admin-part-returns',
         component: () => import('../pages/console/admin/AdminPartReturnsPage.vue'),

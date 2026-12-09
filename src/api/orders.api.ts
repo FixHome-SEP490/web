@@ -280,6 +280,19 @@ export function describeCoverage(coverage: Pick<WarrantyCoverageRecord, 'itemTyp
   return { kind, itemDescription: name || (kind === 'part' ? 'Bảo hành linh kiện' : 'Bảo hành dịch vụ') };
 }
 
+/** The lines a claim covers, by name ("Công sửa, Bạc đạn quạt trần"); undefined while the technician has not named any. */
+export function claimLineLabel(
+  claim: Pick<WarrantyClaimView, 'warrantyCoverageId' | 'coveredCoverageIds'>,
+  coverages: Pick<WarrantyCoverageRecord, 'id' | 'itemType' | 'itemDescription' | 'note'>[],
+): string | undefined {
+  const ids = claim.coveredCoverageIds?.length ? claim.coveredCoverageIds : claim.warrantyCoverageId ? [claim.warrantyCoverageId] : [];
+  const names = ids
+    .map((id) => coverages.find((coverage) => coverage.id === id))
+    .filter((coverage): coverage is NonNullable<typeof coverage> => !!coverage)
+    .map((coverage) => describeCoverage(coverage).itemDescription);
+  return names.length ? names.join(', ') : undefined;
+}
+
 export const coverageKindLabel = (kind: CoverageKind | undefined): string =>
   kind === 'labor' ? 'Công sửa' : kind === 'part' ? 'Linh kiện' : '';
 
@@ -323,7 +336,10 @@ export interface WarrantyCustomerProof {
 export interface WarrantyClaimView {
   id: string;
   serviceOrderId: string;
-  warrantyCoverageId: string;
+  /** Only claims filed before claims became order-level carry a line; the technician names the faulty lines at the inspection. */
+  warrantyCoverageId: string | null;
+  /** The warranty lines the technician found faulty (empty until the inspection). */
+  coveredCoverageIds?: string[];
   status: WarrantyClaimStatus | string;
   description: string;
   evidenceRefs: string[] | null;
@@ -350,7 +366,7 @@ export interface WarrantyClaimView {
   /** The customer may still move the visit (not yet on the way, within the allowed number of moves). */
   canReschedule?: boolean;
   /** Only on the single-claim read: the order the claim is about. */
-  order?: { id: string; code: string } | null;
+  order?: { id: string; code: string; serviceName?: string } | null;
 }
 
 export interface WarrantyInspectionResult {
@@ -365,7 +381,6 @@ export interface WarrantyInspectionResult {
 }
 
 export interface CreateWarrantyClaimPayload {
-  warrantyCoverageId: string;
   description: string;
   evidenceRefs?: string[];
   preferredDate: string;
@@ -383,6 +398,11 @@ export const OVERRUN_REASONS = [
 ] as const;
 export type OverrunReasonCode = (typeof OVERRUN_REASONS)[number]['code'];
 export interface OverrunReleaseReport { reasonCode: OverrunReasonCode; reason: string; evidenceIds: string[]; confirm: true }
+
+export interface ArrivalProof {
+  checkIn: { result: 'valid' | 'out_of_geofence' | 'low_accuracy' | 'failed'; checkedInAt: string; distanceMeters: number | null; accuracyMeters: number } | null;
+  face: { status: 'retake' | 'pending' | 'approved' | 'rejected'; similarity: number | null; note: string | null; at: string } | null;
+}
 
 export type EvidencePhase = 'BEFORE' | 'AFTER' | 'CHECKIN_FACE';
 
@@ -732,6 +752,12 @@ export const ordersApi = {
   async rejectQuotation(quotationId: string, reason?: string): Promise<Record<string, unknown>> { void reason; const res = await apiClient.post<{data: Record<string,unknown>}>(`/quotations/${quotationId}/decision`, {action:'REJECT'}); return res.data.data; },
 
   // ── Chi phí phát sinh (Additional Cost) ──
+
+  /** Manager read: GPS check-in and face match of the technician on the order. */
+  async getArrivalProof(orderId: string): Promise<ArrivalProof> {
+    const res = await apiClient.get<{ data: ArrivalProof }>(`/service-orders/${orderId}/arrival-proof`);
+    return res.data.data;
+  },
 
   async getAdditionalCosts(orderId: string): Promise<AdditionalCostRecord[]> {
     const res = await apiClient.get<{ data: AdditionalCostRecord[] }>(`/service-orders/${orderId}/additional-costs`);

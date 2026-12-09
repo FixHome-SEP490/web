@@ -123,6 +123,45 @@ describe('WarrantyDecisionModal', () => {
     wrapper.unmount();
   });
 
+  it('shows the lines the technician found faulty as ticked, lets the manager change them, and sends them only when changed', async () => {
+    const lines = [
+      { id: 'cov-labor', kind: 'labor', name: 'Việc 1', invoiceItemId: null, quantity: 1, warrantyDays: 30, expiresAt: '2030-01-01T00:00:00Z', status: 'active', eligible: true },
+      { id: 'cov-part', kind: 'part', name: 'Bạc đạn quạt trần', invoiceItemId: 'it-part', quantity: 2, warrantyDays: 90, expiresAt: '2030-01-01T00:00:00Z', status: 'active', eligible: true },
+      { id: 'cov-old', kind: 'part', name: 'Hết hạn lúc gửi', invoiceItemId: 'it-old', quantity: 1, warrantyDays: 7, expiresAt: '2020-01-01T00:00:00Z', status: 'expired', eligible: false },
+    ] as unknown as NonNullable<StaffWarrantyClaim['order']['warrantyLines']>;
+    const withLines = claim({
+      status: 'inspected',
+      order: { ...claim().order, warrantyLines: lines },
+      coveredCoverages: [{ id: 'cov-part', itemDescription: 'Bạc đạn quạt trần', expiresAt: '2030-01-01T00:00:00Z' }],
+    });
+    apiClientMock.post.mockResolvedValue({ data: { data: claim({ status: 'in_progress' }) } });
+    const wrapper = mountModal('approve', withLines);
+    const boxes = wrapper.findAll('[data-testid="approve-covered-lines"] input[type="checkbox"]');
+    expect(boxes).toHaveLength(2); // the line that was out of warranty when filed is not offered
+    expect((boxes[1].element as HTMLInputElement).checked).toBe(true);
+    expect(wrapper.get('[data-testid="approve-covered-lines"]').text()).toContain('Thợ chọn');
+
+    // Unchanged: nothing extra is sent.
+    await submit(wrapper).trigger('click');
+    await flushPromises();
+    expect(apiClientMock.post).toHaveBeenLastCalledWith('/service-manager/warranty-claims/claim-1/approve', {});
+
+    // Changed: the manager's lines are sent.
+    await boxes[0].setValue(true);
+    await submit(wrapper).trigger('click');
+    await flushPromises();
+    expect(apiClientMock.post).toHaveBeenLastCalledWith('/service-manager/warranty-claims/claim-1/approve', { coveredCoverageIds: expect.arrayContaining(['cov-labor', 'cov-part']) });
+
+    // None left: refused.
+    await boxes[0].setValue(false);
+    await boxes[1].setValue(false);
+    apiClientMock.post.mockClear();
+    await submit(wrapper).trigger('click');
+    expect(apiClientMock.post).not.toHaveBeenCalled();
+    expect(wrapper.text()).toContain('Chọn ít nhất một hạng mục được bảo hành');
+    wrapper.unmount();
+  });
+
   it('approves the proposal as it is without overriding', async () => {
     apiClientMock.post.mockResolvedValueOnce({ data: { data: claim({ status: 'in_progress' }) } });
     const wrapper = mountModal('approve');

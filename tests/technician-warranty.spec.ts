@@ -230,6 +230,35 @@ describe('TechnicianWarrantyActionModal', () => {
     wrapper.unmount();
   });
 
+  it('lets the technician tick which warranty lines are faulty, with the labor lines ready for a workmanship fault', async () => {
+    const lines = [
+      { id: 'cov-labor', kind: 'labor', name: 'Việc 1', invoiceItemId: 'it-labor', quantity: 1, warrantyDays: 30, expiresAt: '2030-01-01T00:00:00Z', status: 'active', eligible: true },
+      { id: 'cov-part', kind: 'part', name: 'Bạc đạn quạt trần', invoiceItemId: 'it-part', quantity: 2, warrantyDays: 90, expiresAt: '2030-01-01T00:00:00Z', status: 'active', eligible: true },
+      { id: 'cov-old', kind: 'part', name: 'Đã hết hạn lúc gửi', invoiceItemId: 'it-old', quantity: 1, warrantyDays: 7, expiresAt: '2020-01-01T00:00:00Z', status: 'expired', eligible: false },
+    ] as unknown as NonNullable<StaffWarrantyClaim['order']['warrantyLines']>;
+    apiClientMock.post.mockResolvedValue({ data: { data: claim({ status: 'inspected' }) } });
+    const wrapper = mount(TechnicianWarrantyActionModal, { props: { claim: claim({ order: { ...claim().order, warrantyLines: lines } }), mode: 'propose' }, attachTo: document.body });
+    expect(wrapper.get('[data-testid="covered-lines"]').text()).toContain('Bạc đạn quạt trần');
+    expect(wrapper.get('[data-testid="covered-lines"]').text()).not.toContain('Đã hết hạn lúc gửi');
+
+    // A workmanship fault starts from the labor lines.
+    await wrapper.findAll('input[type="radio"]')[0].setValue();
+    expect((wrapper.findAll('[data-testid="covered-lines"] input[type="checkbox"]')[0].element as HTMLInputElement).checked).toBe(true);
+    await wrapper.get('#warranty-findings').setValue('Mối nối bị lỏng do lắp chưa chặt');
+    await submitButton(wrapper).trigger('click');
+    await flushPromises();
+    expect(apiClientMock.post).toHaveBeenLastCalledWith('/warranty-claims/claim-1/propose', { result: 'covered_workmanship', coveredCoverageIds: ['cov-labor'], findings: 'Mối nối bị lỏng do lắp chưa chặt' });
+
+    // A part fault starts from none; the technician must name a part and how many are faulty.
+    await wrapper.findAll('input[type="radio"]')[1].setValue();
+    expect(wrapper.findAll('[data-testid="covered-lines"] input[type="checkbox"]').every((box) => !(box.element as HTMLInputElement).checked)).toBe(true);
+    apiClientMock.post.mockClear();
+    await submitButton(wrapper).trigger('click');
+    expect(apiClientMock.post).not.toHaveBeenCalled();
+    expect(wrapper.text()).toContain('Chọn ít nhất một hạng mục bảo hành bị lỗi');
+    wrapper.unmount();
+  });
+
   it('cannot propose a part fault when the original job had no part', async () => {
     const wrapper = mountModal('propose');
     expect(wrapper.get('[data-testid="faulty-lines"]').text()).toContain('Đơn gốc không có linh kiện');

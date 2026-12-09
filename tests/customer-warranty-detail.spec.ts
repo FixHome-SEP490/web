@@ -44,7 +44,7 @@ const claim = (overrides: Partial<WarrantyClaimView> = {}): WarrantyClaimView =>
   preferredSlot: 'afternoon',
   rescheduleCount: 0,
   canReschedule: true,
-  order: { id: 'order-1', code: 'SO-1' },
+  order: { id: 'order-1', code: 'SO-1', serviceName: 'Sửa điều hòa' },
   ...overrides,
 });
 
@@ -67,6 +67,12 @@ describe('customer warranty page', () => {
     expect(apiClientMock.get).toHaveBeenCalledWith('/customer/warranty-claims/claim-1');
     expect(wrapper.get('[data-testid="warranty-order-link"]').attributes('href')).toBe('/app/orders/order-1');
     expect(wrapper.get('[data-testid="warranty-schedule"]').text()).toContain('13:00 - 18:00, 05/01/2030');
+    wrapper.unmount();
+  });
+
+  it('is titled with the service of the order, not with a warranty line the customer never chose', async () => {
+    const wrapper = await mountPage(claim({ warrantyCoverageId: null }));
+    expect(wrapper.get('h1').text()).toBe('Sửa điều hòa');
     wrapper.unmount();
   });
 

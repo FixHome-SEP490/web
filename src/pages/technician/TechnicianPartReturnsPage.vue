@@ -31,6 +31,8 @@ import {
 import { ordersApi, isHistoricalOrder } from '../../api/orders.api';
 import { partCustodyQuantities } from '../../utils/part-custody-quantities';
 import { vnDateTimeString } from '../../utils/vn-time';
+import { owedFaultyLines } from '../../utils/warranty-claim';
+import FaultyReturnCard from '../../components/technician/FaultyReturnCard.vue';
 import { categoryIcon } from '../../components/booking/service-icons';
 import { usePartReturnsRefresh } from '../../composables/usePartReturnsRefresh';
 import { warrantyClaimsApi, type StaffWarrantyClaim } from '../../api/warranty-claims.api';
@@ -300,7 +302,7 @@ const loadFaulty = async () => {
   try {
     const page = await warrantyClaimsApi.listMine({ page: 1, pageSize: 100 });
     faultyClaims.value = page.items
-      .filter((c) => c.partRequest && ['received', 'completed'].includes(String(c.partRequest.status).toLowerCase()) && !c.partRequest.faultyReturnedAt)
+      .filter((c) => c.partRequest && ['received', 'completed'].includes(String(c.partRequest.status).toLowerCase()) && !c.partRequest.faultyReturnedAt && (!c.partRequest.items?.length || owedFaultyLines(c.partRequest.items).length > 0))
       .sort((a, b) => (a.partRequest?.faultyReturnDueAt ?? '9').localeCompare(b.partRequest?.faultyReturnDueAt ?? '9'));
   } catch {
     // The ledger above still works; the next change or visit reads again.
@@ -423,7 +425,7 @@ const formatOrderTime = (order: OrderReturnGroup) => {
         <span class="font-num text-sm font-bold text-amber-900">{{ faultyClaims.length }}</span>
       </div>
       <ul class="divide-y divide-amber-200/70 rounded-xl border border-amber-200 bg-white">
-        <li v-for="claim in faultyClaims" :key="claim.id">
+        <li v-for="claim in faultyClaims" :key="claim.id" class="p-2">
           <router-link
             :to="{ name: 'tech-warranty-detail', params: { id: claim.id } }"
             class="flex flex-wrap items-center justify-between gap-2 p-3.5 hover:bg-amber-50/60"
@@ -440,6 +442,7 @@ const formatOrderTime = (order: OrderReturnGroup) => {
               <template v-else>Chưa có hạn nộp</template>
             </span>
           </router-link>
+          <FaultyReturnCard v-if="claim.partRequest" :request="claim.partRequest" class="mt-2" @returned="loadFaulty" />
         </li>
       </ul>
     </section>

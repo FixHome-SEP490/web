@@ -23,6 +23,7 @@ import {
   ZoomIn,
   Star,
   AlertTriangle,
+  Camera,
 } from 'lucide-vue-next';
 import { extractConsoleOrderDetails } from '../../components/console/console-order-fields';
 import {
@@ -48,9 +49,11 @@ import { supportCaseStatusLabels, supportCaseTypeLabels } from './support-cases.
 import { categoryIcon } from '../../components/booking/service-icons';
 import { useAuthStore } from '../../stores/auth';
 import { vnDateTimeString } from '../../utils/vn-time';
-import { ordersApi, type AdditionalCostRecord } from '../../api/orders.api';
+import { ordersApi, type AdditionalCostRecord, type ArrivalProof, type OrderEvidenceRecord } from '../../api/orders.api';
 import { consoleTextarea } from '../../components/console/console-ui';
 import { userFacingError } from '../../utils/user-facing-error';
+import { getCustomerOrderDisplayStatus } from '../../utils/customer-order-display-status';
+import { checkinFaceStatusPill } from '../../components/console/checkin-face-labels';
 import { useLiveOrderRefresh } from '../../composables/useLiveOrderRefresh';
 
 const route = useRoute();
@@ -75,6 +78,22 @@ const isQuotationCollapsed = ref(false);
 const selectedFallbackImage = ref<string | null>(null);
 const orderSupportCases = ref<SupportCaseSummary[]>([]);
 const orderAdditionalCosts = ref<AdditionalCostRecord[]>([]);
+const fieldEvidence = ref<OrderEvidenceRecord[]>([]);
+const arrivalProof = ref<ArrivalProof | null>(null);
+const evidenceOf = (type: OrderEvidenceRecord['type']) => fieldEvidence.value.filter((item) => item.type === type);
+const CHECKIN_RESULT_LABELS: Record<string, string> = {
+  valid: 'Hợp lệ', out_of_geofence: 'Ngoài phạm vi địa chỉ', low_accuracy: 'GPS kém chính xác', failed: 'Thất bại',
+};
+const checkinResultPillStatus = (result: string): string => {
+  if (result === 'valid') return 'VERIFIED';
+  if (result === 'failed') return 'REJECTED';
+  return 'PENDING_APPROVAL';
+};
+const fieldEvidenceCount = computed(() =>
+  evidenceOf('checkin_face').length + evidenceOf('before').length + evidenceOf('after').length,
+);
+// The order stays EN_ROUTE after the technician arrives; the pill reads the progress like the customer does.
+const displayStatus = computed(() => getCustomerOrderDisplayStatus(order.value));
 const openSupportCasesCount = computed(
   () => orderSupportCases.value.filter((item) => item.status === 'open' || item.status === 'in_review').length,
 );
@@ -106,6 +125,8 @@ const loadOrder = async (requestedOrderId = orderId, quiet = false) => {
     bookingForMedia.value = null;
     orderSupportCases.value = [];
     orderAdditionalCosts.value = [];
+    fieldEvidence.value = [];
+    arrivalProof.value = null;
   }
   try {
     const nextOrder = await consoleOrderContextApi.getConsoleOrderContext(requestedOrderId);
@@ -132,6 +153,11 @@ const loadOrder = async (requestedOrderId = orderId, quiet = false) => {
       }).catch(() => {
         if (isCurrent() && !quiet) orderSupportCases.value = [];
       });
+    }
+
+    if (isAdminOrSm.value && typeof ordersApi?.getEvidence === 'function' && typeof ordersApi?.getArrivalProof === 'function') {
+      void ordersApi.getEvidence(requestedOrderId).then((rows) => { if (isCurrent()) fieldEvidence.value = rows; }).catch(() => {});
+      void ordersApi.getArrivalProof(requestedOrderId).then((proof) => { if (isCurrent()) arrivalProof.value = proof; }).catch(() => {});
     }
 
     if (canReadAdditionalCosts) {
@@ -428,7 +454,7 @@ function scrollToAudit() {
             </h1>
 
             <div class="flex items-center gap-2">
-              <FhStatusPill :status="order.status" class="whitespace-nowrap" />
+              <FhStatusPill :status="displayStatus.status" :label="displayStatus.label" class="whitespace-nowrap" />
               <FhStatusPill :status="paymentTone" :label="paymentStatusLabel(order.paymentStatus)" class="whitespace-nowrap" />
             </div>
           </div>
@@ -896,6 +922,119 @@ function scrollToAudit() {
             </div>
           </div>
 
+          <!-- Card: Bằng chứng tại hiện trường (check-in, khuôn mặt, ảnh trước/sau) -->
+          <section v-if="isAdminOrSm" class="rounded-2xl border border-ink-100 bg-white p-5 sm:p-6 shadow-xs space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-ink-100 pb-3">
+              <div class="flex items-center gap-2 text-ink-900 font-bold text-base">
+                <Camera :size="18" class="text-brand-600 shrink-0" aria-hidden="true" />
+                <h3>Bằng chứng tại hiện trường</h3>
+              </div>
+              <span class="rounded-full bg-ink-100 px-2.5 py-0.5 font-num text-xs font-semibold text-ink-700">
+                {{ fieldEvidenceCount }} ảnh
+              </span>
+            </div>
+
+            <dl class="grid gap-3 sm:grid-cols-3">
+              <div class="rounded-xl border border-ink-100 bg-ink-25/70 px-3.5 py-3 space-y-1.5">
+                <dt class="flex items-center gap-1.5 text-xs font-medium text-ink-500">
+                  <MapPin :size="14" class="text-ink-400 shrink-0" aria-hidden="true" />
+                  <span>Check-in GPS</span>
+                </dt>
+                <dd class="flex flex-wrap items-center gap-2">
+                  <template v-if="arrivalProof?.checkIn">
+                    <FhStatusPill
+                      :status="checkinResultPillStatus(arrivalProof.checkIn.result)"
+                      :label="CHECKIN_RESULT_LABELS[arrivalProof.checkIn.result] ?? arrivalProof.checkIn.result"
+                    />
+                    <span class="font-num text-xs font-medium text-ink-600">
+                      {{ vnDateTimeString(arrivalProof.checkIn.checkedInAt) }}
+                    </span>
+                  </template>
+                  <span v-else class="text-sm font-medium text-ink-400">Chưa check-in</span>
+                </dd>
+              </div>
+
+              <div class="rounded-xl border border-ink-100 bg-ink-25/70 px-3.5 py-3 space-y-1.5">
+                <dt class="flex items-center gap-1.5 text-xs font-medium text-ink-500">
+                  <ShieldCheck :size="14" class="text-ink-400 shrink-0" aria-hidden="true" />
+                  <span>Cách địa chỉ / sai số GPS</span>
+                </dt>
+                <dd>
+                  <span v-if="arrivalProof?.checkIn" class="font-num text-sm font-bold text-ink-950">
+                    {{ arrivalProof.checkIn.distanceMeters == null ? '—' : Math.round(arrivalProof.checkIn.distanceMeters) + ' m' }}
+                    / {{ Math.round(arrivalProof.checkIn.accuracyMeters) }} m
+                  </span>
+                  <span v-else class="text-sm font-medium text-ink-400">—</span>
+                </dd>
+              </div>
+
+              <div class="rounded-xl border border-ink-100 bg-ink-25/70 px-3.5 py-3 space-y-1.5">
+                <dt class="flex items-center gap-1.5 text-xs font-medium text-ink-500">
+                  <User :size="14" class="text-ink-400 shrink-0" aria-hidden="true" />
+                  <span>Khuôn mặt check-in</span>
+                </dt>
+                <dd class="flex flex-wrap items-center gap-2">
+                  <template v-if="arrivalProof?.face">
+                    <span v-if="arrivalProof.face.similarity != null" class="font-num text-sm font-bold text-ink-950">
+                      {{ arrivalProof.face.similarity }}% khớp
+                    </span>
+                    <FhStatusPill
+                      v-if="arrivalProof.face.status !== 'retake'"
+                      :status="checkinFaceStatusPill(arrivalProof.face.status).status"
+                      :label="checkinFaceStatusPill(arrivalProof.face.status).label"
+                    />
+                    <FhStatusPill v-else status="PENDING_APPROVAL" label="Yêu cầu chụp lại" />
+                  </template>
+                  <span v-else class="text-sm font-medium text-ink-400">Chưa có</span>
+                </dd>
+              </div>
+            </dl>
+
+            <div class="space-y-4 pt-1">
+              <div
+                v-for="group in [
+                  { title: 'Ảnh khuôn mặt check-in', items: evidenceOf('checkin_face') },
+                  { title: 'Ảnh trước khi sửa', items: evidenceOf('before') },
+                  { title: 'Ảnh sau khi sửa', items: evidenceOf('after') },
+                ]"
+                :key="group.title"
+                class="space-y-2.5 border-t border-ink-100 pt-3.5"
+              >
+                <div class="flex items-center justify-between gap-2">
+                  <h4 class="text-sm font-bold text-ink-900">
+                    {{ group.title }} <span class="font-num font-semibold text-ink-500">({{ group.items.length }})</span>
+                  </h4>
+                </div>
+                <div v-if="group.items.length" class="grid grid-cols-3 gap-3 sm:grid-cols-5">
+                  <button
+                    v-for="(item, idx) in group.items"
+                    :key="item.id"
+                    type="button"
+                    class="group relative aspect-square cursor-pointer overflow-hidden rounded-xl border border-ink-200 bg-ink-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+                    :aria-label="`Xem ${group.title.toLowerCase()} ${idx + 1}`"
+                    @click="selectedFallbackImage = item.mediaUrl"
+                  >
+                    <img
+                      :src="item.mediaUrl"
+                      :alt="`${group.title} ${idx + 1}`"
+                      class="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
+                    />
+                    <span class="absolute bottom-1.5 right-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-black/60 text-white shadow-xs">
+                      <ZoomIn :size="13" aria-hidden="true" />
+                    </span>
+                  </button>
+                </div>
+                <div
+                  v-else
+                  class="flex items-center gap-2 rounded-xl border border-dashed border-ink-200 bg-ink-25/60 px-3.5 py-3 text-xs text-ink-500"
+                >
+                  <Camera :size="14" class="text-ink-400 shrink-0" aria-hidden="true" />
+                  <span>Chưa có ảnh.</span>
+                </div>
+              </div>
+            </div>
+          </section>
+
           <!-- Card: Báo giá & hạng mục thực hiện -->
           <div class="rounded-2xl border border-ink-100 bg-white p-5 sm:p-6 shadow-xs space-y-4">
             <div class="flex items-center justify-between border-b border-ink-100 pb-3">
@@ -1063,14 +1202,35 @@ function scrollToAudit() {
             <p v-else class="text-sm text-ink-500">Chưa có lịch sử trạng thái.</p>
 
             <!-- Raw Reason accordion for staff inspection & compliance with tests -->
-            <div v-if="isStaffMediaViewerAllowed && timelineEntries.length" class="mt-4 space-y-2 border-t border-ink-100 pt-3">
-              <p class="text-xs text-ink-500">Lý do gốc do hệ thống ghi nhận</p>
-              <details v-for="(entry, index) in timelineEntries" :key="`reason-${entry.status}-${index}`" class="min-w-0">
-                <summary class="cursor-pointer text-sm font-medium text-brand-700">Xem lý do gốc · <span class="font-num">{{ index + 1 }}</span></summary>
-                <div class="mt-2 min-w-0 rounded-[var(--radius-sm)] border border-ink-100 bg-ink-25 p-3 text-sm text-ink-700">
-                  <p><span class="font-medium">Mục <span class="font-num">{{ index + 1 }}</span> · {{ orderStatusLabel(entry.status) }}</span></p>
-                  <p v-if="entry.timestamp" class="font-num text-xs text-ink-500">{{ vnDateTimeString(entry.timestamp) }}</p>
-                  <p class="mt-1 whitespace-pre-wrap [overflow-wrap:anywhere]">{{ entry.title }}</p>
+            <div v-if="isStaffMediaViewerAllowed && timelineEntries.length" class="mt-4 space-y-2.5 border-t border-ink-100 pt-4">
+              <div class="flex items-center justify-between gap-2">
+                <p class="text-xs font-semibold text-ink-600">Lý do gốc do hệ thống ghi nhận</p>
+                <span class="rounded-full bg-ink-100 px-2 py-0.5 font-num text-[11px] font-semibold text-ink-600">
+                  {{ timelineEntries.length }}
+                </span>
+              </div>
+              <details
+                v-for="(entry, index) in timelineEntries"
+                :key="`reason-${entry.status}-${index}`"
+                class="group min-w-0 overflow-hidden rounded-xl border border-ink-100 bg-ink-25/70 transition-colors open:border-brand-200 open:bg-brand-50/30"
+              >
+                <summary class="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2.5 text-xs font-semibold text-ink-700 hover:text-brand-700 transition-colors select-none [&::-webkit-details-marker]:hidden">
+                  <span class="flex min-w-0 items-center gap-2">
+                    <FileText :size="14" class="shrink-0 text-brand-600" aria-hidden="true" />
+                    <span class="truncate">Xem lý do gốc · <span class="font-num">{{ index + 1 }}</span></span>
+                  </span>
+                  <ChevronDown
+                    :size="15"
+                    class="shrink-0 text-ink-400 transition-transform duration-200 group-open:rotate-180 group-open:text-brand-600"
+                    aria-hidden="true"
+                  />
+                </summary>
+                <div class="min-w-0 border-t border-ink-100/80 bg-white/90 px-3 py-2.5 text-xs sm:text-sm text-ink-700">
+                  <div class="flex flex-wrap items-center justify-between gap-1.5">
+                    <span class="font-semibold text-ink-900">Mục <span class="font-num">{{ index + 1 }}</span> · {{ orderStatusLabel(entry.status) }}</span>
+                    <span v-if="entry.timestamp" class="font-num text-xs text-ink-500">{{ vnDateTimeString(entry.timestamp) }}</span>
+                  </div>
+                  <p class="mt-1.5 whitespace-pre-wrap leading-relaxed [overflow-wrap:anywhere] text-ink-700">{{ entry.title }}</p>
                 </div>
               </details>
             </div>

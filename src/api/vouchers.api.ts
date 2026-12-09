@@ -74,6 +74,37 @@ export interface VoucherCheckoutPreview {
   reasonCodes: string[];
 }
 
+/** A voucher Admin granted to one customer (PO 08/12/2026). */
+export type VoucherGrantState = 'UNUSED' | 'USED' | 'EXPIRED';
+export interface VoucherGrant {
+  id: string;
+  grantedAt: string;
+  usedAt: string | null;
+  state: VoucherGrantState;
+  /** The customer is paying with it now, so it cannot be deleted yet. */
+  holding: boolean;
+  campaign: {
+    id: string; code: string; name: string;
+    discount: VoucherPolicy['discount']; value: number; capVnd: number | null; minimumVnd: number;
+    endsAt: string; status: VoucherCampaignLifecycle;
+  };
+  customer: { id: string; fullName: string; email: string | null; phoneNumber: string | null };
+}
+export interface VoucherGrantPage {
+  data: VoucherGrant[];
+  meta: { page: number; limit: number; total: number; totalPages: number };
+}
+export interface VoucherGrantQuery {
+  search?: string;
+  campaignId?: string;
+  status?: 'UNUSED' | 'USED';
+  page?: number;
+  limit?: number;
+}
+export interface VoucherGrantBatchResult {
+  granted: { customerId: string; claimId: string }[];
+  skipped: { customerId: string; reason: 'NOT_ELIGIBLE' | 'ALREADY_GRANTED' }[];
+}
 function invalid(): never { throw new Error('Thông tin ưu đãi chưa đầy đủ. Vui lòng thử lại.'); }
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -144,6 +175,33 @@ function checkoutPreview(value: unknown): value is VoucherCheckoutPreview {
     && strings(value.reasonCodes);
 }
 
+function nullableString(value: unknown): value is string | null {
+  return value === null || typeof value === 'string';
+}
+function grant(value: unknown): value is VoucherGrant {
+  if (!record(value) || !record(value.campaign) || !record(value.customer)) return false;
+  const c = value.campaign, u = value.customer;
+  return typeof value.id === 'string' && date(value.grantedAt)
+    && (value.usedAt === null || date(value.usedAt))
+    && ['UNUSED', 'USED', 'EXPIRED'].includes(String(value.state)) && typeof value.holding === 'boolean'
+    && typeof c.id === 'string' && typeof c.code === 'string' && typeof c.name === 'string'
+    && ['PERCENT', 'FIXED'].includes(String(c.discount)) && integer(c.value, 1)
+    && (c.capVnd === null || integer(c.capVnd, 1)) && integer(c.minimumVnd) && date(c.endsAt)
+    && ['DRAFT', 'PUBLISHED', 'PAUSED', 'ARCHIVED'].includes(String(c.status))
+    && typeof u.id === 'string' && typeof u.fullName === 'string' && nullableString(u.email) && nullableString(u.phoneNumber);
+}
+function grantPage(payload: unknown): VoucherGrantPage {
+  if (!record(payload) || payload.success !== true || !list(grant)(payload.data) || !record(payload.meta)) invalid();
+  const meta = payload.meta;
+  if (!integer(meta.page, 1) || !integer(meta.limit, 1) || !integer(meta.total) || !integer(meta.totalPages)) invalid();
+  return { data: payload.data, meta: { page: meta.page, limit: meta.limit, total: meta.total, totalPages: meta.totalPages } };
+}
+function grantBatch(value: unknown): value is VoucherGrantBatchResult {
+  return record(value) && Array.isArray(value.granted) && Array.isArray(value.skipped)
+    && value.granted.every(row => record(row) && typeof row.customerId === 'string' && typeof row.claimId === 'string')
+    && value.skipped.every(row => record(row) && typeof row.customerId === 'string'
+      && ['NOT_ELIGIBLE', 'ALREADY_GRANTED'].includes(String(row.reason)));
+}
 // JWT, refresh and safe transport errors remain owned by the shared Axios client.
 export const vouchersApi = {
   async general(): Promise<GeneralVoucher[]> {
@@ -198,5 +256,30 @@ export const vouchersApi = {
     })).data, claim);
     if (result.campaignId !== campaignId || result.campaign.kind !== 'PERSONAL') invalid();
     return result;
+  },
+  /** One PERSONAL campaign to the customers Admin picked; each item keeps its grant ID so a retry cannot grant twice. */
+  async grantMany(campaignId: string, grants: { customerId: string; grantId: string }[]): Promise<VoucherGrantBatchResult> {
+    return unwrap((await apiClient.post<unknown>(`/vouchers/campaigns/${encodeURIComponent(campaignId)}/grants/batch`, {
+      grants: grants.map(({ customerId, grantId }) => ({ customerId, grantId })),
+    })).data, grantBatch);
+  },
+  async grants(query: VoucherGrantQuery = {}): Promise<VoucherGrantPage> {
+    const params: Record<string, string | number> = { page: query.page ?? 1, limit: query.limit ?? 20 };
+    const search = query.search?.trim();
+    if (search) params.search = search;
+    if (query.campaignId) params.campaignId = query.campaignId;
+    if (query.status) params.status = query.status;
+    return grantPage((await apiClient.get<unknown>('/vouchers/grants', { params })).data);
+  },
+  async revokeGrant(id: string): Promise<void> {
+    const result = unwrap((await apiClient.delete<unknown>(`/vouchers/grants/${encodeURIComponent(id)}`)).data,
+      (value: unknown): value is { id: string; revoked: true } => record(value) && value.id === id && value.revoked === true);
+    if (!result) invalid();
+  },
+  /** Takes the campaign off the list: archived, customers can no longer save or use it; paid orders stay as they are. */
+  async deleteCampaign(id: string): Promise<void> {
+    const result = unwrap((await apiClient.delete<unknown>(`/vouchers/campaigns/${encodeURIComponent(id)}`)).data,
+      (value: unknown): value is { id: string; deleted: true } => record(value) && value.id === id && value.deleted === true);
+    if (!result) invalid();
   },
 };

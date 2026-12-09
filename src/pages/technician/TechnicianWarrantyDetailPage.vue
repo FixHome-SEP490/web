@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { ArrowLeft, CalendarClock, Camera, Check, ClipboardCheck, CircleCheck, MapPin, MapPinCheck, Navigation, PackageCheck, Trash2, User, X } from 'lucide-vue-next';
+import { ArrowLeft, CalendarClock, Camera, Check, ClipboardCheck, CircleCheck, MapPin, MapPinCheck, Navigation, Trash2, User, X } from 'lucide-vue-next';
 import { FhButton, FhSkeleton, FhStatusPill } from '../../components';
 import TechnicianWarrantyActionModal, {
   type WarrantyActionMode,
 } from '../../components/technician/TechnicianWarrantyActionModal.vue';
 import TechnicianJobStepper, { type JobStepperStep } from '../../components/technician/TechnicianJobStepper.vue';
 import CameraCapture from '../../components/technician/CameraCapture.vue';
+import FaultyReturnCard from '../../components/technician/FaultyReturnCard.vue';
 import WarrantyPartReceive from '../../components/technician/WarrantyPartReceive.vue';
 import WarrantyContactActions from '../../components/technician/WarrantyContactActions.vue';
 import { warrantyClaimsApi, type StaffWarrantyClaim, type WarrantyEvidenceItem, type WarrantyFaceChallenge } from '../../api/warranty-claims.api';
@@ -29,12 +30,9 @@ import WarrantyNextStep from '../../components/WarrantyNextStep.vue';
 import {
   claimPartsPending,
   claimToneToPillStatus,
+  coverageStanding,
   technicianClaimDisplayMeta,
   technicianNextStep,
-  faultyPartStatusLabels,
-  faultyPartStatusTones,
-  faultyReceivedText,
-  faultyToneClasses,
   inspectionResultLabels,
   notCoveredReasonLabels,
   type InspectionResult,
@@ -61,6 +59,10 @@ const proof = computed(() => claim.value?.visit?.proof ?? null);
 const proofRequired = computed(() => !!proof.value?.proofRequired);
 const evidences = ref<WarrantyEvidenceItem[]>([]);
 const orderCoverages = ref<WarrantyCoverageRecord[]>([]);
+// A line is marked once the technician named it at the inspection; a claim filed before that change shows the line the customer picked.
+const isFaultyLine = (coverageId: string) => (claim.value?.coveredCoverages?.length
+  ? claim.value.coveredCoverages.some((line) => line.id === coverageId)
+  : coverageId === claim.value?.coverage?.id);
 const cameraOpen = ref<null | { kind: 'face-plain' | 'face-challenge' | 'before' | 'after'; title: string }>(null);
 const cameraKey = ref(0);
 const pendingFace = ref<{ challenge: WarrantyFaceChallenge; plainFile: File | null } | null>(null);
@@ -153,9 +155,6 @@ const partToCollect = computed(() => {
   if (status === 'delivering') return 'Linh kiện thay thế đang được giao tới bạn. Nhập mã bàn giao khi nhận được.';
   return '';
 });
-// Only the manager counting units in stops the clock, so a reported hand-in is still overdue until then.
-const partMissing = computed(() => !part.value?.items?.length || part.value.items.some((item) => ['awaiting', 'partial'].includes(item.faultyStatus ?? 'awaiting')));
-const partOverdue = computed(() => !!part.value && partMissing.value && !!part.value.faultyReturnDueAt && new Date(part.value.faultyReturnDueAt).getTime() < Date.now());
 
 // The free replacement part: received with the code, then declared fitted or returned before the warranty can be reported done.
 // The faulty part may still be handed in afterwards.
@@ -205,6 +204,7 @@ async function markUsage(itemId: string, usageStatus: 'used' | 'returned') {
   try {
     await partRequestsApi.updateItemUsage(part.value.id, itemId, { usageStatus });
     await reloadClaim();
+    if (usageStatus === 'used') notice.value = { type: 'success', text: 'Đã ghi nhận lắp linh kiện. Nhớ nộp linh kiện hỏng về kho trước hạn nộp ở bên dưới.' };
   } catch (reason) {
     notice.value = { type: 'error', text: getSupportErrorMessage(reason, 'Không ghi nhận được. Vui lòng thử lại.') };
   } finally {
@@ -212,19 +212,9 @@ async function markUsage(itemId: string, usageStatus: 'used' | 'returned') {
   }
 }
 
-async function returnFaultyPart() {
-  if (!part.value || busy.value) return;
-  busy.value = true;
-  notice.value = null;
-  try {
-    await partRequestsApi.returnFaultyPart(part.value.id);
-    notice.value = { type: 'success', text: 'Đã ghi nhận bạn nộp linh kiện hỏng về kho.' };
-    claim.value = await warrantyClaimsApi.get(claimId.value);
-  } catch (reason) {
-    notice.value = { type: 'error', text: getSupportErrorMessage(reason, 'Không ghi nhận được. Vui lòng thử lại.') };
-  } finally {
-    busy.value = false;
-  }
+async function onFaultyReturned() {
+  notice.value = { type: 'success', text: 'Đã ghi nhận bạn nộp linh kiện hỏng về kho.' };
+  try { await reloadClaim(); } catch { /* the next event, reconnect or poll reads again */ }
 }
 const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2';
 
@@ -584,6 +574,25 @@ onBeforeUnmount(() => {
         <!-- Left Main Details -->
         <div class="min-w-0 space-y-5">
 
+          <!-- Yêu cầu của khách -->
+          <section class="bg-white rounded-2xl border border-ink-200/80 p-5 sm:p-6 shadow-(--shadow-e1) space-y-3.5">
+            <h2 class="text-base font-semibold text-ink-900">Yêu cầu của khách</h2>
+            <p class="whitespace-pre-line rounded-xl bg-ink-50/80 border border-ink-200/70 p-4 text-ink-800 leading-relaxed text-pretty">{{ claim.description }}</p>
+            <div v-if="claim.evidenceRefs?.length" class="flex flex-wrap gap-2.5 pt-1">
+              <button
+                v-for="(url, idx) in claim.evidenceRefs"
+                :key="url"
+                type="button"
+                class="group w-20 h-20 rounded-xl overflow-hidden bg-ink-50"
+                :class="focusRing"
+                :aria-label="`Xem ảnh khách hàng gửi kèm ${idx + 1}`"
+                @click="previewPhoto = { url, label: `Ảnh khách hàng gửi kèm (${idx + 1})` }"
+              >
+                <img :src="url" alt="Ảnh khách hàng gửi kèm" class="w-full h-full object-cover outline outline-1 -outline-offset-1 outline-black/10 transition-transform duration-150 group-hover:scale-105 motion-reduce:transition-none" />
+              </button>
+            </div>
+          </section>
+
           <!-- Camera-only field proof BEFORE / AFTER when proofRequired (kept at top when active so it stays easy to reach) -->
           <section
             v-if="proofRequired && (canCaptureBefore || checkedIn || claim.status === 'in_progress' || beforeEvidences.length || afterEvidences.length)"
@@ -657,114 +666,58 @@ onBeforeUnmount(() => {
             </div>
           </section>
 
-          <!-- Customer description & media -->
-          <section class="bg-white rounded-2xl border border-ink-200/80 p-5 sm:p-6 shadow-(--shadow-e1) space-y-3.5">
-            <h2 class="text-base font-semibold text-ink-900">Khách mô tả sự cố</h2>
-            <p class="whitespace-pre-line rounded-xl bg-ink-50/80 border border-ink-200/70 p-4 text-ink-800 leading-relaxed text-pretty">{{ claim.description }}</p>
-            <div v-if="claim.evidenceRefs?.length" class="flex flex-wrap gap-2.5 pt-1">
-              <button
-                v-for="(url, idx) in claim.evidenceRefs"
-                :key="url"
-                type="button"
-                class="group w-20 h-20 rounded-xl overflow-hidden bg-ink-50"
-                :class="focusRing"
-                :aria-label="`Xem ảnh khách hàng gửi kèm ${idx + 1}`"
-                @click="previewPhoto = { url, label: `Ảnh khách hàng gửi kèm (${idx + 1})` }"
-              >
-                <img :src="url" alt="Ảnh khách hàng gửi kèm" class="w-full h-full object-cover outline outline-1 -outline-offset-1 outline-black/10 transition-transform duration-150 group-hover:scale-105 motion-reduce:transition-none" />
-              </button>
-            </div>
-          </section>
-
-          <!-- Warranty info -->
-          <section class="bg-white rounded-2xl border border-ink-200/80 p-5 sm:p-6 shadow-(--shadow-e1) space-y-3.5">
-            <h2 class="text-base font-semibold text-ink-900">Thông tin bảo hành</h2>
-            <dl class="grid gap-4 sm:grid-cols-2">
-              <div class="space-y-0.5">
-                <dt class="text-xs text-ink-500">Dịch vụ</dt>
-                <dd class="flex items-center gap-1.5 font-medium text-ink-900">
-                  <span class="flex h-5 w-5 shrink-0 items-center justify-center rounded border border-brand-100 bg-brand-50/60 p-0.5 overflow-hidden">
-                    <img
-                      :src="getServiceArtworkUrl({ name: claim.order.serviceName })"
-                      :alt="claim.order.serviceName"
-                      class="h-full w-full object-contain"
-                      loading="lazy"
-                    />
-                  </span>
-                  <span>{{ claim.order.serviceName }}</span>
-                </dd>
-              </div>
-              <div v-if="claim.coverage" class="space-y-0.5 sm:col-span-2">
-                <dt class="text-xs text-ink-500">Hạng mục khách yêu cầu bảo hành</dt>
-                <dd class="flex flex-wrap items-center gap-x-2 gap-y-1 font-medium text-ink-900">
-                  <span>{{ claim.coverage.itemDescription }}</span>
-                  <span class="font-num text-xs font-normal text-ink-600">
-                    · Bảo hành đến {{ formatDateTimeVN(claim.coverage.expiresAt) }}
-                  </span>
-                </dd>
-              </div>
-              <div v-if="chosenSessionLabel(claim) || claim.visit?.scheduledAt" class="space-y-0.5">
-                <dt class="text-xs text-ink-500">Lịch kiểm tra</dt>
-                <dd class="inline-flex items-center gap-1.5 font-num font-semibold text-brand-700">
-                  <CalendarClock :size="14" aria-hidden="true" />
-                  <span>{{ chosenSessionLabel(claim) || formatDateTimeVN(claim.visit!.scheduledAt!) }}</span>
-                </dd>
-              </div>
-              <div v-if="claim.visit?.checkedInAt" class="space-y-0.5">
-                <dt class="text-xs text-ink-500">Đã có mặt lúc</dt>
-                <dd class="font-num font-medium text-ink-900">{{ formatDateTimeVN(claim.visit.checkedInAt) }}</dd>
-              </div>
-            </dl>
-            <div v-if="orderCoverages.length" class="border-t border-ink-100 pt-3 space-y-2" data-testid="warranty-order-coverages">
-              <p class="text-xs font-semibold text-ink-600">Chi tiết bảo hành theo từng hạng mục của đơn</p>
-              <ul class="space-y-1.5 text-xs">
-                <li
-                  v-for="cov in orderCoverages"
-                  :key="cov.id"
-                  class="flex flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2"
-                  :class="cov.id === claim.coverage?.id ? 'bg-brand-50/70 border border-brand-200/80' : 'bg-ink-50/70'"
-                >
-                  <span class="flex flex-wrap items-center gap-1.5 font-medium text-ink-900">
-                    <span v-if="coverageKindLabel(describeCoverage(cov).kind)" class="text-ink-500 font-normal">
-                      {{ coverageKindLabel(describeCoverage(cov).kind) }} ·
-                    </span>
-                    <span>{{ describeCoverage(cov).itemDescription }}</span>
-                    <span
-                      v-if="cov.id === claim.coverage?.id"
-                      class="rounded-full bg-brand-100 px-2 py-0.5 text-[11px] font-semibold text-brand-700"
-                    >Đang yêu cầu</span>
-                  </span>
-                  <span class="font-num text-ink-600">
-                    <template v-if="cov.warrantyDaysSnapshot">{{ cov.warrantyDaysSnapshot }} ngày · </template>
-                    đến {{ formatDateTimeVN(cov.expiresAt) }}
-                    <span :class="cov.status === 'active' ? 'text-success-700' : 'text-danger-700'">
-                      · {{ cov.status === 'voided' ? 'Đã hủy' : cov.status === 'expired' ? 'Hết hạn' : 'Còn hạn' }}
-                    </span>
-                  </span>
-                </li>
-              </ul>
-            </div>
-            <p v-if="claim.submittedAfterExpiry" class="rounded-xl bg-warning-50 border border-warning-200 px-3.5 py-2.5 text-xs text-warning-800">
-              Gửi sau khi hết hạn bảo hành. Quản lý dịch vụ sẽ quyết định.
-            </p>
-          </section>
-
-          <!-- Findings & Manager feedback -->
+          <!-- Kết luận kiểm tra: what you proposed, the lines you found faulty, and the manager's answer -->
           <section v-if="claim.visit?.proposedResult || claim.resolutionNotes" class="bg-white rounded-2xl border border-ink-200/80 p-5 sm:p-6 shadow-(--shadow-e1) space-y-4">
             <div v-if="claim.visit?.proposedResult" class="space-y-1.5">
-              <h2 class="text-base font-semibold text-ink-900">Kết luận bạn đã đề xuất</h2>
+              <h2 class="text-base font-semibold text-ink-900">Kết luận kiểm tra của bạn</h2>
               <p class="font-medium text-ink-900">{{ inspectionResultLabels[claim.visit.proposedResult as InspectionResult] }}</p>
               <p v-if="claim.autoApproved" class="text-xs text-ink-500">Hệ thống đã duyệt tự động: bạn sửa lại miễn phí cho khách.</p>
               <p v-if="claim.visit.notCoveredReasonCode" class="text-ink-700">
                 Lý do: <span class="font-medium text-ink-900">{{ notCoveredReasonLabels[claim.visit.notCoveredReasonCode as NotCoveredReason] || claim.visit.notCoveredReasonCode }}</span>
               </p>
-              <p v-if="claim.visit.findings" class="text-ink-700 whitespace-pre-line pt-1">{{ claim.visit.findings }}</p>
+              <div v-if="claim.coveredCoverages?.length" class="space-y-1 pt-1" data-testid="warranty-covered-lines">
+                <p class="text-xs font-semibold text-ink-600">Hạng mục bị lỗi</p>
+                <ul class="space-y-1">
+                  <li v-for="line in claim.coveredCoverages" :key="line.id" class="flex flex-wrap items-baseline justify-between gap-x-3 rounded-lg bg-ink-50/70 px-3 py-1.5 text-sm">
+                    <span class="font-medium text-ink-900">{{ line.itemDescription }}</span>
+                    <span class="font-num text-xs text-ink-600">Bảo hành đến {{ formatDateTimeVN(line.expiresAt) }}</span>
+                  </li>
+                </ul>
+              </div>
+              <p v-if="claim.visit.findings" class="text-ink-700 whitespace-pre-line pt-1"><span class="font-medium text-ink-900">Chẩn đoán:</span> {{ claim.visit.findings }}</p>
             </div>
 
             <div v-if="claim.resolutionNotes" class="space-y-1" :class="{ 'pt-4 border-t border-ink-100': claim.visit?.proposedResult }">
               <h2 class="text-base font-semibold text-ink-900">Phản hồi của quản lý dịch vụ</h2>
               <p class="text-ink-700 leading-relaxed">{{ claim.resolutionNotes }}</p>
             </div>
+          </section>
+
+          <!-- Bảo hành của đơn này: every line, still covered or not; the faulty ones the technician named are marked -->
+          <section v-if="orderCoverages.length || claim.coverage || claim.coveredCoverages?.length" class="bg-white rounded-2xl border border-ink-200/80 p-5 sm:p-6 shadow-(--shadow-e1) space-y-3" data-testid="warranty-order-coverages">
+            <h2 class="text-base font-semibold text-ink-900">Bảo hành của đơn này</h2>
+            <p v-if="!claim.coveredCoverages?.length && !claim.coverage" class="text-xs text-ink-600">Khách chưa biết lỗi ở đâu. Bạn kiểm tra rồi xác định hạng mục bị lỗi khi gửi kết luận.</p>
+            <p v-else-if="!claim.coveredCoverages?.length && claim.coverage" class="text-xs text-ink-600">Yêu cầu gửi trước đây, khách đã chọn: <span class="font-medium text-ink-900">{{ claim.coverage.itemDescription }}</span>. Bạn vẫn xác định hạng mục bị lỗi khi gửi kết luận.</p>
+            <ul class="space-y-1.5 text-xs">
+              <li
+                v-for="cov in orderCoverages"
+                :key="cov.id"
+                class="flex flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2"
+                :class="isFaultyLine(cov.id) ? 'bg-brand-50/70 border border-brand-200/80' : 'bg-ink-50/70'"
+              >
+                <span class="flex flex-wrap items-center gap-1.5 font-medium text-ink-900">
+                  <span v-if="coverageKindLabel(describeCoverage(cov).kind)" class="text-ink-500 font-normal">{{ coverageKindLabel(describeCoverage(cov).kind) }} ·</span>
+                  <span>{{ describeCoverage(cov).itemDescription }}</span>
+                  <span v-if="isFaultyLine(cov.id)" class="rounded-full bg-brand-100 px-2 py-0.5 text-[11px] font-semibold text-brand-700">{{ claim.coveredCoverages?.length ? 'Bị lỗi' : 'Khách chọn (cũ)' }}</span>
+                </span>
+                <span class="font-num" :class="coverageStanding(cov).active ? 'text-success-700' : 'text-ink-500'">
+                  <template v-if="cov.warrantyDaysSnapshot">{{ cov.warrantyDaysSnapshot }} ngày · </template>{{ coverageStanding(cov).label }}
+                </span>
+              </li>
+            </ul>
+            <p v-if="claim.submittedAfterExpiry" class="rounded-xl bg-warning-50 border border-warning-200 px-3.5 py-2.5 text-xs text-warning-800">
+              Gửi sau khi hết hạn bảo hành. Quản lý dịch vụ sẽ quyết định.
+            </p>
           </section>
         </div>
 
@@ -857,44 +810,7 @@ onBeforeUnmount(() => {
             </ul>
           </section>
 
-          <!-- Faulty Part Return Card -->
-          <section
-            v-if="part"
-            class="rounded-2xl border p-5 shadow-(--shadow-e1) space-y-3"
-            :class="partOverdue ? 'bg-danger-50/40 border-danger-200' : 'bg-white border-ink-200/80'"
-            data-testid="faulty-part-return"
-          >
-            <h2 class="text-base font-semibold text-ink-900">Nộp linh kiện hỏng về kho</h2>
-            <template v-if="part.faultyReturnedAt">
-            <p class="text-ink-700 leading-relaxed">
-              Đã nộp lúc <span class="font-num font-medium text-ink-900">{{ formatDateTimeVN(part.faultyReturnedAt) }}</span>.
-              <template v-if="partMissing">Chờ kho xác nhận đã nhận linh kiện hỏng.</template>
-              <template v-else>Kho đã nhận đủ linh kiện hỏng.</template>
-            </p>
-            <p v-if="part.faultyReturnChargedAt && partMissing" class="text-danger-700 font-medium leading-relaxed">
-              Quá hạn nộp nên giá phần chưa được kho nhận đã bị trừ vào ví. Kho nhận linh kiện sẽ hoàn lại phần tương ứng.
-            </p>
-            <ul v-if="part.items?.some((item) => item.faultyStatus)" class="divide-y divide-ink-100 rounded-xl border border-ink-200" data-testid="faulty-line-status">
-              <li v-for="item in part.items" :key="item.id" class="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-sm">
-                <span class="min-w-0 break-words font-medium text-ink-900">{{ item.name }}</span>
-                <span v-if="item.faultyStatus" class="flex flex-wrap items-center gap-2">
-                  <span class="inline-flex rounded-[var(--radius-sm)] px-2 py-0.5 text-xs font-medium" :class="faultyToneClasses[faultyPartStatusTones[item.faultyStatus]]">{{ faultyPartStatusLabels[item.faultyStatus] }}</span>
-                  <span class="font-num text-xs text-ink-600">{{ faultyReceivedText(item) }}</span>
-                </span>
-              </li>
-            </ul>
-            </template>
-            <template v-else>
-              <p :class="partOverdue ? 'text-danger-700 font-medium' : 'text-ink-700'" class="leading-relaxed">
-                <template v-if="part.faultyReturnChargedAt">Quá hạn nộp nên giá linh kiện chưa được kho nhận đã bị trừ vào ví. Kho nhận linh kiện sẽ hoàn lại phần tương ứng.</template>
-                <template v-else-if="partOverdue">Đã quá hạn nộp. Giá linh kiện thay thế sẽ bị trừ vào ví.</template>
-                <template v-else>Hạn nộp: <span class="font-num font-semibold text-ink-900">{{ part.faultyReturnDueAt ? formatDateTimeVN(part.faultyReturnDueAt) : '' }}</span>. Quá hạn, giá linh kiện thay thế sẽ bị trừ vào ví.</template>
-              </p>
-              <FhButton variant="secondary" size="md" block :loading="busy" :disabled="busy" @click="returnFaultyPart">
-                <PackageCheck :size="16" aria-hidden="true" /> Đã nộp linh kiện hỏng
-              </FhButton>
-            </template>
-          </section>
+          <FaultyReturnCard v-if="part" :request="part" @returned="onFaultyReturned" />
         </aside>
       </div>
     </article>

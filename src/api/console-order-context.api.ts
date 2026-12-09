@@ -100,6 +100,14 @@ export interface ConsoleOrderContext {
   slot?: string | null;
   quotation?: ConsoleQuotation | null;
   bookingMedia?: ConsoleOrderMedia[] | null;
+  // Progress fields the status label is derived from (same names as the shared order view).
+  arrivalVerified?: boolean;
+  completionRequestedAt?: string | null;
+  customerConfirmed?: boolean;
+  workStopped?: boolean;
+  operationalDisposition?: string | null;
+  beforeEvidenceCount?: number;
+  afterEvidenceCount?: number;
 }
 
 const ORDER_STATUSES: readonly ConsoleOrderStatus[] = [
@@ -270,6 +278,15 @@ function normalizeConsoleOrderContext(payload: unknown): ConsoleOrderContext {
   };
   const timeline = normalizeTimeline(payload.timeline);
   if (timeline !== undefined) context.timeline = timeline;
+  if (payload.arrivalVerified === true) context.arrivalVerified = true;
+  if (payload.customerConfirmed === true) context.customerConfirmed = true;
+  if (payload.workStopped === true) context.workStopped = true;
+  const completionRequestedAt = optionalDateTime(payload.completionRequestedAt);
+  if (completionRequestedAt) context.completionRequestedAt = completionRequestedAt;
+  const disposition = normalizeNullableString(payload.operationalDisposition);
+  if (disposition) context.operationalDisposition = disposition;
+  if (Number(payload.beforeEvidenceCount) > 0) context.beforeEvidenceCount = Number(payload.beforeEvidenceCount);
+  if (Number(payload.afterEvidenceCount) > 0) context.afterEvidenceCount = Number(payload.afterEvidenceCount);
 
   if (typeof payload.serviceName === 'string' && payload.serviceName.trim()) {
     context.serviceName = payload.serviceName.trim();

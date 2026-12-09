@@ -331,8 +331,8 @@ export function buildOrderReturnSummary(
     technicianName: techName,
     technicianAvatar: order?.technician?.avatarUrl,
     technicianCode: techCode,
-    technicianPhone: order?.technician?.phoneNumber || '0903 000 088',
-    technicianEmail: `${techName.toLowerCase().replace(/\s+/g, '.')}@fixhome.vn`,
+    technicianPhone: order?.technician?.phoneNumber,
+    technicianEmail: undefined, // ponytail: order payload carries no technician email; add to the backend presenter if needed
     serviceName: order?.serviceName || 'Dịch vụ sửa chữa',
     pickupDate,
     pickupDateRaw: pickupRaw,

@@ -13,7 +13,7 @@ import { UserRole } from '../src/types';
 vi.mock('vue-sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 vi.mock('../src/api/client', () => ({
-  default: { get: vi.fn(), post: vi.fn(), patch: vi.fn() },
+  default: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() },
   getHttpStatus: (e: { response?: { status: number } }) => e?.response?.status,
   registerAuthSessionInvalidator: vi.fn(), registerTokenRefreshed: vi.fn(),
 }));
@@ -219,7 +219,7 @@ describe('authenticated voucher pages', () => {
       return { data: { ...response([]).data, meta: { page: 1, limit: 100, total: 0, totalPages: 0 } } };
     });
     vi.mocked(apiClient.post).mockRejectedValueOnce({ response: { status: 503 } })
-      .mockResolvedValueOnce(response({ ...claim, campaign: { ...claim.campaign, kind: 'PERSONAL' } }));
+      .mockResolvedValueOnce(response({ granted: [{ customerId: '71617cef-41b7-40bb-81c8-d6ad64b022ac', claimId: claim.id }], skipped: [] }));
     const wrapper = mount(ConsoleVouchersPage, { global: { plugins: [session(UserRole.ADMIN)] } });
     await flushPromises();
     await wrapper.get('[data-console-voucher-tab="compensation"]').trigger('click');
@@ -230,14 +230,123 @@ describe('authenticated voucher pages', () => {
     await wrapper.get('[data-testid="voucher-grant-customer"]').trigger('click');
     await wrapper.get('[data-testid="voucher-grant-form"]').trigger('submit');
     await flushPromises();
-    expect(wrapper.text()).not.toContain('Đã cấp voucher cá nhân.');
+    expect(wrapper.text()).not.toContain('Đã cấp voucher cá nhân');
     await wrapper.get('[data-testid="voucher-grant-form"]').trigger('submit');
     await flushPromises();
     const [first, retry] = vi.mocked(apiClient.post).mock.calls;
-    expect(first[0]).toBe(`/vouchers/campaigns/${campaign.id}/grants`);
-    expect(first[1]).toEqual({ customerId: '71617cef-41b7-40bb-81c8-d6ad64b022ac', grantId: expect.stringMatching(/^[0-9a-f-]{36}$/) });
+    expect(first[0]).toBe(`/vouchers/campaigns/${campaign.id}/grants/batch`);
+    expect(first[1]).toEqual({ grants: [{ customerId: '71617cef-41b7-40bb-81c8-d6ad64b022ac', grantId: expect.stringMatching(/^[0-9a-f-]{36}$/) }] });
     expect(retry).toEqual(first);
-    expect(wrapper.text()).toContain('Đã cấp voucher cá nhân.');
+    expect(wrapper.text()).toContain('Đã cấp voucher cá nhân cho 1 khách.');
+    wrapper.unmount();
+  });
+
+  it('grants one personal voucher to several chosen customers and reports who was skipped (PO 08/12/2026)', async () => {
+    const personal = { ...campaign, kind: 'PERSONAL' };
+    const people = [
+      { id: '71617cef-41b7-40bb-81c8-d6ad64b022ac', fullName: 'Nguyễn Thị Lan', email: 'lan@example.test', phoneNumber: '0901234567' },
+      { id: '1f0b8d4e-6c7a-4e44-9a1b-2d3c4e5f6a7b', fullName: 'Trần Văn Bình', email: 'binh@example.test', phoneNumber: null },
+    ].map(p => ({ ...p, role: 'customer', status: 'active', isActive: true, createdAt: campaign.startsAt, updatedAt: campaign.startsAt }));
+    vi.mocked(apiClient.get).mockImplementation(async url => {
+      if (url === '/vouchers/campaigns') return response([personal]);
+      if (url === '/admin/users') return { data: { ...response(people).data, meta: { page: 1, limit: 10, total: 2, totalPages: 1 } } };
+      return { data: { ...response([]).data, meta: { page: 1, limit: 20, total: 0, totalPages: 0 } } };
+    });
+    vi.mocked(apiClient.post).mockResolvedValueOnce(response({
+      granted: [{ customerId: people[0].id, claimId: claim.id }],
+      skipped: [{ customerId: people[1].id, reason: 'ALREADY_GRANTED' }],
+    }));
+    const wrapper = mount(ConsoleVouchersPage, { global: { plugins: [session(UserRole.ADMIN)] } });
+    await flushPromises();
+    await wrapper.get('[data-console-voucher-tab="compensation"]').trigger('click');
+    await wrapper.get('#voucher-grant-campaign').setValue(campaign.id);
+    await wrapper.get('#voucher-grant-search').setValue('+84 90');
+    await wrapper.get('[data-testid="voucher-customer-search"]').trigger('submit');
+    await flushPromises();
+    expect(apiClient.get).toHaveBeenCalledWith('/admin/users', { params: expect.objectContaining({ search: '+84 90', role: 'customer' }) });
+    for (const button of wrapper.findAll('[data-testid="voucher-grant-customer"]')) await button.trigger('click');
+    expect(wrapper.text()).toContain('Đã chọn 2 khách');
+    expect(wrapper.text()).toContain('Cấp cho 2 khách');
+    // Clicking a chosen customer again takes them off the list.
+    await wrapper.findAll('[data-testid="voucher-grant-customer"]')[1].trigger('click');
+    expect(wrapper.text()).toContain('Đã chọn 1 khách');
+    await wrapper.findAll('[data-testid="voucher-grant-customer"]')[1].trigger('click');
+    await wrapper.get('[data-testid="voucher-grant-form"]').trigger('submit');
+    await flushPromises();
+    const [url, body] = vi.mocked(apiClient.post).mock.calls[0];
+    expect(url).toBe(`/vouchers/campaigns/${campaign.id}/grants/batch`);
+    expect((body as { grants: { customerId: string }[] }).grants.map(g => g.customerId)).toEqual(people.map(p => p.id));
+    expect(wrapper.text()).toContain('Đã cấp voucher cá nhân cho 1 khách. Bỏ qua Trần Văn Bình vì đang có voucher này chưa dùng.');
+    expect(wrapper.text()).toContain('Chưa chọn khách nào.');
+    wrapper.unmount();
+  });
+
+  it('lists granted vouchers with who got them and whether used, and deletes an unused one after confirming', async () => {
+    const personal = { ...campaign, kind: 'PERSONAL' };
+    const grant = (id: string, state: string, usedAt: string | null, fullName: string) => ({
+      id, grantedAt: '2026-11-01T09:00:00+07:00', usedAt, state, holding: false,
+      campaign: { id: campaign.id, code: 'TANGBAN', name: 'Tri ân khách', discount: 'FIXED', value: 50000, capVnd: null, minimumVnd: 0, endsAt: campaign.endsAt, status: 'PUBLISHED' },
+      customer: { id: id.replace(/.$/, '0'), fullName, email: 'lan@example.test', phoneNumber: '0901234567' },
+    });
+    const rows = [grant('a1b2c3d4-0000-4000-8000-000000000001', 'UNUSED', null, 'Nguyễn Thị Lan'),
+      grant('a1b2c3d4-0000-4000-8000-000000000002', 'USED', '2026-11-05T10:00:00+07:00', 'Trần Văn Bình')];
+    let listed = rows;
+    vi.mocked(apiClient.get).mockImplementation(async url => {
+      if (url === '/vouchers/campaigns') return response([personal]);
+      if (url === '/vouchers/grants') return { data: { ...response(listed).data, meta: { page: 1, limit: 20, total: listed.length, totalPages: 1 } } };
+      return { data: { ...response([]).data, meta: { page: 1, limit: 100, total: 0, totalPages: 0 } } };
+    });
+    vi.mocked(apiClient.delete).mockImplementation(async () => { listed = [rows[1]]; return response({ id: rows[0].id, revoked: true }); });
+    const wrapper = mount(ConsoleVouchersPage, { global: { plugins: [session(UserRole.ADMIN)] }, attachTo: document.body });
+    await flushPromises();
+    await wrapper.get('[data-console-voucher-tab="compensation"]').trigger('click');
+    await flushPromises();
+    const list = wrapper.get('[data-testid="voucher-grant-list"]');
+    expect(list.text()).toContain('Nguyễn Thị Lan');
+    expect(list.text()).toContain('Chưa dùng');
+    expect(list.text()).toContain('Đã dùng');
+    expect(list.text()).toContain('Giảm 50.000');
+    // Only the unused voucher can be deleted.
+    expect(list.findAll('[data-testid="voucher-grant-delete"]')).toHaveLength(1);
+    await wrapper.get('#voucher-grant-list-search').setValue('  0901 234 ');
+    await wrapper.get('[data-testid="voucher-grant-list-search"]').trigger('submit');
+    await flushPromises();
+    expect(apiClient.get).toHaveBeenLastCalledWith('/vouchers/grants', { params: { page: 1, limit: 20, search: '0901 234' } });
+    await wrapper.get('#voucher-grant-list-status').setValue('USED');
+    await flushPromises();
+    expect(apiClient.get).toHaveBeenLastCalledWith('/vouchers/grants', { params: { page: 1, limit: 20, search: '0901 234', status: 'USED' } });
+    await list.get('[data-testid="voucher-grant-delete"]').trigger('click');
+    await flushPromises();
+    expect(document.body.textContent).toContain('Voucher TANGBAN sẽ biến mất khỏi ví của Nguyễn Thị Lan');
+    const confirm = [...document.body.querySelectorAll('[role="dialog"] button')].find(b => b.textContent?.trim() === 'Xoá voucher')!;
+    confirm.click();
+    await flushPromises();
+    expect(apiClient.delete).toHaveBeenCalledWith(`/vouchers/grants/${rows[0].id}`);
+    expect(wrapper.text()).toContain('Đã xoá voucher TANGBAN của Nguyễn Thị Lan.');
+    expect(wrapper.findAll('[data-testid="voucher-grant-row"]').map(r => r.text()).join(' ')).not.toContain('Nguyễn Thị Lan');
+    wrapper.unmount();
+  });
+
+  it('deletes a campaign only after confirming and takes it off the list (PO 08/12/2026)', async () => {
+    vi.mocked(apiClient.delete).mockResolvedValue(response({ id: campaign.id, deleted: true }));
+    const wrapper = mount(ConsoleVouchersPage, { global: { plugins: [session(UserRole.ADMIN)] }, attachTo: document.body });
+    await flushPromises();
+    await wrapper.get(`button[aria-label="Thao tác ${campaign.name}"]`).trigger('click');
+    await wrapper.get(`button[aria-label="Xoá chiến dịch ${campaign.name}"]`).trigger('click');
+    await flushPromises();
+    expect(apiClient.delete).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain('Đơn đã thanh toán, hoá đơn và tiền của thợ giữ nguyên.');
+    [...document.body.querySelectorAll('[role="dialog"] button')].find(b => b.textContent?.trim() === 'Quay lại')!.click();
+    await flushPromises();
+    expect(apiClient.delete).not.toHaveBeenCalled();
+    await wrapper.get(`button[aria-label="Thao tác ${campaign.name}"]`).trigger('click');
+    await wrapper.get(`button[aria-label="Xoá chiến dịch ${campaign.name}"]`).trigger('click');
+    await flushPromises();
+    [...document.body.querySelectorAll('[role="dialog"] button')].find(b => b.textContent?.trim() === 'Xoá chiến dịch')!.click();
+    await flushPromises();
+    expect(apiClient.delete).toHaveBeenCalledWith(`/vouchers/campaigns/${campaign.id}`);
+    expect(wrapper.text()).toContain('Đã xoá chiến dịch ưu đãi.');
+    expect(wrapper.text()).not.toContain('FIXHOME15');
     wrapper.unmount();
   });
 });
