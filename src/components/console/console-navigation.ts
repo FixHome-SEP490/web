@@ -3,15 +3,12 @@ import {
   Award,
   Ban,
   Bot,
-  Boxes,
   CreditCard,
   FolderKanban,
   Gauge,
   LayoutDashboard,
   LifeBuoy,
   MapPinned,
-  Package,
-  PackageCheck,
   Receipt,
   ScanFace,
   ScrollText,
@@ -25,7 +22,6 @@ import {
   Wallet,
   WalletCards,
   TicketPercent,
-  Warehouse,
   Wrench,
   Building2,
   CalendarClock,
@@ -54,8 +50,6 @@ const item = (label: string, path: string, icon: Component, permission?: string)
 
 const overview = item('Tổng quan', '/console', LayoutDashboard);
 const orders = item('Đơn sửa chữa', '/console/orders', Wrench);
-const partRequests = item('Yêu cầu linh kiện', '/console/part-requests', Boxes);
-const partReturns = item('Hoàn trả linh kiện', '/console/part-returns', PackageCheck);
 const officeVisits = item('Lịch hẹn trụ sở', '/console/office-visits', CalendarClock);
 const identityReview = item('Duyệt danh tính', '/console/technicians', UserCheck);
 const profileReview = item('Duyệt hồ sơ', '/console/admin/profile-reviews', ClipboardCheck);
@@ -65,7 +59,6 @@ const warranty = item('Bảo hành', '/console/warranty', ShieldCheck);
 const checkinFaces = item('Xác nhận khuôn mặt', '/console/checkin-faces', ScanFace);
 const payouts = item('Chi hộ và rút tiền', '/console/wallets', Wallet);
 const serviceAreas = item('Khu vực phục vụ', '/console/service-areas', MapPinned);
-const warehouses = item('Kho linh kiện', '/console/warehouses', Warehouse);
 
 /**
  * Sidebar of the console, one list per role (PO 10/10/2026): grouped by job,
@@ -82,7 +75,7 @@ export function consoleNavigation(
     const groups: ConsoleNavGroup[] = [
       {
         group: 'Vận hành',
-        items: [overview, orders, checkinFaces, warehouses, partRequests, partReturns, payouts, serviceAreas],
+        items: [overview, orders, checkinFaces, payouts, serviceAreas],
       },
       {
         group: 'Kỹ thuật viên',
@@ -104,7 +97,7 @@ export function consoleNavigation(
     return [
       {
         group: 'Vận hành',
-        items: [overview, orders, warehouses, partRequests, item('Lịch sử hoàn trả', '/console/admin/part-returns', PackageCheck), support, warranty, item('Trợ lý AI', '/console/admin/ai-quality', Bot)],
+        items: [overview, orders, support, warranty, item('Trợ lý AI', '/console/admin/ai-quality', Bot)],
       },
       {
         group: 'Kỹ thuật viên',
@@ -131,7 +124,6 @@ export function consoleNavigation(
         group: 'Danh mục',
         items: [
           item('Dịch vụ', '/console/catalog', FolderKanban),
-          item('Linh kiện', '/console/admin/parts', Package),
           serviceAreas,
         ],
       },

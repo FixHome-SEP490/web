@@ -330,7 +330,7 @@ onUnmounted(() => {
     window.removeEventListener('click', onDocumentClick);
   }
 });
-useLiveOrderRefresh(['warranty', 'part'], () => { if (tab.value === 'queue') void loadQueue(true); });
+useLiveOrderRefresh(['warranty'], () => { if (tab.value === 'queue') void loadQueue(true); });
 </script>
 
 <template>

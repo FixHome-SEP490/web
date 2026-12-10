@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import OrderWarrantyLinks from '../../components/common/OrderWarrantyLinks.vue';
 import { getServiceArtworkUrl } from '../../utils/service-presentation';
-import { partCustodyQuantities } from '../../utils/part-custody-quantities';
 import TechnicianPrivateNote from '../../components/technician/TechnicianPrivateNote.vue';
 import { canDepartNow, sessionLabel } from '../../utils/booking-session';
 import TechnicianJobStepper from '../../components/technician/TechnicianJobStepper.vue';
@@ -25,7 +24,6 @@ import {
   X,
   RefreshCw,
   AlertTriangle,
-  Search,
   ShieldCheck,
   MoreHorizontal,
   ChevronDown,
@@ -47,9 +45,7 @@ import {
   FhMoney,
   FhSkeleton,
   BookingMediaViewer,
-  TechnicianPartsSection,
 } from '../../components';
-import CancelledOrderPartReturns from '../../components/CancelledOrderPartReturns.vue';
 import {
   ordersApi,
   OVERRUN_REASONS,
@@ -70,10 +66,8 @@ import CannotContinueDialog from '../../components/technician/CannotContinueDial
 import { createCannotContinuePort, type CustomerContinuation } from '../../api/platform-continuation.api';
 import { failedRepairKey, uploadFailedRepairEvidence } from '../../api/failed-repair.api';
 import { createTechnicianFailedRepairPort } from '../../api/technician-failed-repair.api';
-import { usePartsCatalogPicker } from '../../composables/usePartsCatalogPicker';
 import { VISIT_DEVICE_LIMIT, visitGroupsApi, type VisitCheckout } from '../../api/visit-groups.api';
 import { cashIntentsApi, type CashIntentCapability, type CashIntentScopeKind } from '../../api/cash-intents.api';
-import type { FixHomePart } from '../../api/admin-parts.api';
 import { bookingsApi, isFullBookingWithMedia, type BookingItem, type BookingMedia } from '../../api/bookings.api';
 import { fundedCheckoutApi, NoActiveFundedCashReservationError, type FundedCashReservation, type FundedCashScope } from '../../api/funded-checkout.api';
 import { mediaApi } from '../../api/media.api';
@@ -89,20 +83,11 @@ import { useCacheUpdates, useCachedQuery } from '../../composables/useCachedQuer
 import { affectedBy, queryKeys } from '../../lib/query-keys';
 import { afterRunningRead, onOrderChange, onResync, whileOffline } from '../../services/live-updates';
 import type { OrderChangeKind } from '../../services/chat-socket.service';
-import { chatSocketService, type NotificationNewEvent } from '../../services/chat-socket.service';
 import { billingAmount, orderBilling } from '../../utils/order-billing';
-import { suggestReceivedStock } from '../../utils/quotation-stock';
-import { useQuotationPartsSourcing } from '../../composables/useQuotationPartsSourcing';
-import QuotationPartsSourcingNote from '../../components/QuotationPartsSourcingNote.vue';
-import { technicianApprovedParts, technicianPreRepairLabel } from '../../utils/technician-workflow';
-import { heldSpareParts as computeHeldSpareParts } from '../../utils/held-parts';
-import { partsCompletionBlockers } from '../../utils/parts-completion';
-import { partsCatalogApi } from '../../api/parts-catalog.api';
-import { partRequestsApi, type PartRequest, type PartCustodyReturnRecord } from '../../api/part-requests.api';
 import { userFacingError } from '../../utils/user-facing-error';
 import { allowedComplaintTypes } from '../../utils/order-complaint';
 import { vnDateString, vnDateTimeString } from '../../utils/vn-time';
-import apiClient, { getHttpStatus } from '../../api/client';
+import { getHttpStatus } from '../../api/client';
 import { projectTechnicianVisitDeviceStatus, type TechnicianVisitDeviceStatus } from '../../utils/technician-visit-device-status';
 import { summarizeTechnicianVisitInvoices } from '../../utils/technician-visit-invoice';
 
@@ -151,20 +136,9 @@ let visitPrefetchEpoch = 0;
 const prefetchedVisitOrderIds = new Set<string>();
 const siblingOrderPrefetches = new Map<string, Promise<void>>();
 const visitChildBundles = ref<Record<string, TechnicianJobBundle>>({});
-let visitPartRequestReadVersion = 0;
-type VisitReturnSummary = { needDeclare: number; awaitingManager: number };
-const visitReturns = ref<Record<string, { state: 'loading' | 'ready' | 'unknown' | 'error'; summary: VisitReturnSummary | null }>>({});
-const visitReturnsGroupId = ref<string | null>(null);
-const visitReturnsLoading = ref(false);
-let visitReturnsReadVersion = 0;
 
 function clearPrefetchedVisitOrders() {
-  visitReturnsReadVersion += 1;
-  visitReturns.value = {};
-  visitReturnsGroupId.value = null;
-  visitReturnsLoading.value = false;
   visitPrefetchEpoch += 1;
-  visitPartRequestReadVersion += 1;
   for (const orderId of prefetchedVisitOrderIds) {
     queryClient.removeQueries({ queryKey: queryKeys.orders.technicianDetail(orderId), exact: true });
   }
@@ -234,11 +208,6 @@ function prefetchVisitSiblingOrders(checkout: VisitCheckout, activeOrderId: stri
 }
 // "Không sửa được" (PO 21/10/2026): one quick step for the technician.
 const repairFailedOpen = ref(false);
-const heldParts = computed(() => (completionPartRequests.value ?? []).filter((request) => request.serviceOrderId === jobIdRef.value && String(request.status).toLowerCase() === 'received'));
-const failedRepairParts = computed(() => heldParts.value.map(request => ({
-  id: request.id,
-  label: request.items.map(item => (item.partNameSnapshot ?? 'Linh kiện') + ' ×' + item.quantity).join(', ') || 'Linh kiện',
-})));
 const canReportRepairFailed = computed(() => !recordedInterruption.value && isRepairing.value && !completionRequested.value && !jobInvoice.value
   && (skipsQuote.value || String(job.value?.quotation?.status).toLowerCase() === 'approved'));
 function openRepairFailed() {
@@ -284,7 +253,6 @@ async function loadVisitCheckout() {
     if (visitCheckout.value) {
       if (visitCheckout.value.ready) declaredCashAmount.value = visitCheckout.value.total;
       prefetchVisitSiblingOrders(visitCheckout.value, orderId, groupId);
-      void refreshVisitReturns();
     }
   })();
   visitCheckoutReadInFlight = { orderId, groupId, promise: request };
@@ -354,59 +322,10 @@ const uncertainFundedCashScopes = new Set<string>();
 
 // Quotation items form
 const quotationItems = ref<QuotationItemPayload[]>([]);
-const receivedRequests = ref<PartRequest[]>([]);
-const completionPartRequests = ref<PartRequest[] | null>(null);
-const completionPartsReadFailed = ref(false);
 const jobInvoice = ref<Record<string, unknown> | null>(null);
-const stockCatalog = ref(new Map<string, FixHomePart>());
-const suggestedStockIds = new Set<string>();
-const quoteStockError = ref('');
-const quoteStockLoading = ref(false);
-let stockReadVersion = 0;
-const onPartRequests = async (requests: PartRequest[]) => {
-  const version = ++stockReadVersion;
-  const id = jobIdRef.value;
-  receivedRequests.value = requests;
-  const groupId = job.value?.id === id ? job.value.visitGroupId : null;
-  if (groupId) updateVisitChildPartRequests(id, groupId, requests);
-  // Update local completion blockers without a full order/cache refresh.
-  if (isRepairing.value) {
-    completionPartRequests.value = requests;
-    completionPartsReadFailed.value = false;
-  }
-  quoteStockLoading.value = true;
-  const ids = [...new Set(requests.filter(request => request.requestType === 'pre_repair' && request.status === 'received' && request.receivedAt)
-    .flatMap(request => request.items.filter(item => item.partSource === 'fixhome').map(item => item.partCatalogId)).filter((id): id is string => !!id))];
-  const catalog = new Map(stockCatalog.value);
-  await Promise.all(ids.map(async catalogId => {
-    if (catalog.get(catalogId)?.warrantyDays != null) return;
-    try { catalog.set(catalogId, await partsCatalogApi.getPartById(catalogId)); } catch { /* Do not invent warranty or price. The picker remains available. */ }
-  }));
-  if (version !== stockReadVersion || id !== jobIdRef.value) return;
-  stockCatalog.value = catalog;
-  quoteStockLoading.value = false;
-  const missing = requests.filter(request => request.requestType === 'pre_repair' && request.status === 'received' && request.receivedAt)
-    .flatMap(request => request.items).filter(item => item.partSource === 'fixhome' && item.usageStatus !== 'returned' &&
-      (!item.partCatalogId || !catalog.has(item.partCatalogId) || catalog.get(item.partCatalogId)?.warrantyDays == null || billingAmount(item.unitPriceSnapshot) === null));
-  quoteStockError.value = missing.length ? 'Chưa đọc đủ đơn giá hoặc bảo hành của linh kiện đã nhận. Vui lòng thử lại trước khi gửi báo giá.' : '';
-};
-const retryQuoteStock = async () => {
-  const id = jobIdRef.value;
-  quoteStockLoading.value = true;
-  try {
-    const requests = await partRequestsApi.getByOrderId(id);
-    if (id === jobIdRef.value) await onPartRequests(requests);
-  } catch {
-    if (id === jobIdRef.value) quoteStockError.value = 'Chưa tải được linh kiện đã nhận. Vui lòng thử lại trước khi gửi báo giá.';
-  } finally {
-    if (id === jobIdRef.value) quoteStockLoading.value = false;
-  }
-};
 // Labor warranty for this quote; starts from what the order took from the technician's default (PO 10/10/2026).
 const quoteLaborWarranty = ref<number | ''>('');
 const editingQuotation = ref(false);
-// F3 (TECH 66): the customer cannot approve a quote whose FixHome parts no warehouse holds; show the way out.
-const { sourcing: quoteSourcing, checking: quoteSourcingChecking, refresh: refreshQuoteSourcing } = useQuotationPartsSourcing(() => job.value?.quotation);
 const quoteEditorDismissed = ref(false);
 
 // Additional cost (chi phí phát sinh)
@@ -426,7 +345,6 @@ const completionRequested = ref(false);
 const completionConfirmOpen = ref(false);
 const canQuoteAdditional = computed(() => statusUpper.value === 'UNDER_REPAIR' && !completionRequested.value && !jobInvoice.value && !visitDeviceFailed.value && !isPaid.value
   && (skipsQuote.value || ['approved', 'accepted'].includes(String(job.value?.quotation?.status ?? '').toLowerCase())));
-const approvedPartQuantities = computed(() => technicianApprovedParts(job.value?.quotation, additionalCosts.value));
 const additionalHistorySummary = computed(() => [
   `${additionalCosts.value.filter(row => row.status === 'PENDING_APPROVAL').length} chờ duyệt`,
   `${additionalCosts.value.filter(row => row.status === 'APPROVED').length} đã duyệt`,
@@ -481,101 +399,16 @@ const openCamera = (purpose: CameraPurpose) => {
   if (purpose === 'after' && !canAddAfterPhoto.value) return;
   cameraPurpose.value = purpose;
 };
-const departureChoiceOpen = ref(false);
-const departureDevices = ref<Array<{ orderId: string; sequence: number; name: string; partsLabel: string; canPrepare: boolean; prepared?: boolean }>>([]);
-const departureMissingDevices = computed(() => departureDevices.value.filter(device => !device.prepared));
-
-const partsSection = ref<{ openPreRepairForm?: () => void } | null>(null);
-// One departure covers the visit. Never infer siblings' stock from the selected child.
 const openDepartureChoice = async () => {
   if (actionLoading.value || statusUpper.value !== 'ACCEPTED') return;
-  const id = jobIdRef.value;
-  const groupId = visitGroupId.value;
-  workflowDialogPreviousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-  actionLoading.value = true;
-  try {
-    if (groupId) {
-      await loadVisitCheckout();
-      if (id !== jobIdRef.value) return;
-      const checkout = visitCheckout.value;
-      if (checkout?.visitGroupId !== groupId) throw new Error('Visit unavailable');
-      const devices = [...checkout.devices].sort((a, b) => a.sequence - b.sequence).slice(0, VISIT_DEVICE_LIMIT);
-      // Await only this bounded list of authorized child reads, including siblings still prefetching.
-      await Promise.all(devices.map(async device => {
-        const orderId = device.serviceOrderId;
-        if (!orderId || authorizedVisitChildBundle(orderId, groupId)) return;
-        const pending = siblingOrderPrefetches.get(`${groupId}:${orderId}`);
-        if (pending) await pending;
-      }));
-      await refreshVisitPartRequests();
-      if (id !== jobIdRef.value || groupId !== visitGroupId.value) return;
-      departureDevices.value = devices.map(device => {
-        const bundle = device.serviceOrderId ? authorizedVisitChildBundle(device.serviceOrderId, groupId) : null;
-        const read = bundle && !bundle.partRequestsReadFailed ? bundle.partRequests ?? null : null;
-        const requests = read?.filter(row => row.serviceOrderId === device.serviceOrderId) ?? null;
-        const prepared = !!requests?.some(row => !!row.id && row.requestType === 'pre_repair'
-          && ['requested', 'ready', 'delivering', 'received', 'completed'].includes(row.status));
-        return { orderId: device.serviceOrderId ?? '', sequence: device.sequence,
-          name: device.serviceName || device.deviceLabel || 'Thiết bị', partsLabel: technicianPreRepairLabel(requests),
-          prepared, canPrepare: bundle?.job?.status === 'ACCEPTED' && !!requests && !prepared };
-      });
-      if (devices.length > 0 && departureDevices.value.every(device => device.prepared)) await handleEnRoute();
-      else departureChoiceOpen.value = true;
-    } else {
-      const requests = await partRequestsApi.getByOrderId(id);
-      if (id !== jobIdRef.value) return;
-      if (requests.some(request => request.requestType === 'pre_repair' && request.status !== 'cancelled')) await handleEnRoute();
-      else { departureDevices.value = []; departureChoiceOpen.value = true; }
-    }
-  } catch (err) {
-    if (id === jobIdRef.value) notifyError(userFacingError(err, 'Chưa kiểm tra được yêu cầu linh kiện. Vui lòng thử lại.'));
-  } finally {
-    if (id === jobIdRef.value) actionLoading.value = false;
-  }
-};
-const prepareVisitDevice = async (orderId: string) => {
-  if (!departureDevices.value.some(row => row.orderId === orderId && row.canPrepare)) return;
-  departureChoiceOpen.value = false;
-  if (orderId === jobIdRef.value) await choosePreRepairParts();
-  else await router.push({ path: `/tech/jobs/${orderId}`, query: { focus: 'parts', prepare: 'true' } });
-};
-const choosePreRepairParts = async () => {
-  departureChoiceOpen.value = false;
-  sections.parts = true;
-  await nextTick();
-  partsSection.value?.openPreRepairForm?.();
-  document.getElementById('job-parts')?.scrollIntoView?.({ block: 'center', behavior: 'instant' });
+  await handleEnRoute();
 };
 
 // Rare actions live in one "Thêm" menu instead of separate cards.
 const moreOpen = ref(false);
 const complaintPanel = ref<{ openForm: () => void } | null>(null);
-const sections = reactive({ photos: false, parts: false, extra: false, costLines: false, partDetails: false });
+const sections = reactive({ photos: false, extra: false, costLines: false });
 const expandedAcIds = reactive<Record<string, boolean>>({});
-const pendingPartsUsage = ref(0);
-const pendingPartsReturns = ref(0);
-const partsReturnsKnown = ref(false);
-const returnsToDeclare = ref(0);
-const returnsAwaitingManager = ref(0);
-const revealParts = async () => {
-  sections.parts = true;
-  await nextTick();
-  document.getElementById('job-parts')?.scrollIntoView?.({ block: 'center', behavior: 'instant' });
-};
-let partsFocusConsumedForJobId: string | null = null;
-function focusPartsIfRequested() {
-  if (route.query?.focus !== 'parts' || job.value?.id !== jobIdRef.value || partsFocusConsumedForJobId === jobIdRef.value) return;
-  partsFocusConsumedForJobId = jobIdRef.value;
-  void revealParts().then(() => {
-    if (route.query?.prepare === 'true' && job.value?.id === jobIdRef.value) partsSection.value?.openPreRepairForm?.();
-  });
-}
-const partsSummary = ref<{ count: number; needsAction: boolean }>({ count: 0, needsAction: false });
-const onPartsSummary = (value: { count: number; needsAction: boolean }) => {
-  partsSummary.value = value;
-  if (value.needsAction) sections.parts = true;
-};
-
 // Cancel the order (the technician's "Huỷ đơn"; same cancel API and reasons as before).
 const showWithdrawModal = ref(false);
 const withdrawReason = ref('Sự cố phương tiện giao thông trên đường (hỏng xe, va chạm)');
@@ -721,69 +554,14 @@ const canRecoverFixedPriceRepair = computed(() => skipsQuote.value && statusUppe
   gpsCheckedIn.value && hasBeforePhoto.value && !pendingEvidenceUpload.value && uploadingPhase.value === null);
 const quotationRejected = computed(() => String(job.value?.quotation?.status ?? '').toLowerCase() === 'rejected');
 const isRepairing = computed(() => statusUpper.value === 'UNDER_REPAIR' || statusUpper.value === 'IN_PROGRESS');
-/**
- * Parts declared used per item, from the custody ledger: a line of 2 of which the
- * technician used 1 and returned 1 counts as 1 used (BUG DETECTOR 12). Items with
- * no custody record count their whole quantity, as the Backend does.
- */
-const custodyByItem = ref(new Map<string, { usedQty: number; declaredQty: number }>());
-const custodyUsed = computed(() => new Map([...custodyByItem.value].map(([id, row]) => [id, row.usedQty])));
-
-/**
- * FixHome parts the technician still holds for this order beyond what the approved quotation
- * and approved additional costs use (BUG DETECTOR 14): offered first when proposing an
- * additional cost. Approving such a line asks the warehouse for nothing new.
- */
-const heldSpareParts = computed(() => {
-  const quote = job.value?.quotation;
-  const quoteApproved = ['approved', 'accepted'].includes(String(quote?.status ?? '').toLowerCase());
-  return computeHeldSpareParts(receivedRequests.value, new Map([...custodyByItem.value].map(([id, row]) => [id, row.declaredQty])), [
-    ...(quoteApproved ? quote?.items ?? [] : []),
-    ...additionalCosts.value.filter(cost => cost.status === 'APPROVED').flatMap(cost => cost.items),
-  ]);
-});
-/** True when some FixHome line of the proposal needs parts the technician does not hold: only then is delivery asked. */
-const acNeedsWarehouse = computed(() => {
-  const wanted = new Map<string, number>();
-  for (const item of acItems.value) {
-    if (item.type === 'PARTS' && item.partSource === 'fixhome' && item.partCatalogId) wanted.set(item.partCatalogId, (wanted.get(item.partCatalogId) ?? 0) + item.quantity);
-  }
-  return [...wanted].some(([id, quantity]) => quantity > (heldSpareParts.value.find(part => part.partCatalogId === id)?.quantity ?? 0));
-});
-const addHeldPartToAc = (part: { partCatalogId: string; name: string; unitPrice: number; quantity: number }) => {
-  const already = acItems.value.filter(item => item.partCatalogId === part.partCatalogId).reduce((sum, item) => sum + item.quantity, 0);
-  const quantity = part.quantity - already;
-  if (quantity < 1) return;
-  const line: QuotationItemPayload = { type: 'PARTS', partSource: 'fixhome', partCatalogId: part.partCatalogId, partNameSnapshot: part.name, description: part.name, quantity, unitPrice: part.unitPrice };
-  if (acItems.value.length === 1 && !acItems.value[0].description.trim() && acItems.value[0].unitPrice === 0) acItems.value = [line];
-  else acItems.value.push(line);
-};
 const completionBlockers = computed(() => {
   if (!isRepairing.value || completionRequested.value) return [] as string[];
   const blockers: string[] = [];
   if (acSubmitting.value || acUploading.value) blockers.push('Đang gửi báo giá bổ sung. Chờ xác nhận trước khi hoàn thành.');
-  if (completionPartsReadFailed.value || completionPartRequests.value === null) {
-    blockers.push('Chưa tải được trạng thái linh kiện. Thử tải lại trước khi hoàn thành.');
-    return blockers;
-  }
   const quotation = job.value?.quotation;
   const quoteStatus = String(quotation?.status ?? '').toLowerCase();
-  const quoteApproved = quoteStatus === 'approved' || quoteStatus === 'accepted';
   if (['draft', 'pending', 'sent'].includes(quoteStatus)) blockers.push('Báo giá đang chờ khách quyết định.');
   if (additionalCosts.value.some(cost => cost.status === 'PENDING_APPROVAL')) blockers.push('Chi phí phát sinh đang chờ khách duyệt.');
-
-  const requests = completionPartRequests.value;
-  if (requests.some(request => request.status === 'received' && request.items.some(item => item.partSource === 'fixhome' && item.usageStatus !== 'used' && item.usageStatus !== 'returned'))) {
-    blockers.push('Còn linh kiện đã nhận chưa ghi nhận đã dùng hoặc hoàn trả.');
-  }
-
-  // Same rules as the Backend at invoice time (BUG DETECTOR 12 and 14), see utils/parts-completion.
-  blockers.push(...partsCompletionBlockers(
-    quotation && quoteApproved ? { id: quotation.id, items: quotation.items } : null,
-    additionalCosts.value.filter(row => row.status === 'APPROVED'),
-    requests,
-    custodyUsed.value,
-  ));
   return [...new Set(blockers)];
 });
 const canRequestCompletion = computed(() => statusUpper.value === 'UNDER_REPAIR' && !completionRequested.value && !jobInvoice.value && hasAfterPhoto.value && completionBlockers.value.length === 0 && !actionLoading.value);
@@ -852,16 +630,10 @@ const nowStep = computed<NowStep | null>(() => {
   if (workStopped.value) return {
     title: 'Đã dừng công việc',
     hint: 'Phân công đã được nhả. Báo giá và tiền cũ chỉ để đối soát; chưa xác định khoản phải trả hoặc hoàn tiền.',
-    action: {
-      label: 'Xem linh kiện cần trả',
-      run: () => router.push({ path: '/tech/part-returns', query: { orderId: jobIdRef.value } }),
-      icon: PackageCheck,
-    },
   };
   if (recordedInterruption.value) return {
     title: 'Đã ghi nhận gián đoạn',
-    hint: 'Đơn chưa được hủy. Khai số linh kiện thực trả để quản lý dịch vụ kiểm đếm và nhận thực tế; báo giá và tiền cũ được giữ để đối soát riêng.',
-    action: { label: 'Xem linh kiện', run: revealParts, icon: Info },
+    hint: 'Đơn chưa được hủy. Báo giá và tiền cũ được giữ để đối soát riêng.',
   };
   const s = statusUpper.value;
 
@@ -1173,10 +945,10 @@ let workflowDialogPreviousFocus: HTMLElement | null = null;
 function workflowDialogElement() {
   return document.querySelector<HTMLElement>(completionConfirmOpen.value
     ? '[data-testid="completion-confirm-dialog"]'
-    : departureChoiceOpen.value ? '[data-testid="departure-pre-repair-dialog"] [role="dialog"]' : '[data-no-workflow-dialog]');
+    : '[data-no-workflow-dialog]');
 }
-watch([departureChoiceOpen, completionConfirmOpen], async ([depart, complete]) => {
-  if (depart || complete) {
+watch(completionConfirmOpen, async (complete) => {
+  if (complete) {
     await nextTick();
     workflowDialogElement()?.querySelector<HTMLElement>('button:not(:disabled)')?.focus();
   } else {
@@ -1195,21 +967,11 @@ const handleKeyDown = (e: KeyboardEvent) => {
     else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); }
     return;
   }
-  if (showAcPartPicker.value && e.key === 'Tab') {
-    const controls = partPickerDialog.value?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled)');
-    const first = controls?.[0];
-    const last = controls?.[controls.length - 1];
-    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last?.focus(); }
-    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); }
-    return;
-  }
   if (e.key !== 'Escape') return;
   if (cameraPurpose.value) return; // the camera closes itself on Escape
-  if (showAcPartPicker.value) showAcPartPicker.value = false;
-  else if (previewModalUrl.value) previewModalUrl.value = null;
+  if (previewModalUrl.value) previewModalUrl.value = null;
   else if (moreOpen.value) moreOpen.value = false;
   else if (completionConfirmOpen.value && !actionLoading.value) completionConfirmOpen.value = false;
-  else if (departureChoiceOpen.value && !actionLoading.value) departureChoiceOpen.value = false;
   else if (showWithdrawModal.value && !withdrawing.value) showWithdrawModal.value = false;
 };
 
@@ -1226,9 +988,6 @@ interface TechnicianJobBundle {
   settlement: CashSettlementRecord;
   /** Read only once the repair started; undefined keeps what is shown. */
   costs?: AdditionalCostRecord[];
-  /** The full parts lifecycle is read even while its detail section is collapsed. */
-  partRequests?: PartRequest[];
-  partRequestsReadFailed?: boolean;
   invoice?: Record<string, unknown> | null;
   /** Read only for a completed job; undefined keeps what is shown. */
   review?: Review | null;
@@ -1255,35 +1014,6 @@ function authorizedVisitChildBundle(orderId: string, groupId: string): Technicia
   return bundle;
 }
 
-function updateVisitChildPartRequests(orderId: string, groupId: string, requests: PartRequest[]) {
-  const bundle = visitChildBundles.value[orderId]
-    ?? queryClient.getQueryData<TechnicianJobBundle>(queryKeys.orders.technicianDetail(orderId));
-  const isActiveAssignedChild = job.value?.id === orderId && job.value.visitGroupId === groupId;
-  if ((!isActiveAssignedChild && !authorizedVisitChildBundle(orderId, groupId))
-    || !bundle?.job || bundle.job.id !== orderId || bundle.job.visitGroupId !== groupId) return;
-  const safeRequests = requests.filter((request) => request.serviceOrderId === orderId);
-  const updated = { ...bundle, partRequests: safeRequests, partRequestsReadFailed: false };
-  visitChildBundles.value = { ...visitChildBundles.value, [orderId]: updated };
-  queryClient.setQueryData(queryKeys.orders.technicianDetail(orderId), updated);
-}
-
-function markVisitChildPartsUnknown(orderId: string, groupId: string) {
-  const bundle = visitChildBundles.value[orderId]
-    ?? queryClient.getQueryData<TechnicianJobBundle>(queryKeys.orders.technicianDetail(orderId));
-  const isActiveAssignedChild = job.value?.id === orderId && job.value.visitGroupId === groupId;
-  if ((!isActiveAssignedChild && !authorizedVisitChildBundle(orderId, groupId))
-    || !bundle?.job || bundle.job.id !== orderId || bundle.job.visitGroupId !== groupId) return;
-  const updated = { ...bundle, partRequests: undefined, partRequestsReadFailed: true };
-  visitChildBundles.value = { ...visitChildBundles.value, [orderId]: updated };
-  queryClient.setQueryData(queryKeys.orders.technicianDetail(orderId), updated);
-}
-
-function onPartRequestsError() {
-  quoteStockLoading.value = false;
-  quoteStockError.value = 'Chưa tải được linh kiện đã nhận. Vui lòng thử lại trước khi gửi báo giá.';
-  if (job.value?.visitGroupId) markVisitChildPartsUnknown(jobIdRef.value, job.value.visitGroupId);
-}
-
 const visitDeviceStatusByOrderId = computed<Record<string, TechnicianVisitDeviceStatus>>(() => {
   const groupId = visitGroupId.value;
   if (!groupId || visitCheckout.value?.visitGroupId !== groupId) return {};
@@ -1292,22 +1022,14 @@ const visitDeviceStatusByOrderId = computed<Record<string, TechnicianVisitDevice
     const orderId = device.serviceOrderId?.trim();
     if (!orderId) continue;
     const bundle = authorizedVisitChildBundle(orderId, groupId);
-    const activeCustody = orderId === jobIdRef.value && job.value?.id === orderId
-      ? { needDeclare: returnsToDeclare.value, awaitingManager: returnsAwaitingManager.value }
-      : null;
-    statuses[orderId] = projectTechnicianVisitDeviceStatus(
-      device.state,
-      bundle?.job ?? null,
-      bundle?.partRequestsReadFailed ? null : bundle?.partRequests ?? null,
-      activeCustody,
-    );
+    statuses[orderId] = projectTechnicianVisitDeviceStatus(device.state, bundle?.job ?? null);
   }
   return statuses;
 });
 
 const visitDeviceOverview = computed(() => {
   const groupId = visitGroupId.value;
-  const overview: Record<string, { price: number | null; priceLabel: string; partsLabel: string; extraLabel: string }> = {};
+  const overview: Record<string, { price: number | null; priceLabel: string; extraLabel: string }> = {};
   if (!groupId || visitCheckout.value?.visitGroupId !== groupId) return overview;
   for (const device of visitCheckout.value.devices.slice(0, VISIT_DEVICE_LIMIT)) {
     const id = device.serviceOrderId;
@@ -1320,12 +1042,10 @@ const visitDeviceOverview = computed(() => {
     const quoted = !!child.quotation;
     const fixed = String(child.pricingMode).toUpperCase() === 'FIXED_PRICE';
     const unit = billingAmount(child.fixedUnitPrice);
-    const price = invoice || quoted ? orderBilling(child, invoice ?? null, costs, bundle.partRequests ?? []).total
+    const price = invoice || quoted ? orderBilling(child, invoice ?? null, costs).total
       : fixed && unit !== null ? unit * Math.max(1, Number(child.quantity ?? 1)) : null;
-    const requests = bundle.partRequestsReadFailed ? null : bundle.partRequests ?? null;
     overview[id] = { price,
       priceLabel: invoice ? 'Hóa đơn máy này' : quoted ? 'Báo giá máy này · Tạm tính' : fixed ? 'Tiền công cố định' : 'Cần khảo sát để báo giá',
-      partsLabel: technicianPreRepairLabel(requests),
       extraLabel: costs.length ? `${costs.filter(row => row.status === 'PENDING_APPROVAL').length} chờ duyệt · ${costs.filter(row => row.status === 'APPROVED').length} đã duyệt` : '',
     };
   }
@@ -1340,156 +1060,6 @@ const technicianVisitInvoiceSummary = computed(() => summarizeTechnicianVisitInv
     return groupId ? authorizedVisitChildBundle(orderId, groupId)?.invoice ?? null : null;
   },
 ));
-
-const pendingReadyVisitPartRequest = computed(() => {
-  const groupId = visitGroupId.value;
-  const checkout = visitCheckout.value;
-  if (!groupId || checkout?.visitGroupId !== groupId) return null;
-  for (const device of [...checkout.devices].sort((a, b) => a.sequence - b.sequence).slice(0, VISIT_DEVICE_LIMIT)) {
-    const orderId = device.serviceOrderId?.trim();
-    if (!orderId) continue;
-    const bundle = authorizedVisitChildBundle(orderId, groupId);
-    if (bundle?.partRequestsReadFailed || !bundle?.partRequests) continue;
-    if (bundle.partRequests.some((request) => request.serviceOrderId === orderId && request.status === 'ready')) {
-      return { orderId, sequence: device.sequence };
-    }
-  }
-  return null;
-});
-
-async function readVisitPartRequestsOnce() {
-  const groupId = visitGroupId.value;
-  const checkout = visitCheckout.value;
-  if (!groupId || checkout?.visitGroupId !== groupId || document.visibilityState === 'hidden') return;
-  const orderIds = [...new Set(checkout.devices.slice(0, VISIT_DEVICE_LIMIT)
-    .flatMap((device) => device.serviceOrderId?.trim() ? [device.serviceOrderId.trim()] : []))]
-    .filter((orderId) => !!authorizedVisitChildBundle(orderId, groupId));
-  if (!orderIds.length) return;
-  const version = ++visitPartRequestReadVersion;
-  const results = await Promise.allSettled(orderIds.map((orderId) => partRequestsApi.getByOrderId(orderId)));
-  if (version !== visitPartRequestReadVersion || groupId !== visitGroupId.value || visitCheckout.value?.visitGroupId !== groupId) return;
-  results.forEach((result, index) => {
-    const orderId = orderIds[index];
-    if (result.status === 'fulfilled') updateVisitChildPartRequests(orderId, groupId, result.value);
-    else markVisitChildPartsUnknown(orderId, groupId);
-  });
-}
-
-let visitPartRequestRefresh: Promise<void> | null = null;
-let visitPartRequestRefreshQueued = false;
-async function refreshVisitPartRequests() {
-  if (visitPartRequestRefresh) {
-    visitPartRequestRefreshQueued = true;
-    return visitPartRequestRefresh;
-  }
-  const request = (async () => {
-    do {
-      visitPartRequestRefreshQueued = false;
-      await readVisitPartRequestsOnce();
-    } while (visitPartRequestRefreshQueued);
-  })();
-  visitPartRequestRefresh = request;
-  try {
-    await request;
-  } finally {
-    if (visitPartRequestRefresh === request) visitPartRequestRefresh = null;
-  }
-}
-
-async function revalidatePartRequestReadyNotification(event: NotificationNewEvent) {
-  // The PartRequest reference is only a signal. Refresh the bounded, assigned
-  // child list and project its authorized response; never treat unread state or
-  // notification text as proof that parts are ready.
-  if (String(event.type).toUpperCase() !== 'PART_REQUEST_READY' || !event.referenceId?.trim()) return;
-  await refreshVisitPartRequests();
-}
-
-async function openVisitParts(orderId: string) {
-  const groupId = visitGroupId.value;
-  if (!groupId || !authorizedVisitChildBundle(orderId, groupId)) return;
-  if (orderId === jobIdRef.value) {
-    await revealParts();
-    return;
-  }
-  await router.push({ path: `/tech/jobs/${orderId}`, query: { ...(route.query ?? {}), focus: 'parts' } });
-}
-
-// Read each bounded child ledger directly: the owner may still owe physical
-// returns after repair is COMPLETED or the assignment has become historical.
-// `/part-returns/mine` is capped at 100 and cannot prove a whole visit is clear.
-async function refreshVisitReturns() {
-  const groupId = visitGroupId.value;
-  const checkout = visitCheckout.value;
-  if (!groupId || checkout?.visitGroupId !== groupId || document.visibilityState === 'hidden') return;
-  const ids = checkout.devices.slice(0, VISIT_DEVICE_LIMIT).flatMap(device => device.serviceOrderId ? [device.serviceOrderId] : []);
-  if (!ids.length || new Set(ids).size !== ids.length || checkout.devices.length > VISIT_DEVICE_LIMIT) return;
-  const version = ++visitReturnsReadVersion;
-  const epoch = visitPrefetchEpoch;
-  if (visitReturnsGroupId.value !== groupId) visitReturns.value = {};
-  visitReturnsGroupId.value = groupId;
-  visitReturnsLoading.value = true;
-  // Keep each device's previously confirmed ledger state during background focus/resync refreshes
-  // so valid devices do not flash "Chưa kiểm tra được nghĩa vụ linh kiện" and jump the page layout.
-  visitReturns.value = Object.fromEntries(ids.map(id => [id, visitReturns.value[id] ?? { state: 'loading', summary: null }]));
-  const results = await Promise.allSettled(ids.map(async id => {
-    // Keep the envelope here: the legacy helper maps missing data to [],
-    // which cannot prove that a whole visit has no return obligations.
-    const response = await apiClient.get<{ data: PartCustodyReturnRecord[] }>(`/service-orders/${encodeURIComponent(id)}/part-returns`);
-    const records = response.data?.data;
-    const seen = new Set<string>();
-    const summary = { needDeclare: 0, awaitingManager: 0 };
-    if (!Array.isArray(records)) throw new Error('Invalid return ledger');
-    // Server explicitly attests only a missing ledger for the verified former assignee.
-    // UNKNOWN is not evidence of an empty/cleared warehouse obligation.
-    if (records.length === 1 && records[0] && typeof records[0] === 'object'
-      && records[0].orderId === id && 'receiptState' in records[0] && records[0].receiptState === 'UNKNOWN'
-      && 'returnStatus' in records[0] && records[0].returnStatus === 'unknown') {
-      return { state: 'unknown' as const, summary: null };
-    }
-    for (const record of records) {
-      if (!record || record.orderId !== id || !record.partRequestId || !record.partRequestItemId || seen.has(record.partRequestItemId)
-        || ![record.issuedQty, record.usedQty, record.declaredQty, record.managerAcceptedQty, record.outstandingQty].every(value => Number.isSafeInteger(value) && value >= 0)
-        || record.usedQty + record.managerAcceptedQty > record.issuedQty
-        || record.managerAcceptedQty > record.declaredQty || record.declaredQty > record.issuedQty - record.usedQty
-        || record.outstandingQty !== record.issuedQty - record.usedQty - record.managerAcceptedQty) throw new Error('Invalid return ledger');
-      seen.add(record.partRequestItemId);
-      const waiting = Math.min(record.outstandingQty, partCustodyQuantities(record).awaitingManager);
-      summary.needDeclare += record.outstandingQty - waiting;
-      summary.awaitingManager += waiting;
-    }
-    return { state: 'ready' as const, summary };
-  }));
-  if (version !== visitReturnsReadVersion || epoch !== visitPrefetchEpoch || groupId !== visitGroupId.value || visitCheckout.value?.visitGroupId !== groupId) return;
-  visitReturns.value = Object.fromEntries(results.map((result, index) => [ids[index]!, result.status === 'fulfilled'
-    ? result.value
-    : { state: 'error', summary: visitReturns.value[ids[index]!]?.summary ?? null }]));
-  visitReturnsLoading.value = false;
-}
-const visitReturnDevices = computed(() => {
-  if (!visitGroupId.value || visitReturnsGroupId.value !== visitGroupId.value || visitCheckout.value?.visitGroupId !== visitGroupId.value) return [];
-  return [...visitCheckout.value.devices].sort((a, b) => a.sequence - b.sequence).slice(0, VISIT_DEVICE_LIMIT).map(device => ({
-    ...device, ledger: device.serviceOrderId ? visitReturns.value[device.serviceOrderId] : undefined,
-  }));
-});
-// Any backend device state other than `open` has a result; even cancelled or
-// quote-declined children may still owe physically issued parts.
-const visitTerminalReturnDevices = computed(() => visitReturnDevices.value.filter(device => device.state !== 'open'));
-const visitAllDevicesTerminal = computed(() => visitReturnDevices.value.length > 0 && visitTerminalReturnDevices.value.length === visitReturnDevices.value.length);
-const visitTerminalReturnTotals = computed(() => visitTerminalReturnDevices.value.reduce((total, device) => ({
-  needDeclare: total.needDeclare + (device.ledger?.summary?.needDeclare ?? 0),
-  awaitingManager: total.awaitingManager + (device.ledger?.summary?.awaitingManager ?? 0),
-}), { needDeclare: 0, awaitingManager: 0 }));
-const visitReturnUnknown = computed(() => visitTerminalReturnDevices.value.some(device => device.ledger?.state !== 'ready'));
-const visitReturnNeedsAttention = (device: typeof visitReturnDevices.value[number]) => device.ledger?.state !== 'ready'
-  || (device.ledger.summary?.needDeclare ?? 0) > 0 || (device.ledger.summary?.awaitingManager ?? 0) > 0;
-const visitReturnChildDetails = computed(() => visitTerminalReturnDevices.value.filter(visitReturnNeedsAttention));
-const visitReturnWarning = computed(() => visitAllDevicesTerminal.value
-  && (visitTerminalReturnTotals.value.needDeclare > 0 || visitTerminalReturnTotals.value.awaitingManager > 0));
-function onReturnSummary(value: VisitReturnSummary) {
-  returnsToDeclare.value = value.needDeclare;
-  returnsAwaitingManager.value = value.awaitingManager;
-  void refreshVisitReturns();
-}
 
 // The booking (with its private photos) is read once per visit; later reads of the
 // same job reuse it, as the page did before the cache.
@@ -1539,24 +1109,8 @@ async function fetchJobBundle(id: string, kinds?: OrderChangeKind[]): Promise<Te
   const settlement = touched('cash', 'invoice') ? await ordersApi.getCashSettlement(id) : (kept?.settlement ?? null);
   const costs =
     data.status === 'UNDER_REPAIR' || data.status === 'COMPLETED'
-      ? touched('additional_cost', 'part') ? await ordersApi.getAdditionalCosts(id) : kept?.costs
+      ? touched('additional_cost') ? await ordersApi.getAdditionalCosts(id) : kept?.costs
       : undefined;
-  let partRequests: PartRequest[] | undefined = kept?.partRequests;
-  let partRequestsReadFailed = kept?.partRequestsReadFailed ?? false;
-  if (['ACCEPTED', 'EN_ROUTE', 'UNDER_REPAIR', 'IN_PROGRESS', 'COMPLETED'].includes(data.status)) {
-    if (touched('part', 'additional_cost', 'order', 'status') || partRequests === undefined || partRequestsReadFailed) {
-      try {
-        partRequests = await partRequestsApi.getByOrderId(id);
-        partRequestsReadFailed = false;
-      } catch {
-        partRequests = undefined;
-        partRequestsReadFailed = true;
-      }
-    }
-  } else {
-    partRequests = undefined;
-    partRequestsReadFailed = false;
-  }
   let review: Review | null | undefined = all ? undefined : kept?.review;
   if (data.status === 'COMPLETED' && (all || review === undefined)) {
     try {
@@ -1569,7 +1123,7 @@ async function fetchJobBundle(id: string, kinds?: OrderChangeKind[]): Promise<Te
   if (touched('invoice', 'cash', 'status')) {
     try { invoice = await ordersApi.getInvoice(id); } catch { /* Keep the last confirmed invoice; no fabricated final total. */ }
   }
-  return { historical: null, job: data, evidences, booking, settlement, costs, partRequests, partRequestsReadFailed, review, invoice };
+  return { historical: null, job: data, evidences, booking, settlement, costs, review, invoice };
 }
 
 const jobQuery = useCachedQuery({
@@ -1648,11 +1202,7 @@ function applyJobBundle(bundle: TechnicianJobBundle) {
   cashSettlementStatus.value = (settlement?.status as typeof cashSettlementStatus.value) || null;
   if (settlement) hasCashPayment.value = 'YES';
   if (bundle.costs) additionalCosts.value = bundle.costs;
-  if (bundle.partRequests !== undefined) completionPartRequests.value = bundle.partRequests;
-  else if (bundle.partRequestsReadFailed) completionPartRequests.value = null;
-  completionPartsReadFailed.value = !!bundle.partRequestsReadFailed;
   if (bundle.review !== undefined) customerReview.value = bundle.review;
-  focusPartsIfRequested();
 }
 
 let mounted = false;
@@ -1708,35 +1258,18 @@ watch(jobIdRef, (id) => {
 });
 const stopResync = onResync(() => {
   void liveRefresh(jobIdRef.value, undefined);
-  void refreshVisitPartRequests();
-  void refreshVisitReturns();
 });
 const stopOfflineOrder = whileOffline(() => void liveRefresh(jobIdRef.value, undefined), 20_000);
-let stopVisitPartNotifications: (() => void) | null = null;
-const onVisitPartRequestFocus = () => { void refreshVisitPartRequests(); void refreshVisitReturns(); };
 onUnmounted(() => {
   stopLiveOrder();
   stopResync();
   stopOfflineOrder();
   stopVisitCacheSessionListener();
-  stopVisitPartNotifications?.();
-  window.removeEventListener('focus', onVisitPartRequestFocus);
-  document.removeEventListener('visibilitychange', onVisitPartRequestFocus);
-  visitPartRequestReadVersion += 1;
-  visitReturnsReadVersion += 1;
 });
 
 onMounted(() => {
   mounted = true;
   window.addEventListener('keydown', handleKeyDown);
-  window.addEventListener('focus', onVisitPartRequestFocus);
-  document.addEventListener('visibilitychange', onVisitPartRequestFocus);
-  stopVisitPartNotifications = chatSocketService.subscribe({
-    onNotificationNew: (event) => {
-      void revalidatePartRequestReadyNotification(event);
-      if (String(event.type).toUpperCase() === 'PART_RETURN_DECLARED') void refreshVisitReturns();
-    },
-  });
   // A cached answer shows at once; a stale one is read again in the background.
   const cached = jobQuery.query.data.value;
   if (cached) applyJobBundle(cached);
@@ -1774,11 +1307,7 @@ watch(
     historicalJob.value = null;
     historicalSiblingLinks.value = [];
     evidences.value = [];
-    completionPartRequests.value = null;
     quotationItems.value = [];
-    receivedRequests.value = [];
-    completionPartRequests.value = null;
-    completionPartsReadFailed.value = false;
     pendingEvidenceUpload.value = null;
     jobInvoice.value = null;
     additionalCosts.value = [];
@@ -1802,16 +1331,10 @@ watch(
     cashReceiveCommandId.value = null;
     cashIntentScopeKey = '';
     cashIntentReadVersion += 1;
-    stockCatalog.value = new Map();
-    quoteStockError.value = '';
-    quoteStockLoading.value = false;
-    suggestedStockIds.clear();
-    ++stockReadVersion;
     actionLoading.value = false;
     editingQuotation.value = false;
     quoteEditorDismissed.value = false;
     quoteLaborWarranty.value = '';
-    showAcPartPicker.value = false;
     showAdditionalCostForm.value = false;
     acItems.value = [{ type: 'LABOR', description: '', quantity: 1, unitPrice: 0 }];
     acEvidenceUrls.value = [];
@@ -1820,24 +1343,14 @@ watch(
     acReviseId.value = null;
     acUploading.value = false;
     acSubmitting.value = false;
-    departureChoiceOpen.value = false;
     completionConfirmOpen.value = false;
-    departureDevices.value = [];
     repairFailedOpen.value = false;
     cannotContinueOpen.value = false;
     moreOpen.value = false;
     showWithdrawModal.value = false;
     technicianReportSent.value = false;
-    pendingPartsUsage.value = 0;
-    pendingPartsReturns.value = 0;
-    partsReturnsKnown.value = false;
-    returnsToDeclare.value = 0;
-    returnsAwaitingManager.value = 0;
-    partsSummary.value = { count: 0, needsAction: false };
-    sections.parts = false;
     sections.photos = false;
     sections.extra = false;
-    custodyByItem.value = new Map();
     jobId = nextId;
     ++visitCheckoutReadVersion;
     if (!isKnownSibling) visitCheckout.value = null;
@@ -1845,7 +1358,6 @@ watch(
     bookingForMedia.value = null;
     faceUploaded.value = false;
     cameraPurpose.value = null;
-    partsFocusConsumedForJobId = null;
     if (!isKnownSibling) clearPrefetchedVisitOrders();
     jobIdRef.value = nextId;
     if (cachedSiblingReady) applyJobBundle(cachedBundle);
@@ -1874,16 +1386,7 @@ const laborTotal = () =>
     .filter((i) => i.type === 'LABOR')
     .reduce((sum, i) => sum + i.unitPrice * i.quantity, 0);
 
-const partsTotal = () =>
-  quotationItems.value
-    .filter((i) => i.type === 'PARTS')
-    .reduce((sum, i) => sum + i.unitPrice * i.quantity, 0);
-
-const addItem = (type: 'LABOR' | 'PARTS') => {
-  if (type === 'PARTS') {
-    openQuotationPartPicker();
-    return;
-  }
+const addItem = (type: 'LABOR') => {
   quotationItems.value.push({
     type,
     description: '',
@@ -1973,11 +1476,6 @@ const handleEnRoute = async () => {
   } finally {
     actionLoading.value = false;
   }
-};
-
-const chooseStartTravel = async () => {
-  if (actionLoading.value) return;
-  if (await handleEnRoute()) departureChoiceOpen.value = false;
 };
 
 const KM_FORMAT = new Intl.NumberFormat('vi-VN', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
@@ -2095,14 +1593,6 @@ const quoteLaborWarrantyValid = computed(() => {
   return days === '' || (Number.isInteger(days) && days >= 0 && days <= 3650);
 });
 
-watch([showQuotationForm, stockCatalog, receivedRequests], () => {
-  if (!showQuotationForm.value || String(job.value?.quotation?.status).toLowerCase() === 'approved') return;
-  const requests = receivedRequests.value.map(request => ({ ...request, items: request.items.filter(item => !suggestedStockIds.has(item.partCatalogId ?? '')) }));
-  quotationItems.value = suggestReceivedStock(quotationItems.value, requests, stockCatalog.value);
-  for (const request of requests) for (const item of request.items) {
-    if (quotationItems.value.some(line => line.partSource === 'fixhome' && line.partCatalogId === item.partCatalogId)) suggestedStockIds.add(item.partCatalogId!);
-  }
-});
 /** One cost line as the technician reads it: labour, or a part with its quantity and where it comes from. */
 function costLineLabel(item: { type: string; description: string; quantity: number; partSource?: string | null; partNameSnapshot?: string | null }): string {
   if (String(item.type).toUpperCase() === 'LABOR') return `Tiền công: ${item.description}`;
@@ -2110,33 +1600,19 @@ function costLineLabel(item: { type: string; description: string; quantity: numb
   return `${item.partNameSnapshot || item.description} × ${item.quantity} · ${source}`;
 }
 const quotationStatusLabel = computed(() => ({ approved: 'Khách đã duyệt', accepted: 'Khách đã duyệt', sent: 'Chờ khách duyệt', pending: 'Chờ khách duyệt', rejected: 'Khách từ chối', superseded: 'Đã thay bằng bản mới', draft: 'Bản nháp' } as Record<string, string>)[String(job.value?.quotation?.status ?? '').toLowerCase()] ?? '');
-const jobBilling = computed(() => orderBilling(job.value, jobInvoice.value, additionalCosts.value, receivedRequests.value));
+const jobBilling = computed(() => orderBilling(job.value, jobInvoice.value, additionalCosts.value));
 const financialStage = computed(() => jobInvoice.value ? (isPaid.value ? 'Hóa đơn · Đã thanh toán' : 'Hóa đơn cuối cùng')
   : String(job.value?.quotation?.status).toLowerCase() === 'approved' ? 'Báo giá đã duyệt · Tạm tính' : 'Báo giá dự kiến');
-const proposedParts = computed(() => [
-  ...(job.value?.quotation?.items ?? []).filter(item => item.type === 'PARTS'),
-  ...additionalCosts.value.filter(cost => cost.status === 'APPROVED').flatMap(cost => cost.items.filter(item => item.type !== 'LABOR')),
-]);
-const invoicePartLines = computed(() => jobInvoice.value
-  ? jobBilling.value.items.filter(item => String(item.type).toUpperCase() !== 'LABOR')
-  : []);
-
-const quotationValid = computed(() => !quoteStockError.value && !quoteStockLoading.value && quotationItems.value.length > 0 && quotationItems.value.every(item =>
+const quotationValid = computed(() => quotationItems.value.length > 0 && quotationItems.value.every(item =>
   !!item.description.trim() && item.description.length <= 2000 && Number.isInteger(item.quantity) && item.quantity > 0 && item.quantity <= 1000 &&
   Number.isInteger(item.unitPrice) && item.unitPrice >= 0 && item.unitPrice <= 999999999 &&
-  (item.type !== 'PARTS' || (item.partSource === 'fixhome' && !!item.partCatalogId)),
+  item.type === 'LABOR',
 ) && quoteLaborWarrantyValid.value);
 const cancelQuotation = () => {
   quoteEditorDismissed.value = true;
   quotationItems.value = [];
-  suggestedStockIds.clear();
   quoteLaborWarranty.value = job.value?.laborWarrantyDays ?? '';
   editingQuotation.value = false;
-  showAcPartPicker.value = false;
-};
-const openQuotationPartPicker = (index: number | null = null) => {
-  openAcPartPicker(index);
-  partPickerPurpose.value = 'quotation';
 };
 
 const handleSubmitQuotation = async () => {
@@ -2166,127 +1642,10 @@ const handleSubmitQuotation = async () => {
 
 const acLaborTotal = () =>
   acItems.value.filter((i) => i.type === 'LABOR').reduce((sum, i) => sum + i.unitPrice * i.quantity, 0);
-const acPartsTotal = () =>
-  acItems.value.filter((i) => i.type === 'PARTS').reduce((sum, i) => sum + i.unitPrice * i.quantity, 0);
-const acLegacyParts = ref<AdditionalCostRecord['items']>([]);
 
-// FixHome parts catalog picker for additional costs
-const showAcPartPicker = ref(false);
-watch(canQuoteAdditional, allowed => { if (!allowed) { showAdditionalCostForm.value = false; showAcPartPicker.value = false; } });
-const partPickerDialog = ref<HTMLElement | null>(null);
-let pickerPreviousFocus: HTMLElement | null = null;
-watch(showAcPartPicker, async open => {
-  if (open) {
-    pickerPreviousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    await nextTick();
-    partPickerDialog.value?.querySelector<HTMLInputElement>('input')?.focus();
-  } else {
-    pickerPreviousFocus?.focus();
-  }
-});
-const acPicker = usePartsCatalogPicker();
-const { query: acPartSearchQuery, category: acPartActiveCategory, loading: isAcPartSearching,
-  items: acPartSearchResults, partsMap: acPartsMap, total: acCatalogTotal, error: acCatalogError, hasMore: acHasMore } = acPicker;
-const partPickerPurpose = ref<'quotation' | 'additional'>('additional');
-const acTargetItemIndex = ref<number | null>(null);
+watch(canQuoteAdditional, allowed => { if (!allowed) showAdditionalCostForm.value = false; });
 
-const AC_CATEGORY_TABS = [
-  { label: 'Tất cả', value: 'ALL' },
-  { label: 'Điều hòa', value: 'Điều hòa' },
-  { label: 'Máy giặt', value: 'Máy giặt' },
-  { label: 'Tủ lạnh', value: 'Tủ lạnh' },
-  { label: 'Bình nóng lạnh', value: 'Bình nóng lạnh' },
-  { label: 'Quạt, thiết bị khác', value: 'Quạt' },
-];
-
-const formatAcWarrantyBadge = (days?: number | null): string => {
-  if (days && days > 0) {
-    if (days >= 360) return `BH ${Math.round(days / 365)} năm`;
-    if (days >= 30) return `BH ${Math.round(days / 30)} tháng`;
-    return `BH ${days} ngày`;
-  }
-  return 'BH chính hãng';
-};
-
-const loadAcCatalog = () => acPicker.load();
-const onAcPartSearchInput = acPicker.searchSoon;
-const selectAcCategory = acPicker.selectCategory;
-const clearAcSearch = acPicker.clear;
-
-const openAcPartPicker = (replaceIndex: number | null = null) => {
-  partPickerPurpose.value = 'additional';
-  acTargetItemIndex.value = replaceIndex;
-  showAcPartPicker.value = true;
-  acPartSearchQuery.value = '';
-  acPartActiveCategory.value = 'ALL';
-  void loadAcCatalog();
-};
-
-const selectedCatalogPartQuantities = computed(() => {
-  const target = partPickerPurpose.value === 'quotation' ? quotationItems.value : acItems.value;
-  const counts = new Map<string, number>();
-  for (const item of target) {
-    if (item.type === 'PARTS' && item.partCatalogId) {
-      counts.set(item.partCatalogId, (counts.get(item.partCatalogId) ?? 0) + (item.quantity || 1));
-    }
-  }
-  return counts;
-});
-
-const selectPartForAc = (part: FixHomePart) => {
-  acPartsMap.value.set(part.id, part);
-  const newItem: QuotationItemPayload = {
-    type: 'PARTS',
-    partSource: 'fixhome',
-    partCatalogId: part.id,
-    partNameSnapshot: part.name,
-    description: part.name,
-    quantity: 1,
-    unitPrice: part.sellingPrice,
-    warrantyDays: part.warrantyDays ?? undefined,
-    warrantyPolicy: part.warrantyPolicy ?? undefined,
-    partSku: part.sku ?? undefined,
-  };
-
-  const target = partPickerPurpose.value === 'quotation' ? quotationItems : acItems;
-  const index = acTargetItemIndex.value;
-  const existingIdx = target.value.findIndex(
-    (item) => item.type === 'PARTS' && item.partCatalogId === part.id,
-  );
-
-  if (index !== null && target.value[index]) {
-    const lineQty = target.value[index].quantity || 1;
-    if (existingIdx !== -1 && existingIdx !== index) {
-      target.value[existingIdx] = {
-        ...target.value[existingIdx],
-        quantity: (target.value[existingIdx].quantity || 1) + lineQty,
-      };
-      target.value.splice(index, 1);
-      notifySuccess(`Đã gộp "${part.name}" vào dòng có sẵn (SL: ${target.value[existingIdx > index ? existingIdx - 1 : existingIdx].quantity}).`);
-    } else {
-      target.value[index] = { ...newItem, quantity: lineQty };
-    }
-  } else if (existingIdx !== -1) {
-    target.value[existingIdx] = {
-      ...target.value[existingIdx],
-      quantity: (target.value[existingIdx].quantity || 1) + 1,
-    };
-    notifySuccess(`Đã tăng số lượng "${part.name}" lên ${target.value[existingIdx].quantity}.`);
-  } else if (target.value.length === 1 && !target.value[0].description.trim() && target.value[0].unitPrice === 0) {
-    target.value = [newItem];
-  } else {
-    target.value.push(newItem);
-  }
-
-  showAcPartPicker.value = false;
-  acTargetItemIndex.value = null;
-};
-
-const addAcItem = (type: 'LABOR' | 'PARTS') => {
-  if (type === 'PARTS') {
-    openAcPartPicker(null);
-    return;
-  }
+const addAcItem = (type: 'LABOR') => {
   acItems.value.push({
     type,
     description: 'Hạng mục công phát sinh',
@@ -2301,23 +1660,18 @@ function openAdditionalCostForm(revise?: AdditionalCostRecord) {
   acReviseId.value = revise?.id ?? null;
   acReason.value = revise?.reason ?? '';
   acReasonError.value = '';
-  acLegacyParts.value = revise?.items.filter(i => i.type !== 'LABOR' && i.partSource !== 'fixhome') ?? [];
   acItems.value = revise
-    ? revise.items.filter(i => i.type === 'LABOR' || i.partSource === 'fixhome').map((i) => ({
-        type: i.type === 'LABOR' ? 'LABOR' : 'PARTS',
+    ? revise.items.filter(i => i.type === 'LABOR').map((i) => ({
+        type: 'LABOR' as const,
         description: i.description,
         quantity: i.quantity,
         unitPrice: i.unitPrice,
-        partSource: i.partSource || undefined,
-        partCatalogId: i.partCatalogId || undefined,
-        partNameSnapshot: i.partNameSnapshot || undefined,
         warrantyDays: (i as unknown as { warrantyDays?: number }).warrantyDays || undefined,
       }))
   : [{ type: 'LABOR', description: '', quantity: 1, unitPrice: 0 }];
   acEvidenceUrls.value = revise?.evidenceUrls ? [...revise.evidenceUrls] : [];
   showAdditionalCostForm.value = true;
   sections.extra = true;
-  void loadAcCatalog();
   void nextTick(() => {
     const form = document.getElementById('job-extra-costs');
     form?.scrollIntoView?.({ block: 'center', behavior: 'instant' });
@@ -2353,11 +1707,7 @@ async function handleSubmitAdditionalCost() {
   }
   acReasonError.value = '';
 
-  const validItems = acItems.value.filter((i) => {
-    const hasDesc = !!i.description?.trim();
-    const hasPart = i.type === 'PARTS' && !!i.partCatalogId;
-    return hasDesc || hasPart;
-  });
+  const validItems = acItems.value.filter((i) => !!i.description?.trim());
 
   if (validItems.length === 0) {
     notifyError('Thêm ít nhất 1 hạng mục phát sinh.');
@@ -2370,20 +1720,16 @@ async function handleSubmitAdditionalCost() {
     return;
   }
 
-  if (validItems.some(item => !Number.isSafeInteger(item.quantity) || item.quantity < 1 || item.quantity > 1000 || !Number.isSafeInteger(item.unitPrice) || item.unitPrice < 0 || item.unitPrice > 999999999 || (item.type === 'PARTS' && (item.partSource !== 'fixhome' || !item.partCatalogId)))) {
-    notifyError('Kiểm tra số lượng, đơn giá và linh kiện đã chọn.');
+  if (validItems.some(item => !Number.isSafeInteger(item.quantity) || item.quantity < 1 || item.quantity > 1000 || !Number.isSafeInteger(item.unitPrice) || item.unitPrice < 0 || item.unitPrice > 999999999 || item.type !== 'LABOR')) {
+    notifyError('Kiểm tra số lượng và đơn giá.');
     return;
   }
   acSubmitting.value = true;
   try {
-    // Parts the technician holds or picks up at FixHome warehouse do not use shipping.
-    const hasFixHomeParts = validItems.some((i) => i.type === 'PARTS' && i.partSource === 'fixhome') && acNeedsWarehouse.value;
     const body = {
       reason: acReason.value.trim(),
       items: validItems,
       evidenceUrls: acEvidenceUrls.value.length > 0 ? acEvidenceUrls.value : undefined,
-      fulfillmentMethod: hasFixHomeParts ? ('pickup' as const) : undefined,
-      shippingFee: 0,
     };
     const saved = reviseId
       ? await ordersApi.reviseAdditionalCost(reviseId, body)
@@ -2457,11 +1803,6 @@ function openCannotContinue() {
   moreOpen.value = false;
   cannotContinueOpen.value = true;
 }
-async function showCannotContinueParts() {
-  cannotContinueOpen.value = false;
-  await nextTick();
-  revealParts();
-}
 async function interruptionRecorded(result: CustomerContinuation) {
   const source = result.customerContinuation.source;
   if (!mounted || source?.serviceOrderId !== jobIdRef.value || source.bookingId !== job.value?.bookingId) return;
@@ -2524,23 +1865,15 @@ const handleCompleteOrder = async () => {
     return;
   }
   if (completionBlockers.value.length > 0) {
-    if (completionBlockers.value.some(message => message.includes('linh kiện'))) sections.parts = true;
     notifyError(completionBlockers.value[0]);
     return;
   }
   if (!canRequestCompletion.value) return;
-  if (pendingPartsUsage.value > 0) {
-    sections.parts = true;
-    notifyError('Ghi nhận linh kiện đã dùng hoặc hoàn trả trước khi hoàn thành.');
-    await nextTick();
-    document.getElementById('job-parts')?.scrollIntoView?.({ block: 'center' });
-    return;
-  }
   workflowDialogPreviousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   completionConfirmOpen.value = true;
 };
 const confirmCompleteRepair = async () => {
-  if (!completionConfirmOpen.value || !canRequestCompletion.value || pendingPartsUsage.value > 0) return;
+  if (!completionConfirmOpen.value || !canRequestCompletion.value) return;
   const id = jobIdRef.value;
   actionLoading.value = true;
   try {
@@ -2555,14 +1888,6 @@ const confirmCompleteRepair = async () => {
     if (id === jobIdRef.value) notifyError(userFacingError(err, 'Chưa hoàn thành được. Kiểm tra ảnh sau sửa và chi phí đang chờ duyệt.'));
   } finally {
     if (id === jobIdRef.value) actionLoading.value = false;
-  }
-};
-
-const retryCompletionData = async () => {
-  try {
-    await loadJob(jobId, { silent: true });
-  } catch {
-    notifyError('Chưa tải lại được trạng thái báo giá, chi phí và linh kiện. Vui lòng thử lại.');
   }
 };
 
@@ -2896,7 +2221,6 @@ const toggleMore = async () => {
       <p v-if="historicalCancelNote(historicalJob)" class="text-sm text-ink-700" data-testid="historical-cancel-note">{{ historicalCancelNote(historicalJob) }}<template v-if="historicalJob.status === 'CANCELLED' && historicalJob.cancelledAt"> · <span class="font-num whitespace-nowrap">{{ vnDateTimeString(historicalJob.cancelledAt) }}</span></template></p>
       <p v-if="historicalJob.workStopped" class="text-sm text-ink-600">Công việc đã dừng và phân công đã được nhả. Nghĩa vụ tiền và linh kiện cũ được đối soát riêng.</p>
       <p class="text-sm text-ink-600">Bạn không còn phụ trách đơn này nên không xem được thông tin của khách.</p>
-      <CancelledOrderPartReturns :order-id="historicalJob.id" />
       <nav class="flex flex-wrap gap-2" aria-label="Tiếp tục công việc">
         <FhButton v-for="sibling in historicalSiblingLinks" :key="sibling.id" size="md" :data-testid="`historical-sibling-${sibling.sequence}`" @click="router.push({ path: `/tech/jobs/${sibling.id}` })">Tiếp tục máy {{ sibling.sequence }}</FhButton>
         <FhButton variant="secondary" size="md" data-testid="historical-jobs" @click="router.push({ path: '/tech/jobs' })">Danh sách công việc</FhButton>
@@ -2952,46 +2276,6 @@ const toggleMore = async () => {
         </div>
       </div>
       <section
-        v-if="visitReturnWarning"
-        role="status"
-        aria-live="polite"
-        aria-labelledby="visit-returns-title"
-        :aria-busy="visitReturnsLoading"
-        class="space-y-2 rounded-xl border border-danger-200 bg-danger-50 px-3 py-2.5 text-sm text-danger-800"
-        data-testid="visit-returns-warning"
-      >
-        <h2 id="visit-returns-title" class="flex items-start gap-2 font-semibold"><AlertTriangle :size="18" class="mt-0.5 shrink-0" aria-hidden="true" />Cần hoàn tất trả kho linh kiện</h2>
-        <p v-if="visitTerminalReturnTotals.needDeclare || visitTerminalReturnTotals.awaitingManager" class="font-medium">
-          <span v-if="visitTerminalReturnTotals.needDeclare">{{ visitTerminalReturnTotals.needDeclare }} linh kiện cần khai trả</span><span v-if="visitTerminalReturnTotals.needDeclare && visitTerminalReturnTotals.awaitingManager"> · </span><span v-if="visitTerminalReturnTotals.awaitingManager">{{ visitTerminalReturnTotals.awaitingManager }} đã khai, chờ Quản lý Dịch vụ xác nhận</span>
-        </p>
-        <p v-if="visitReturnUnknown" class="text-danger-700">{{ visitReturnsLoading ? 'Đang kiểm tra lại. Số đã đọc trước đó được giữ nguyên.' : 'Chưa xác nhận được đầy đủ tình trạng hoàn trả.' }}</p>
-        <ul v-if="visitReturnUnknown || visitTerminalReturnDevices.some(device => visitReturnNeedsAttention(device))" class="divide-y divide-danger-200">
-          <li v-for="device in visitTerminalReturnDevices.filter(device => visitReturnNeedsAttention(device))" :key="device.bookingId" class="flex flex-wrap items-center justify-between gap-x-3 py-1.5" :data-testid="`visit-return-device-${device.sequence}`">
-            <span class="min-w-0">Máy {{ device.sequence }}<template v-if="device.ledger?.summary?.needDeclare || device.ledger?.summary?.awaitingManager"> · <span v-if="device.ledger.summary.needDeclare">{{ device.ledger.summary.needDeclare }} cần khai trả</span><span v-if="device.ledger.summary.needDeclare && device.ledger.summary.awaitingManager">, </span><span v-if="device.ledger.summary.awaitingManager">{{ device.ledger.summary.awaitingManager }} đã khai, chờ xác nhận</span></template><span v-if="device.ledger?.state !== 'ready'"> · Chưa kiểm tra được</span></span>
-              <button v-if="device.serviceOrderId && authorizedVisitChildBundle(device.serviceOrderId, visitGroupId!)" type="button" class="min-h-11 rounded-lg px-2 font-semibold underline underline-offset-4 hover:bg-danger-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger-700" :aria-label="`Mở máy ${device.sequence} và khu vực linh kiện hoàn trả`" :data-testid="`visit-return-open-${device.sequence}`" @click="openVisitParts(device.serviceOrderId)">Linh kiện máy {{ device.sequence }}</button>
-          </li>
-        </ul>
-        <button v-if="visitReturnUnknown" type="button" class="min-h-11 rounded-lg px-2 font-semibold underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger-700" :disabled="visitReturnsLoading" data-testid="visit-returns-retry" @click="refreshVisitReturns">Kiểm tra lại</button>
-      </section>
-      <section
-        v-else-if="visitReturnChildDetails.length"
-        class="space-y-1.5 rounded-xl border border-ink-200 bg-ink-50 px-3.5 py-2.5 text-sm text-ink-700"
-        role="status"
-        aria-label="Tình trạng linh kiện ở thiết bị đã kết thúc"
-        :aria-busy="visitReturnsLoading"
-        data-testid="visit-return-child-details"
-      >
-        <p v-for="device in visitReturnChildDetails" :key="device.bookingId" :data-testid="`visit-return-device-${device.sequence}`" class="flex min-h-10 flex-wrap items-center justify-between gap-x-3 gap-y-1">
-          <span class="min-w-0">Máy {{ device.sequence }}<template v-if="device.ledger?.state === 'ready'"> · <span v-if="device.ledger.summary?.needDeclare">{{ device.ledger.summary.needDeclare }} linh kiện cần trả kho</span><span v-if="device.ledger.summary?.needDeclare && device.ledger.summary?.awaitingManager">, </span><span v-if="device.ledger.summary?.awaitingManager">{{ device.ledger.summary.awaitingManager }} đã khai, chờ quản lý xác nhận</span></template><span v-else-if="device.ledger?.state === 'unknown'"> · Chưa có sổ theo dõi linh kiện cho máy này; quản lý dịch vụ cần đối soát</span><span v-else> · Chưa kiểm tra được nghĩa vụ linh kiện (nhờ quản lý dịch vụ hoặc thử lại)</span></span>
-          <button v-if="device.serviceOrderId && authorizedVisitChildBundle(device.serviceOrderId, visitGroupId!)" type="button" class="min-h-11 shrink-0 rounded-lg px-2 font-semibold underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-warning-700" :aria-label="`Mở máy ${device.sequence} và khu vực linh kiện hoàn trả`" @click="openVisitParts(device.serviceOrderId)">Linh kiện máy {{ device.sequence }}</button>
-        </p>
-        <div v-if="visitReturnChildDetails.some(device => device.ledger?.state !== 'ready')" class="flex flex-wrap items-center gap-3">
-          <button type="button" class="min-h-11 rounded-lg px-2 font-semibold underline disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-warning-700" :disabled="visitReturnsLoading" data-testid="visit-returns-retry" @click="refreshVisitReturns">Kiểm tra lại</button>
-          <span v-if="visitReturnsLoading" class="text-xs text-ink-500">Đang kiểm tra lại...</span>
-        </div>
-      </section>
-
-      <section
         v-if="visitGroupId"
         class="rounded-2xl bg-white border border-ink-200 p-4 flex flex-wrap items-center gap-3 text-sm"
         data-testid="job-visit"
@@ -3002,8 +2286,6 @@ const toggleMore = async () => {
             :active-order-id="job.id"
             :status-by-order-id="visitDeviceStatusByOrderId"
             :overview-by-order-id="visitDeviceOverview"
-            :pending-ready-part-request="pendingReadyVisitPartRequest"
-            @open-parts="openVisitParts"
           />
         </div>
         <p v-else class="flex-1 min-w-0 text-ink-700 text-pretty">Thiết bị này thuộc một lượt sửa nhiều máy: mỗi máy báo giá riêng, khách trả tiền một lần cho cả lượt.</p>
@@ -3049,7 +2331,7 @@ const toggleMore = async () => {
           <div class="flex items-baseline justify-between gap-3">
             <span class="text-xs font-medium uppercase tracking-wide text-ink-500">{{ jobInvoice ? 'Tổng hóa đơn' : 'Tổng báo giá' }}</span>
             <span class="font-num text-xl font-bold text-ink-900">
-              <FhMoney v-if="(showQuotationForm ? laborTotal() + partsTotal() : jobBilling.total) !== null" :amount="showQuotationForm ? laborTotal() + partsTotal() : jobBilling.total" emphasis />
+              <FhMoney v-if="(showQuotationForm ? laborTotal() : jobBilling.total) !== null" :amount="showQuotationForm ? laborTotal() : jobBilling.total" emphasis />
               <span v-else class="text-sm font-medium text-ink-500">Chưa xác định</span>
             </span>
           </div>
@@ -3061,12 +2343,9 @@ const toggleMore = async () => {
                 <span v-else class="font-normal text-ink-500">Chưa xác định</span>
               </dd>
             </div>
-            <div class="min-w-0">
-              <dt class="text-ink-500">Linh kiện</dt>
-              <dd class="mt-0.5 font-num text-sm font-semibold text-ink-900">
-                <FhMoney v-if="(showQuotationForm ? partsTotal() : jobBilling.parts) !== null" :amount="showQuotationForm ? partsTotal() : jobBilling.parts" />
-                <span v-else class="font-normal text-ink-500">Chưa xác định</span>
-              </dd>
+            <div v-if="!showQuotationForm && Number(jobBilling.parts) > 0" class="min-w-0">
+              <dt class="text-ink-500">Linh kiện (đơn cũ)</dt>
+              <dd class="mt-0.5 font-num text-sm font-semibold text-ink-900"><FhMoney :amount="jobBilling.parts" /></dd>
             </div>
           </dl>
         </div>
@@ -3102,88 +2381,23 @@ const toggleMore = async () => {
             </div>
           </div>
         </div>
-        <div v-if="proposedParts.length || receivedRequests.length || invoicePartLines.length" class="border-t border-ink-100 pt-2 text-xs">
-          <button
-            type="button"
-            class="flex min-h-10 w-full items-center justify-between gap-2 rounded-lg py-1.5 text-left font-medium text-brand-700 hover:text-brand-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 cursor-pointer"
-            :aria-expanded="sections.partDetails"
-            @click="sections.partDetails = !sections.partDetails"
-          >
-            <span>Chi tiết linh kiện ({{ proposedParts.length || receivedRequests.length || invoicePartLines.length }})</span>
-            <ChevronDown :size="16" class="shrink-0 text-ink-400 transition-transform duration-200" :class="{ 'rotate-180': sections.partDetails }" />
-          </button>
-          <div v-show="sections.partDetails" class="mt-1.5 space-y-2.5">
-            <div v-if="proposedParts.length" data-testid="approved-parts" class="rounded-xl bg-ink-50/75 p-3 space-y-1.5">
-              <h3 class="font-semibold text-ink-800">Số lượng dự kiến/đã duyệt · lịch sử</h3>
-              <ul class="divide-y divide-ink-200/60 text-ink-700">
-                <li v-for="(item, index) in proposedParts" :key="index" class="flex flex-wrap justify-between gap-2 py-1.5 first:pt-0 last:pb-0">
-                  <span>{{ item.description }} · tối đa {{ item.quantity }} · {{ item.partSource === 'fixhome' ? 'FixHome' : item.partSource === 'technician' ? 'Kỹ thuật viên tự có' : 'Nguồn khác' }}</span>
-                  <FhMoney :amount="item.lineTotal" class="font-num font-medium text-ink-900" />
-                </li>
-              </ul>
-            </div>
-            <div v-if="receivedRequests.length" data-testid="actual-parts" class="rounded-xl bg-ink-50/75 p-3 space-y-1.5">
-              <h3 class="font-semibold text-ink-800">Đã cấp và thực tế đã dùng</h3>
-              <ul class="space-y-1.5 text-ink-700">
-                <li v-for="request in receivedRequests" :key="request.id">
-                  {{ request.requestType === 'pre_repair' ? 'Trước sửa' : request.requestType === 'quotation' ? 'Theo báo giá' : 'Phát sinh' }} · {{ ({ requested: 'Chờ kho chuẩn bị', ready: 'Sẵn sàng nhận', delivering: 'Đang xử lý', received: 'Đã nhận', completed: 'Đã hoàn thành', cancelled: 'Đã hủy' } as Record<string, string>)[request.status] }}
-                  <ul class="pl-3 mt-0.5 space-y-0.5"><li v-for="item in request.items" :key="item.id">
-                    {{ item.partNameSnapshot }} · Cấp {{ item.quantity }} · {{ item.usageStatus === 'used' ? 'Đã dùng' : item.usageStatus === 'returned' ? 'Không dùng · Hoàn trả' : 'Chưa ghi nhận sử dụng' }}
-                    <span v-if="custodyByItem.has(item.id) || item.usageStatus === 'used'"> · Đã dùng {{ custodyByItem.get(item.id)?.usedQty ?? item.quantity }} / Cấp {{ item.quantity }}</span>
-                    <span v-if="custodyByItem.has(item.id)"> · Đã khai trả {{ custodyByItem.get(item.id)?.declaredQty }}</span>
-                  </li></ul>
-                </li>
-              </ul>
-              <button type="button" class="mt-1 min-h-9 font-medium text-brand-700 underline" @click="revealParts">Mở quản lý linh kiện</button>
-            </div>
-            <div v-if="invoicePartLines.length" data-testid="invoice-part-lines" class="rounded-xl bg-ink-50/75 p-3 space-y-1.5">
-              <h3 class="font-semibold text-ink-800">Đã tính vào hóa đơn · số lượng và giá thực tế</h3>
-              <ul class="divide-y divide-ink-200/60 text-ink-700">
-                <li v-for="(item, index) in invoicePartLines" :key="index" class="flex flex-wrap justify-between gap-2 py-1.5 first:pt-0 last:pb-0">
-                  <span>{{ item.description }} × {{ item.quantity }}</span>
-                  <FhMoney :amount="item.lineTotal" class="font-num font-medium text-ink-900" />
-                </li>
-              </ul>
-            </div>
-          </div>
-        </div>
         </div>
       </section>
       <TechnicianPrivateNote :order-id="jobIdRef" class="animate-slide-up-delay-1" />
       </aside>
 
       <!-- 2. What to do now: one line, one primary button, the steps behind "Xem thêm" -->
-      <div v-if="!visitGroupId && (isCompleted || visitDeviceFailed) && (pendingPartsReturns > 0 || !partsReturnsKnown)" data-testid="pending-parts-returns" class="lg:col-start-1 rounded-xl border border-warning-200 bg-warning-50 px-3 py-2 text-sm text-warning-800" role="status">
-        <p class="font-semibold">{{ !partsReturnsKnown ? 'Chưa xác nhận được tình trạng hoàn trả linh kiện.' : returnsToDeclare > 0 ? `Còn ${returnsToDeclare} linh kiện cần trả kho` : `${returnsAwaitingManager} linh kiện đã khai, chờ Quản lý Dịch vụ xác nhận` }}</p>
-        <p v-if="partsReturnsKnown && returnsToDeclare > 0 && returnsAwaitingManager > 0">{{ returnsAwaitingManager }} đã khai, chờ Quản lý Dịch vụ xác nhận đã nhận thực tế.</p>
-        <p v-else-if="!partsReturnsKnown && pendingPartsReturns > 0">Đã ghi nhận {{ pendingPartsReturns }} linh kiện còn nghĩa vụ trả kho.</p>
-        <div class="mt-1 flex flex-wrap gap-2">
-          <button type="button" class="min-h-11 rounded-lg px-2 font-semibold underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-warning-700" @click="revealParts">Xem linh kiện</button>
-          <router-link :to="{ path: '/tech/part-returns', query: { orderId: job.id } }" class="inline-flex min-h-11 items-center rounded-lg px-2 font-semibold underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-warning-700" data-testid="open-part-returns-page">Xem linh kiện cần trả</router-link>
-        </div>
-      </div>
       <FhCard v-if="nowStep" data-testid="job-now" class="animate-slide-up order-1 lg:col-start-1">
         <div v-if="!isCancelled" class="mb-4 pb-3.5 border-b border-ink-100">
           <TechnicianJobStepper :steps="steps" />
         </div>
         <h2 class="text-lg font-semibold text-ink-900 text-balance">{{ nowStep.title }}</h2>
         <p v-if="nowStep.hint" class="mt-1 text-sm text-ink-600 text-pretty">{{ nowStep.hint }}</p>
-        <div v-if="isRepairing && !completionRequested && pendingPartsUsage > 0" class="mt-3 p-3 rounded-xl border border-warning-200 bg-warning-50/70 text-sm text-warning-900 flex flex-wrap items-center justify-between gap-2" role="status" data-testid="pending-parts-usage">
-          <div class="flex items-center gap-2">
-            <AlertTriangle :size="16" class="text-warning-700 shrink-0" aria-hidden="true" />
-            <span>Còn {{ pendingPartsUsage }} hạng mục linh kiện đã nhận chưa ghi nhận sử dụng.</span>
-          </div>
-          <button type="button" class="font-semibold underline text-warning-800 hover:text-warning-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-warning-700 rounded" @click="revealParts">Ghi nhận đã dùng hoặc hoàn trả</button>
-        </div>
         <div v-if="isRepairing && !completionRequested && completionBlockers.length" class="mt-3 rounded-xl border border-warning-200 bg-warning-50/80 p-3.5 text-sm text-warning-900 space-y-2" role="status" data-testid="completion-blockers">
           <p class="font-semibold flex items-center gap-1.5"><AlertTriangle :size="16" class="text-warning-700 shrink-0" aria-hidden="true" /> Cần xử lý trước khi gửi hoàn thành</p>
           <ul class="list-disc pl-5 space-y-1 text-ink-800">
             <li v-for="blocker in completionBlockers" :key="blocker">{{ blocker }}</li>
           </ul>
-          <div class="pt-1">
-            <button v-if="completionPartsReadFailed" type="button" class="h-10 font-semibold underline text-brand-700 hover:text-brand-800" :disabled="actionLoading" @click="retryCompletionData">Thử tải lại</button>
-            <button v-else-if="completionBlockers.some(message => message.includes('linh kiện'))" type="button" class="h-10 font-semibold underline text-brand-700 hover:text-brand-800" @click="revealParts">Mở yêu cầu linh kiện</button>
-          </div>
         </div>
         <div v-if="pendingEvidenceUpload" class="mt-3 rounded-xl border border-danger-200 bg-danger-50/80 p-3.5 text-sm text-danger-800 space-y-2" role="alert" data-testid="pending-evidence-upload">
           <p class="font-semibold flex items-center gap-1.5"><AlertTriangle :size="16" class="text-danger-600 shrink-0" aria-hidden="true" /> Chưa tải hết ảnh. Còn {{ pendingEvidenceUpload.files.length }} ảnh chưa gửi.</p>
@@ -3199,13 +2413,9 @@ const toggleMore = async () => {
         <p v-if="additionalCosts.length" class="mt-3 text-sm text-ink-700" data-testid="additional-history-summary">Báo giá bổ sung: {{ additionalHistorySummary }}</p>
         <!-- Quotation form (inspection jobs, after check-in with a photo) -->
         <div v-if="showQuotationForm" class="mt-4 space-y-3" data-testid="quotation-form">
-          <p v-if="quoteStockLoading" role="status" class="text-sm text-ink-600">Đang đối chiếu linh kiện đã nhận…</p>
-          <p v-if="quoteStockError" data-testid="quote-stock-error" role="alert" class="text-sm text-danger-700">
-            {{ quoteStockError }} <button type="button" class="font-semibold underline" @click="retryQuoteStock">Thử lại</button>
-          </p>
           <details class="text-xs text-ink-600 rounded-xl border border-ink-200/70 bg-ink-50/75 px-3 py-2">
             <summary class="cursor-pointer font-medium text-brand-700"><Info :size="15" aria-hidden="true" class="inline-block align-middle mr-1" /> Thông tin báo giá</summary>
-            <p class="mt-2">Chọn linh kiện trong danh mục FixHome để dùng đơn giá và bảo hành hiện hành. Điều chỉnh số lượng trước khi gửi. Chỉ ghi nhận sử dụng khi đã bắt đầu sửa.</p>
+            <p class="mt-2">Báo giá chỉ gồm tiền công. Linh kiện và vật tư do bạn thỏa thuận và thanh toán trực tiếp với khách, ngoài FixHome.</p>
           </details>
           <div
             v-for="(item, idx) in quotationItems"
@@ -3213,40 +2423,25 @@ const toggleMore = async () => {
             class="p-3 rounded-xl border border-ink-200/90 bg-ink-50/45 flex flex-wrap items-center gap-2.5"
           >
             <span v-if="item.type === 'LABOR'" class="shrink-0 w-20 text-xs font-semibold text-brand-700 bg-brand-50 px-2.5 py-1 rounded-lg whitespace-nowrap text-center">Tiền công</span>
-            <button v-else type="button" class="min-w-0 flex-1 h-10 px-3 rounded-xl border border-ink-200 bg-white text-sm text-left truncate font-medium text-ink-800 hover:border-brand-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 transition-colors" @click="openQuotationPartPicker(idx)">
-              {{ item.partCatalogId ? item.description : 'Chọn linh kiện FixHome' }}
-            </button>
             <input
               v-if="item.type === 'LABOR'"
               v-model="item.description"
               type="text"
-              placeholder="Mô tả công việc hoặc tên linh kiện..."
-              :aria-label="item.type === 'LABOR' ? 'Mô tả công việc' : 'Tên linh kiện'"
+              placeholder="Mô tả công việc..."
+              aria-label="Mô tả công việc"
               class="flex-1 min-w-[140px] h-10 px-3 bg-white border border-ink-200 rounded-xl text-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
             />
 
-            <details v-if="item.type === 'PARTS' && item.warrantyDays != null" class="text-xs shrink-0">
-              <summary class="cursor-pointer list-none [&::-webkit-details-marker]:hidden text-brand-700 font-semibold min-h-10 inline-flex items-center" aria-label="Chi tiết bảo hành linh kiện"><Info :size="16" aria-hidden="true" /></summary>
-              <p>Bảo hành {{ item.warrantyDays }} ngày</p>
-            </details>
-
             <div class="flex items-center gap-2 w-full sm:w-auto justify-between sm:justify-start">
               <input
-                v-if="item.type === 'PARTS'"
-                v-model.number="item.quantity"
-                type="number" min="1" step="1" aria-label="Số lượng linh kiện"
-                class="w-16 h-10 px-2 rounded-xl border border-ink-200 bg-white text-sm text-center font-num focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
-              />
-              <input
                 v-model.number="item.unitPrice"
-                :disabled="item.type === 'PARTS' && item.partSource === 'fixhome'"
                 type="number"
                 min="0"
                 step="1"
                 inputmode="numeric"
                 placeholder="Đơn giá"
                 aria-label="Đơn giá"
-                class="w-32 h-10 px-3 bg-white border border-ink-200 rounded-xl text-sm font-num text-right focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20 disabled:bg-ink-100/70"
+                class="w-32 h-10 px-3 bg-white border border-ink-200 rounded-xl text-sm font-num text-right focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
               />
               <button
                 type="button"
@@ -3262,12 +2457,9 @@ const toggleMore = async () => {
             <button type="button" class="h-10 px-3 rounded-xl text-sm font-medium text-brand-700 hover:bg-brand-50 inline-flex items-center gap-1.5 whitespace-nowrap" @click="addItem('LABOR')">
               <Plus :size="16" /> Thêm tiền công
             </button>
-            <button type="button" class="h-10 px-3 rounded-xl text-sm font-medium text-brand-700 hover:bg-brand-50 inline-flex items-center gap-1.5 whitespace-nowrap" @click="addItem('PARTS')">
-              <Plus :size="16" /> Thêm linh kiện
-            </button>
             <button type="button" class="h-10 px-3 rounded-xl text-sm text-ink-600" @click="cancelQuotation">Hủy báo giá</button>
           </div>
-          <p v-if="!quotationItems.length" class="text-sm text-ink-500">Chưa có hạng mục báo giá. Thêm tiền công hoặc linh kiện để gửi.</p>
+          <p v-if="!quotationItems.length" class="text-sm text-ink-500">Chưa có hạng mục báo giá. Thêm tiền công để gửi.</p>
           <label class="flex items-center justify-between gap-3 text-sm" data-testid="quote-labor-warranty">
             <span class="font-medium text-ink-700">Bảo hành công</span>
             <span class="relative w-32 shrink-0">
@@ -3288,8 +2480,7 @@ const toggleMore = async () => {
           </label>
           <dl class="pt-3 border-t border-ink-100 space-y-1 text-sm">
             <div class="flex justify-between gap-3 text-ink-600"><dt>Tiền công</dt><dd class="font-num whitespace-nowrap"><FhMoney :amount="laborTotal()" /></dd></div>
-            <div class="flex justify-between gap-3 text-ink-600"><dt>Linh kiện</dt><dd class="font-num whitespace-nowrap"><FhMoney :amount="partsTotal()" /></dd></div>
-            <div class="flex justify-between gap-3 font-semibold text-ink-900"><dt>Tổng báo giá</dt><dd class="font-num whitespace-nowrap"><FhMoney :amount="laborTotal() + partsTotal()" /></dd></div>
+            <div class="flex justify-between gap-3 font-semibold text-ink-900"><dt>Tổng báo giá</dt><dd class="font-num whitespace-nowrap"><FhMoney :amount="laborTotal()" /></dd></div>
           </dl>
         </div>
         <button
@@ -3300,10 +2491,6 @@ const toggleMore = async () => {
         >
           Gửi lại báo giá khác
         </button>
-        <QuotationPartsSourcingNote
-          v-if="currentStepNumber === 3 && !skipsQuote && quotationSubmitted && !quotationRejected && !showQuotationForm"
-          class="mt-3" :sourcing="quoteSourcing" audience="technician" :checking="quoteSourcingChecking" @recheck="refreshQuoteSourcing"
-        />
 
         <!-- Display-only historical gross; actual payment remains server-authoritative. -->
         <section
@@ -3643,7 +2830,6 @@ const toggleMore = async () => {
       </FhCard>
 
       <!-- 4. Details needed only sometimes: one surface, collapsed rows -->
-      <CancelledOrderPartReturns v-if="isCancelled && !visitDeviceFailed" :order-id="job.id" class="order-4 lg:col-start-1" />
       <FhCard v-if="!isCancelled || visitDeviceFailed" padding="none" data-testid="job-details" class="animate-slide-up-delay-2 order-4 lg:col-start-1">
         <div class="divide-y divide-ink-100">
           <!-- Photos -->
@@ -3749,46 +2935,6 @@ const toggleMore = async () => {
             </Transition>
           </section>
 
-          <!-- Parts -->
-          <section>
-            <button
-              type="button"
-              class="flex min-h-14 w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-ink-25 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-600 sm:px-6 cursor-pointer"
-              :aria-expanded="sections.parts"
-              aria-controls="job-parts"
-              @click="sections.parts = !sections.parts"
-            >
-              <span class="min-w-0 text-sm font-semibold text-ink-900 sm:text-base">{{ visitGroupId ? 'Linh kiện của máy này' : 'Linh kiện' }}</span>
-              <span class="flex items-center gap-2 text-sm text-ink-500 whitespace-nowrap">
-                <span v-if="partsSummary.needsAction" class="px-2 py-0.5 rounded-full bg-warning-50 text-warning-800 text-xs font-medium">Cần xử lý</span>
-                <span v-else-if="partsSummary.count > 0" class="rounded-full bg-ink-100 px-2 py-0.5 font-num text-xs font-medium text-ink-700">{{ partsSummary.count }} yêu cầu</span>
-                <ChevronDown :size="18" class="transition-transform duration-200" :class="{ 'rotate-180': sections.parts }" />
-              </span>
-            </button>
-            <Transition name="fh-fade-slide">
-            <div v-show="sections.parts" id="job-parts" class="px-5 sm:px-6 pb-5">
-              <TechnicianPartsSection
-                ref="partsSection"
-                :key="job.id"
-                :order-id="job.id"
-                :order-status="workStopped ? 'CANCELLED' : job.status"
-                :usage-frozen="completionRequested || !!jobInvoice"
-                :approved-part-quantities="approvedPartQuantities"
-                @parts-updated="loadJob(jobId, { silent: true })"
-                @return-summary="onReturnSummary"
-                @summary="onPartsSummary"
-                @requests="onPartRequests"
-                @requests-loading="quoteStockLoading = true"
-                @requests-error="onPartRequestsError"
-                @pending-usage="pendingPartsUsage = $event"
-                @pending-returns="pendingPartsReturns = $event"
-                @returns-known="partsReturnsKnown = $event"
-                @custody="custodyByItem = $event"
-              />
-            </div>
-            </Transition>
-          </section>
-
           <!-- Additional costs: only once the repair has started -->
           <section v-if="isRepairing || isCompleted">
             <button
@@ -3830,8 +2976,6 @@ const toggleMore = async () => {
                       <li v-for="item in cost.items" :key="item.id" class="flex items-center justify-between gap-3 py-1.5 first:pt-0 last:pb-0">
                         <span class="min-w-0">
                           {{ costLineLabel(item) }}
-                          <span v-if="item.partSource === 'external'" class="ml-1 text-[11px] font-medium text-warning-800 whitespace-nowrap">· Linh kiện ngoài</span>
-                          <span v-else-if="item.partSource === 'fixhome'" class="ml-1 text-[11px] font-medium text-brand-700 whitespace-nowrap">· Linh kiện FixHome</span>
                         </span>
                         <FhMoney :amount="item.lineTotal" class="shrink-0 font-num font-medium text-ink-900" />
                       </li>
@@ -3851,13 +2995,7 @@ const toggleMore = async () => {
 
               <!-- Additional cost form -->
               <div v-if="showAdditionalCostForm && canQuoteAdditional" class="space-y-3 pt-3 border-t border-ink-100" data-testid="additional-cost-form">
-                <p class="text-sm text-ink-600">Khách duyệt từng báo giá bổ sung riêng. Chỉ thực hiện và sử dụng linh kiện trong số lượng đã duyệt; báo giá gốc được giữ nguyên.</p>
-                <div v-if="acLegacyParts.length" class="rounded-lg bg-ink-50 p-3 text-sm" data-testid="legacy-additional-parts">
-                  <p class="font-medium text-ink-800">Linh kiện trong báo giá cũ · chỉ xem</p>
-                  <ul class="mt-1 space-y-1 text-ink-600">
-                    <li v-for="item in acLegacyParts" :key="item.id">{{ costLineLabel(item) }} · <FhMoney :amount="item.lineTotal" /></li>
-                  </ul>
-                </div>
+                <p class="text-sm text-ink-600">Khách duyệt từng báo giá bổ sung riêng. Chỉ báo tiền công phát sinh; linh kiện và vật tư thỏa thuận trực tiếp với khách, ngoài FixHome. Báo giá gốc được giữ nguyên.</p>
                 <label class="block">
                   <span class="block mb-1 font-medium text-ink-700">Lý do phát sinh <span class="text-danger-600" aria-hidden="true">*</span></span>
                   <textarea
@@ -3881,55 +3019,18 @@ const toggleMore = async () => {
                     :key="idx"
                     class="rounded-xl border border-ink-200/80 bg-ink-50/45 p-2.5 sm:p-3 flex flex-wrap sm:flex-nowrap items-center gap-2"
                   >
-                    <span v-if="item.type === 'PARTS'" class="shrink-0 w-24 text-xs font-semibold text-ink-600 whitespace-nowrap">Kho FixHome</span>
-                    <span v-else class="shrink-0 w-24 text-xs font-semibold text-brand-700 whitespace-nowrap">Tiền công</span>
+                    <span class="shrink-0 w-24 text-xs font-semibold text-brand-700 whitespace-nowrap">Tiền công</span>
 
-                    <!-- FixHome part picked from the catalog -->
-                    <div
-                      v-if="item.type === 'PARTS' && item.partCatalogId"
-                      class="flex-1 min-w-0 flex items-center justify-between gap-2"
-                    >
-                      <span class="min-w-0 truncate font-medium text-ink-900" :title="item.warrantyPolicy || item.description">{{ item.description }}</span>
-
-                      <button type="button" class="shrink-0 h-9 px-2 text-xs font-semibold text-brand-700 hover:underline whitespace-nowrap" @click="openAcPartPicker(idx)">
-                        Đổi
-                      </button>
-                    </div>
-                    <button
-                      v-else-if="item.type === 'PARTS' && !item.partCatalogId"
-                      type="button"
-                      class="flex-1 min-w-0 h-10 px-3 rounded-xl border border-dashed border-ink-300 bg-white text-ink-700 hover:border-brand-500 hover:text-brand-700 text-sm font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
-                      @click="openAcPartPicker(idx)"
-                    >
-                      <Search :size="14" /> Chọn linh kiện FixHome
-                    </button>
                     <input
-                      v-else
                       v-model="item.description"
                       maxlength="2000"
                       type="text"
-                      :placeholder="item.type === 'LABOR' ? 'Mô tả công việc phát sinh' : 'Tên linh kiện'"
-                      :aria-label="item.type === 'LABOR' ? 'Mô tả công việc phát sinh' : 'Tên linh kiện'"
+                      placeholder="Mô tả công việc phát sinh"
+                      aria-label="Mô tả công việc phát sinh"
                       class="flex-1 min-w-0 h-10 px-3 bg-white border border-ink-200 rounded-xl text-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
                     />
 
                     <input
-                      v-if="item.type === 'PARTS'"
-                      v-model.number="item.quantity"
-                      type="number"
-                      min="1"
-                      inputmode="numeric"
-                      aria-label="Số lượng"
-                      class="shrink-0 w-14 h-10 px-2 bg-white border border-ink-200 rounded-xl text-sm text-center font-num focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
-                    />
-                    <span
-                      v-if="item.partSource === 'fixhome' && item.partCatalogId"
-                      class="shrink-0 w-28 text-right font-num font-semibold text-ink-900 whitespace-nowrap"
-                    >
-                      <FhMoney :amount="item.unitPrice" />
-                    </span>
-                    <input
-                      v-else
                       v-model.number="item.unitPrice"
                       type="number"
                       step="1"
@@ -3949,37 +3050,11 @@ const toggleMore = async () => {
                   </div>
                 </div>
 
-                <!-- Parts already in hand come first: no new request from the warehouse (BUG DETECTOR 14). -->
-                <div v-if="heldSpareParts.length" class="space-y-2" data-testid="ac-held-parts">
-                  <p class="font-medium text-ink-700">Linh kiện FixHome bạn đang giữ, chưa dùng hết</p>
-                  <div class="flex flex-wrap gap-2">
-                    <button
-                      v-for="part in heldSpareParts"
-                      :key="part.partCatalogId"
-                      type="button"
-                      class="min-h-10 px-3 rounded-xl border border-ink-200 bg-white text-sm text-ink-800 hover:border-brand-500 inline-flex items-center gap-1.5"
-                      :data-testid="`ac-held-part-${part.partCatalogId}`"
-                      @click="addHeldPartToAc(part)"
-                    >
-                      <Plus :size="14" class="text-brand-700" /> {{ part.name }} <span class="text-ink-500">× {{ part.quantity }}</span>
-                    </button>
-                  </div>
-                </div>
-
                 <div class="flex flex-wrap gap-2">
                   <button type="button" class="h-10 px-3 rounded-xl text-sm font-medium text-brand-700 hover:bg-brand-50 inline-flex items-center gap-1.5 whitespace-nowrap" @click="addAcItem('LABOR')">
                     <Plus :size="16" /> Tiền công
                   </button>
-          <button type="button" class="h-10 px-3 rounded-xl text-sm font-medium text-brand-700 hover:bg-brand-50 inline-flex items-center gap-1.5 whitespace-nowrap" @click="addAcItem('PARTS')">
-                    <Plus :size="16" /> Linh kiện FixHome
-                  </button>
                 </div>
-
-                <!-- FixHome parts warehouse pickup note -->
-                <div v-if="acItems.some((i) => i.type === 'PARTS' && i.partSource === 'fixhome') && acNeedsWarehouse" class="rounded-xl bg-ink-50 border border-ink-200/70 px-3 py-2 text-xs text-ink-700">
-                  Nhận linh kiện FixHome: <strong class="text-ink-900">Tự lấy tại kho</strong>
-                </div>
-
 
                 <div class="space-y-1.5">
                   <p class="font-medium text-ink-700">Ảnh (không bắt buộc)</p>
@@ -4009,7 +3084,7 @@ const toggleMore = async () => {
                   <p class="text-ink-600 whitespace-nowrap">
                     Tổng phát sinh:
                     <span class="font-num font-semibold text-ink-900">
-                      <FhMoney :amount="acLaborTotal() + acPartsTotal()" />
+                      <FhMoney :amount="acLaborTotal()" />
                     </span>
                   </p>
                   <div class="flex gap-2">
@@ -4075,57 +3150,16 @@ const toggleMore = async () => {
     />
 
     <Transition name="fh-modal">
-      <div
-        v-if="departureChoiceOpen"
-        class="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-ink-900/50 backdrop-blur-xs"
-        data-testid="departure-pre-repair-dialog"
-        @click.self="departureChoiceOpen = false"
-      >
-        <section
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="departure-choice-title"
-          aria-describedby="departure-choice-description"
-          class="fh-modal-panel fh-modal-panel--sheet bg-white rounded-t-[20px] sm:rounded-[20px] shadow-(--shadow-e3) w-full sm:max-w-xl p-5 sm:p-6 space-y-4 max-h-[90dvh] overflow-y-auto overscroll-contain"
-        >
-          <div class="flex items-start justify-between gap-3">
-            <div>
-              <h2 id="departure-choice-title" class="text-lg font-bold text-ink-900">Đặt linh kiện trước?</h2>
-              <p id="departure-choice-description" class="mt-1 text-sm text-ink-600">Bạn có thể gửi yêu cầu linh kiện FixHome trước khi bắt đầu di chuyển.</p>
-            </div>
-            <button type="button" class="h-10 w-10 -m-1 rounded-lg text-ink-500 hover:bg-ink-50" aria-label="Đóng" @click="departureChoiceOpen = false">
-              <X :size="18" class="mx-auto" />
-            </button>
-          </div>
-          <div v-if="departureDevices.length" class="divide-y divide-ink-100" data-testid="departure-devices">
-            <p class="pb-3 text-sm text-ink-600">Không bắt buộc đặt linh kiện trước. Có thể chuẩn bị từng máy hoặc xuất phát cho cả lượt.</p>
-            <p v-if="departureMissingDevices.length" role="status" class="pb-3 text-sm font-medium text-warning-800" data-testid="departure-missing-devices">Cần kiểm tra yêu cầu linh kiện: {{ departureMissingDevices.map(device => `Máy ${device.sequence}`).join(', ') }}. Đã tạo yêu cầu chưa có nghĩa là đã nhận linh kiện qua QR.</p>
-            <div v-for="device in departureDevices" :key="device.sequence" class="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
-              <div class="min-w-0"><p class="font-semibold text-ink-900">Máy {{ device.sequence }} · {{ device.name }}</p><p class="mt-1 text-ink-600">{{ device.partsLabel }}</p></div>
-              <FhButton v-if="device.canPrepare" variant="secondary" class="min-h-11" :data-testid="`prepare-device-${device.sequence}`" @click="prepareVisitDevice(device.orderId)">Chuẩn bị máy {{ device.sequence }}</FhButton>
-            </div>
-          </div>
-          <div class="flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
-            <FhButton v-if="!departureDevices.length" variant="secondary" @click="choosePreRepairParts">Có, đặt linh kiện</FhButton>
-            <FhButton variant="primary" :loading="actionLoading" :disabled="actionLoading" @click="chooseStartTravel">Không, bắt đầu di chuyển</FhButton>
-          </div>
-        </section>
-      </div>
-    </Transition>
-
-    <Transition name="fh-modal">
       <div v-if="completionConfirmOpen" class="fixed inset-0 z-50 flex items-end justify-center bg-ink-900/50 sm:items-center sm:p-4 backdrop-blur-xs" @click.self="!actionLoading && (completionConfirmOpen = false)">
         <section role="dialog" aria-modal="true" aria-labelledby="completion-confirm-title" class="fh-modal-panel fh-modal-panel--sheet w-full space-y-4 rounded-t-[20px] bg-white p-5 sm:max-w-xl sm:rounded-[20px] sm:p-6 max-h-[90dvh] overflow-y-auto overscroll-contain" data-testid="completion-confirm-dialog">
           <h2 id="completion-confirm-title" class="text-lg font-semibold text-ink-900">Còn khoản phát sinh chưa báo?</h2>
           <p class="text-sm text-ink-700">Hoàn tất sửa sẽ chốt quyết toán và khóa báo giá bổ sung ngay, kể cả khi khách chưa thanh toán. Kiểm tra tiền công, linh kiện và ảnh của máy này trước khi xác nhận.</p>
           <p class="text-sm text-ink-700">{{ additionalHistorySummary }}</p>
           <p v-if="showAdditionalCostForm" class="text-sm text-warning-800">Còn bản nháp báo giá bổ sung chưa gửi. Quay lại nếu cần khách duyệt khoản này trước khi chốt.</p>
-          <p v-if="returnsToDeclare > 0" class="text-sm text-warning-800" data-testid="completion-returns-owed">Còn {{ returnsToDeclare }} linh kiện cần khai trả kho. Có thể khai trả sau khi hoàn tất sửa.</p>
-          <p v-if="returnsAwaitingManager" class="text-sm text-warning-800">{{ returnsAwaitingManager }} linh kiện đã khai trả, còn chờ quản lý dịch vụ nhận thực tế. Khai trả chưa phải đã nhận kho.</p>
           <ul v-if="completionBlockers.length" class="list-disc pl-5 text-sm text-danger-700" role="alert"><li v-for="blocker in completionBlockers" :key="blocker">{{ blocker }}</li></ul>
           <div class="flex flex-wrap justify-end gap-2">
             <FhButton variant="secondary" class="min-h-11" :disabled="actionLoading" @click="completionConfirmOpen = false">Quay lại kiểm tra</FhButton>
-            <FhButton class="min-h-11" data-testid="confirm-finalize-repair" :disabled="!canRequestCompletion || pendingPartsUsage > 0" :loading="actionLoading" @click="confirmCompleteRepair">Hoàn tất sửa / Chốt quyết toán</FhButton>
+            <FhButton class="min-h-11" data-testid="confirm-finalize-repair" :disabled="!canRequestCompletion" :loading="actionLoading" @click="confirmCompleteRepair">Hoàn tất sửa / Chốt quyết toán</FhButton>
           </div>
         </section>
       </div>
@@ -4138,8 +3172,6 @@ const toggleMore = async () => {
       :booking-id="job?.bookingId ?? ''"
       :visit-group-id="visitGroupId"
       :allowed="canStopOnsite"
-      :parts="failedRepairParts"
-      :parts-known="completionPartRequests !== null && !quoteStockLoading && !quoteStockError && !completionPartsReadFailed"
       :port="cannotContinuePort"
       :group-port="groupStopPort"
       :group-devices="reportGroupDevices"
@@ -4152,7 +3184,6 @@ const toggleMore = async () => {
       @device="selectReportDevice"
       @supported="technicianSupportReported"
       @close="cannotContinueOpen = false"
-      @parts="showCannotContinueParts"
       @recorded="interruptionRecorded"
     />
 
@@ -4160,8 +3191,6 @@ const toggleMore = async () => {
       v-if="repairFailedOpen"
       :key="jobIdRef"
       :order-id="jobIdRef"
-      :parts="failedRepairParts"
-      :parts-ready="canReportRepairFailed && completionPartRequests !== null && !quoteStockLoading && !quoteStockError && !completionPartsReadFailed"
       @close="repairFailedOpen = false"
       @reported="repairFailureReported"
     />
@@ -4325,100 +3354,5 @@ const toggleMore = async () => {
       @close="cameraPurpose = null"
     />
 
-    <!-- Picker: a FixHome part for an additional cost -->
-    <Transition name="fh-modal">
-      <div
-        v-if="showAcPartPicker"
-        class="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-ink-900/50 backdrop-blur-xs"
-        @click.self="showAcPartPicker = false"
-      >
-        <div ref="partPickerDialog" role="dialog" aria-modal="true" aria-labelledby="part-picker-title" class="fh-modal-panel fh-modal-panel--sheet bg-white rounded-t-[20px] sm:rounded-[20px] shadow-(--shadow-e3) w-full sm:max-w-2xl max-h-[90dvh] sm:min-h-[30rem] flex flex-col overflow-hidden">
-        <div class="px-5 py-4 border-b border-ink-100 flex items-center justify-between gap-3">
-          <h3 id="part-picker-title" class="text-lg font-bold text-ink-900">Chọn linh kiện FixHome</h3>
-          <button type="button" class="w-10 h-10 rounded-lg text-ink-400 hover:text-ink-700 hover:bg-ink-100 flex items-center justify-center" aria-label="Đóng" @click="showAcPartPicker = false">
-            <X :size="18" />
-          </button>
-        </div>
-
-        <div class="px-5 pt-3 space-y-3">
-          <div class="relative">
-            <Search :size="16" class="absolute left-3 top-1/2 -translate-y-1/2 text-ink-400" />
-            <input
-              v-model="acPartSearchQuery"
-              type="text"
-              placeholder="Tên linh kiện, mã hoặc hãng"
-              aria-label="Tìm linh kiện"
-              class="w-full h-11 pl-9 pr-10 bg-white border border-ink-200 rounded-xl text-sm"
-              @input="onAcPartSearchInput"
-            />
-            <button
-              v-if="acPartSearchQuery"
-              type="button"
-              class="absolute right-1 top-1/2 -translate-y-1/2 w-9 h-9 rounded-lg text-ink-400 hover:text-ink-700 flex items-center justify-center"
-              aria-label="Xoá tìm kiếm"
-              @click="clearAcSearch"
-            >
-              <X :size="14" />
-            </button>
-          </div>
-          <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-3">
-            <button
-              v-for="cat in AC_CATEGORY_TABS"
-              :key="cat.value"
-              type="button"
-              class="h-9 px-3 rounded-full text-sm font-medium shrink-0 whitespace-nowrap border"
-              :class="acPartActiveCategory === cat.value ? 'bg-brand-600 border-brand-600 text-white' : 'bg-white border-ink-200 text-ink-600 hover:bg-ink-50'"
-              @click="selectAcCategory(cat.value)"
-            >
-              {{ cat.label }}
-            </button>
-          </div>
-        </div>
-
-        <div class="flex-1 min-h-0 overflow-y-auto overscroll-contain border-t border-ink-100">
-          <div v-if="isAcPartSearching" class="p-5 space-y-3" aria-busy="true" aria-label="Đang tìm linh kiện">
-            <FhSkeleton height="48px" rounded="md" :count="3" />
-          </div>
-          <div v-else-if="acCatalogError" class="p-5 text-sm text-danger-700" role="alert">
-            Chưa tải được danh mục linh kiện.
-            <button type="button" class="ml-2 underline" @click="acPicker.retry">Thử lại</button>
-          </div>
-          <p v-else-if="acPartSearchResults.length === 0" class="p-8 text-center text-sm text-ink-500">
-            Không tìm thấy linh kiện phù hợp.
-          </p>
-          <ul v-else class="divide-y divide-ink-100">
-            <li v-for="part in acPartSearchResults" :key="part.id">
-              <button
-                type="button"
-                class="w-full px-5 py-3 flex items-center justify-between gap-3 text-left hover:bg-ink-25"
-                @click="selectPartForAc(part)"
-              >
-                <span class="min-w-0 flex-1">
-                  <span class="flex items-center gap-2">
-                    <span class="block font-medium text-ink-900 truncate">{{ part.name }}</span>
-                    <span
-                      v-if="selectedCatalogPartQuantities.get(part.id)"
-                      class="shrink-0 rounded-full bg-brand-50 px-2 py-0.5 text-[11px] font-semibold font-num text-brand-700 border border-brand-200"
-                    >
-                      Đã chọn · SL {{ selectedCatalogPartQuantities.get(part.id) }}
-                    </span>
-                  </span>
-                  <span class="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-ink-500">
-                    <span v-if="part.sku" class="font-num whitespace-nowrap">{{ part.sku }}</span>
-                    <span class="inline-flex items-center gap-1 text-success-700 whitespace-nowrap"><ShieldCheck :size="12" /> {{ formatAcWarrantyBadge(part.warrantyDays) }}</span>
-                  </span>
-                </span>
-                <span class="shrink-0 font-num font-semibold text-ink-900 whitespace-nowrap"><FhMoney :amount="part.sellingPrice" /></span>
-              </button>
-            </li>
-          </ul>
-          <div v-if="!isAcPartSearching && !acCatalogError" class="p-3 text-center text-sm text-ink-600">
-            {{ acPartSearchResults.length }} / {{ acCatalogTotal }} linh kiện
-            <button v-if="acHasMore" type="button" class="ml-2 text-brand-700 underline" @click="acPicker.loadMore">Tải thêm</button>
-          </div>
-        </div>
-        </div>
-      </div>
-    </Transition>
   </div>
 </template>

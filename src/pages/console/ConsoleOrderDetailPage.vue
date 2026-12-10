@@ -219,7 +219,7 @@ watch(() => String(authStore.userRole ?? '').toUpperCase(), (nextRole, previousR
 
 // Status, quotation, extra costs, parts, cash or warranty moved on: read the order again in place.
 useLiveOrderRefresh(
-  ['order', 'status', 'invoice', 'quotation', 'additional_cost', 'cash', 'part', 'warranty', 'assignment', 'evidence', 'arrival'],
+  ['order', 'status', 'invoice', 'quotation', 'additional_cost', 'cash', 'warranty', 'assignment', 'evidence', 'arrival'],
   () => { if (order.value && !loading.value) void loadOrder(orderId, true); },
   () => orderId,
 );

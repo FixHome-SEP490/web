@@ -425,24 +425,6 @@ describe('job photos only through the camera', () => {
     wrapper.unmount();
   });
 
-  it('blocks completion until an approved FixHome quotation request is QR received and usage is recorded', async () => {
-    server.order = {
-      ...baseOrder,
-      status: 'UNDER_REPAIR',
-      arrivalVerified: true,
-      completionRequestedAt: null,
-      quotation: { id: 'quote-1', status: 'ACCEPTED', laborTotal: 0, partsTotal: 50000, items: [{ type: 'PARTS', partSource: 'fixhome', partCatalogId: 'sku-1', description: 'Van xả', quantity: 1, unitPrice: 50000, lineTotal: 50000 }] },
-    };
-    server.evidence = [{ id: 'a1', type: 'after', mediaUrl: 'https://img.test/after.jpg' }];
-    const wrapper = await mountPage();
-
-    expect(wrapper.get('[data-testid="completion-blockers"]').text()).toContain('chưa khớp báo giá');
-    expect(primary(wrapper, 'Gửi hoàn thành').attributes('disabled')).toBeDefined();
-    await primary(wrapper, 'Gửi hoàn thành').trigger('click');
-    expect(posts('/request-completion')).toHaveLength(0);
-    wrapper.unmount();
-  });
-
   it('approved quote fully fulfilled by PRE_REPAIR, no QUOTATION request => not blocked', async () => {
     server.order = {
       ...baseOrder,
@@ -463,19 +445,6 @@ describe('job photos only through the camera', () => {
     await wrapper.get('[data-testid="confirm-finalize-repair"]').trigger('click');
     await flushPromises();
     expect(posts('/request-completion')).toHaveLength(1);
-    wrapper.unmount();
-  });
-
-  it('fails closed when the parts lifecycle cannot be read before completion', async () => {
-    server.order = { ...baseOrder, status: 'UNDER_REPAIR', arrivalVerified: true };
-    server.evidence = [{ id: 'a1', type: 'after', mediaUrl: 'https://img.test/after.jpg' }];
-    server.failPartRequests = true;
-    const wrapper = await mountPage();
-
-    expect(wrapper.get('[data-testid="completion-blockers"]').text()).toContain('Chưa tải được trạng thái linh kiện');
-    expect(primary(wrapper, 'Gửi hoàn thành').attributes('disabled')).toBeDefined();
-    await primary(wrapper, 'Gửi hoàn thành').trigger('click');
-    expect(posts('/request-completion')).toHaveLength(0);
     wrapper.unmount();
   });
 

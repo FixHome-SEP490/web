@@ -83,7 +83,7 @@ it('offers cannot-continue only after a valid check-in and posts exactly one typ
   expect(call![1].commandId).toMatch(/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i);
   expect(post.mock.calls.map(([path]) => path).filter(path => path.endsWith('/cancel') || path.endsWith('/repair-failed'))).toEqual([]);
   expect(w.text()).toContain('Đã ghi nhận gián đoạn');
-  expect(w.text()).toContain('quản lý dịch vụ kiểm đếm');
+  expect(w.text()).toContain('Đã ghi nhận gián đoạn');
   await w.get('[data-testid="job-more-button"]').trigger('click');
   expect(w.find('[data-testid="job-cannot-continue-menu"]').exists()).toBe(false);
   expect(w.find('[data-testid="job-repair-failed-menu"]').exists()).toBe(false);

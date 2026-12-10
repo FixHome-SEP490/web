@@ -304,9 +304,8 @@ export type RepairFailureReason = (typeof REPAIR_FAILURE_REASONS)[number]['code'
 
 /**
  * "Không sửa được": the device ends at 0 đồng, no points are taken, the
- * customer is told and the managers get a case with every received part
- * marked fitted or going back to the warehouse.
+ * customer is told and the managers get a case.
  */
-export async function reportRepairFailed(orderId: string, body: { reason: RepairFailureReason; note?: string; parts?: Array<{ partRequestId: string; outcome: 'installed' | 'returned' }> }): Promise<void> {
+export async function reportRepairFailed(orderId: string, body: { reason: RepairFailureReason; note?: string }): Promise<void> {
   await apiClient.post(`/service-orders/${orderId}/repair-failed`, body);
 }

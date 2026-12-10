@@ -50,8 +50,6 @@ describe('Console sidebar', () => {
     const admin = consoleNavigation('ADMIN').flatMap((g) => g.items.map((i) => i.path));
     expect(sm).toEqual(expect.arrayContaining(['/console/support', '/console/cancellations', '/console/reputation']));
     expect(admin).toContain('/console/support');
-    expect(admin).not.toContain('/console/part-returns');
-    expect(sm).toContain('/console/part-returns');
     expect(admin).not.toContain('/console/cancellations');
     expect(admin).not.toContain('/console/reputation');
     expect(sm.filter((p) => p.startsWith('/console/admin/'))).toEqual(['/console/admin/profile-reviews', '/console/admin/skill-verifications']);

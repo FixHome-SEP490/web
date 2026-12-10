@@ -110,19 +110,6 @@ describe('WarrantyDecisionModal', () => {
       attachTo: document.body,
     });
 
-  it('shows the parts the technician named as faulty, which FixHome supplies by default', async () => {
-    const withLines = claim({
-      status: 'inspected',
-      order: { ...claim().order, partLines: [{ id: 'l1', name: 'Tụ khởi động', quantity: 2, partSource: 'fixhome' }, { id: 'l2', name: 'Cánh quạt', quantity: 1, partSource: 'fixhome' }] },
-      visit: { ...claim().visit, id: 'v1', status: 'inspected', proposedResult: 'covered_part', faultyInvoiceItemIds: ['l1'] } as never,
-    });
-    const wrapper = mountModal('approve', withLines);
-    const lines = wrapper.get('[data-testid="faulty-lines"]').text();
-    expect(lines).toContain('Tụ khởi động');
-    expect(lines).not.toContain('Cánh quạt');
-    wrapper.unmount();
-  });
-
   it('shows the lines the technician found faulty as ticked, lets the manager change them, and sends them only when changed', async () => {
     const lines = [
       { id: 'cov-labor', kind: 'labor', name: 'Việc 1', invoiceItemId: null, quantity: 1, warrantyDays: 30, expiresAt: '2030-01-01T00:00:00Z', status: 'active', eligible: true },
@@ -176,7 +163,7 @@ describe('WarrantyDecisionModal', () => {
   it('shows only the technician proposal at first and keeps the final-result choice behind a button', async () => {
     const wrapper = mountModal('approve');
     expect(wrapper.findAll('input[type="radio"]')).toHaveLength(0);
-    expect(wrapper.text()).toContain('Đổi kết luận / chọn linh kiện khác');
+    expect(wrapper.text()).toContain('Đổi kết luận');
     await wrapper.findAll('button').find((b) => b.text().includes('Đổi kết luận'))!.trigger('click');
     expect(wrapper.findAll('input[type="radio"]').length).toBeGreaterThan(0);
   });
@@ -184,7 +171,7 @@ describe('WarrantyDecisionModal', () => {
   it('demands a customer note for not covered and a written reason for changing the technician proposal', async () => {
     const wrapper = mountModal('approve');
     await wrapper.findAll('button').find((b) => b.text().includes('Đổi kết luận'))!.trigger('click');
-    await wrapper.findAll('input[type="radio"]')[2].setValue();
+    await wrapper.findAll('input[type="radio"]')[1].setValue();
     expect(wrapper.find('#warranty-override-reason').exists()).toBe(true);
     await submit(wrapper).trigger('click');
     expect(apiClientMock.post).not.toHaveBeenCalled();
@@ -207,35 +194,6 @@ describe('WarrantyDecisionModal', () => {
       overrideReason: 'Ảnh cho thấy linh kiện mòn đều theo thời gian.',
     });
     wrapper.unmount();
-  });
-
-  it('offers a FixHome part for a workmanship fault and sends it with the approval', async () => {
-    vi.useFakeTimers();
-    try {
-      const wrapper = mountModal('approve');
-      await wrapper.findAll('button').find((b) => b.text().includes('Đổi kết luận'))!.trigger('click');
-      await wrapper.findAll('input[type="radio"]')[0].setValue();
-      await wrapper.get('#warranty-override-reason').setValue('Mối nối lỏng là do lắp, không phải linh kiện.');
-
-      apiClientMock.get.mockResolvedValueOnce({ data: { data: [{ id: 'part-9', name: 'Bo mạch điều hoà', sellingPrice: 400000 }], meta: { page: 1, limit: 10, total: 1, totalPages: 1 } } });
-      await wrapper.get('input[type="search"]').setValue('bo mạch');
-      await vi.advanceTimersByTimeAsync(350);
-      await flushPromises();
-      expect(apiClientMock.get).toHaveBeenCalledWith('/parts/catalog', { params: { search: 'bo mạch', limit: 10 } });
-
-      await wrapper.get('select[aria-label="Linh kiện"]').setValue('part-9');
-      apiClientMock.post.mockResolvedValueOnce({ data: { data: claim({ status: 'in_progress' }) } });
-      await submit(wrapper).trigger('click');
-      await flushPromises();
-      expect(apiClientMock.post).toHaveBeenCalledWith('/service-manager/warranty-claims/claim-1/approve', {
-        result: 'covered_workmanship',
-        overrideReason: 'Mối nối lỏng là do lắp, không phải linh kiện.',
-        replacementParts: [{ partCatalogId: 'part-9', quantity: 1 }],
-      });
-      wrapper.unmount();
-    } finally {
-      vi.useRealTimers();
-    }
   });
 
   it('does not offer the part picker for a part fault, where FixHome supplies it', () => {

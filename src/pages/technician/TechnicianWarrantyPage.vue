@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { CalendarClock, Camera, Check, ChevronRight, ClipboardCheck, CircleCheck, MapPin, MapPinCheck, Navigation, PackageCheck, ShieldCheck, User } from 'lucide-vue-next';
+import { CalendarClock, Camera, Check, ChevronRight, ClipboardCheck, CircleCheck, MapPin, MapPinCheck, Navigation, ShieldCheck, User } from 'lucide-vue-next';
 import { ConsoleTabs, FhButton, FhEmptyState, FhPagination, FhSkeleton } from '../../components';
 import TechnicianWarrantyActionModal, {
   type WarrantyActionMode,
@@ -19,7 +19,6 @@ import { formatDateTimeVN } from '../../utils/formatters';
 import { chosenSessionLabel } from '../../utils/warranty-schedule';
 import WarrantyNextStep from '../../components/WarrantyNextStep.vue';
 import {
-  claimPartsPending,
   technicianClaimDisplayMeta,
   technicianNextStep,
   warrantyClaimToneClasses,
@@ -86,9 +85,6 @@ const rows = computed(() =>
 
 const cache = useCacheUpdates();
 const router = useRouter();
-/** The replacement part is not in hand yet: it is received on the order's parts section. */
-const partToCollect = (claim: StaffWarrantyClaim) =>
-  ['requested', 'ready', 'delivering'].includes(String(claim.partRequest?.status ?? '').toLowerCase());
 const openDetail = (claim: StaffWarrantyClaim) => router.push({ name: 'tech-warranty-detail', params: { id: claim.id } });
 
 function replace(updated: StaffWarrantyClaim) {
@@ -357,14 +353,6 @@ const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible
                 </template>
               </template>
               <FhButton
-                v-if="claim.status === 'in_progress' && partToCollect(claim)"
-                variant="secondary"
-                size="sm"
-                class="h-10"
-                :data-testid="`warranty-part-pickup-${claim.id}`"
-                @click.stop="openDetail(claim)"
-              ><PackageCheck :size="16" aria-hidden="true" /> Nhận linh kiện bảo hành</FhButton>
-              <FhButton
                 v-if="claim.status === 'in_progress' && hasProof(claim) && (claim.visit?.proof?.afterCount ?? 0) < 1"
                 variant="primary"
                 size="sm"
@@ -378,8 +366,6 @@ const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible
                 variant="primary"
                 size="sm"
                 class="h-10"
-                :disabled="claimPartsPending(claim)"
-                :title="claimPartsPending(claim) ? 'Hãy nhận linh kiện thay thế và khai đã lắp hoặc trả lại trước' : undefined"
                 @click.stop="openModal(claim, 'complete')"
               >
                 <CircleCheck :size="16" aria-hidden="true" /> Báo đã bảo hành xong

@@ -1,5 +1,4 @@
 import type { AdditionalCostRecord, ServiceOrderItem } from '../api/orders.api';
-import type { PartRequest } from '../api/part-requests.api';
 
 export interface BillingLine {
   type: string;
@@ -38,13 +37,12 @@ export function orderBilling(
   order: ServiceOrderItem | null,
   invoice: Record<string, unknown> | null,
   costs: AdditionalCostRecord[] = [],
-  requests: PartRequest[] = [],
 ): { final: boolean; labor: number | null; parts: number | null; total: number | null; items: BillingLine[]; mismatch: boolean } {
   const quote = order?.quotation;
   const approvedCosts = costs.filter(cost => approved(cost.status));
   const base = approved(quote?.status) ? quote?.items ?? [] : [];
   const approvedLines = [...base, ...approvedCosts.flatMap(cost => cost.items)];
-  const approvedTotal = sum(approvedLines) + approvedCosts.reduce((total, cost) => total + Number(cost.shippingFee ?? 0), 0);
+  const approvedTotal = sum(approvedLines);
   if (invoice) {
     const total = billingAmount(invoice.grandTotal);
     const labor = billingAmount(invoice.laborTotal);
@@ -61,33 +59,8 @@ export function orderBilling(
       (total === 0 && (labor !== 0 || parts !== 0 || invoice.items.some(line => billingAmount(line?.lineTotal) !== 0)));
     const fixedCharge = order?.pricingMode?.toLowerCase() === 'fixed_price' &&
       (Number(order.fixedUnitPrice) > 0 || Number(order.laborTotal) > 0);
-    // Returned quantities belong to their own approved source; consume them once,
-    // so duplicate SKU lines cannot reuse the same proof.
-    const returned = new Map<string, number>();
-    for (const request of requests) {
-      if (!request.receivedAt || !['received', 'completed'].includes(request.status)) continue;
-      const source = request.requestType === 'pre_repair' || (request.requestType === 'quotation' && request.quotationId === quote?.id)
-        ? 'base' : request.requestType === 'additional' ? request.additionalCostId : null;
-      if (!source) continue;
-      for (const item of request.items) {
-        if (item.partSource !== 'fixhome' || item.usageStatus !== 'returned' || !item.partCatalogId ||
-          !Number.isSafeInteger(Number(item.quantity)) || Number(item.quantity) <= 0) continue;
-        const key = `${source}:${item.partCatalogId}`;
-        returned.set(key, (returned.get(key) ?? 0) + Number(item.quantity));
-      }
-    }
-    let unjustified = approvedCosts.some(cost => Number(cost.shippingFee) > 0);
-    const check = (lines: BillingLine[], source: string) => {
-      for (const line of lines) {
-        if (!(line.lineTotal > 0)) continue;
-        const key = `${source}:${line.partCatalogId}`;
-        const quantity = returned.get(key) ?? 0;
-        if (isLabor(line) || line.partSource !== 'fixhome' || !line.partCatalogId || quantity < line.quantity) unjustified = true;
-        else returned.set(key, quantity - line.quantity);
-      }
-    };
-    check(base, 'base');
-    for (const cost of approvedCosts) check(cost.items, cost.id);
+    // Parts are settled outside FixHome, so a zero invoice with any priced approved line is a mismatch.
+    const unjustified = [...base, ...approvedCosts.flatMap(cost => cost.items)].some(line => line.lineTotal > 0);
     return { final: true, labor, parts, total,
       items: invoiceLines(invoice.items), mismatch: total === 0 && (fixedCharge || invalidApproved || missingApprovedLines || invalidInvoice || (approvedTotal > 0 && unjustified)) };
   }
@@ -97,7 +70,7 @@ export function orderBilling(
   const fixedLabor = order?.pricingMode?.toLowerCase() === 'fixed_price' ? billingAmount(order.laborTotal) : null;
   const known = proposed.length > 0 || fixedLabor !== null || approvedCosts.length > 0;
   return { final: false, labor: known ? labor + (proposed.length ? 0 : fixedLabor ?? 0) : null, parts: known ? parts : null,
-    total: known ? labor + parts + (proposed.length ? 0 : fixedLabor ?? 0) + approvedCosts.reduce((total, cost) => total + Number(cost.shippingFee ?? 0), 0) : null,
+    total: known ? labor + parts + (proposed.length ? 0 : fixedLabor ?? 0) : null,
     items: proposed, mismatch: false };
 }
 

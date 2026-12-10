@@ -4,11 +4,10 @@ import { X } from 'lucide-vue-next';
 import FhButton from '../FhButton.vue';
 import { consoleField, consoleTextarea } from './console-ui';
 import { warrantyManagerApi, type StaffWarrantyClaim, type WarrantyEvidenceItem } from '../../api/warranty-claims.api';
-import { partsCatalogApi } from '../../api/parts-catalog.api';
-import type { FixHomePart } from '../../api/admin-parts.api';
 import { formatSupportDate, getSupportErrorMessage } from '../../pages/console/support-cases.utils';
 import {
   inspectionResultLabels,
+  selectableInspectionLabels,
   notCoveredReasonLabels,
   type InspectionResult,
   type NotCoveredReason,
@@ -24,7 +23,7 @@ const emit = defineEmits<{ (e: 'close'): void; (e: 'done', claim: StaffWarrantyC
 
 const MIN_NOTE = 10;
 
-const result = ref<InspectionResult>('covered_part');
+const result = ref<InspectionResult>('covered_workmanship');
 const reasonCode = ref<NotCoveredReason>('other_component');
 const customerNote = ref('');
 const outcome = ref<'resolved' | 'rejected' | 'unfixed'>('resolved');
@@ -33,16 +32,11 @@ const refundAmount = ref('');
 const overrideReason = ref('');
 const reviewValid = ref(true);
 const reviewNote = ref('');
-const partSearch = ref('');
 // The warranty lines the claim covers: what the technician named, which the manager can change.
 const coveredIds = ref<string[]>([]);
 const initialCoveredIds = ref<string[]>([]);
 // The manager normally just approves what the technician proposed; changing it is the exception.
 const changing = ref(false);
-const partOptions = ref<FixHomePart[]>([]);
-const partId = ref('');
-const partQty = ref(1);
-let partTimer: ReturnType<typeof setTimeout> | undefined;
 const submitting = ref(false);
 const error = ref('');
 const proofEvidences = ref<WarrantyEvidenceItem[]>([]);
@@ -54,13 +48,6 @@ const open = computed(() => !!props.claim && !!props.mode);
 const proposal = computed(() => props.claim?.visit?.proposedResult ?? null);
 const notCovered = computed(() => result.value === 'not_covered');
 const overriding = computed(() => !!proposal.value && result.value !== proposal.value);
-// A workmanship fault can still need a FixHome part; the technician then pays for it.
-const workmanship = computed(() => result.value === 'covered_workmanship');
-// What the technician saw: a part fault supplies exactly these FixHome lines unless the manager picks others.
-const faultyLines = computed(() => {
-  const ids = new Set(props.claim?.visit?.faultyInvoiceItemIds ?? []);
-  return (props.claim?.order.partLines ?? []).filter((line) => ids.has(line.id));
-});
 const eligibleLines = computed(() => (props.claim?.order.warrantyLines ?? []).filter((line) => line.eligible));
 const showCoveredLines = computed(() => props.mode === 'approve' && !notCovered.value && eligibleLines.value.length > 0);
 const coveredChanged = computed(() => {
@@ -103,14 +90,10 @@ watch(open, (isOpen) => {
   reviewValid.value = true;
   reviewNote.value = '';
   changing.value = false;
-  partSearch.value = '';
   initialCoveredIds.value = (props.claim.coveredCoverages ?? []).map((line) => line.id);
   coveredIds.value = [...initialCoveredIds.value];
-  partOptions.value = [];
-  partId.value = '';
-  partQty.value = 1;
   outcome.value = !finalNotCovered.value && (props.claim.awaitingPrompt === 'completion' || props.claim.status === 'in_progress') ? 'resolved' : 'rejected';
-  result.value = proposal.value ?? 'covered_part';
+  result.value = proposal.value ?? 'covered_workmanship';
   reasonCode.value = (props.claim.visit?.notCoveredReasonCode as NotCoveredReason) || 'other_component';
   proofEvidences.value = [];
   if (props.claim.visit?.proof?.proofRequired && typeof warrantyManagerApi.listEvidence === 'function') {
@@ -120,21 +103,6 @@ watch(open, (isOpen) => {
     }).catch(() => undefined);
   }
 }, { immediate: true });
-
-watch(partSearch, (term) => {
-  clearTimeout(partTimer);
-  partTimer = setTimeout(async () => {
-    if (term.trim().length < 2) {
-      partOptions.value = [];
-      return;
-    }
-    try {
-      partOptions.value = (await partsCatalogApi.getCatalog({ search: term.trim(), limit: 10 })).data;
-    } catch {
-      partOptions.value = [];
-    }
-  }, 300);
-});
 
 function close() {
   if (!submitting.value) emit('close');
@@ -149,7 +117,6 @@ function validate(mode: WarrantyDecisionMode): string {
   }
   if (mode === 'approve' && showCoveredLines.value) {
     if (!coveredIds.value.length) return 'Chọn ít nhất một hạng mục được bảo hành.';
-    if (result.value === 'covered_part' && !eligibleLines.value.some((line) => line.kind === 'part' && coveredIds.value.includes(line.id))) return 'Lỗi linh kiện cần chọn ít nhất một linh kiện.';
   }
   if (mode === 'approve' && overriding.value && overrideReason.value.trim().length < MIN_NOTE) {
     return `Vui lòng ghi lý do đổi kết luận của kỹ thuật viên (ít nhất ${MIN_NOTE} ký tự).`;
@@ -174,7 +141,6 @@ async function run(claim: StaffWarrantyClaim, mode: WarrantyDecisionMode): Promi
       ...(customerNote.value.trim() ? { customerNote: customerNote.value.trim() } : {}),
       ...(overriding.value ? { overrideReason: overrideReason.value.trim() } : {}),
       ...(showCoveredLines.value && (coveredChanged.value || overriding.value) ? { coveredCoverageIds: coveredIds.value } : {}),
-      ...(workmanship.value && partId.value ? { replacementParts: [{ partCatalogId: partId.value, quantity: partQty.value }] } : {}),
     });
   }
   if (mode === 'review') {
@@ -283,12 +249,12 @@ async function submit() {
             </div>
             <div v-if="!changing" class="flex items-center justify-between gap-3 p-3 rounded-[var(--radius-sm)] border border-ink-200 text-xs">
               <span class="text-ink-700">Kết luận cuối cùng: <strong class="text-ink-900">{{ inspectionResultLabels[result] }}</strong></span>
-              <button type="button" class="shrink-0 font-medium text-brand-700 transition-colors hover:text-brand-800 hover:underline cursor-pointer" @click="changing = true">Đổi kết luận / chọn linh kiện khác</button>
+              <button type="button" class="shrink-0 font-medium text-brand-700 transition-colors hover:text-brand-800 hover:underline cursor-pointer" @click="changing = true">Đổi kết luận</button>
             </div>
             <fieldset v-if="changing" class="space-y-1.5">
               <legend class="text-xs font-medium text-ink-700 mb-1">Kết luận cuối cùng</legend>
               <label
-                v-for="(label, value) in inspectionResultLabels"
+                v-for="(label, value) in selectableInspectionLabels"
                 :key="value"
                 class="flex items-center gap-2 p-2.5 rounded-[var(--radius-sm)] border text-xs transition-colors duration-150 cursor-pointer"
                 :class="result === value ? 'border-brand-600 bg-brand-50/70' : 'border-ink-200 bg-white hover:bg-ink-50'"
@@ -321,37 +287,6 @@ async function submit() {
                 <span v-if="initialCoveredIds.includes(line.id)" class="text-ink-500">Thợ chọn</span>
               </label>
             </fieldset>
-            <div v-if="result === 'covered_part' && faultyLines.length" class="space-y-1 p-3 rounded-[var(--radius-sm)] border border-ink-200 bg-ink-50/40" data-testid="faulty-lines">
-              <p class="text-xs font-medium text-ink-700">Kỹ thuật viên báo linh kiện hỏng</p>
-              <ul class="text-sm text-ink-900">
-                <li v-for="line in faultyLines" :key="line.id">{{ line.name }} <span class="font-num text-ink-500">× {{ claim?.visit?.faultyQuantities?.[line.id] ?? line.quantity }}<template v-if="(claim?.visit?.faultyQuantities?.[line.id] ?? line.quantity) !== line.quantity"> / {{ line.quantity }}</template></span></li>
-              </ul>
-              <p class="text-xs text-ink-500">FixHome cấp đúng các linh kiện này (dòng linh kiện kỹ thuật viên tự mua thì kỹ thuật viên tự thay).</p>
-            </div>
-            <div v-if="changing && workmanship" class="space-y-2 p-3 rounded-[var(--radius-sm)] border border-ink-200 bg-ink-50/40">
-              <p class="text-xs font-medium text-ink-700">Cần linh kiện FixHome? Ai trả tiền do kết quả kiểm tra linh kiện hỏng quyết định (không bắt buộc)</p>
-              <input
-                v-model="partSearch"
-                type="search"
-                placeholder="Tìm linh kiện theo tên hoặc mã"
-                aria-label="Tìm linh kiện FixHome"
-                :class="[consoleField, 'w-full']"
-              />
-              <div v-if="partOptions.length" class="flex gap-2">
-                <select v-model="partId" aria-label="Linh kiện" :class="[consoleField, 'flex-1']">
-                  <option value="" disabled>Chọn linh kiện</option>
-                  <option v-for="part in partOptions" :key="part.id" :value="part.id">{{ part.name }}</option>
-                </select>
-                <input
-                  v-model.number="partQty"
-                  type="number"
-                  min="1"
-                  max="100"
-                  aria-label="Số lượng"
-                  :class="[consoleField, 'w-20 font-num']"
-                />
-              </div>
-            </div>
             <div v-if="notCovered" class="space-y-1.5">
               <label for="warranty-final-reason" class="text-xs font-medium text-ink-700">Lý do không bảo hành</label>
               <select

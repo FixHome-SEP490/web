@@ -2,7 +2,6 @@ import apiClient, { getHttpStatus } from './client';
 import { readPage, type PageResult } from './paging';
 import type { PaginationMeta } from '../types';
 import type { WarrantyClaimView } from './orders.api';
-import type { FaultyPartStatus } from './part-requests.api';
 import type {
   ClaimOutcome,
   DeclineReason,
@@ -86,17 +85,6 @@ export interface StaffWarrantyClaim extends WarrantyClaimView {
   /** The lines the technician found faulty at the inspection (empty until then). */
   coveredCoverages?: { id: string; itemDescription: string; expiresAt: string }[];
   visit: WarrantyVisitView | null;
-  /** The free warranty part and the return of the faulty one. */
-  partRequest?: {
-    id: string;
-    status: string;
-    faultyReturnDueAt: string | null;
-    faultyReturnedAt: string | null;
-    faultyReturnChargedAt: string | null;
-    faultyInspectionResult: 'manufacturer' | 'installation' | 'undetermined' | null;
-    chargeTechnician: boolean;
-    items?: { id: string; name: string; quantity: number; usageStatus: string; faultyStatus?: FaultyPartStatus | null; faultyReceivedQty?: number }[];
-  } | null;
   /** A decline or missed response waiting for a manager, or the verdict. */
   declineReview?: DeclineReview | null;
   declineReasonCode?: string | null;
@@ -152,24 +140,6 @@ export interface WarrantyClaimDetail extends StaffWarrantyClaim {
     };
     coverage: { id: string; startsAt: string; expiresAt: string; warrantyDays: number; status: string } | null;
     visits: (WarrantyVisitView & { technician: Person })[];
-    partRequest: {
-      id: string;
-      status: string;
-      chargeTechnician: boolean;
-      faultyInspectionResult: 'manufacturer' | 'installation' | 'undetermined' | null;
-      faultyInspectionNote: string | null;
-      faultyInspectionEvidence: string[] | null;
-      faultyInspectedAt: string | null;
-      faultyReturnDueAt?: string | null;
-      faultyReturnedAt?: string | null;
-      faultyReturnNote?: string | null;
-      faultyReturnEvidence?: string[] | null;
-      faultyReturnChargedAt?: string | null;
-      items: {
-        id: string; name: string; quantity: number; unitPrice: number; usageStatus: string;
-        faultyStatus: FaultyPartStatus | null; faultyReceivedQty: number; faultyResultNote: string | null; faultyResultEvidence: string[] | null;
-      }[];
-    } | null;
     otherClaims: { id: string; status: string; submittedAt: string; itemDescription: string }[];
   };
 }
@@ -181,7 +151,6 @@ export function emptyClaimDetail(): WarrantyClaimDetail['detail'] {
     originalJob: { completedAt: null, paymentStatus: 'unpaid', laborTotal: 0, partsTotal: 0, grandTotal: 0, laborWarrantyDays: null, technicians: [], lines: [] },
     coverage: null,
     visits: [],
-    partRequest: null,
     otherClaims: [],
   };
 }
@@ -410,7 +379,6 @@ export const warrantyManagerApi = {
       reasonCode?: NotCoveredReason;
       customerNote?: string;
       overrideReason?: string;
-      replacementParts?: ReplacementPart[];
     },
   ) => managerPost(claimId, 'approve', payload),
 

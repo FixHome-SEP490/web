@@ -1,7 +1,6 @@
 // src/api/notifications.api.ts
 import apiClient from './client';
 import { readPage } from './paging';
-import { partRequestsApi } from './part-requests.api';
 
 export type NotificationSenderRole = 'TECHNICIAN' | 'SERVICE_MANAGER' | 'ADMIN' | 'SYSTEM';
 export type NotificationSeverity = 'error' | 'warning' | 'success' | 'info';
@@ -82,18 +81,6 @@ export function getNotificationCategory(item: NotificationItem): NotificationCat
       ...toneOf(approved ? 'success' : 'error'), iconName: approved ? 'check' : 'x',
     };
   }
-  if (t === 'PART_RETURN_DECLARED') {
-    return {
-      category: 'TECHNICIAN', severity: 'warning', label: 'Kỹ thuật viên',
-      eventLabel: 'Chờ nhận hoàn trả',
-      badgeClass: 'bg-warning-50 text-warning-800 border-warning-200',
-      ...toneOf('warning'), iconName: 'package',
-    };
-  }
-
-  // 0. Types the backend names exactly, matched before any wording guess.
-  // The technician has not left by the appointment time; the order cancels
-  // itself if they still do not: a warning, so red.
   if (t === 'ORDER_DEPARTURE_WARNING') {
     return {
       category: 'SYSTEM',
@@ -145,7 +132,6 @@ export function getNotificationCategory(item: NotificationItem): NotificationCat
     t.includes('SM') ||
     t.includes('MANAGER') ||
     t.includes('SUPPORT') ||
-    t.startsWith('PART_REQUEST') ||
     title.includes('quản lý') ||
     title.includes('điều phối') ||
     title.includes('khiếu nại') ||
@@ -156,10 +142,10 @@ export function getNotificationCategory(item: NotificationItem): NotificationCat
       category: 'SERVICE_MANAGER',
       severity: t.includes('DISPUTE') || t.includes('CANCEL') ? 'error' : 'info',
       label: 'Quản lý dịch vụ',
-      eventLabel: t.startsWith('PART_REQUEST') ? 'Linh kiện' : 'Quản lý dịch vụ',
+      eventLabel: 'Quản lý dịch vụ',
       badgeClass: 'bg-ink-100 text-ink-600 border-ink-200',
       ...toneOf(t.includes('DISPUTE') || t.includes('CANCEL') ? 'error' : 'info'),
-      iconName: t.startsWith('PART_REQUEST') ? 'package' : 'shield',
+      iconName: 'shield',
     };
   }
 
@@ -296,9 +282,6 @@ export function customerNotificationPath(item: NotificationItem): string | null 
   if (!item.referenceId) return null;
   const type = (item.type || '').toUpperCase();
   const refType = (item.referenceType || '').toUpperCase();
-  // PART_REQUEST_READY points to a PartRequest, not a ServiceOrder. Resolve
-  // its assigned order through the customer-authorized detail endpoint first.
-  if (type === 'PART_REQUEST_READY') return null;
   if (type === 'BOOKING_MATCHING_EXHAUSTED') return `/app/bookings/${item.referenceId}/candidates`;
   // The technician could not make it (PO 20/10/2026): straight to choosing another one.
   if (type === 'TECHNICIAN_RELEASED') return `/app/bookings/${item.referenceId}/candidates?released=1`;
@@ -307,26 +290,8 @@ export function customerNotificationPath(item: NotificationItem): string | null 
   return `/app/orders/${item.referenceId}`;
 }
 
-/** Reads the order link from a PartRequest through its role-authorized detail API. */
-export async function resolvePartRequestServiceOrderId(item: NotificationItem): Promise<string | null> {
-  const type = (item.type || '').toUpperCase();
-  if (type !== 'PART_REQUEST_READY' || !item.referenceId) return null;
-  try {
-    const orderId = (await partRequestsApi.getById(item.referenceId)).serviceOrderId?.trim();
-    return orderId || null;
-  } catch {
-    // The detail endpoint enforces order ownership/assignment for the caller.
-    return null;
-  }
-}
-
 /** Resolves notification targets that need their server-owned parent reference. */
 export async function resolveCustomerNotificationPath(item: NotificationItem): Promise<string | null> {
-  const type = (item.type || '').toUpperCase();
-  if (type === 'PART_REQUEST_READY') {
-    const orderId = await resolvePartRequestServiceOrderId(item);
-    return orderId ? `/app/orders/${encodeURIComponent(orderId)}` : null;
-  }
   return customerNotificationPath(item);
 }
 

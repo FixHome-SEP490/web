@@ -19,7 +19,6 @@ import {
   ShieldAlert,
   BadgeCheck,
   ChevronRight,
-  PackageCheck,
 } from 'lucide-vue-next';
 
 import { ChatFloatingWidget, AppSidebar } from '../components';
@@ -31,7 +30,6 @@ import NotificationBellDropdown from '../components/notifications/NotificationBe
 import { ordersApi } from '../api/orders.api';
 import { warrantyClaimsApi } from '../api/warranty-claims.api';
 import { technicianProfileApi } from '../api/technician-profile.api';
-import { partRequestsApi, type TechnicianRestrictionStatus } from '../api/part-requests.api';
 import type { WalletSummary } from '../api/wallet.api';
 import { toast } from 'vue-sonner';
 import { useCacheUpdates, useCachedQuery, useRoutePrefetch } from '../composables/useCachedQuery';
@@ -68,14 +66,6 @@ const avatarMenuOpen = ref(false);
 const activeJobs = ref<number>(0);
 /** Warranty claims waiting for this technician to take them. */
 const pendingClaims = ref<number>(0);
-const partReturnRestriction = ref<TechnicianRestrictionStatus | null>(null);
-const loadPartReturnRestriction = async () => {
-  try {
-    partReturnRestriction.value = await partRequestsApi.getMyPartReturnRestrictions();
-  } catch {
-    partReturnRestriction.value = null;
-  }
-};
 /** Jobs being worked on; the server leaves out orders the technician no longer holds. */
 const ACTIVE_JOB_STATUSES = ['accepted', 'en_route', 'under_repair'] as const;
 
@@ -165,12 +155,10 @@ onMounted(async () => {
   callStore.initCallSignalling();
   await countActiveJobs();
   void countPendingClaims();
-  void loadPartReturnRestriction();
   // The count follows a job that starts, finishes or changes hands, as it happens.
   stopJobCount = onOrderListsChange(() => {
     void countActiveJobs();
     void countPendingClaims();
-    void loadPartReturnRestriction();
   });
   invitationPoll = whileOffline(() => void refreshInvitationCount(), 30000);
   // Location is reported only while taking jobs: wait for the switch's state.
@@ -264,7 +252,6 @@ const sidebarNavigation = computed<SidebarNavGroup[]>(() => [
         icon: ShieldCheck,
         badge: () => (pendingClaims.value > 0 ? String(pendingClaims.value) : null),
       },
-      { path: '/tech/part-returns', label: 'Linh kiện cần trả', icon: PackageCheck },
     ],
   },
   {
@@ -447,32 +434,6 @@ const tabItems: TabNavItem[] = [
           </div>
         </div>
       </header>
-
-      <!-- Restriction banner for overdue part returns / violations -->
-      <div
-        v-if="partReturnRestriction?.restricted && !onChatPage"
-        class="border-b bg-danger-50 border-danger-200 px-4 sm:px-6 lg:px-8 py-3"
-        role="alert"
-        data-testid="part-return-restriction-banner"
-      >
-        <div class="max-w-360 mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-sm">
-          <p class="flex items-start gap-2.5 text-danger-700">
-            <ShieldAlert :size="18" class="shrink-0 mt-0.5 text-danger-600" />
-            <span>
-              <strong class="font-semibold">Tạm hạn chế nhận đơn mới và rút tiền:</strong>
-              {{ partReturnRestriction.blockReasons[0] || 'Bạn đang có linh kiện FixHome quá hạn chưa hoàn trả.' }}
-              (Các đơn đang thực hiện không bị ảnh hưởng và ví không bị tự động trừ.)
-            </span>
-          </p>
-          <router-link
-            to="/tech/part-returns"
-            class="shrink-0 h-9 px-4 inline-flex items-center gap-1 rounded-xl bg-white border border-danger-200 text-sm font-semibold text-danger-700 hover:bg-danger-100 whitespace-nowrap"
-          >
-            Xem chi tiết
-            <ChevronRight :size="16" />
-          </router-link>
-        </div>
-      </div>
 
       <!-- Profile not approved yet: waiting is a note (yellow), rejected is an alert (red). -->
       <div

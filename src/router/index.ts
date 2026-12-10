@@ -283,12 +283,6 @@ const routes: RouteRecordRaw[] = [
         meta: { title: 'Chi tiết bảo hành' },
       },
       {
-        path: 'part-returns',
-        name: 'tech-part-returns',
-        component: () => import('../pages/technician/TechnicianPartReturnsPage.vue'),
-        meta: { roles: ['TECHNICIAN'], title: 'Linh kiện cần trả' },
-      },
-      {
         path: 'earnings',
         name: 'tech-earnings',
         component: () => import('../pages/technician/TechnicianEarningsPage.vue'),
@@ -338,42 +332,6 @@ const routes: RouteRecordRaw[] = [
         name: 'console-order-detail',
         component: () => import('../pages/console/ConsoleOrderDetailPage.vue'),
         meta: { title: 'Chi tiết đơn sửa chữa', roles: ['SERVICE_MANAGER', 'ADMIN'] },
-      },
-      {
-        path: 'part-returns',
-        name: 'console-part-returns',
-        component: () => import('../pages/console/ConsolePartReturnsPage.vue'),
-        meta: { title: 'Hoàn trả linh kiện', roles: ['SERVICE_MANAGER'] },
-      },
-      {
-        path: 'part-returns/:orderId',
-        name: 'console-part-return-detail',
-        component: () => import('../pages/console/ConsolePartReturnDetailPage.vue'),
-        meta: { title: 'Chi tiết hoàn trả linh kiện', roles: ['SERVICE_MANAGER'] },
-      },
-      {
-        path: 'part-returns/warranty/:requestId',
-        name: 'console-part-return-warranty-detail',
-        component: () => import('../pages/console/ConsoleFaultyPartDetailPage.vue'),
-        meta: { title: 'Chi tiết linh kiện hỏng bảo hành', roles: ['SERVICE_MANAGER'] },
-      },
-      {
-        path: 'admin/part-returns',
-        name: 'console-admin-part-returns',
-        component: () => import('../pages/console/admin/AdminPartReturnsPage.vue'),
-        meta: { title: 'Lịch sử hoàn trả linh kiện', roles: ['ADMIN'] },
-      },
-      {
-        path: 'part-requests',
-        name: 'console-part-requests',
-        component: () => import('../pages/console/ConsolePartRequestsPage.vue'),
-        meta: { title: 'Yêu cầu linh kiện', roles: ['SERVICE_MANAGER', 'ADMIN'] },
-      },
-      {
-        path: 'warehouses',
-        name: 'console-warehouses',
-        component: () => import('../pages/console/ConsoleWarehousesPage.vue'),
-        meta: { title: 'Kho linh kiện', roles: ['SERVICE_MANAGER', 'ADMIN'] },
       },
       {
         path: 'wallets',
@@ -538,12 +496,6 @@ const routes: RouteRecordRaw[] = [
         name: 'admin-config',
         component: () => import('../pages/console/admin/AdminConfigPage.vue'),
         meta: { title: 'Cấu hình hệ thống', roles: ['ADMIN'] },
-      },
-      {
-        path: 'admin/parts',
-        name: 'admin-parts',
-        component: () => import('../pages/console/admin/AdminPartsPage.vue'),
-        meta: { title: 'Danh mục linh kiện', roles: ['ADMIN'] },
       },
       {
         path: 'admin/platform-dues',

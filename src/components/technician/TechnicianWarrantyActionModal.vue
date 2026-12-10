@@ -12,7 +12,7 @@ import { chosenSessionLabel } from '../../utils/warranty-schedule';
 import { vnKeyAndClockToDate } from '../../utils/vn-time';
 import {
   declineReasonLabels,
-  inspectionResultLabels,
+  selectableInspectionLabels,
   notCoveredReasonLabels,
   type DeclineReason,
   type InspectionResult,
@@ -42,35 +42,28 @@ watch(session, (picked) => {
 const customerSession = computed(() => (props.claim ? chosenSessionLabel(props.claim) : ''));
 const declineReason = ref<DeclineReason>('busy');
 const note = ref('');
-const result = ref<InspectionResult>('covered_part');
+const result = ref<InspectionResult>('covered_workmanship');
 const notCoveredReason = ref<NotCoveredReason>('other_component');
 const findings = ref('');
-const faultyIds = ref<string[]>([]);
 // The warranty lines of the order the technician found faulty (the customer named none when filing).
 const coveredIds = ref<string[]>([]);
-const faultyCounts = ref<Record<string, number>>({});
-const countOf = (line: { id: string; quantity: number }) => faultyCounts.value[line.id] ?? line.quantity;
 const submitting = ref(false);
 const error = ref('');
 
 const open = computed(() => !!props.claim && !!props.mode);
 const notCovered = computed(() => result.value === 'not_covered');
-const partLines = computed(() => props.claim?.order.partLines ?? []);
-const warrantyLines = computed(() => (props.claim?.order.warrantyLines ?? []).filter((line) => line.eligible));
-// A backend that does not send the lines yet keeps the old part picker.
+// Warranty covers workmanship only, so only the labor lines can be named as faulty.
+const warrantyLines = computed(() => (props.claim?.order.warrantyLines ?? []).filter((line) => line.eligible && line.kind !== 'part'));
 const useLines = computed(() => warrantyLines.value.length > 0);
-const lineCount = (line: { invoiceItemId: string | null; quantity: number }) => (line.invoiceItemId ? faultyCounts.value[line.invoiceItemId] : undefined) ?? line.quantity;
-const pickedPartLines = computed(() => warrantyLines.value.filter((line) => line.kind === 'part' && line.invoiceItemId && coveredIds.value.includes(line.id)));
 watch(result, (value) => {
   if (!useLines.value) return;
-  // A workmanship fault starts from the labor lines, a part fault from none: the technician names what is faulty.
-  coveredIds.value = value === 'covered_workmanship' ? warrantyLines.value.filter((line) => line.kind === 'labor').map((line) => line.id) : [];
+  coveredIds.value = value === 'covered_workmanship' ? warrantyLines.value.map((line) => line.id) : [];
 });
 const proofRequired = computed(() => !!props.claim?.visit?.proof?.proofRequired);
 const proofBeforeCount = computed(() => props.claim?.visit?.proof?.beforeCount ?? 0);
 const proofAfterCount = computed(() => props.claim?.visit?.proof?.afterCount ?? 0);
-// FixHome pays the part on a part fault, and "not covered" ends the claim: both need proof.
-const evidenceRequired = computed(() => !proofRequired.value && (notCovered.value || result.value === 'covered_part'));
+// "Not covered" ends the claim, so it needs proof.
+const evidenceRequired = computed(() => !proofRequired.value && notCovered.value);
 const title = computed(
   () =>
     ({
@@ -99,12 +92,10 @@ watch(open, (isOpen) => {
   scheduledAt.value = '';
   declineReason.value = 'busy';
   note.value = '';
-  result.value = 'covered_part';
+  result.value = 'covered_workmanship';
   notCoveredReason.value = 'other_component';
   findings.value = '';
-  faultyIds.value = [];
-  coveredIds.value = [];
-  faultyCounts.value = {};
+  coveredIds.value = warrantyLines.value.map((line) => line.id);
   error.value = '';
   evidence.reset();
 }, { immediate: true });
@@ -131,8 +122,6 @@ async function run(claim: StaffWarrantyClaim, mode: WarrantyActionMode): Promise
       result: result.value,
       ...(notCovered.value ? { notCoveredReasonCode: notCoveredReason.value } : {}),
       ...(useLines.value && !notCovered.value ? { coveredCoverageIds: coveredIds.value } : {}),
-      ...(result.value === 'covered_part' && useLines.value ? { faultyInvoiceItemIds: pickedPartLines.value.map((l) => l.invoiceItemId as string), faultyQuantities: Object.fromEntries(pickedPartLines.value.map((l) => [l.invoiceItemId as string, lineCount(l)])) } : {}),
-      ...(result.value === 'covered_part' && !useLines.value ? { faultyInvoiceItemIds: faultyIds.value, faultyQuantities: Object.fromEntries(partLines.value.filter((l) => faultyIds.value.includes(l.id)).map((l) => [l.id, countOf(l)])) } : {}),
       findings: findings.value.trim(),
       ...(!proofRequired.value ? refs : {}),
     });
@@ -166,16 +155,9 @@ function validate(mode: WarrantyActionMode): string {
     if (findings.value.trim().length < MIN_TEXT) return `Vui lòng mô tả kết quả kiểm tra ít nhất ${MIN_TEXT} ký tự.`;
     if (useLines.value && !notCovered.value) {
       if (!coveredIds.value.length) return 'Chọn ít nhất một hạng mục bảo hành bị lỗi.';
-      if (result.value === 'covered_part' && !pickedPartLines.value.length) return 'Lỗi linh kiện cần chọn ít nhất một linh kiện bị hỏng.';
-      if (pickedPartLines.value.some((l) => !Number.isInteger(lineCount(l)) || lineCount(l) < 1 || lineCount(l) > l.quantity)) return 'Số cái bị hỏng phải từ 1 đến số lượng đã dùng.';
     }
-    if (!useLines.value && result.value === 'covered_part' && !faultyIds.value.length) return 'Chọn ít nhất một linh kiện bị hỏng.';
-    const badCount = !useLines.value && partLines.value.some((l) => faultyIds.value.includes(l.id) && (!Number.isInteger(countOf(l)) || countOf(l) < 1 || countOf(l) > l.quantity));
-    if (!useLines.value && result.value === 'covered_part' && badCount) return 'Số cái bị hỏng phải từ 1 đến số lượng đã dùng.';
     if (evidenceRequired.value && !evidence.photos.value.length) {
-      return notCovered.value
-        ? 'Cần ít nhất một ảnh làm bằng chứng khi kết luận không bảo hành.'
-        : 'Cần ít nhất một ảnh linh kiện hỏng khi kết luận lỗi linh kiện.';
+      return 'Cần ít nhất một ảnh làm bằng chứng khi kết luận không bảo hành.';
     }
   }
   if (mode === 'complete') {
@@ -279,7 +261,7 @@ async function submit() {
         <fieldset class="space-y-1.5">
           <legend class="text-xs font-medium text-ink-700 mb-1">Kết luận đề xuất</legend>
           <label
-            v-for="(label, value) in inspectionResultLabels"
+            v-for="(label, value) in selectableInspectionLabels"
             :key="value"
             class="flex items-center gap-2 p-2.5 rounded-[var(--radius-sm)] border border-ink-300 text-xs cursor-pointer"
             :class="result === value ? 'border-brand-600 bg-brand-50' : ''"
@@ -297,32 +279,7 @@ async function submit() {
             :class="coveredIds.includes(line.id) ? 'border-brand-600 bg-brand-50' : ''"
           >
             <input v-model="coveredIds" type="checkbox" :value="line.id" />
-            <span class="min-w-0 flex-1"><span class="mr-1 text-ink-500">{{ line.kind === 'part' ? 'Linh kiện' : 'Công sửa' }} ·</span>{{ line.name }}</span>
-            <span v-if="!(line.kind === 'part' && line.invoiceItemId && coveredIds.includes(line.id) && line.quantity > 1)" class="font-num text-ink-500">{{ line.kind === 'part' ? `× ${line.quantity}` : '' }}</span>
-            <span v-else class="flex items-center gap-1 font-num text-ink-700" data-testid="faulty-quantity">
-              <span class="text-ink-500">Hỏng</span>
-              <input v-model.number="faultyCounts[line.invoiceItemId as string]" type="number" min="1" :max="line.quantity" :placeholder="String(line.quantity)" class="w-14 h-7 px-1 text-center rounded-[var(--radius-sm)] border border-ink-300" :aria-label="`Số cái hỏng của ${line.name}`" />
-              <span class="text-ink-500">/ {{ line.quantity }}</span>
-            </span>
-          </label>
-        </fieldset>
-        <fieldset v-else-if="!useLines && result === 'covered_part'" class="space-y-1.5" data-testid="faulty-lines">
-          <legend class="text-xs font-medium text-ink-700 mb-1">Linh kiện nào bị hỏng?</legend>
-          <p v-if="!partLines.length" class="text-xs text-ink-500">Đơn gốc không có linh kiện. Hãy chọn kết luận khác.</p>
-          <label
-            v-for="line in partLines"
-            :key="line.id"
-            class="flex items-center gap-2 p-2.5 rounded-[var(--radius-sm)] border border-ink-300 text-xs cursor-pointer"
-            :class="faultyIds.includes(line.id) ? 'border-brand-600 bg-brand-50' : ''"
-          >
-            <input v-model="faultyIds" type="checkbox" :value="line.id" />
-            <span class="min-w-0 flex-1">{{ line.name }}</span>
-            <span v-if="!(faultyIds.includes(line.id) && line.quantity > 1)" class="font-num text-ink-500">× {{ line.quantity }}</span>
-            <span v-else class="flex items-center gap-1 font-num text-ink-700" data-testid="faulty-quantity">
-              <span class="text-ink-500">Hỏng</span>
-              <input v-model.number="faultyCounts[line.id]" type="number" min="1" :max="line.quantity" :placeholder="String(line.quantity)" class="w-14 h-7 px-1 text-center rounded-[var(--radius-sm)] border border-ink-300" :aria-label="`Số cái hỏng của ${line.name}`" />
-              <span class="text-ink-500">/ {{ line.quantity }}</span>
-            </span>
+            <span class="min-w-0 flex-1"><span class="mr-1 text-ink-500">Công sửa ·</span>{{ line.name }}</span>
           </label>
         </fieldset>
         <div v-if="notCovered" class="space-y-1">

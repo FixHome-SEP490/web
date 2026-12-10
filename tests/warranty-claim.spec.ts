@@ -334,16 +334,4 @@ describe('next step helpers', () => {
     expect(customerNextStep({ status: 'resolved' }).tone).toBe('success');
   });
 
-  it('says whether the replacement part still blocks the technician', async () => {
-    const { claimPartsPending, technicianNextStep } = await import('../src/utils/warranty-claim');
-    const request = (status: string, usageStatus: string) => ({ partRequest: { status, items: [{ usageStatus }] } });
-    expect(claimPartsPending({})).toBe(false);
-    expect(claimPartsPending(request('cancelled', 'pending'))).toBe(false);
-    expect(claimPartsPending(request('ready', 'pending'))).toBe(true);
-    expect(claimPartsPending(request('received', 'pending'))).toBe(true);
-    expect(claimPartsPending(request('received', 'used'))).toBe(false);
-    expect(technicianNextStep({ status: 'in_progress', ...request('received', 'pending') }).title).toBe('Nhận linh kiện thay thế');
-    expect(technicianNextStep({ status: 'in_progress', ...request('received', 'used') }).title).toBe('Báo đã bảo hành xong');
-    expect(technicianNextStep({ status: 'inspected' }).urgent).toBe(false);
-  });
 });

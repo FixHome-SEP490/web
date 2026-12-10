@@ -9,12 +9,11 @@ import { REPAIR_FAILURE_REASONS, type RepairFailureReason } from '../../api/visi
 import { ALLOWED_MEDIA_MIME_TYPES, MAX_MEDIA_SIZE_BYTES } from '../../api/media.api';
 import { userFacingError } from '../../utils/user-facing-error';
 
-const props = defineProps<{ orderId: string; parts: Array<{ id: string; label: string }>; partsReady: boolean }>();
+const props = defineProps<{ orderId: string }>();
 const emit = defineEmits<{ close: []; reported: [] }>();
 const api = inject(failedRepairKey, blockedFailedRepair);
 const reason = ref<RepairFailureReason | ''>('');
 const note = ref('');
-const dispositions = ref<Record<string, 'installed' | 'returned' | ''>>({});
 const photos = ref<Array<{ id: number; file: File; url: string; evidenceId: string | null; error: string }>>([]);
 const busy = ref(false);
 const uploading = ref(false);
@@ -29,8 +28,8 @@ let nextId = 0;
 let disposed = false;
 let previousFocus: HTMLElement | null = null;
 let previousOverflow = '';
-const ready = computed(() => api.available && props.partsReady && !!reason.value && !busy.value && !uploading.value && !uncertain.value
-  && props.parts.every(part => !!dispositions.value[part.id]) && photos.value.every(photo => !!photo.evidenceId));
+const ready = computed(() => api.available && !!reason.value && !busy.value && !uploading.value && !uncertain.value
+  && photos.value.every(photo => !!photo.evidenceId));
 
 function close() { if (!busy.value && !uploading.value) emit('close'); }
 async function closeCamera() {
@@ -113,7 +112,6 @@ async function confirm() {
     await api.report(props.orderId, { reason: reason.value,
       ...(note.value.trim() ? { note: note.value.trim() } : {}),
       photoEvidenceIds: photos.value.map(photo => photo.evidenceId!),
-      parts: props.parts.map(part => ({ partRequestId: part.id, outcome: dispositions.value[part.id] as 'installed' | 'returned' })),
     });
     if (!disposed) emit('reported');
   } catch (err) {
@@ -156,9 +154,6 @@ async function reconcile() {
           <p v-if="uploading" role="status" class="text-sm text-ink-600">Đang tải ảnh…</p>
           <TransitionGroup v-if="photos.length" name="fh-list" tag="ul" class="grid grid-cols-3 gap-2"><li v-for="(photo, index) in photos" :key="photo.id" class="min-w-0 transition-all duration-150"><img :src="photo.url" :alt="`Ảnh chứng cứ ${index + 1}`" class="aspect-square w-full rounded-xl object-cover" /><button type="button" :aria-label="`Xóa ảnh ${index + 1}`" :disabled="uploading || busy || uncertain" class="flex min-h-11 w-full items-center justify-center gap-1 rounded-lg text-sm text-ink-700 hover:text-danger-700 transition-colors focus-visible:ring-2 focus-visible:ring-brand-600" @click="remove(photo.id)"><Trash2 :size="16" />Xóa</button><p v-if="photo.error" role="alert" class="break-words text-xs text-danger-700">{{ photo.error }}</p><FhButton v-if="photo.error" variant="secondary" size="md" :disabled="uploading || uncertain" @click="retry(photo.id)">Thử lại</FhButton></li></TransitionGroup>
         </fieldset>
-        <fieldset v-if="parts.length" :disabled="busy || uncertain" class="space-y-3" data-testid="repair-failed-parts"><legend class="mb-2 text-sm font-semibold text-ink-900">Linh kiện đã nhận của máy này</legend><label v-for="part in parts" :key="part.id" class="block space-y-2 text-sm text-ink-800"><span class="break-words">{{ part.label }}</span><select v-model="dispositions[part.id]" required class="min-h-11 w-full rounded-xl border border-ink-300 bg-white px-3 focus:outline-none focus:ring-2 focus:ring-brand-600"><option :value="undefined" disabled>Chọn tình trạng linh kiện</option><option value="installed">Đã lắp</option><option value="returned">Chưa lắp, cần khai trả</option></select></label></fieldset>
-        <p v-if="!partsReady" role="alert" class="text-sm text-danger-700">Chưa kiểm tra được linh kiện của máy. Đóng và tải lại công việc trước khi báo.</p>
-        <p class="rounded-xl bg-warning-50 p-3 text-sm text-warning-800">Khai trả chưa xác nhận kho đã nhận; Quản lý Dịch vụ xác nhận số lượng thực tế. Lịch sử các máy khác được giữ nguyên.</p>
         <p v-if="error" role="alert" class="text-sm text-danger-700">{{ error }}</p>
         <FhButton v-if="canReconcile" variant="secondary" size="md" :disabled="busy || uploading" :loading="busy" data-testid="repair-failed-reconcile" @click="reconcile">Kiểm tra kết quả</FhButton>
         <footer class="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end"><FhButton variant="secondary" size="md" :disabled="busy || uploading" @click="close">Quay lại</FhButton><FhButton variant="danger" size="md" :disabled="!ready" :loading="busy" data-testid="repair-failed-confirm" @click="confirm">Xác nhận không sửa được</FhButton></footer>

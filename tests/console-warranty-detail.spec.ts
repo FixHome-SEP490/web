@@ -123,16 +123,6 @@ describe('service manager warranty claim page', () => {
     expect(button(wrapper, 'Xét không phản hồi')).toBeTruthy();
   });
 
-  it('shows the warranty part with the faulty-part inspection and who pays', async () => {
-    const wrapper = await mountPage(claim({}, {
-      partRequest: { id: 'pr-1', status: 'requested', chargeTechnician: true, faultyInspectionResult: 'installation', faultyInspectionNote: 'Đấu sai cực dây nguồn', faultyInspectionEvidence: ['https://cdn.test/f.jpg'], faultyInspectedAt: '2026-11-02T01:00:00.000Z', items: [{ id: 'i1', name: 'Board X', quantity: 1, unitPrice: 700000, usageStatus: 'pending' }] },
-    }));
-    const text = wrapper.text();
-    expect(text).toContain('Do lắp đặt, kỹ thuật viên trả tiền');
-    expect(text).toContain('Kỹ thuật viên');
-    expect(text).toContain('Đấu sai cực dây nguồn');
-  });
-
   it('offers the next decision for the state of the claim, to a service manager only', async () => {
     const approve = await mountPage(claim({ status: 'inspected' }));
     expect(button(approve, 'Duyệt kết luận')).toBeTruthy();

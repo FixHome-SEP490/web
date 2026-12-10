@@ -37,7 +37,6 @@ export interface FailedRepairReport {
   reason: RepairFailureReason;
   note?: string;
   photoEvidenceIds: string[];
-  parts: Array<{ partRequestId: string; outcome: 'installed' | 'returned' }>;
 }
 export interface FailedRepairIncident {
   bookingId: string;

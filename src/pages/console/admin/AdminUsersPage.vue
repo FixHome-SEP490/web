@@ -13,7 +13,6 @@ import { CONSOLE_LOAD_ERROR, consoleField, consoleLabel } from '../../../compone
 import { userFacingError } from '../../../utils/user-facing-error';
 import { validateEmail, validateFullName } from '../../../utils/input-validation';
 import { adminControlsApi } from '../../../api/admin-controls.api';
-import { warehousesApi, type Warehouse } from '../../../api/warehouses.api';
 import {
   adminUsersApi,
   type AdminUserRecord,
@@ -220,7 +219,6 @@ async function openDetail(row: AdminUserRecord) {
   detailUser.value = row;
   detailError.value = '';
   resetDetailActions();
-  if (row.role.toUpperCase() === 'SERVICE_MANAGER') void loadWarehouses();
   detailLoading.value = true;
   try {
     const fresh = await adminUsersApi.getUser(row.id);
@@ -241,9 +239,6 @@ function resetDetailActions() {
   notifyTitle.value = '';
   notifyMessage.value = '';
   detailNotice.value = null;
-  assignWarehouseId.value = '';
-  warehouses.value = [];
-  warehouseError.value = '';
 }
 function askToggleFromDetail() {
   if (!detailUser.value || !canToggleStatus(detailUser.value.status)) return;
@@ -268,37 +263,6 @@ async function sendDirectNotice() {
   }
 }
 
-// BUG 173: which warehouses a service manager is responsible for, and handing one more over.
-const warehouses = ref<Warehouse[]>([]);
-const warehouseError = ref('');
-const assignWarehouseId = ref('');
-const assigning = ref(false);
-const managedWarehouses = computed(() => warehouses.value.filter((w) => w.responsibleUserId === detailUser.value?.id));
-const otherWarehouses = computed(() => warehouses.value.filter((w) => w.responsibleUserId !== detailUser.value?.id && w.status === 'active'));
-async function loadWarehouses() {
-  warehouseError.value = '';
-  try {
-    warehouses.value = await warehousesApi.list();
-  } catch (reason) {
-    warehouseError.value = getErrorMessage(reason, 'Chưa tải được danh sách kho.');
-  }
-}
-async function assignWarehouse() {
-  const user = detailUser.value;
-  if (!user || !assignWarehouseId.value || assigning.value) return;
-  assigning.value = true;
-  detailNotice.value = null;
-  try {
-    const updated = await warehousesApi.update(assignWarehouseId.value, { responsibleUserId: user.id });
-    warehouses.value = warehouses.value.map((w) => (w.id === updated.id ? updated : w));
-    detailNotice.value = { tone: 'success', text: `Đã giao ${updated.name} cho ${user.fullName || user.email}.` };
-    assignWarehouseId.value = '';
-  } catch (reason) {
-    detailNotice.value = { tone: 'error', text: getErrorMessage(reason, 'Chưa giao được kho, vui lòng thử lại.') };
-  } finally {
-    assigning.value = false;
-  }
-}
 
 const formatDateTime = (value?: string | null) => {
   if (!value) return '—';
@@ -532,22 +496,6 @@ async function handleCreateTechnician() {
             <p v-if="detailLoading" class="text-sm text-ink-500" role="status">Đang tải thông tin mới nhất…</p>
             <p v-if="detailError" class="text-sm text-danger-600" role="alert">{{ detailError }}</p>
             <p v-if="detailNotice" :role="detailNotice.tone === 'error' ? 'alert' : 'status'" data-testid="user-detail-notice" class="rounded-[var(--radius-sm)] border px-3 py-2 text-sm" :class="detailNotice.tone === 'error' ? 'border-danger-200 bg-danger-50 text-danger-800' : 'border-success-200 bg-success-50 text-success-800'">{{ detailNotice.text }}</p>
-
-            <section v-if="detailUser.role.toUpperCase() === 'SERVICE_MANAGER'" class="space-y-2" aria-label="Kho phụ trách">
-              <h4 class="text-sm font-semibold text-ink-900">Kho phụ trách</h4>
-              <p v-if="warehouseError" class="text-sm text-danger-600" role="alert">{{ warehouseError }}</p>
-              <ul v-else-if="managedWarehouses.length" class="space-y-1 text-sm text-ink-800" data-testid="user-detail-warehouses">
-                <li v-for="w in managedWarehouses" :key="w.id">{{ w.name }}</li>
-              </ul>
-              <p v-else class="text-sm text-ink-500">Chưa phụ trách kho nào.</p>
-              <div v-if="otherWarehouses.length" class="flex gap-2">
-                <select v-model="assignWarehouseId" :class="[consoleField, 'min-w-0 flex-1']" aria-label="Chọn kho để giao" data-testid="user-detail-assign-select">
-                  <option value="" disabled>Chọn kho để giao</option>
-                  <option v-for="w in otherWarehouses" :key="w.id" :value="w.id">{{ w.name }}</option>
-                </select>
-                <FhButton size="sm" :disabled="!assignWarehouseId" :loading="assigning" data-testid="user-detail-assign" @click="assignWarehouse">Giao kho</FhButton>
-              </div>
-            </section>
 
             <form class="space-y-2" aria-label="Gửi thông báo" @submit.prevent="sendDirectNotice">
               <h4 class="text-sm font-semibold text-ink-900">Gửi thông báo cho tài khoản này</h4>

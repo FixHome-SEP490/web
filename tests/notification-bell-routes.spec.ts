@@ -50,7 +50,7 @@ describe('Notification bell role-safe references', () => {
     expect(get).not.toHaveBeenCalled();
   });
 
-  it.each(['CASH_DISPUTE', 'BOOKING_CANCELLED', 'PART_REQUEST_READY', 'CHAT_MESSAGE'])(
+  it.each(['CASH_DISPUTE', 'BOOKING_CANCELLED', 'CHAT_MESSAGE'])(
     'gives the SUPPORT_CASE reference precedence over %s', async type => {
       const get = vi.spyOn(apiClient, 'get');
       await clickNotice('ADMIN', notification({ type, referenceType: 'support_case', referenceId: 'case/other?x=1#detail' }),
@@ -67,9 +67,6 @@ describe('Notification bell role-safe references', () => {
   });
 
   it.each([
-    ['SERVICE_MANAGER', 'PART_RETURN_DECLARED', 'PART_REQUEST', 'part-1', '/console/part-returns'],
-    ['ADMIN', 'PART_RETURN_DECLARED', 'PART_REQUEST', 'part-1', '/console/part-requests'],
-    ['SERVICE_MANAGER', 'PART_REQUEST_READY', 'PART_REQUEST', 'part-1', '/console/part-requests'],
     ['ADMIN', 'BOOKING_CREATED', 'BOOKING', 'booking-1', '/console/orders'],
     ['SERVICE_MANAGER', 'ORDER_CANCELLED', 'SERVICE_ORDER', 'order-1', '/console/cancellations'],
     ['ADMIN', 'ORDER_CANCELLED', 'SERVICE_ORDER', 'order-1', '/console/orders/order-1'],
@@ -90,13 +87,6 @@ describe('Notification bell role-safe references', () => {
     ['CUSTOMER', 'WARRANTY_VISIT_RESCHEDULED', 'SERVICE_ORDER', 'order-1', '/app/orders/order-1'],
   ])('keeps %s %s %s on an accessible target', async (role, type, referenceType, referenceId, expected) => {
     await clickNotice(role, notification({ type, referenceType, referenceId }), expected);
-  });
-
-  it.each(['TECHNICIAN', 'CUSTOMER'])('resolves PART_REQUEST_READY through its authorized parent for %s', async role => {
-    const get = vi.spyOn(apiClient, 'get').mockResolvedValue({ data: { data: { id: 'part-1', serviceOrderId: 'order-1' } } });
-    await clickNotice(role, notification({ type: 'PART_REQUEST_READY', referenceType: 'PART_REQUEST', referenceId: 'part-1' }),
-      role === 'TECHNICIAN' ? '/tech/jobs/order-1' : '/app/orders/order-1');
-    expect(get).toHaveBeenCalledWith('/part-requests/part-1');
   });
 
   it.each(['SERVICE_MANAGER', 'ADMIN'])('opens the check-in face review page for %s', async role => {

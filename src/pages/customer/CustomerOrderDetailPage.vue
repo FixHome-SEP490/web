@@ -35,7 +35,6 @@ import { claimLineLabel, coverageKindLabel, describeCoverage, ordersApi, type Se
 import { bookingsApi, type BookingItem } from '../../api/bookings.api';
 import RebookDialog from '../../components/customer/RebookDialog.vue';
 import { invoiceVoucherLines, orderBilling, paymentChannels } from '../../utils/order-billing';
-import { partRequestsApi, type PartRequest } from '../../api/part-requests.api';
 import { customerWalletApi } from '../../api/customer-wallet.api';
 import { fundedCheckoutApi } from '../../api/funded-checkout.api';
 import { cashIntentsApi, type CashIntentCapability } from '../../api/cash-intents.api';
@@ -44,9 +43,6 @@ import type { VoucherCheckoutPreview } from '../../api/vouchers.api';
 import { userFacingError } from '../../utils/user-facing-error';
 import { pendingPaymentCashNotice } from '../../utils/pending-payment-cash-notice';
 import { canDecideOfficialQuotation } from '../../utils/quotation-decision';
-import { isPartsSourceUnavailable } from '../../utils/parts-sourcing';
-import { useQuotationPartsSourcing } from '../../composables/useQuotationPartsSourcing';
-import QuotationPartsSourcingNote from '../../components/QuotationPartsSourcingNote.vue';
 import { reviewsApi, type Review } from '../../api/reviews.api';
 import { useChatStore } from '../../stores/chat.store';
 import OrderComplaintPanel from '../../components/customer/OrderComplaintPanel.vue';
@@ -273,8 +269,7 @@ const filteredEvidences = computed(() => {
   return evidences.value;
 });
 
-const partRequests = ref<PartRequest[]>([]);
-const billing = computed(() => orderBilling(order.value, invoice.value, additionalCosts.value, partRequests.value));
+const billing = computed(() => orderBilling(order.value, invoice.value, additionalCosts.value));
 const laborItems = computed(() => billing.value.items.filter(item => item.type.toUpperCase() === 'LABOR'));
 const partsItems = computed(() => billing.value.items.filter(item => item.type.toUpperCase() !== 'LABOR'));
 const shownLaborTotal = computed(() => billing.value.labor);
@@ -291,9 +286,6 @@ const closeLightbox = () => {
 };
 
 const canDecideQuotation = computed(() => !oldFinanceReview.value && canDecideOfficialQuotation(order.value));
-// F3 (CUSTOMER 72): parts no warehouse holds keep the quote from being approved; say so before the click.
-const { sourcing: quoteSourcing, checking: quoteSourcingChecking, refresh: refreshQuoteSourcing } = useQuotationPartsSourcing(() => order.value?.quotation);
-const quotePartsUnavailable = computed(() => quoteSourcing.value?.status === 'unavailable');
 
 // Additional Cost (Chi phí phát sinh)
 const additionalCosts = ref<AdditionalCostRecord[]>([]);
@@ -402,7 +394,6 @@ interface CustomerOrderBundle {
   booking?: BookingItem | null;
   review?: Review | null;
   costs?: AdditionalCostRecord[];
-  parts?: PartRequest[];
   warranties?: OrderWarrantyRecord[];
   claims?: WarrantyClaimView[];
   financialReadReady: boolean;
@@ -437,8 +428,8 @@ async function fetchOrderBundle(kinds?: OrderChangeKind[]): Promise<CustomerOrde
   const waitingForTechnician = ['ACCEPTED', 'EN_ROUTE'].includes(String(data.status).toUpperCase()) && !data.technician;
   // Every read below needs only the order, so they go out together: the page used to wait for each in turn
   // (about 8 s on a completed order, 12/11/2026). Each one still decides on its own whether to read or keep.
-  const [invoice, settlement, evidences, booking, review, costs, warranties, claims, parts] = await Promise.all([
-    touched('invoice', 'cash', 'quotation', 'additional_cost', 'part') ? optional(() => ordersApi.getInvoice(orderId)) : previous?.invoice,
+  const [invoice, settlement, evidences, booking, review, costs, warranties, claims] = await Promise.all([
+    touched('invoice', 'cash', 'quotation', 'additional_cost') ? optional(() => ordersApi.getInvoice(orderId)) : previous?.invoice,
     touched('cash', 'invoice') ? optional(() => ordersApi.getCashSettlement(orderId)) : previous?.settlement,
     // Before and after photos from the technician.
     touched('evidence', 'arrival') ? ordersApi.getEvidence(orderId).catch((): OrderEvidence[] => []) : (previous?.evidences ?? []),
@@ -448,13 +439,12 @@ async function fetchOrderBundle(kinds?: OrderChangeKind[]): Promise<CustomerOrde
     data.status === 'COMPLETED' ? (all || previous?.review === undefined ? optional(() => reviewsApi.getByOrder(orderId)) : previous.review) : undefined,
     // Additional costs exist only once the repair started.
     data.status === 'UNDER_REPAIR' || data.status === 'COMPLETED'
-      ? touched('additional_cost', 'part') ? optional(() => ordersApi.getAdditionalCosts(orderId)) : previous?.costs
+      ? touched('additional_cost') ? optional(() => ordersApi.getAdditionalCosts(orderId)) : previous?.costs
       : undefined,
     completed
       ? touched('warranty') ? optional(async () => (await ordersApi.getOrderWarranties(orderId)) as OrderWarrantyRecord[]) : previous?.warranties
       : undefined,
     completed ? (touched('warranty') ? optional(() => ordersApi.getOrderWarrantyClaims(orderId)) : previous?.claims) : undefined,
-    touched('part', 'invoice', 'quotation', 'additional_cost') ? optional(() => partRequestsApi.getByOrderId(orderId)) : previous?.parts,
   ]);
   return {
     order: data,
@@ -465,8 +455,7 @@ async function fetchOrderBundle(kinds?: OrderChangeKind[]): Promise<CustomerOrde
     booking,
     review,
     costs,
-    parts,
-    financialReadReady: invoice !== undefined && parts !== undefined && (!['UNDER_REPAIR', 'COMPLETED'].includes(data.status) || costs !== undefined),
+    financialReadReady: invoice !== undefined && (!['UNDER_REPAIR', 'COMPLETED'].includes(data.status) || costs !== undefined),
     warranties,
     claims,
   };
@@ -495,7 +484,6 @@ function applyOrderBundle(bundle: CustomerOrderBundle) {
   if (bundle.booking) bookingDetails.value = bundle.booking;
   if (bundle.review !== undefined) existingReview.value = bundle.review;
   if (bundle.costs) additionalCosts.value = bundle.costs;
-  if (bundle.parts) partRequests.value = bundle.parts;
   if (bundle.warranties) orderWarranties.value = bundle.warranties;
   if (bundle.claims) warrantyClaims.value = bundle.claims;
 }
@@ -627,14 +615,7 @@ const handleApproveQuotation = async () => {
     failure = error;
   }
   try {
-    if (isPartsSourceUnavailable(failure)) {
-      // A definite refusal: nothing was approved, the quote is still waiting. Show why and the missing parts.
-      quotationCheckId.value = null;
-      quotationFeedback.value = { type: 'error', text: userFacingError(failure, 'Chưa có kho FixHome nào đủ linh kiện nên chưa duyệt được báo giá.') };
-      await refreshQuoteSourcing();
-    } else {
-      await confirmQuotationApproval(quotationId, false, failure);
-    }
+    await confirmQuotationApproval(quotationId, false, failure);
   } finally {
     actionLoading.value = false;
     quotationPending.value = false;
@@ -1116,7 +1097,7 @@ const notQuotedYet = computed(
     additionalCosts.value.length === 0 && !invoice.value,
 );
 const additionalCostTotal = (cost: AdditionalCostRecord) =>
-  Number(cost.totalLaborDelta) + Number(cost.totalPartsDelta) + Number(cost.shippingFee || 0);
+  Number(cost.totalLaborDelta) + Number(cost.totalPartsDelta);
 const additionalCostLabels: Record<AdditionalCostRecord['status'], string> = {
   PENDING_APPROVAL: 'Chờ bạn duyệt',
   APPROVED: 'Đã duyệt',
@@ -1982,7 +1963,6 @@ const parsedReview = computed(() => {
           v-if="canDecideQuotation || quotationFeedback || quotationPending || quotationCheckId"
           class="border-t border-brand-100 bg-brand-50/50 p-4 sm:p-5 space-y-3"
         >
-          <QuotationPartsSourcingNote v-if="canDecideQuotation" :sourcing="quoteSourcing" audience="customer" :checking="quoteSourcingChecking" @recheck="refreshQuoteSourcing" />
           <div v-if="canDecideQuotation" class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div class="space-y-0.5">
               <p class="text-sm font-semibold text-brand-900">Xác nhận báo giá dịch vụ</p>
@@ -1992,7 +1972,7 @@ const parsedReview = computed(() => {
               <FhButton variant="secondary" size="md" :disabled="actionLoading || !!quotationCheckId" @click="handleRejectQuotation">
                 Từ chối báo giá
               </FhButton>
-              <FhButton variant="primary" size="md" :disabled="actionLoading || !!quotationCheckId || quotePartsUnavailable" :loading="quotationPending" data-testid="quotation-approve" @click="handleApproveQuotation">
+              <FhButton variant="primary" size="md" :disabled="actionLoading || !!quotationCheckId" :loading="quotationPending" data-testid="quotation-approve" @click="handleApproveQuotation">
                 Duyệt báo giá
               </FhButton>
             </div>

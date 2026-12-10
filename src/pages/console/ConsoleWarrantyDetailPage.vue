@@ -5,7 +5,6 @@ import {
   AlertCircle,
   AlertTriangle,
   Ban,
-  Boxes,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -21,7 +20,6 @@ import {
   Layers,
   MapPin,
   MessageSquare,
-  PackageCheck,
   Phone,
   Receipt,
   ShieldCheck,
@@ -46,11 +44,6 @@ import {
   managerClaimDisplayMeta,
   claimOutcomeLabels,
   declineReasonLabels,
-  faultyInspectionLabels,
-  faultyPartStatusLabels,
-  faultyPartStatusTones,
-  faultyReceivedText,
-  faultyToneClasses,
   inspectionResultLabels,
   coverageStanding,
   invoiceLineTypeLabels,
@@ -96,15 +89,6 @@ const date = (value: string | null | undefined) => formatSupportDate(value);
 const partSourceLabel = (source: string | null) => (source === 'fixhome' ? 'FixHome' : source === 'technician' ? 'Kỹ thuật viên tự mua' : '');
 const safePhotos = (urls: string[] | null | undefined) => (urls ?? []).filter(isSafeEvidenceLink);
 
-const faultyReturnLabel = computed(() => {
-  const request = detail.value?.partRequest;
-  if (!request) return '';
-  if (request.faultyReturnedAt) return `Đã nộp ${date(request.faultyReturnedAt)}`;
-  if (!request.faultyReturnDueAt) return 'Chờ kỹ thuật viên nhận linh kiện thay thế';
-  const overdue = new Date(request.faultyReturnDueAt).getTime() < Date.now();
-  const charged = request.faultyReturnChargedAt ? ', đã trừ ví kỹ thuật viên' : '';
-  return `${overdue ? 'Quá hạn' : 'Hạn'} ${date(request.faultyReturnDueAt)}${charged}`;
-});
 
 /** The one thing a manager is most likely to do next with this claim. */
 const primary = computed<{ mode: WarrantyDecisionMode; label: string } | null>(() => {
@@ -169,7 +153,6 @@ const warrantyLines = computed(() => {
 const faultyWarranty = computed(() => warrantyLines.value.filter((line) => line.faulty));
 
 const faultyLines = computed(() => (detail.value?.originalJob.lines ?? []).filter((line) => line.faulty));
-const partsValue = computed(() => (detail.value?.partRequest?.items ?? []).reduce((sum, item) => sum + (Number(item.unitPrice) || 0) * (item.quantity || 1), 0));
 const showRefund = computed(() => claim.value?.outcomeCode === 'unfixed' || (claim.value?.refundAmount ?? 0) > 0);
 
 const hasProposal = computed(() => !!visit.value?.proposedResult);
@@ -326,7 +309,7 @@ const historySteps = computed<TimelineStep[]>(() => {
 });
 
 // The technician or customer moved the claim on: read it again in place, no skeleton.
-useLiveOrderRefresh(['warranty', 'part'], async () => {
+useLiveOrderRefresh(['warranty'], async () => {
   if (!claim.value || loading.value) return;
   try {
     claim.value = await warrantyManagerApi.getDetail(claimId.value);
@@ -937,55 +920,6 @@ onMounted(load);
             </ul>
           </div>
 
-          <div v-if="detail.partRequest" class="rounded-xl border border-ink-100 bg-white p-4 shadow-xs sm:p-5" data-testid="warranty-part-card">
-            <h2 class="mb-3 flex items-center gap-2 text-sm font-semibold text-ink-900">
-              <Boxes :size="15" class="text-ink-500" aria-hidden="true" />
-              <span>Linh kiện bảo hành</span>
-            </h2>
-            <div class="space-y-2 text-[13px] text-ink-600">
-              <div v-if="detail.partRequest.faultyInspectionResult" class="flex justify-between gap-2">
-                <span class="text-ink-500">Kết quả kiểm tra (cách cũ)</span>
-                <span class="text-right font-medium text-ink-900">{{ faultyInspectionLabels[detail.partRequest.faultyInspectionResult] }}</span>
-              </div>
-              <div class="flex justify-between gap-2" data-testid="faulty-return-state">
-                <span class="inline-flex items-center gap-1 text-ink-500"><PackageCheck :size="13" /> Nộp linh kiện hỏng</span>
-                <span class="text-right font-medium text-ink-900">{{ faultyReturnLabel }}</span>
-              </div>
-              <div v-if="detail.partRequest.faultyInspectionResult || detail.partRequest.items.some((item) => item.faultyStatus === 'manufacturer_accepted' || item.faultyStatus === 'manufacturer_rejected')" class="flex justify-between gap-2">
-                <span class="text-ink-500">Người trả tiền</span>
-                <span class="font-medium text-ink-900">{{ detail.partRequest.chargeTechnician ? 'Kỹ thuật viên' : 'FixHome' }}</span>
-              </div>
-              <p v-if="detail.partRequest.faultyInspectionNote" class="text-xs text-ink-700 text-pretty">{{ detail.partRequest.faultyInspectionNote }}</p>
-              <ul v-if="detail.partRequest.items.length" class="divide-y divide-ink-100 border-t border-ink-100 pt-2">
-                <li v-for="item in detail.partRequest.items" :key="item.id" class="space-y-1 py-1.5">
-                  <div class="flex justify-between">
-                    <span>{{ item.name }} <span class="font-num text-ink-500">× {{ item.quantity }}</span></span>
-                    <span class="font-num"><FhMoney :amount="item.unitPrice * item.quantity" /></span>
-                  </div>
-                  <div v-if="item.faultyStatus" class="flex flex-wrap items-center gap-2 text-xs">
-                    <span class="inline-flex rounded-[var(--radius-sm)] px-2 py-0.5 font-medium" :class="faultyToneClasses[faultyPartStatusTones[item.faultyStatus]]">{{ faultyPartStatusLabels[item.faultyStatus] }}</span>
-                    <span class="font-num text-ink-600">{{ faultyReceivedText(item) }}</span>
-                  </div>
-                  <p v-if="item.faultyResultNote" class="text-xs text-ink-700 text-pretty">{{ item.faultyResultNote }}</p>
-                </li>
-              </ul>
-              <div v-if="detail.partRequest.items.length" class="flex justify-between border-t border-ink-100 pt-2 font-semibold text-ink-900">
-                <span>Giá trị linh kiện thay thế</span>
-                <span class="font-num"><FhMoney :amount="partsValue" /></span>
-              </div>
-              <div class="grid gap-3 pt-2 sm:grid-cols-2">
-                <div v-if="safePhotos(detail.partRequest.faultyInspectionEvidence).length">
-                  <div class="mb-1 text-xs text-ink-500">Ảnh kiểm tra linh kiện</div>
-                  <WarrantyPhotoStrip :urls="detail.partRequest.faultyInspectionEvidence" label="Ảnh kiểm tra linh kiện hỏng" />
-                </div>
-                <div v-if="safePhotos(detail.partRequest.faultyReturnEvidence).length">
-                  <div class="mb-1 text-xs text-ink-500">Ảnh nộp linh kiện</div>
-                  <WarrantyPhotoStrip :urls="detail.partRequest.faultyReturnEvidence" label="Ảnh nộp linh kiện hỏng" />
-                </div>
-              </div>
-              <p v-if="detail.partRequest.faultyReturnNote" class="text-xs text-ink-700 text-pretty">{{ detail.partRequest.faultyReturnNote }}</p>
-            </div>
-          </div>
         </div>
       </div>
 
