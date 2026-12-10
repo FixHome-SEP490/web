@@ -240,6 +240,8 @@ export interface CancellationRecord {
   orderCode?: string | null;
   /** Reputation points this cancellation cost whoever cancelled (negative), or null when it cost nothing. */
   reputationDelta?: number | null;
+  /** The manager may still grant a Priority Boost for it (customer cancellation after check-in, not yet reviewed). */
+  boostEligible?: boolean;
 }
 
 export interface WarrantyItem {
@@ -735,8 +737,10 @@ export const ordersApi = {
     await apiClient.post(`/service-orders/${orderId}/overrun-release`, body);
   },
 
-  async cancelOrder(orderId: string, reason: string): Promise<Record<string, unknown>> {
-    const res = await apiClient.post<ApiResponse<Record<string, unknown>>>(`/service-orders/${orderId}/cancel`, { reason });
+  /** `onBehalfOfCustomer`: a Service Manager cancels because the customer called in (PO 09/12/2026). */
+  async cancelOrder(orderId: string, reason: string, options?: { onBehalfOfCustomer?: boolean }): Promise<Record<string, unknown>> {
+    const body = options?.onBehalfOfCustomer ? { reason, onBehalfOfCustomer: true } : { reason };
+    const res = await apiClient.post<ApiResponse<Record<string, unknown>>>(`/service-orders/${orderId}/cancel`, body);
     return (res.data?.data || res.data || {}) as Record<string, unknown>;
   },
 

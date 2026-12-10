@@ -2,10 +2,13 @@
 // Change password from the profile, same flow as the mobile Security screen:
 // a code is sent to the account's own email, then the code and the new
 // password set it. Every session ends afterwards, so the user signs in again.
+// Sending the code asks for the same captcha as the forgot-password page (the
+// server requires it from the web), so the box sits on this card too.
 import { computed, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { KeyRound } from 'lucide-vue-next';
 import { FhButton } from '..';
+import TurnstileBox from '../auth/TurnstileBox.vue';
 import { authApi } from '../../api/auth.api';
 import { useAuthStore } from '../../stores/auth';
 import { extractApiErrorMessage, validatePassword } from '../../utils/input-validation';
@@ -22,13 +25,15 @@ const confirmPassword = ref('');
 const busy = ref(false);
 const error = ref('');
 const info = ref('');
+const captcha = ref<InstanceType<typeof TurnstileBox> | null>(null);
 
 async function sendCode() {
   if (!email.value || busy.value) return;
   busy.value = true;
   error.value = '';
   try {
-    await authApi.forgotPassword({ email: email.value });
+    const captchaToken = captcha.value ? await captcha.value.token() : undefined;
+    await authApi.forgotPassword({ email: email.value, captchaToken });
     step.value = 'code';
     info.value = `Đã gửi mã xác nhận tới ${email.value}.`;
   } catch (reason) {
@@ -139,6 +144,7 @@ function cancel() {
         <FhButton type="button" variant="ghost" size="sm" :disabled="busy" @click="cancel">Huỷ</FhButton>
       </div>
     </form>
+    <TurnstileBox ref="captcha" />
     <p v-if="step === 'idle' && error" class="text-xs font-medium text-danger-700 bg-danger-50 p-2 rounded-lg border border-danger-100" role="alert">
       {{ error }}
     </p>

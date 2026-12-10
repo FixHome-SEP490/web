@@ -67,6 +67,22 @@ describe('Cancellations cost points by themselves (console)', () => {
     expect(wrapper.findAll('button').filter((b) => b.text() === 'Cấp Boost')).toHaveLength(1);
   });
 
+  it('follows the server on Boost, including a manager cancellation at the customer request (PO 09/12/2026)', async () => {
+    getCancellationsPage.mockResolvedValue(pageOf([
+      cancellation({ id: 'for-customer', actor: 'service_manager', stateAtCancel: 'en_route', reason: 'Theo yêu cầu của khách: Khách gọi nhờ huỷ', boostEligible: true }),
+      cancellation({ id: 'plain-staff', actor: 'service_manager', stateAtCancel: 'en_route', boostEligible: false }),
+      cancellation({ id: 'server-says-no', stateAtCancel: 'under_repair', boostEligible: false }),
+    ]));
+    reviewCancellation.mockResolvedValue(cancellation({ id: 'for-customer', reviewedByUserId: 'sm-1', boostEligible: false }));
+    const wrapper = await mountPage();
+    const boosts = wrapper.findAll('button').filter((b) => b.text() === 'Cấp Boost');
+    expect(boosts).toHaveLength(1);
+    await boosts[0].trigger('click');
+    await flushPromises();
+    expect(reviewCancellation).toHaveBeenCalledWith('for-customer', { grantPriorityBoost: true });
+    expect(wrapper.text()).toContain('Đã xử lý');
+  });
+
   it('treats a missing amount as nothing deducted', async () => {
     getCancellationsPage.mockResolvedValue(pageOf([cancellation({ reputationDelta: undefined })]));
     const wrapper = await mountPage();
