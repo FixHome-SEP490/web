@@ -133,10 +133,6 @@ export interface ServiceOrderItem {
     averageRating: number | null;
   };
   laborTotal: number;
-  /** Optional read-only delivery policy snapshot; absent fields remain LEGACY. */
-  shippingPolicyVersion?: string | null;
-  customerShippingShare?: number | null;
-  technicianShippingShare?: number | null;
   /** Display only when supplied by an authoritative server read. */
   technicianNetLabor?: number | null;
   partsTotal: number;
@@ -196,12 +192,6 @@ export interface AdditionalCostRecord {
   reason: string;
   totalLaborDelta: number;
   totalPartsDelta: number;
-  fulfillmentMethod?: 'pickup' | 'delivery' | null;
-  shippingFee?: number;
-  /** Optional read-only delivery policy snapshot; absent fields remain LEGACY. */
-  shippingPolicyVersion?: string | null;
-  customerShippingShare?: number | null;
-  technicianShippingShare?: number | null;
   /** Display only when supplied by an authoritative server read. */
   technicianNetLabor?: number | null;
   expiresAt: string;
@@ -517,8 +507,6 @@ function normalizeAdditionalCost(rec: AdditionalCostRecord): AdditionalCostRecor
     status: String(rec.status).toUpperCase() as AdditionalCostRecord['status'],
     totalLaborDelta: Number(rec.totalLaborDelta),
     totalPartsDelta: Number(rec.totalPartsDelta),
-    fulfillmentMethod: rec.fulfillmentMethod || null,
-    shippingFee: Number(rec.shippingFee || 0),
     items: rec.items.map((item) => ({
       ...item,
       type: String(item.type).toLowerCase() === 'labor' ? 'LABOR' : 'PARTS_EQUIPMENT',
@@ -770,8 +758,6 @@ export const ordersApi = {
       reason: string;
       items: QuotationItemPayload[];
       evidenceUrls?: string[];
-      fulfillmentMethod?: 'pickup' | 'delivery';
-      shippingFee?: number;
     },
   ): Promise<AdditionalCostRecord> {
     const payload: Record<string, unknown> = {
@@ -797,9 +783,6 @@ export const ordersApi = {
           partSource,
           partNameSnapshot: (item.partNameSnapshot || item.description).trim(),
         };
-        if (partSource === 'fixhome' && item.partCatalogId) {
-          resItem.partCatalogId = item.partCatalogId;
-        }
         if (item.warrantyDays !== undefined && item.warrantyDays !== null) {
           resItem.warrantyDays = Math.round(Number(item.warrantyDays));
         }
@@ -808,12 +791,6 @@ export const ordersApi = {
     };
     if (body.evidenceUrls && body.evidenceUrls.length > 0) {
       payload.evidenceUrls = body.evidenceUrls;
-    }
-    if (body.fulfillmentMethod) {
-      payload.fulfillmentMethod = body.fulfillmentMethod;
-    }
-    if (body.shippingFee !== undefined && body.shippingFee !== null) {
-      payload.shippingFee = Math.max(0, Math.round(Number(body.shippingFee)));
     }
 
     const res = await apiClient.post<{ data: AdditionalCostRecord }>(
@@ -834,8 +811,6 @@ export const ordersApi = {
       reason: string;
       items: QuotationItemPayload[];
       evidenceUrls?: string[];
-      fulfillmentMethod?: 'pickup' | 'delivery';
-      shippingFee?: number;
     },
   ): Promise<AdditionalCostRecord> {
     const payload: Record<string, unknown> = {
@@ -861,9 +836,6 @@ export const ordersApi = {
           partSource,
           partNameSnapshot: (item.partNameSnapshot || item.description).trim(),
         };
-        if (partSource === 'fixhome' && item.partCatalogId) {
-          resItem.partCatalogId = item.partCatalogId;
-        }
         if (item.warrantyDays !== undefined && item.warrantyDays !== null) {
           resItem.warrantyDays = Math.round(Number(item.warrantyDays));
         }
@@ -872,12 +844,6 @@ export const ordersApi = {
     };
     if (body.evidenceUrls && body.evidenceUrls.length > 0) {
       payload.evidenceUrls = body.evidenceUrls;
-    }
-    if (body.fulfillmentMethod) {
-      payload.fulfillmentMethod = body.fulfillmentMethod;
-    }
-    if (body.shippingFee !== undefined && body.shippingFee !== null) {
-      payload.shippingFee = Math.max(0, Math.round(Number(body.shippingFee)));
     }
 
     const res = await apiClient.post<{ data: AdditionalCostRecord }>(

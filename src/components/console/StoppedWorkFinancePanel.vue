@@ -113,14 +113,7 @@ const reasons = computed(() => result.value?.reasonCodes.map(code => {
         <p v-if="result.evidence.invoices?.length" class="text-ink-800">
           Hóa đơn cần đối chiếu: <span class="font-num font-semibold text-ink-900">{{ result.evidence.invoices.length }}</span>
         </p>
-        <router-link
-          v-if="auth.userRole === 'SERVICE_MANAGER' && (result.evidence.partRequests?.length || result.evidence.partCustodies?.length)"
-          to="/console/part-returns"
-          class="inline-block font-medium text-brand-700 hover:underline"
-        >
-          Kiểm tra linh kiện hoàn trả
-        </router-link>
-        <p class="text-xs text-ink-600">Thông tin chỉ để đối chiếu, chưa thực hiện thu tiền, hoàn tiền hoặc nhận kho. Khách vẫn được đặt lịch mới độc lập.</p>
+        <p class="text-xs text-ink-600">Thông tin chỉ để đối chiếu, chưa thực hiện thu tiền hoặc hoàn tiền. Khách vẫn được đặt lịch mới độc lập.</p>
       </div>
       <p v-else-if="!error && checked" class="text-ink-500">
         Chưa có thông tin đối soát công việc gián đoạn cho đơn này.

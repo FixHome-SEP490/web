@@ -11,7 +11,7 @@ export function readFailedWorkFinance(value: unknown): FailedWorkFinance {
   return { version: 1, state: value.state as FailedWorkFinance['state'], customerPayableVnd: null,
     newCollectionAllowed: false, historicalQuoteOnly: true, reviewRequired: true, refundState: 'NOT_DETERMINED', message: value.message };
 }
-const evidenceKinds = ['invoices', 'payments', 'cashSettlements', 'cashIntents', 'visitPayments', 'voucherReservations', 'voucherClaims', 'voucherLinks', 'voucherFunding', 'partRequests', 'partCustodies'] as const;
+const evidenceKinds = ['invoices', 'payments', 'cashSettlements', 'cashIntents', 'visitPayments', 'voucherReservations', 'voucherClaims', 'voucherLinks', 'voucherFunding'] as const;
 export interface StoppedWorkFinance {
   customer: FailedWorkFinance;
   reasonCodes: string[];

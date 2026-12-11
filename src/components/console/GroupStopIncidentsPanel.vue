@@ -46,7 +46,7 @@ onBeforeUnmount(() => { ++generation; });
       <p v-if="!rows.length" class="text-ink-500">Chưa có biên nhận dừng cả lượt.</p>
       <article v-for="incident in rows" :key="incident.commandId" class="space-y-3 border-t border-ink-100 pt-3" data-testid="group-stop-incident">
         <h3 class="font-medium text-ink-900">Một báo cáo cả lượt · <span class="font-num">{{ vnDateTimeString(incident.recordedAt) }}</span></h3>
-        <p class="text-ink-700">Đã dừng <span class="font-num font-semibold text-ink-900">{{ incident.result.stopped.length }}</span> máy; giữ nguyên <span class="font-num font-semibold text-ink-900">{{ incident.result.preserved.length }}</span> máy. Tiền, báo giá và nghĩa vụ linh kiện cũ được giữ để đối soát; không tự quy trách nhiệm hoặc phát sinh phí.</p>
+        <p class="text-ink-700">Đã dừng <span class="font-num font-semibold text-ink-900">{{ incident.result.stopped.length }}</span> máy; giữ nguyên <span class="font-num font-semibold text-ink-900">{{ incident.result.preserved.length }}</span> máy. Tiền và báo giá cũ được giữ để đối soát; không tự quy trách nhiệm hoặc phát sinh phí.</p>
         <ul class="space-y-1 text-ink-600"><li v-for="proof in incident.contactEvidence" :key="proof.id">{{ proof.after.kind === 'CALL_ATTEMPT' ? 'Lần thử gọi, chưa xác minh kết nối' : 'Thông báo trong ứng dụng' }} · <span class="font-num">{{ vnDateTimeString(proof.createdAt) }}</span></li></ul>
         <ul class="space-y-3">
           <li v-for="(child, index) in incident.children" :key="child.bookingId" class="rounded-[var(--radius-sm)] border border-ink-100 bg-ink-50/60 p-3 space-y-1">
@@ -56,8 +56,7 @@ onBeforeUnmount(() => { ++generation; });
             <div class="flex flex-wrap gap-3"><router-link v-for="(item, caseIndex) in child.cases" :key="item.id" :to="`/console/support/${item.id}`" class="inline-flex min-h-9 items-center font-medium text-brand-700 hover:underline">Hồ sơ máy {{ index + 1 }} · {{ caseIndex + 1 }}</router-link></div>
           </li>
         </ul>
-        <router-link v-if="auth.userRole === 'SERVICE_MANAGER'" to="/console/part-returns" class="inline-flex min-h-9 items-center font-medium text-brand-700 hover:underline">Kiểm tra linh kiện hoàn trả</router-link>
-        <p v-else class="text-ink-600">Quản trị viên xem hồ sơ; xử lý vận hành, tài chính và nhận linh kiện thuộc quyền quản lý dịch vụ hiện có.</p>
+        <p v-if="auth.userRole !== 'SERVICE_MANAGER'" class="text-ink-600">Quản trị viên xem hồ sơ; xử lý vận hành và tài chính thuộc quyền quản lý dịch vụ hiện có.</p>
       </article>
     </template>
     <FhButton variant="secondary" size="md" :disabled="busy" @click="read">{{ error ? 'Thử lại' : 'Kiểm tra hồ sơ mới nhất' }}</FhButton>

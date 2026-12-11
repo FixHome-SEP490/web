@@ -37,11 +37,7 @@ const SERVER_LIMITS: Record<string, { min?: number; max?: number; maxLength?: nu
   'warranty.tech_response_hours': { min: 1, max: 720 },
   'warranty.inspection_hours': { min: 1, max: 720 },
   'warranty.customer_response_hours': { min: 1, max: 720 },
-  'warranty.faulty_return_days': { min: 1, max: 60 },
-  'warranty.faulty_return_reminder_hours': { min: 1, max: 240 },
   'reputation.warranty_violation_points': { min: 1, max: 100 },
-  'part_return.deadline_hours': { min: 1, max: 720 },
-  'part_return.reminder_hours': { min: 1, max: 168 },
   'office.support_phone': { maxLength: 32 },
   'office.max_missed_visits': { min: 1, max: 5 },
   'office.visit_days_ahead': { min: 1, max: 30 },
@@ -77,8 +73,6 @@ const configDefinitions: ConfigDefinition[] = [
   { key: 'additional_cost.approval_ttl_minutes', valueType: 'int', effectStatus: 'STALE_REVIEW', min: 5, max: 1440, description: 'Thời gian chờ khách duyệt chi phí phát sinh (phút).' },
   { key: 'warranty.default_days', valueType: 'int', effectStatus: 'TO_WIRE', min: 0, max: 3650, description: 'Thời hạn bảo hành mặc định (ngày).' },
   { key: 'warranty.max_days', valueType: 'int', effectStatus: 'TO_WIRE', min: 0, max: 3650, description: 'Thời hạn bảo hành tối đa (ngày).' },
-  { key: 'part_return.deadline_hours', valueType: 'int', effectStatus: 'ACTIVE', min: 1, max: 720, description: 'Thời hạn hoàn trả linh kiện FixHome sau khi đóng đơn (giờ, ví dụ 24h hoặc 48h).' },
-  { key: 'part_return.reminder_hours', valueType: 'int', effectStatus: 'ACTIVE', min: 1, max: 168, description: 'Số giờ trước hạn hoàn trả linh kiện để gửi thông báo nhắc kỹ thuật viên.' },
   { key: 'ai.provider', valueType: 'enum', effectStatus: 'TO_WIRE', enumValues: ['stub', 'gemini', 'openai', 'fixhome'], description: 'Nguồn chẩn đoán AI đang dùng.' },
   { key: 'ai.timeout_ms', valueType: 'int', effectStatus: 'TO_WIRE', min: 1000, max: 60000, description: 'Thời gian chờ AI trả lời tối đa (mili giây).' },
   { key: 'ai.rate_limit_per_user_per_hour', valueType: 'int', effectStatus: 'TO_WIRE', min: 1, max: 1000, description: 'Số lần hỏi AI tối đa của mỗi người trong một giờ.' },
@@ -153,7 +147,7 @@ const configRows = computed<ConfigRow[]>(() => {
     };
   });
   const unknownRows = remoteConfigs.value
-    .filter((config) => !knownKeys.has(config.key) && !config.key.startsWith('w3.shipping.'))
+    .filter((config) => !knownKeys.has(config.key))
     .map((config) => ({
       key: config.key,
       value: config.value,

@@ -1131,15 +1131,12 @@ function scrollToAudit() {
                     <div class="flex flex-wrap items-start justify-between gap-2">
                       <div class="min-w-0 space-y-0.5">
                         <p class="font-medium text-ink-900 text-pretty">{{ cost.reason }}</p>
-                        <p class="font-num text-xs text-ink-500">
-                          {{ cost.fulfillmentMethod === 'delivery' ? 'Giao tận nơi (cũ)' : 'Lấy tại kho / Thợ tự mang' }}
-                          <template v-if="cost.decidedAt"> · Quyết định lúc {{ vnDateTimeString(cost.decidedAt) }}</template>
-                        </p>
+                        <p v-if="cost.decidedAt" class="font-num text-xs text-ink-500">Quyết định lúc {{ vnDateTimeString(cost.decidedAt) }}</p>
                       </div>
                       <div class="flex items-center gap-2 shrink-0">
                         <FhStatusPill :status="cost.status" :label="additionalCostStatusLabels[cost.status]" />
                         <span class="font-num font-semibold text-ink-950">
-                          <FhMoney :amount="Number(cost.totalLaborDelta) + Number(cost.totalPartsDelta) + Number(cost.shippingFee || 0)" />
+                          <FhMoney :amount="Number(cost.totalLaborDelta) + Number(cost.totalPartsDelta)" />
                         </span>
                       </div>
                     </div>
@@ -1149,10 +1146,6 @@ function scrollToAudit() {
                           {{ item.description }} · <span class="font-num">{{ item.quantity }} × <FhMoney :amount="item.unitPrice" /></span>
                         </span>
                         <span class="font-num shrink-0 font-medium text-ink-800"><FhMoney :amount="item.lineTotal" /></span>
-                      </li>
-                      <li v-if="Number(cost.shippingFee || 0) > 0" class="flex items-center justify-between gap-3">
-                        <span>Phí giao linh kiện</span>
-                        <span class="font-num shrink-0 font-medium text-ink-800"><FhMoney :amount="Number(cost.shippingFee)" /></span>
                       </li>
                     </ul>
                   </li>

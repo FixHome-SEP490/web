@@ -203,8 +203,6 @@ describe('Service Manager console order timeline', () => {
       reason: 'Thay tụ điện máy lạnh bị phồng',
       totalLaborDelta: 50000,
       totalPartsDelta: 120000,
-      fulfillmentMethod: 'delivery',
-      shippingFee: 10000,
       expiresAt: '2026-11-24T12:00:00.000Z',
       items: [{
         id: 'item-1',

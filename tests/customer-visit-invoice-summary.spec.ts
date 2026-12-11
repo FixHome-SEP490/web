@@ -280,13 +280,10 @@ describe('Customer VisitGroup finalized invoice summary', () => {
     invoices.o1!.items[0].quantity = 2;
     invoices.o1!.items[0].unitPrice = 75000;
     invoices.o1!.items[0].lineTotal = 80000;
-    invoices.o1!.shippingFee = 15000;
     invoices.o1!.technicianPartWarrantyFeeTotal = 5000;
     const w = await open();
     const row = w.get('[data-testid="visit-invoice-row-1"]');
     expect(row.text()).toContain(money(80000));
-    expect(row.text()).toContain('Phí giao linh kiện');
-    expect(row.text()).toContain(money(15000));
     expect(row.text()).toContain('Phí bảo hành linh kiện');
     expect(row.text()).toContain(money(5000));
     expect(row.get('[data-testid="visit-invoice-amount"]').text()).toBe(money(100000));

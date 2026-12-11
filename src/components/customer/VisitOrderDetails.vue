@@ -43,7 +43,7 @@ const canDecide = (cost: AdditionalCostRecord) => !stopped.value && props.detail
   && !props.details.order.completionRequestedAt && cost.status === 'PENDING_APPROVAL'
   && (!cost.expiresAt || new Date(cost.expiresAt).getTime() > Date.now());
 const costTotal = (cost: AdditionalCostRecord) => {
-  const amounts = [billingAmount(cost.totalLaborDelta), billingAmount(cost.totalPartsDelta), billingAmount(cost.shippingFee ?? 0)];
+  const amounts = [billingAmount(cost.totalLaborDelta), billingAmount(cost.totalPartsDelta)];
   return amounts.every(amount => amount !== null) ? amounts.reduce<number>((total, amount) => total + amount!, 0) : null;
 };
 </script>

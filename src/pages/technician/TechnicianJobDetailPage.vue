@@ -36,7 +36,6 @@ import {
   FileText,
   ScanFace,
   Info,
-  PackageCheck,
 } from 'lucide-vue-next';
 import {
   FhButton,
@@ -1809,7 +1808,7 @@ async function interruptionRecorded(result: CustomerContinuation) {
   interruptionByOrder.value[source.serviceOrderId] = result;
   cannotContinueOpen.value = false;
   repairFailedOpen.value = false;
-  notifySuccess(result.workStopped ? 'Đã dừng công việc và nhả phân công. Tiền và linh kiện cũ được đối soát riêng.' : 'Đã ghi nhận gián đoạn. Đơn chưa được hủy; tiền và linh kiện cũ vẫn cần đối soát riêng.');
+  notifySuccess(result.workStopped ? 'Đã dừng công việc và nhả phân công. Tiền cũ được đối soát riêng.' : 'Đã ghi nhận gián đoạn. Đơn chưa được hủy; tiền và linh kiện cũ vẫn cần đối soát riêng.');
   cache.markChanged(affectedBy.orderChange);
   await loadJob(source.serviceOrderId, { silent: true }).catch(() => undefined);
 }
@@ -2219,12 +2218,11 @@ const toggleMore = async () => {
       <p class="text-sm text-ink-600">Ngày ghi nhận: <span class="font-num whitespace-nowrap">{{ vnDateString(historicalJob.createdAt) }}</span></p>
       <p v-if="historicalJob.serviceName" class="text-sm text-ink-700">{{ historicalJob.serviceName }}</p>
       <p v-if="historicalCancelNote(historicalJob)" class="text-sm text-ink-700" data-testid="historical-cancel-note">{{ historicalCancelNote(historicalJob) }}<template v-if="historicalJob.status === 'CANCELLED' && historicalJob.cancelledAt"> · <span class="font-num whitespace-nowrap">{{ vnDateTimeString(historicalJob.cancelledAt) }}</span></template></p>
-      <p v-if="historicalJob.workStopped" class="text-sm text-ink-600">Công việc đã dừng và phân công đã được nhả. Nghĩa vụ tiền và linh kiện cũ được đối soát riêng.</p>
+      <p v-if="historicalJob.workStopped" class="text-sm text-ink-600">Công việc đã dừng và phân công đã được nhả. Nghĩa vụ tiền cũ được đối soát riêng.</p>
       <p class="text-sm text-ink-600">Bạn không còn phụ trách đơn này nên không xem được thông tin của khách.</p>
       <nav class="flex flex-wrap gap-2" aria-label="Tiếp tục công việc">
         <FhButton v-for="sibling in historicalSiblingLinks" :key="sibling.id" size="md" :data-testid="`historical-sibling-${sibling.sequence}`" @click="router.push({ path: `/tech/jobs/${sibling.id}` })">Tiếp tục máy {{ sibling.sequence }}</FhButton>
         <FhButton variant="secondary" size="md" data-testid="historical-jobs" @click="router.push({ path: '/tech/jobs' })">Danh sách công việc</FhButton>
-        <FhButton variant="secondary" size="md" data-testid="historical-part-returns" @click="router.push({ path: '/tech/part-returns', query: { orderId: historicalJob.id } })"><PackageCheck :size="16" class="mr-1.5" />Xem linh kiện cần trả</FhButton>
       </nav>
     </div>
 
