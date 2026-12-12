@@ -52,6 +52,8 @@ const overview = item('Tổng quan', '/console', LayoutDashboard);
 const orders = item('Đơn sửa chữa', '/console/orders', Wrench);
 const officeVisits = item('Lịch hẹn trụ sở', '/console/office-visits', CalendarClock);
 const identityReview = item('Duyệt danh tính', '/console/technicians', UserCheck);
+const technicianDirectory = item('Tra cứu thợ', '/console/directory/technicians', UserSearch, 'user:read_all');
+const customerDirectory = item('Tra cứu khách', '/console/directory/customers', Users, 'user:read_all');
 const profileReview = item('Duyệt hồ sơ', '/console/admin/profile-reviews', ClipboardCheck);
 const skillReview = item('Duyệt kỹ năng', '/console/admin/skill-verifications', Award);
 const support = item('Hỗ trợ và khiếu nại', '/console/support', LifeBuoy);
@@ -80,6 +82,10 @@ export function consoleNavigation(
       {
         group: 'Kỹ thuật viên',
         items: [identityReview, profileReview, officeVisits, skillReview],
+      },
+      {
+        group: 'Tra cứu',
+        items: [technicianDirectory, customerDirectory],
       },
       {
         group: 'Hỗ trợ',

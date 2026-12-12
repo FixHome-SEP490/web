@@ -1,6 +1,6 @@
 # Context repo web — FixHome
 
-> Cập nhật lần cuối: 2026-12-12 16:05 (UTC+7) · Người cập nhật (git): Nguyen Hoai Anh · Nhánh: fixhome-sm-dashboard-kyc-web
+> Cập nhật lần cuối: 2026-12-12 16:11 (UTC+7) · Người cập nhật (git): Nguyen Hoai Anh · Nhánh: fixhome-sm-r3-directory-web
 
 ## 0. Quy tắc cập nhật file này (bắt buộc)
 
@@ -92,6 +92,7 @@ Luật nghiệp vụ gốc nằm ở tài liệu dự án (bản chính thức c
 
 ## 3. Trạng thái hiện tại
 
+- R3 thêm mục Tra cứu cho SM với `/console/directory/technicians` và `/console/directory/customers`. Chỉ hiển thị liên hệ đã che và liên kết được cấp quyền. Tab ẩn hoặc phiên đổi sẽ dọn dữ liệu cũ trước lần đọc mới.
 - Đăng ký kỹ thuật viên: giới hạn kinh nghiệm theo tuổi Việt Nam và ngày sinh hồ sơ KYC; nhãn kinh nghiệm tổng thể độc lập tay nghề từng dịch vụ; cam kết chủ động tại bước cá nhân và gửi hồ sơ (phiên bản 2026-12-11). Điểm khởi tạo 5,0 chỉ hiển thị cho thợ được duyệt, đang hoạt động và chưa có đánh giá thật; không thay đổi xếp hạng.
 
 ### Dashboard vận hành và duyệt hồ sơ kỹ thuật viên R0–R2 (12/12/2026)
@@ -509,6 +510,7 @@ Role trong web là enum viết hoa `UserRole`; `auth.store` đổi role viết t
 
 ## 5. Hợp đồng với repo khác
 
+- R3 đọc năm GET dưới `/service-manager` qua `sm-directory.api.ts`, dùng token và tín hiệu hủy của đúng phiên. Bộ lọc danh tính khách cần `technician:verify`. Nếu lần đọc có bộ lọc bị 403, Web dọn danh sách và drawer rồi thử một GET cơ bản trong cùng phiên. Lịch hiển thị ngày kết thúc loại trừ theo giờ Việt Nam và phân biệt lượt xét cũ. Tích hợp runtime Backend–Web và DEV CHƯA KIỂM CHỨNG.
 - W3 positive-fee conditional terms: GET `/part-requests/:id/delivery/terms`; POST `/terms/consent` cho owning Customer hoặc assigned Technician với `quoteVersion`, `quoteFingerprint`, tổng và share; proposal/actual/evidence là Backend routes nhưng Web hiện không gọi. `recordedConditionalCeilings` gồm đúng `{count, shipping, customer, technician}`; các tổng tiền là chuỗi số nguyên không âm chuẩn và `customer + technician = shipping` được Web kiểm bằng `BigInt`. Snapshot scope `CONDITIONAL_TERMS_ONLY`, `financialExecution=BLOCKED`, `laborBudget=null`, `aggregateBudgetVerified=false`, `paymentVerified=false`; tổng điều khoản chỉ là server-recorded ceiling. Migration `1793466000010-DeliveryConditionalFeeTerms`, DB tests và authenticated Web runtime CHƯA KIỂM CHỨNG.
 
 - W3 physical preview theo Backend source tại PR #197, commit `0b0cf5bf6d478114a777b681e366b1841403a539` (lead cung cấp; controller/service đã đọc): GET `/part-requests/:id/delivery-physical/preview` qua envelope chuẩn. Chỉ owning Customer/active Technician; không SM/Admin. Body `NON_EXECUTABLE_PREVIEW/NON_ATOMIC`, eligibility `PENDING_ASSISTANCE|INELIGIBLE`, reason `LEGACY_OR_NOT_ENROLLED|SCOPE_OR_PARTS_SOURCE_UNVERIFIED|SHIPPING_APPROVAL_SOURCE_UNVERIFIED`, `lastAssessment` nullable có version/status/reason; evidence `NOT_RECORDED|RECORDED_NOT_EXTERNALLY_VERIFIED`. `physicalExecution`, `financialExecution` và actions reserve/issueToCourier/dispatch/technicianReceipt đều `BLOCKED`; `actualCourierCost=null`, `courierPayment=NOT_RECORDED`, blockers bắt buộc vẫn đóng vật lý/tài chính. Không có W3 HTTP POST/PATCH physical command contract cho Web; không gọi proposed operational routes. Runtime shared DEV và migration `1793466000007` NOT VERIFIED; không tạo Backend/DB mới.
@@ -652,11 +654,10 @@ Role trong web là enum viết hoa `UserRole`; `auth.store` đổi role viết t
 - Check-in trên web chỉ dùng vị trí thật của thiết bị; máy không có định vị hoặc chặn quyền vị trí sẽ không check-in được. Sai số và khoảng cách tối đa 5 km do `backend` quyết. Luồng chụp khuôn mặt check-in trên `mobile` CHƯA KIỂM CHỨNG.
 - Màn công việc kỹ thuật viên đã có test tập trung cho ảnh, blocker và nhóm linh kiện; cần browser QA tại 360/390/430/1024 px trở lên để kiểm tra bố cục và thao tác thật. Tích hợp `deferAutoStart`, action khôi phục `startRepair` với Backend và tương đương Mobile CHƯA KIỂM CHỨNG.
 - Thay đổi ngày 07/10/2026 đã qua gate nhưng CHƯA KIỂM CHỨNG bằng mắt trên trình duyệt từng trang.
-
 - Admin voucher DRAFT/PUBLISHED/PAUSED/ARCHIVED và Web tương ứng vẫn cần migration Backend mới, review RLS/quyền truy cập và kiểm thử thật. Không bỏ guard để mở tính năng. Vẫn chưa xác minh checkout voucher bằng tài khoản thật, ảnh riêng tư trên DEV hay E2E toàn VisitGroup.
 - Tích hợp Web T4b + T3c trên nhánh `foxonworld/fixhome-platform-first-web-integration-20261029` giữ cả luồng gián đoạn/đặt lại điền sẵn T4b và nhóm linh kiện lịch sử chỉ đọc T3c; conflict chỉ ở `docs/CONTEXT.md`. Focused và full gate đã chạy; chưa push, chưa release, signed-in E2E, Browser và Backend DEV CHƯA KIỂM CHỨNG. Chi tiết `docs/PLATFORM-FIRST-WEB-INTEGRATION-REVIEW.md`.
-
 ## 9. Nhật ký cập nhật context
+- 2026-12-12 16:11 (UTC+7) | Nguyen Hoai Anh | fixhome-sm-r3-directory-web | Thêm hai trang tra cứu R3 và kiểm thử thay đổi quyền giữa phiên.
 - 2026-12-12 16:05 (UTC+7) | Nguyen Hoai Anh | fixhome-sm-dashboard-kyc-web | Đồng bộ context R0–R2 với luồng đăng ký, cam kết và giới hạn kinh nghiệm kỹ thuật viên đã vào dev.
 - 2026-12-12 10:43 (UTC+7) | Nguyen Hoai Anh | fixhome-sm-dashboard-kyc-web | Ghi nhận checkpoint R0–R2: dashboard vận hành, chứng từ KYC theo phiên nhân viên và xác minh trực tuyến chỉ khi onlineReviewEnabled=true
 - 2026-12-12 00:05 (UTC+7) | truonghoang_11 | hoang_ĐKT | Hoàn thiện giới hạn kinh nghiệm, cam kết thông tin và điểm khởi tạo; thêm kiểm thử hồi quy, chưa chạy migration hay triển khai.
@@ -696,4 +697,3 @@ Role trong web là enum viết hoa `UserRole`; `auth.store` đổi role viết t
 - 2026-11-26 14:30 (UTC+7) | Hgnv11 | dev | PO 26/11: console bảo hành bỏ Phân công/Phân công lại và bộ lọc Chưa có kỹ thuật viên; thợ không còn nút Không nhận được; modal đóng chỉ cho Không được bảo hành khi kết luận not_covered; nút Đóng ẩn với SM đã duyệt claim đang khiếu nại; route chi tiết bảo hành thêm quyền support:read_all
 - 2026-11-26 10:17 (UTC+7) | hoangtruong01 | dev | Sửa thứ tự thời gian và giữ 40 dòng nhật ký mới nhất trong context để qua CI
 - 2026-11-25 22:26 (UTC+7) | Lạc Vỹ | LacVy | Gộp dev (a0eedb4) vào LacVy: giữ nhật ký cả hai bên và giữ nhãn Hỗ trợ và khiếu nại trong console-navigation.ts
-- 2026-11-25 21:37 (UTC+7) | Hgnv11 | dev | Thêm chọn kênh OTP Email/SMS khi đăng ký và thẻ xác thực email/SĐT trong hồ sơ; CHƯA KIỂM CHỨNG với backend thật

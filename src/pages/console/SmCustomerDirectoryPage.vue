@@ -1,0 +1,548 @@
+<script setup lang="ts">
+// Service Manager: read-only look-up of customers (R3-32). The server masks
+// phone and email and omits identity documents, addresses, coordinates,
+// wallets and totals; only the permitted sections are shown and linked.
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { X } from 'lucide-vue-next';
+import ConsoleLoadError from '../../components/console/ConsoleLoadError.vue';
+import ConsolePageHeader from '../../components/console/ConsolePageHeader.vue';
+import ConsolePagination from '../../components/console/ConsolePagination.vue';
+import ConsoleSearch from '../../components/console/ConsoleSearch.vue';
+import ConsoleTable, { type ConsoleColumn } from '../../components/console/ConsoleTable.vue';
+import { CONSOLE_LOAD_ERROR, consoleField } from '../../components/console/console-ui';
+import { bookingStatusLabel, orderStatusLabel } from '../../components/console/console-labels';
+import {
+  smDirectoryApi,
+  type AccountStatus,
+  type CustomerDirectoryDetail,
+  type CustomerDirectoryRow,
+  type IdentityStatus,
+} from '../../api/sm-directory.api';
+import { getHttpStatus } from '../../api/client';
+import { useAuthStore } from '../../stores/auth';
+import { userFacingError } from '../../utils/user-facing-error';
+import { vnDateString, vnDateTimeString } from '../../utils/vn-time';
+
+type LoadState = 'idle' | 'loading' | 'ready' | 'denied' | 'error';
+
+const columns: ConsoleColumn[] = [
+  { key: 'name', label: 'Khách hàng' },
+  { key: 'contact', label: 'Liên hệ', hideBelow: 'xl' },
+  { key: 'account', label: 'Tài khoản' },
+  { key: 'identity', label: 'Danh tính' },
+  { key: 'reputation', label: 'Điểm uy tín', hideBelow: 'lg' },
+  { key: 'activeOrders', label: 'Đơn đang mở', hideBelow: 'xl' },
+  { key: 'createdAt', label: 'Ngày tạo', hideBelow: '2xl' },
+];
+
+const ACCOUNT_LABELS: Record<string, string> = {
+  active: 'Đang hoạt động',
+  suspended: 'Tạm khoá',
+  locked: 'Đã khoá',
+  pending_verification: 'Chưa xác minh',
+};
+const IDENTITY_LABELS: Record<string, string> = {
+  verified: 'Đã xác minh',
+  pending: 'Chờ xác minh',
+  rejected: 'Bị từ chối',
+  none: 'Chưa xác minh',
+};
+
+const label = (table: Record<string, string>, value: unknown, fallback = 'Chưa rõ') =>
+  table[String(value ?? '').trim().toLowerCase()] ?? fallback;
+
+const auth = useAuthStore();
+const canRead = computed(() => auth.hasPermission('user:read_all'));
+// The customer identity filter hits a stricter endpoint permission than the
+// base list; without it the control must stay hidden and never be sent.
+const canFilterIdentity = computed(() => auth.hasPermission('technician:verify'));
+// Token, account, role and permissions together: another principal's rows must
+// never stay on screen, even when the same filter is fetched again.
+const principal = computed(() =>
+  [
+    auth.token ?? '',
+    auth.user?.id ?? '',
+    String(auth.userRole ?? ''),
+    [...auth.permissions].sort().join(','),
+  ].join('|'),
+);
+
+const search = ref('');
+const status = ref<AccountStatus | ''>('');
+const identityStatus = ref<IdentityStatus | ''>('');
+// The server refused this principal's identity filter, so it stays hidden and
+// unapplied for the rest of that principal's session.
+const identityFilterUnavailable = ref(false);
+const showIdentityFilter = computed(
+  () => canFilterIdentity.value && !identityFilterUnavailable.value,
+);
+const page = ref(1);
+const pageSize = 20;
+const rows = ref<CustomerDirectoryRow[]>([]);
+const total = ref(0);
+const state = ref<LoadState>('idle');
+const loadError = ref('');
+const loading = computed(() => state.value === 'loading');
+const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)));
+const hasFilters = computed(
+  () => search.value.trim() !== '' || status.value !== '' || identityStatus.value !== '',
+);
+
+let listGeneration = 0;
+let listController: AbortController | null = null;
+
+const drawerOpen = ref(false);
+const selected = ref<CustomerDirectoryRow | null>(null);
+const detail = ref<CustomerDirectoryDetail | null>(null);
+const detailLoading = ref(false);
+const detailError = ref('');
+// `/console/reputation` is a Service Manager page (its route has no ADMIN role),
+// so the link is shown only when both the section and the role allow it.
+const canOpenReputation = computed(
+  () => auth.hasRole('SERVICE_MANAGER') && detail.value?.availableSections.reputation === true,
+);
+let detailGeneration = 0;
+let detailController: AbortController | null = null;
+
+function abortReads() {
+  listGeneration += 1;
+  listController?.abort();
+  listController = null;
+  detailGeneration += 1;
+  detailController?.abort();
+  detailController = null;
+}
+
+/** Drops the rows and drawer on screen, keeping the chosen filters and page. */
+function clearVisibleData() {
+  abortReads();
+  rows.value = [];
+  total.value = 0;
+  state.value = 'idle';
+  loadError.value = '';
+  drawerOpen.value = false;
+  selected.value = null;
+  detail.value = null;
+  detailLoading.value = false;
+  detailError.value = '';
+}
+
+/** Drops every row, the drawer and the page position of the previous principal. */
+function clearAll() {
+  clearVisibleData();
+  page.value = 1;
+}
+
+async function loadList() {
+  const accessToken = auth.token ?? '';
+  if (!canRead.value || !accessToken) {
+    clearAll();
+    state.value = 'denied';
+    return;
+  }
+  const run = ++listGeneration;
+  listController?.abort();
+  const controller = new AbortController();
+  listController = controller;
+  const signature = principal.value;
+  const identityFilter = showIdentityFilter.value ? identityStatus.value : '';
+  const query = {
+    page: page.value,
+    pageSize,
+    search: search.value.trim() || undefined,
+    status: status.value || undefined,
+  };
+  const scope = { accessToken, signal: controller.signal };
+  const isCurrent = () =>
+    run === listGeneration && signature === principal.value && !controller.signal.aborted;
+  state.value = 'loading';
+  loadError.value = '';
+  try {
+    const result = await smDirectoryApi.listCustomers(
+      identityFilter ? { ...query, identityStatus: identityFilter } : query,
+      scope,
+    ).catch((reason: unknown) => {
+      if (!isCurrent() || !identityFilter || getHttpStatus(reason) !== 403) throw reason;
+
+      // The filter also requires technician:verify. Recheck base access once.
+      identityStatus.value = '';
+      identityFilterUnavailable.value = true;
+      rows.value = [];
+      total.value = 0;
+      closeDrawer();
+      return smDirectoryApi.listCustomers(query, scope);
+    });
+    if (!isCurrent()) return;
+    rows.value = result.items;
+    total.value = result.total;
+    state.value = 'ready';
+  } catch (reason) {
+    if (!isCurrent()) return;
+    rows.value = [];
+    total.value = 0;
+    const statusCode = getHttpStatus(reason) ?? 0;
+    if ([401, 403].includes(statusCode)) {
+      clearAll();
+      state.value = 'denied';
+      return;
+    }
+    state.value = 'error';
+    loadError.value = userFacingError(reason, CONSOLE_LOAD_ERROR);
+  } finally {
+    if (listController === controller) listController = null;
+  }
+}
+
+async function openDetail(row: CustomerDirectoryRow) {
+  const accessToken = auth.token ?? '';
+  if (!canRead.value || !accessToken) return;
+  const run = ++detailGeneration;
+  detailController?.abort();
+  const controller = new AbortController();
+  detailController = controller;
+  const signature = principal.value;
+  drawerOpen.value = true;
+  selected.value = row;
+  detail.value = null;
+  detailError.value = '';
+  detailLoading.value = true;
+  try {
+    const fresh = await smDirectoryApi.getCustomer(row.id, {
+      accessToken,
+      signal: controller.signal,
+    });
+    if (run !== detailGeneration || signature !== principal.value || selected.value?.id !== row.id) return;
+    detail.value = fresh;
+  } catch (reason) {
+    if (run !== detailGeneration || signature !== principal.value || controller.signal.aborted) return;
+    detail.value = null;
+    if ([401, 403].includes(getHttpStatus(reason) ?? 0)) {
+      clearAll();
+      state.value = 'denied';
+      return;
+    }
+    detailError.value = userFacingError(reason, CONSOLE_LOAD_ERROR);
+  } finally {
+    if (run === detailGeneration) detailLoading.value = false;
+    if (detailController === controller) detailController = null;
+  }
+}
+
+function closeDrawer() {
+  detailGeneration += 1;
+  detailController?.abort();
+  detailController = null;
+  drawerOpen.value = false;
+  selected.value = null;
+  detail.value = null;
+  detailLoading.value = false;
+  detailError.value = '';
+}
+
+function resetFilters() {
+  const baseChanged = search.value !== '' || status.value !== '';
+  const identityChanged = identityStatus.value !== '';
+  search.value = '';
+  status.value = '';
+  identityStatus.value = '';
+  if (identityChanged && !baseChanged) {
+    if (page.value !== 1) page.value = 1;
+    else void loadList();
+  }
+}
+
+/** Identity is not in a value watcher: clearing it on 403 must not refetch by itself. */
+function onIdentityFilterChange() {
+  if (!canRead.value) return;
+  if (page.value !== 1) page.value = 1;
+  else void loadList();
+}
+
+let revalidating = false;
+
+/**
+ * Re-entry or focus: the protected read endpoints are the authority on the
+ * staff session, so stale rows, drawer sections and links are dropped before
+ * fresh data arrives. Filters and page are kept; one drawer is re-opened only
+ * when its row is still in the fresh list.
+ */
+async function revalidate() {
+  if (revalidating) return;
+  revalidating = true;
+  try {
+    const openId = drawerOpen.value ? selected.value?.id ?? null : null;
+    clearVisibleData();
+    if (!canRead.value || !(auth.token ?? '')) {
+      clearAll();
+      state.value = 'denied';
+      return;
+    }
+    await loadList();
+    if (openId && state.value === 'ready') {
+      const freshRow = rows.value.find((row) => row.id === openId);
+      if (freshRow) await openDetail(freshRow);
+    }
+  } finally {
+    revalidating = false;
+  }
+}
+
+function onWindowFocus() {
+  void revalidate();
+}
+
+function onVisibilityChange() {
+  if (typeof document === 'undefined') return;
+  // A hidden tab must not keep the previous rows or drawer in memory.
+  if (document.visibilityState === 'hidden') {
+    clearVisibleData();
+    return;
+  }
+  void revalidate();
+}
+
+onMounted(() => {
+  if (canRead.value) void loadList();
+  else state.value = 'denied';
+  if (typeof window !== 'undefined') window.addEventListener('focus', onWindowFocus);
+  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibilityChange);
+});
+
+watch(principal, () => {
+  // A new principal starts with a clean scoped filter, even after a refusal.
+  identityFilterUnavailable.value = false;
+  identityStatus.value = '';
+  clearAll();
+  if (canRead.value) void loadList();
+  else state.value = 'denied';
+});
+
+watch([search, status], () => {
+  if (!canRead.value) return;
+  if (page.value !== 1) page.value = 1;
+  else void loadList();
+});
+
+watch(page, (nextPage, previousPage) => {
+  if (nextPage !== previousPage) void loadList();
+});
+
+onBeforeUnmount(() => {
+  if (typeof window !== 'undefined') window.removeEventListener('focus', onWindowFocus);
+  if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibilityChange);
+  abortReads();
+});
+</script>
+
+<template>
+  <div class="space-y-5">
+    <ConsolePageHeader
+      class="animate-slide-up"
+      title="Tra cứu khách"
+      :count="state === 'ready' ? total : null"
+      subtitle="Chỉ đọc: liên hệ đã được máy chủ che, không có CCCD, địa chỉ, ví hay tổng tiền."
+    />
+
+    <div class="animate-slide-up-delay-1 flex flex-wrap items-center gap-2.5 rounded-[var(--radius-md)] border border-ink-200/90 bg-white p-3 shadow-(--shadow-e1)">
+      <ConsoleSearch v-model="search" :maxlength="100" placeholder="Tên (không dấu cũng được), số điện thoại hoặc mã" label="Tìm khách" />
+      <select v-model="status" :class="consoleField" aria-label="Trạng thái tài khoản">
+        <option value="">Tất cả trạng thái</option>
+        <option value="active">Đang hoạt động</option>
+        <option value="suspended">Tạm khoá</option>
+        <option value="locked">Đã khoá</option>
+        <option value="pending_verification">Chưa xác minh</option>
+      </select>
+      <select
+        v-if="showIdentityFilter"
+        v-model="identityStatus"
+        :class="consoleField"
+        aria-label="Trạng thái danh tính"
+        @change="onIdentityFilterChange"
+      >
+        <option value="">Tất cả danh tính</option>
+        <option value="verified">Đã xác minh</option>
+        <option value="pending">Chờ xác minh</option>
+        <option value="rejected">Bị từ chối</option>
+        <option value="none">Chưa xác minh</option>
+      </select>
+      <button
+        v-if="hasFilters"
+        type="button"
+        class="inline-flex h-9 cursor-pointer items-center rounded-[var(--radius-sm)] border border-ink-200 bg-ink-50 px-3 text-xs font-semibold text-ink-700 transition-colors hover:bg-ink-100 hover:text-ink-900"
+        @click="resetFilters"
+      >
+        Đặt lại
+      </button>
+    </div>
+
+    <div class="animate-slide-up-delay-2 space-y-5">
+      <p
+        v-if="state === 'denied'"
+        role="alert"
+        class="rounded-[var(--radius-md)] border border-warning-200 bg-warning-50 px-5 py-8 text-center text-sm text-warning-800"
+        data-testid="customer-denied"
+      >
+        Bạn không có quyền tra cứu danh bạ khách.
+      </p>
+      <ConsoleLoadError v-else-if="state === 'error'" :message="loadError" @retry="loadList" />
+      <template v-else>
+        <ConsoleTable
+          :columns="columns"
+          :rows="rows"
+          :loading="loading"
+          :row-test-id="(row: CustomerDirectoryRow) => `customer-row-${row.id}`"
+          empty-text="Không tìm thấy khách phù hợp."
+        >
+          <template #cell-name="{ row }">
+            <button
+              type="button"
+              class="block max-w-full cursor-pointer truncate text-left font-semibold text-ink-900 transition-colors hover:text-brand-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+              @click="openDetail(row)"
+            >
+              {{ row.fullName }}
+            </button>
+            <span class="block truncate font-num text-xs text-ink-500">{{ row.code }}</span>
+          </template>
+          <template #cell-contact="{ row }">
+            <span class="block truncate font-num text-ink-700">{{ row.maskedPhone ?? '—' }}</span>
+            <span class="block truncate text-xs text-ink-500">{{ row.maskedEmail ?? '—' }}</span>
+          </template>
+          <template #cell-account="{ row }">
+            <span class="text-ink-800">{{ label(ACCOUNT_LABELS, row.accountStatus) }}</span>
+          </template>
+          <template #cell-identity="{ row }">
+            <span class="text-ink-800">{{ label(IDENTITY_LABELS, row.identityStatus) }}</span>
+          </template>
+          <template #cell-reputation="{ row }">
+            <span class="font-num text-ink-800">{{ row.reputationPoints }}</span>
+          </template>
+          <template #cell-activeOrders="{ row }">
+            <span class="font-num text-ink-800">{{ row.activeOrdersCount ?? '—' }}</span>
+          </template>
+          <template #cell-createdAt="{ row }">
+            <span class="whitespace-nowrap font-num text-ink-600">{{ vnDateString(row.createdAt) }}</span>
+          </template>
+        </ConsoleTable>
+        <ConsolePagination v-model:page="page" :total-pages="totalPages" :total="total" :page-size="pageSize" :disabled="loading" />
+      </template>
+    </div>
+
+    <Teleport to="body">
+      <Transition name="fh-drawer">
+        <div
+          v-if="drawerOpen && selected"
+          class="fixed inset-0 z-50 flex justify-end bg-ink-950/45 backdrop-blur-[1px]"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="sm-customer-title"
+          data-testid="customer-drawer"
+          @click.self="closeDrawer"
+          @keydown.esc="closeDrawer"
+        >
+          <section class="fh-drawer-panel flex h-full w-full max-w-2xl flex-col overflow-y-auto overscroll-contain border-l border-ink-200 bg-white shadow-(--shadow-e3)">
+            <header class="sticky top-0 z-10 flex items-start justify-between gap-3 border-b border-ink-200/80 bg-ink-25/95 px-6 py-4 backdrop-blur">
+              <div class="min-w-0">
+                <h2 id="sm-customer-title" class="truncate text-lg font-semibold text-ink-900">{{ selected.fullName }}</h2>
+                <p class="mt-0.5 font-num text-xs text-ink-500">{{ selected.code }}</p>
+              </div>
+              <button type="button" class="cursor-pointer rounded-lg p-1.5 text-ink-400 transition-colors hover:bg-ink-100 hover:text-ink-900" aria-label="Đóng" @click="closeDrawer">
+                <X :size="18" aria-hidden="true" />
+              </button>
+            </header>
+
+            <div class="space-y-6 px-6 py-5 text-sm">
+              <p v-if="detailLoading" class="text-sm text-ink-500" role="status">Đang tải hồ sơ khách…</p>
+              <p v-else-if="detailError" role="alert" class="rounded-[var(--radius-sm)] border border-danger-200 bg-danger-50 px-4 py-3 text-danger-800">{{ detailError }}</p>
+
+              <template v-else-if="detail">
+                <section aria-label="Thông tin chung">
+                  <dl class="grid grid-cols-1 gap-x-5 gap-y-2 rounded-[var(--radius-sm)] border border-ink-200/80 bg-ink-50/70 px-4 py-3 text-xs sm:grid-cols-2">
+                    <div><dt class="text-ink-500">Điện thoại (đã che)</dt><dd class="font-num text-ink-900">{{ detail.maskedPhone ?? '—' }}</dd></div>
+                    <div><dt class="text-ink-500">Email (đã che)</dt><dd class="break-all text-ink-900">{{ detail.maskedEmail ?? '—' }}</dd></div>
+                    <div><dt class="text-ink-500">Tài khoản</dt><dd class="text-ink-900">{{ label(ACCOUNT_LABELS, detail.accountStatus) }}</dd></div>
+                    <div><dt class="text-ink-500">Danh tính</dt><dd class="text-ink-900">{{ label(IDENTITY_LABELS, detail.identityStatus) }}</dd></div>
+                    <div><dt class="text-ink-500">Điểm uy tín</dt><dd class="font-num text-ink-900">{{ detail.reputationPoints }}</dd></div>
+                    <div><dt class="text-ink-500">Đơn đang mở</dt><dd class="font-num text-ink-900">{{ detail.activeOrdersCount ?? '—' }}</dd></div>
+                    <div><dt class="text-ink-500">Lịch đang mở</dt><dd class="font-num text-ink-900">{{ detail.activeBookingsCount ?? '—' }}</dd></div>
+                    <div><dt class="text-ink-500">Đơn gần nhất</dt><dd class="font-num text-ink-900">{{ detail.latestOrderAt ? vnDateTimeString(detail.latestOrderAt) : '—' }}</dd></div>
+                    <div><dt class="text-ink-500">Ngày tạo</dt><dd class="font-num text-ink-900">{{ vnDateTimeString(detail.createdAt) }}</dd></div>
+                    <div><dt class="text-ink-500">Mã tài khoản</dt><dd class="break-all font-num text-xs text-ink-600">{{ detail.id }}</dd></div>
+                  </dl>
+                  <p v-if="detail.bookingSuspendedUntil" class="mt-2 text-xs text-danger-700">
+                    Tạm khoá đặt lịch tới <span class="font-num">{{ vnDateTimeString(detail.bookingSuspendedUntil) }}</span>
+                  </p>
+                  <p v-if="detail.identityReviewedAt" class="mt-1 text-xs text-ink-500">
+                    Danh tính duyệt lúc <span class="font-num">{{ vnDateTimeString(detail.identityReviewedAt) }}</span>
+                  </p>
+                  <!-- KYC links exist only while technician:verify remains granted. -->
+                  <div v-if="showIdentityFilter && detail.availableSections.kyc" class="mt-2">
+                    <router-link to="/console/technicians?tab=customers" class="rounded-[var(--radius-sm)] border border-brand-200 bg-brand-50 px-2.5 py-1 text-xs font-medium text-brand-700 hover:underline">Duyệt danh tính khách</router-link>
+                  </div>
+                </section>
+
+                <section v-if="detail.availableSections.bookings">
+                  <h3 class="font-semibold text-ink-900">Lịch đặt gần đây</h3>
+                  <ul v-if="detail.recentBookings?.length" class="mt-1 divide-y divide-ink-100 text-xs">
+                    <li v-for="booking in detail.recentBookings" :key="booking.id" class="flex flex-wrap items-center justify-between gap-2 py-2">
+                      <span class="font-num text-ink-800">{{ booking.code ?? 'Lịch chưa có mã' }}</span>
+                      <span class="text-ink-500">{{ bookingStatusLabel(booking.status) }}<template v-if="booking.scheduledAt"> · {{ vnDateTimeString(booking.scheduledAt) }}</template></span>
+                    </li>
+                  </ul>
+                  <p v-else class="mt-1 text-xs text-ink-500">Chưa có lịch gần đây.</p>
+                </section>
+
+                <section v-if="detail.availableSections.orders">
+                  <h3 class="font-semibold text-ink-900">Đơn sửa chữa gần đây</h3>
+                  <ul v-if="detail.recentOrders?.length" class="mt-1 divide-y divide-ink-100 text-xs">
+                    <li v-for="order in detail.recentOrders" :key="order.id" class="flex flex-wrap items-center justify-between gap-2 py-2">
+                      <router-link :to="`/console/orders/${order.id}`" class="font-num text-brand-700 hover:underline">{{ order.code ?? 'Đơn chưa có mã' }}</router-link>
+                      <span class="text-ink-500">{{ orderStatusLabel(order.status) }}<template v-if="order.createdAt"> · {{ vnDateString(order.createdAt) }}</template></span>
+                    </li>
+                  </ul>
+                  <p v-else class="mt-1 text-xs text-ink-500">Chưa có đơn gần đây.</p>
+                  <router-link
+                    v-if="detail.recentOrders?.length && detail.availableSections.support"
+                    :to="`/console/support?serviceOrderId=${detail.recentOrders[0].id}`"
+                    class="mt-2 inline-block text-xs font-medium text-brand-700 hover:underline"
+                  >
+                    Yêu cầu hỗ trợ cho đơn này
+                  </router-link>
+                </section>
+
+                <section v-if="detail.availableSections.support">
+                  <h3 class="font-semibold text-ink-900">Yêu cầu hỗ trợ</h3>
+                  <ul v-if="detail.supportCases?.length" class="mt-1 divide-y divide-ink-100 text-xs">
+                    <li v-for="item in detail.supportCases" :key="item.id" class="flex flex-wrap items-center justify-between gap-2 py-2">
+                      <router-link :to="`/console/support/${item.id}`" class="font-num text-brand-700 hover:underline">{{ item.code ?? 'Yêu cầu chưa có mã' }}</router-link>
+                      <span class="text-ink-500">{{ item.status }}</span>
+                    </li>
+                  </ul>
+                  <p v-else class="mt-1 text-xs text-ink-500">Chưa có yêu cầu hỗ trợ.</p>
+                </section>
+
+                <section v-if="detail.availableSections.warranty">
+                  <h3 class="font-semibold text-ink-900">Bảo hành</h3>
+                  <ul v-if="detail.warrantyClaims?.length" class="mt-1 divide-y divide-ink-100 text-xs">
+                    <li v-for="claim in detail.warrantyClaims" :key="claim.id" class="flex flex-wrap items-center justify-between gap-2 py-2">
+                      <router-link :to="`/console/warranty/${claim.id}`" class="font-num text-brand-700 hover:underline">{{ claim.code ?? 'Phiếu chưa có mã' }}</router-link>
+                      <span class="text-ink-500">{{ claim.status }}</span>
+                    </li>
+                  </ul>
+                  <p v-else class="mt-1 text-xs text-ink-500">Chưa có phiếu bảo hành.</p>
+                </section>
+
+                <section v-if="detail.availableSections.reputation">
+                  <h3 class="flex items-center justify-between gap-2 font-semibold text-ink-900">
+                    Điểm uy tín
+                    <router-link v-if="canOpenReputation" to="/console/reputation" class="text-xs font-medium text-brand-700 hover:underline">Trang điểm uy tín</router-link>
+                  </h3>
+                  <p class="mt-1 font-num text-xs text-ink-700">{{ detail.reputationPoints }} điểm</p>
+                </section>
+              </template>
+            </div>
+          </section>
+        </div>
+      </Transition>
+    </Teleport>
+  </div>
+</template>

@@ -348,6 +348,20 @@ const routes: RouteRecordRaw[] = [
         meta: { title: 'Duyệt xác minh danh tính', roles: ['SERVICE_MANAGER', 'ADMIN'] },
       },
       {
+        // R3: read-only operational directories for the Service Manager. The server masks
+        // contact details and omits identity documents, addresses, wallets and totals.
+        path: 'directory/technicians',
+        name: 'console-directory-technicians',
+        component: () => import('../pages/console/SmTechnicianDirectoryPage.vue'),
+        meta: { title: 'Tra cứu thợ', roles: ['SERVICE_MANAGER', 'ADMIN'], permission: 'user:read_all' },
+      },
+      {
+        path: 'directory/customers',
+        name: 'console-directory-customers',
+        component: () => import('../pages/console/SmCustomerDirectoryPage.vue'),
+        meta: { title: 'Tra cứu khách', roles: ['SERVICE_MANAGER', 'ADMIN'], permission: 'user:read_all' },
+      },
+      {
         path: 'cancellations',
         name: 'console-cancellations',
         component: () => import('../pages/console/ConsoleCancellationsPage.vue'),
