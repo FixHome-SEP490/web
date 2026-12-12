@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, ref, toValue, watch } from 'vue';
+import { useQuery, useQueryClient, type QueryKey } from '@tanstack/vue-query';
 import {
   FileText,
   CirclePlay,
@@ -8,7 +9,6 @@ import {
   Clock,
   ArrowRight,
   Calendar,
-  ChevronRight,
   AlertCircle,
 } from 'lucide-vue-next';
 import { FhSkeleton, FhStatusPill } from '../../components';
@@ -17,38 +17,289 @@ import ConsoleStatCard, { type ConsoleStatTone } from '../../components/console/
 import AdminDashboardIllustration from '../../components/console/AdminDashboardIllustration.vue';
 import AdminOrderTrendChart from '../../components/console/AdminOrderTrendChart.vue';
 import AdminOrderStatusDonut from '../../components/console/AdminOrderStatusDonut.vue';
-import { useAuthStore } from '../../stores/auth';
-import { useCachedQuery } from '../../composables/useCachedQuery';
 import { sharedQueries } from '../../lib/queries';
-import type { ServiceOrderItem } from '../../api/orders.api';
+import { registerConsoleDashboardRefreshHandler } from '../../lib/query-keys';
+import type { DashboardRecentOrder, OperationalDashboard } from '../../api/dashboard.api';
+import { getHttpStatus } from '../../api/client';
+import { STALE_TIME } from '../../lib/query-client';
 import { vnDateString, vnTimeString } from '../../utils/vn-time';
 import { getServiceArtworkUrl } from '../../utils/service-presentation';
 
-const authStore = useAuthStore();
-const isServiceManager = computed(() => authStore.userRole === 'SERVICE_MANAGER');
+const queryClient = useQueryClient();
+const dashboardKey = computed(() => toValue(sharedQueries.consoleDashboard.key));
+const pageActive = ref(false);
+const documentVisible = ref(document.visibilityState !== 'hidden');
+const browserOnline = ref(navigator.onLine !== false);
+const dashboardEnabled = computed(() => pageActive.value && documentVisible.value && browserOnline.value);
+const verificationState = ref<'checking' | 'ready' | 'error' | 'paused'>('checking');
+const verifiedOps = ref<OperationalDashboard | null>(null);
+const verificationError = ref<unknown>(null);
+const selectedTrendRange = ref(7);
+let verificationGeneration = 0;
+let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+let wasDeactivated = false;
+let latestFetchGeneration = -1;
+let helperInvalidationEventsToSkip = 0;
+const instanceIdentity = Symbol('dashboard-query-instance');
+const keyId = (key: QueryKey) => JSON.stringify(key);
+class DashboardReadError extends Error {
+  readonly response: unknown;
 
-// Cached dashboard queries
-const dashboardQuery = useCachedQuery(sharedQueries.consoleDashboard);
-const loading = dashboardQuery.loading;
-const loadError = computed(() => !loading.value && !!dashboardQuery.error.value);
-const ops = computed(() => dashboardQuery.data.value?.ops ?? null);
+  constructor(
+    readonly original: unknown,
+    readonly generation: number,
+    readonly identity: string,
+    readonly instanceIdentity: symbol,
+  ) {
+    super(original instanceof Error ? original.message : 'Dashboard verification failed');
+    this.name = 'DashboardReadError';
+    this.response = typeof original === 'object' && original !== null && 'response' in original
+      ? original.response
+      : undefined;
+  }
+}
+const loadError = computed(() => verificationState.value === 'error');
+const dashboardQuery = {
+  query: useQuery({
+    queryKey: dashboardKey,
+    queryFn: async ({ queryKey }) => {
+      const generation = verificationGeneration;
+      latestFetchGeneration = generation;
+      const identity = keyId(queryKey);
+      try {
+        const result = await sharedQueries.consoleDashboard.fetch();
+        return { result, generation, identity, instanceIdentity };
+      } catch (error) {
+        throw new DashboardReadError(error, generation, identity, instanceIdentity);
+      }
+    },
+    enabled: dashboardEnabled,
+    staleTime: 0,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  }),
+};
+const loading = computed(() => verificationState.value === 'checking');
+const loadErrorMessage = computed(() =>
+  getHttpStatus(dashboardQuery.query.error.value) === 403 ? 'Bạn không có quyền xem dữ liệu tổng quan.' : '',
+);
+// Hide cache while a fresh permission-scoped read runs or after it fails.
+const ops = computed(() => verificationState.value === 'ready' ? verifiedOps.value : null);
+const recentOrders = computed<DashboardRecentOrder[] | undefined>(() => ops.value?.recentOrders?.slice(0, 6));
 
-// Orders list (up to 100 for chart, fallback to watchOrders)
-const allOrders = computed<ServiceOrderItem[]>(() => {
-  return (
-    dashboardQuery.data.value?.allOrders ??
-    dashboardQuery.data.value?.watchOrders ??
-    []
-  );
-});
+const canVerifyNow = () => dashboardEnabled.value;
 
-// Recent 5-8 orders for the table
-const recentOrders = computed<ServiceOrderItem[]>(() => {
-  return allOrders.value.slice(0, 6);
-});
+function clearRefreshTimer() {
+  if (refreshTimer) clearTimeout(refreshTimer);
+  refreshTimer = null;
+}
+
+function beginVerification(state: 'checking' | 'paused') {
+  verificationGeneration++;
+  clearRefreshTimer();
+  verifiedOps.value = null;
+  verificationError.value = null;
+  verificationState.value = state;
+  return verificationGeneration;
+}
+
+async function verifyDashboard() {
+  if (!canVerifyNow()) {
+    beginVerification('paused');
+    return;
+  }
+  const generation = beginVerification('checking');
+  await dashboardQuery.query.refetch({ cancelRefetch: true });
+  if (generation !== verificationGeneration) return;
+}
 
 function loadDashboard() {
-  void dashboardQuery.refetch();
+  void verifyDashboard();
+}
+
+function acceptFreshResult(result: typeof dashboardQuery.query.data.value) {
+  if (
+    !result || result.instanceIdentity !== instanceIdentity ||
+    result.generation !== verificationGeneration || result.identity !== keyId(dashboardKey.value) ||
+    !canVerifyNow()
+  ) return;
+  verifiedOps.value = result.result.ops;
+  verificationError.value = null;
+  verificationState.value = 'ready';
+  clearRefreshTimer();
+  refreshTimer = setTimeout(() => void verifyDashboard(), STALE_TIME);
+}
+
+watch(() => dashboardQuery.query.data.value, acceptFreshResult);
+
+watch(() => dashboardQuery.query.error.value, (error) => {
+  if (
+    !(error instanceof DashboardReadError) || error.instanceIdentity !== instanceIdentity ||
+    error.generation !== verificationGeneration || error.identity !== keyId(dashboardKey.value) ||
+    !canVerifyNow()
+  ) return;
+  verificationError.value = error.original;
+  verificationState.value = 'error';
+});
+
+async function ensureGenerationFetch(generation: number): Promise<void> {
+  await new Promise<void>((resolve) => queueMicrotask(resolve));
+  if (generation !== verificationGeneration || !canVerifyNow()) return;
+
+  const identity = keyId(dashboardKey.value);
+  const currentData = dashboardQuery.query.data.value;
+  if (currentData?.instanceIdentity === instanceIdentity && currentData.generation === generation && currentData.identity === identity) return;
+  const currentError = dashboardQuery.query.error.value;
+  if (currentError instanceof DashboardReadError && currentError.instanceIdentity === instanceIdentity && currentError.generation === generation && currentError.identity === identity) return;
+
+  if (dashboardQuery.query.fetchStatus.value === 'fetching') {
+    if (latestFetchGeneration === generation) {
+      await dashboardQuery.query.refetch({ cancelRefetch: false });
+      return;
+    }
+
+    await queryClient.cancelQueries({ queryKey: dashboardKey.value, exact: true });
+    if (generation !== verificationGeneration || !canVerifyNow()) return;
+  }
+
+  await dashboardQuery.query.refetch({ cancelRefetch: true });
+}
+
+async function waitForLatestVerification() {
+  let generation = verificationGeneration;
+  while (true) {
+    await ensureGenerationFetch(generation);
+    if (generation !== verificationGeneration) {
+      generation = verificationGeneration;
+      continue;
+    }
+
+    await nextTick();
+    if (generation !== verificationGeneration) {
+      generation = verificationGeneration;
+      continue;
+    }
+
+    const identity = keyId(dashboardKey.value);
+    const currentData = dashboardQuery.query.data.value;
+    const currentError = dashboardQuery.query.error.value;
+    const acceptedData = currentData?.instanceIdentity === instanceIdentity && currentData.generation === generation && currentData.identity === identity;
+    const acceptedError = currentError instanceof DashboardReadError && currentError.instanceIdentity === instanceIdentity && currentError.generation === generation && currentError.identity === identity;
+    if (acceptedData || acceptedError || !canVerifyNow()) return;
+  }
+}
+
+function setVerificationContext(state: 'checking' | 'paused') {
+  const generation = beginVerification(state);
+  if (state === 'checking') void nextTick().then(() => ensureGenerationFetch(generation));
+  return generation;
+}
+
+function cancelDashboardRead() {
+  void queryClient.cancelQueries({ queryKey: dashboardKey.value, exact: true });
+}
+
+function handleVisibilityChange() {
+  documentVisible.value = document.visibilityState !== 'hidden';
+  if (!documentVisible.value) {
+    beginVerification('paused');
+    cancelDashboardRead();
+  } else if (pageActive.value) {
+    setVerificationContext(browserOnline.value ? 'checking' : 'paused');
+  }
+}
+
+function handleOffline() {
+  browserOnline.value = false;
+  beginVerification('paused');
+  cancelDashboardRead();
+}
+
+function handleOnline() {
+  browserOnline.value = true;
+  if (pageActive.value && documentVisible.value) setVerificationContext('checking');
+}
+
+watch(() => keyId(dashboardKey.value), (nextKey, previousKey) => {
+  if (nextKey === previousKey) return;
+  setVerificationContext(canVerifyNow() ? 'checking' : 'paused');
+  const previousQuery = queryClient.getQueryCache().findAll().find((query) => keyId(query.queryKey) === previousKey);
+  if (previousQuery) void queryClient.cancelQueries({ queryKey: previousQuery.queryKey, exact: true });
+}, { flush: 'sync' });
+
+const stopCacheSubscription = queryClient.getQueryCache().subscribe((event) => {
+  if (
+    event.type === 'updated' && event.action.type === 'invalidate' &&
+    keyId(event.query.queryKey) === keyId(dashboardKey.value) && pageActive.value
+  ) {
+    if (helperInvalidationEventsToSkip > 0) {
+      helperInvalidationEventsToSkip--;
+      return;
+    }
+    setVerificationContext(canVerifyNow() ? 'checking' : 'paused');
+  }
+});
+
+const stopDashboardRefreshHandler = registerConsoleDashboardRefreshHandler(queryClient, async (keys) => {
+  if (!keys.some((key) => key[0] === dashboardKey.value[0]) || !pageActive.value || !canVerifyNow()) return;
+
+  const activeQuery = queryClient.getQueryCache().find({ queryKey: dashboardKey.value, exact: true });
+  if (activeQuery && !activeQuery.state.isInvalidated) helperInvalidationEventsToSkip++;
+  setVerificationContext('checking');
+  await waitForLatestVerification();
+});
+
+onMounted(() => {
+  window.addEventListener('online', handleOnline);
+  window.addEventListener('offline', handleOffline);
+  document.addEventListener('visibilitychange', handleVisibilityChange);
+  beginVerification(documentVisible.value && browserOnline.value ? 'checking' : 'paused');
+  pageActive.value = true;
+  if (canVerifyNow()) void nextTick().then(() => ensureGenerationFetch(verificationGeneration));
+});
+
+onActivated(() => {
+  if (!wasDeactivated) return;
+  wasDeactivated = false;
+  beginVerification(documentVisible.value && browserOnline.value ? 'checking' : 'paused');
+  pageActive.value = true;
+  if (canVerifyNow()) void nextTick().then(() => ensureGenerationFetch(verificationGeneration));
+});
+
+onDeactivated(() => {
+  wasDeactivated = true;
+  beginVerification('paused');
+  pageActive.value = false;
+  cancelDashboardRead();
+});
+
+onUnmounted(() => {
+  beginVerification('paused');
+  pageActive.value = false;
+  cancelDashboardRead();
+  window.removeEventListener('online', handleOnline);
+  window.removeEventListener('offline', handleOffline);
+  document.removeEventListener('visibilitychange', handleVisibilityChange);
+  stopCacheSubscription();
+  stopDashboardRefreshHandler();
+});
+
+watch(() => dashboardQuery.query.fetchStatus.value, (status) => {
+  if (status === 'paused' && pageActive.value) {
+    browserOnline.value = false;
+    beginVerification('paused');
+    cancelDashboardRead();
+  }
+});
+
+function clearPausedAndRetry() {
+  if (canVerifyNow()) void verifyDashboard();
+}
+
+function showOfflineMessage() {
+  return browserOnline.value === false
+    ? 'Kết nối mạng đang tạm ngắt. Tổng quan sẽ kiểm tra lại khi kết nối trở lại.'
+    : 'Tổng quan sẽ được kiểm tra khi bạn quay lại tab này.';
 }
 
 // Counts
@@ -102,51 +353,52 @@ interface AttentionRow {
   key: string;
   testId?: string;
   label: string;
-  count: number;
-  to: string | null;
+  count: number | null;
+  links?: { label: string; count: number; to: string }[];
 }
 
 const attention = computed<AttentionRow[]>(() => {
   if (!ops.value) return [];
+  const support = ops.value.supportByStatus;
   return [
-    { key: 'matching', label: 'Yêu cầu đang chờ thợ nhận', count: ops.value.matchingBookings, to: null },
+    { key: 'matching', testId: 'ops-matching', label: 'Yêu cầu đang chờ thợ nhận', count: ops.value.matchingBookings },
     {
       key: 'replacements',
       testId: 'ops-replacements',
-      label: 'Yêu cầu dừng sửa cần xử lý',
-      count: ops.value.openReplacementCases ?? 0,
-      to: '/console/support?stopOrReplace=1&status=open',
+      label: 'Yêu cầu thay thợ (nằm trong khiếu nại)',
+      count: support ? support.replacementOpen + support.replacementInReview : null,
+      links: support ? [
+        { label: 'Đang mở', count: support.replacementOpen, to: '/console/support?status=open&caseType=technician_replacement' },
+        { label: 'Đang xem xét', count: support.replacementInReview, to: '/console/support?status=in_review&caseType=technician_replacement' },
+      ] : undefined,
     },
     {
       key: 'support',
       testId: 'ops-support-cases',
       label: 'Khiếu nại & báo cáo đang mở',
-      count: ops.value.openSupportCases ?? 0,
-      to: '/console/support?status=open',
+      count: support ? support.open + support.inReview : null,
+      links: support ? [
+        { label: 'Đang mở', count: support.open, to: '/console/support?status=open' },
+        { label: 'Đang xem xét', count: support.inReview, to: '/console/support?status=in_review' },
+      ] : undefined,
     },
     {
       key: 'cancellations',
       label: 'Huỷ đơn chờ xem xét',
       count: ops.value.pendingCancellations,
-      to: isServiceManager.value ? '/console/cancellations' : null,
     },
     {
       key: 'no-departure',
       testId: 'ops-no-departure',
       label: 'Tự huỷ vì thợ không xuất phát, 7 ngày qua',
-      count: ops.value.noDepartureCancellations7d ?? 0,
-      to: isServiceManager.value ? '/console/cancellations' : null,
+      count: ops.value.noDepartureCancellations7d ?? null,
     },
   ];
 });
 
-const totalAttentionCount = computed(() =>
-  attention.value.reduce((sum, item) => sum + item.count, 0),
-);
-
 // Format appointment datetime (e.g. 22/11/2026 14:00)
-function formatAppointmentTime(row: ServiceOrderItem): string {
-  const time = row.scheduledAt || row.createdAt;
+function formatAppointmentTime(row: DashboardRecentOrder): string {
+  const time = row.scheduledAt;
   if (!time) return '—';
   try {
     const d = new Date(time);
@@ -210,7 +462,12 @@ function formatAppointmentTime(row: ServiceOrderItem): string {
     </template>
 
     <!-- Error State -->
-    <ConsoleLoadError v-else-if="loadError" class="animate-slide-up" @retry="loadDashboard" />
+    <ConsoleLoadError v-else-if="loadError" :message="loadErrorMessage" class="animate-slide-up" @retry="loadDashboard" />
+
+    <div v-else-if="verificationState === 'paused'" class="rounded-2xl border border-ink-200 bg-white p-6 text-center text-sm text-ink-600" data-testid="dashboard-verification-paused" role="status">
+      {{ showOfflineMessage() }}
+      <button type="button" class="ml-2 font-semibold text-brand-700 hover:underline" @click="clearPausedAndRetry">Thử lại</button>
+    </div>
 
     <!-- Loaded Dashboard Content -->
     <template v-else-if="ops">
@@ -234,7 +491,8 @@ function formatAppointmentTime(row: ServiceOrderItem): string {
       <section class="animate-slide-up-delay-2 grid grid-cols-1 gap-5 lg:grid-cols-12" aria-label="Biểu đồ phân tích đơn hàng">
         <!-- C. Biểu đồ đường biến động đơn dịch vụ (7 cols) -->
         <AdminOrderTrendChart
-          :orders="allOrders"
+          :order-trend="ops.orderTrend"
+          v-model:selected-range="selectedTrendRange"
           class="lg:col-span-7"
         />
 
@@ -274,12 +532,15 @@ function formatAppointmentTime(row: ServiceOrderItem): string {
         </div>
 
         <!-- Empty state -->
-        <div v-if="recentOrders.length === 0" class="px-5 py-12 text-center text-sm text-ink-500">
+        <div v-if="recentOrders === undefined" class="px-5 py-12 text-center text-sm text-ink-500" data-testid="recent-orders-unavailable">
+          Chưa có dữ liệu đơn hàng gần đây.
+        </div>
+        <div v-else-if="recentOrders.length === 0" class="px-5 py-12 text-center text-sm text-ink-500">
           Không có đơn hàng gần đây.
         </div>
 
         <!-- Table Content -->
-        <div v-else class="overflow-x-auto">
+        <div v-else-if="recentOrders.length > 0" class="overflow-x-auto">
           <table class="w-full text-left text-sm">
             <thead>
               <tr class="border-b border-ink-100 bg-ink-50/70 text-xs font-semibold text-ink-600">
@@ -303,7 +564,7 @@ function formatAppointmentTime(row: ServiceOrderItem): string {
                     :to="`/console/orders/${row.id}`"
                     class="font-num font-semibold text-brand-600 transition-colors hover:text-brand-800 hover:underline"
                   >
-                    {{ row.code }}
+                    {{ row.code || '—' }}
                   </router-link>
                 </td>
 
@@ -312,14 +573,14 @@ function formatAppointmentTime(row: ServiceOrderItem): string {
                   <div class="flex items-center gap-2.5">
                     <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-blue-100/80 bg-blue-50/50 p-1 overflow-hidden">
                       <img
-                        :src="getServiceArtworkUrl({ name: row.serviceName })"
-                        :alt="row.serviceName || 'Dịch vụ sửa chữa'"
+                        :src="getServiceArtworkUrl({ name: row.serviceName || undefined })"
+                        :alt="row.serviceName || 'Dịch vụ'"
                         class="h-full w-full object-contain select-none pointer-events-none"
                         loading="lazy"
                       />
                     </div>
-                    <span class="line-clamp-1 truncate" :title="row.serviceName">
-                      {{ row.serviceName || 'Dịch vụ sửa chữa' }}
+                    <span class="line-clamp-1 truncate" :title="row.serviceName || ''">
+                      {{ row.serviceName || '—' }}
                     </span>
                   </div>
                 </td>
@@ -331,7 +592,7 @@ function formatAppointmentTime(row: ServiceOrderItem): string {
 
                 <!-- Kỹ thuật viên -->
                 <td class="whitespace-nowrap px-4 py-3.5 text-ink-800">
-                  {{ row.technician?.fullName || '—' }}
+                  {{ row.technicianName || '—' }}
                 </td>
 
                 <!-- Thời gian hẹn -->
@@ -362,49 +623,27 @@ function formatAppointmentTime(row: ServiceOrderItem): string {
             <AlertCircle :size="16" :stroke-width="2" class="text-warning-600" aria-hidden="true" />
             <h2 class="text-sm font-bold text-ink-900">Cần xử lý</h2>
           </div>
-          <span
-            v-if="totalAttentionCount > 0"
-            class="rounded-full bg-warning-50 px-2 py-0.5 text-xs font-semibold text-warning-700 border border-warning-200/80 font-num"
-          >
-            {{ totalAttentionCount }} việc cần xử lý
-          </span>
         </div>
 
         <ul class="divide-y divide-ink-100">
-          <li v-for="row in attention" :key="row.key">
-            <router-link
-              v-if="row.to"
-              :to="row.to"
-              class="group flex items-center gap-3 px-5 py-3 transition-colors duration-150 hover:bg-brand-50/25 focus:outline-none focus-visible:bg-brand-50/25"
-              :data-testid="row.testId"
-            >
-              <span class="min-w-0 flex-1 text-xs sm:text-sm font-medium text-ink-700 group-hover:text-ink-900">
-                {{ row.label }}
-              </span>
+          <li v-for="row in attention" :key="row.key" class="space-y-2 px-5 py-3" :data-testid="row.testId">
+            <div class="flex items-center gap-3">
+              <span class="min-w-0 flex-1 text-xs font-medium text-ink-700 sm:text-sm">{{ row.label }}</span>
               <span
                 class="shrink-0 inline-flex min-w-6 items-center justify-center rounded-full px-2 py-0.5 font-num text-xs font-semibold"
-                :class="row.count > 0 ? 'bg-warning-50 text-warning-700 border border-warning-200/80' : 'text-ink-400'"
+                :class="row.count !== null && row.count > 0 ? 'border border-warning-200/80 bg-warning-50 text-warning-700' : 'text-ink-400'"
+              >{{ row.count ?? '—' }}</span>
+            </div>
+            <div v-if="row.links" class="flex flex-wrap gap-2 pl-2">
+              <router-link
+                v-for="link in row.links"
+                :key="link.to"
+                :to="link.to"
+                class="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-ink-200 px-3 py-1 text-xs text-ink-700 transition-colors hover:border-brand-300 hover:bg-brand-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
               >
-                {{ row.count }}
-              </span>
-              <ChevronRight
-                :size="15"
-                :stroke-width="2"
-                class="shrink-0 text-ink-400 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-brand-600"
-                aria-hidden="true"
-              />
-            </router-link>
-            <div v-else class="flex items-center gap-3 px-5 py-3" :data-testid="row.testId">
-              <span class="min-w-0 flex-1 text-xs sm:text-sm text-ink-700">
-                {{ row.label }}
-              </span>
-              <span
-                class="shrink-0 inline-flex min-w-6 items-center justify-center rounded-full px-2 py-0.5 font-num text-xs font-semibold"
-                :class="row.count > 0 ? 'bg-warning-50 text-warning-700 border border-warning-200/80' : 'text-ink-400'"
-              >
-                {{ row.count }}
-              </span>
-              <span class="w-4 shrink-0" aria-hidden="true" />
+                <span>{{ link.label }}</span>
+                <span class="font-num font-semibold">{{ link.count }}</span>
+              </router-link>
             </div>
           </li>
         </ul>
