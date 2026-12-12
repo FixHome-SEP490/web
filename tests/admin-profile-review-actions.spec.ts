@@ -114,6 +114,7 @@ describe('Online profile verification', () => {
     ...detail('profile_review'),
     reviewMode: null,
     reviewToken: 'review-token-1',
+    onlineReviewEnabled: true,
     missingRequirements: [],
     ...overrides,
   });
@@ -233,6 +234,34 @@ describe('Online profile verification', () => {
     expect(wrapper.findAll('button').some((b) => b.text() === 'Duyệt hồ sơ')).toBe(false);
   });
 
+  it('offers the online start only while the backend enables online review', async () => {
+    const enabled = await openReview(reviewDetail());
+    expect(button(enabled, 'Xác minh trực tuyến')).toBeTruthy();
+    enabled.unmount();
+
+    const disabled = await openReview(reviewDetail({ onlineReviewEnabled: false }));
+    expect(disabled.findAll('button').some((b) => b.text() === 'Xác minh trực tuyến')).toBe(false);
+    expect(button(disabled, 'Yêu cầu gặp trực tiếp')).toBeTruthy();
+    expect(disabled.text()).toContain(
+      'Xác minh trực tuyến chưa khả dụng cho hồ sơ này. Vui lòng dùng hình thức gặp trực tiếp tại trụ sở.',
+    );
+    disabled.unmount();
+
+    const legacy = await openReview(reviewDetail({ onlineReviewEnabled: undefined }));
+    expect(legacy.findAll('button').some((b) => b.text() === 'Xác minh trực tuyến')).toBe(false);
+    expect(button(legacy, 'Yêu cầu gặp trực tiếp')).toBeTruthy();
+    legacy.unmount();
+  });
+
+  it('keeps an existing online attempt visible without offering a second online start', async () => {
+    const wrapper = await openReview(reviewDetail({ reviewMode: 'online', onlineReviewEnabled: false }));
+
+    expect(wrapper.text()).toContain('Hình thức hiện tại:');
+    expect(wrapper.text()).toContain('Xác minh trực tuyến');
+    expect(wrapper.findAll('button').some((b) => b.text() === 'Xác minh trực tuyến')).toBe(false);
+    expect(wrapper.text()).not.toContain('chưa khả dụng');
+  });
+
   it('sends the review token and session scope when reopening a rejected profile', async () => {
     reopenReview.mockResolvedValue(undefined);
     const wrapper = await openReview({ ...detail('profile_rejected'), reviewToken: 'review-token-1' });
@@ -271,7 +300,7 @@ describe('Online change and earlier-attempt appointments', () => {
     ...(isCurrentAttempt === undefined ? {} : { isCurrentAttempt }),
   });
   const reviewDetail = (visits: unknown[]) => ({
-    ...detail('profile_review'), reviewMode: null, reviewToken: 'review-token-1', missingRequirements: [], visits,
+    ...detail('profile_review'), reviewMode: null, reviewToken: 'review-token-1', onlineReviewEnabled: true, missingRequirements: [], visits,
   });
   const openWith = async (visits: unknown[]) => {
     listReviews.mockResolvedValue([{ ...row, stage: 'profile_review' }]);
@@ -347,6 +376,7 @@ describe('Review drafts and in-flight mutations stay in their dossier', () => {
     skills: [skillFor(`${technicianId}-s1`)],
     reviewMode: null,
     reviewToken: `review-token-${technicianId}`,
+    onlineReviewEnabled: true,
     missingRequirements: [],
   });
 

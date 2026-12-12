@@ -117,6 +117,11 @@ export interface ProfileReviewDetail {
   reviewMode?: ReviewMode | null;
   /** Opaque token of the current review attempt; every decision sends it so a stale drawer is visible as a 409. */
   reviewToken?: string | null;
+  /**
+   * Release gate for the online workflow: only `true` lets a staff Service Manager start an online review.
+   * Absent/false keeps the visit-only workflow so an incompatible applicant client cannot be stranded.
+   */
+  onlineReviewEnabled?: boolean;
   /** The declared years of experience are impossible next to the technician's current age. */
   experienceExceedsAge?: boolean;
   /** Stable backend codes of the profile requirements still missing before a final approval. */

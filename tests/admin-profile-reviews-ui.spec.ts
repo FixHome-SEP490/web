@@ -800,6 +800,46 @@ describe('AdminProfileReviewsPage UI & Bug Fixes', () => {
     expect(legacyDrawer.text()).not.toContain('Chờ duyệt hồ sơ trực tuyến');
   });
 
+  it('hides the online start and explains why when the backend capability is off, keeping in-person', async () => {
+    useAuthStore().setAuth('token', {
+      id: 'sm-1', fullName: 'Quản lý', email: 'sm@fixhome.vn', role: 'service_manager', status: 'ACTIVE',
+    } as never);
+    listReviews.mockResolvedValue([sampleRows[2]]);
+    const detailFor = (onlineReviewEnabled: boolean) => ({
+      ...mockDetail('tech-3', 'profile_review'),
+      reviewMode: null,
+      reviewToken: 'review-token-3',
+      onlineReviewEnabled,
+      missingRequirements: [],
+    });
+    getReview.mockResolvedValue(detailFor(false));
+    const wrapper = mount(AdminProfileReviewsPage, {
+      global: { stubs: { teleport: true }, provide: { 'Symbol(router)': { push: vi.fn() } } },
+    });
+    await flushPromises();
+    await wrapper.findAll('tbody tr')[0].trigger('click');
+    await flushPromises();
+
+    const drawer = wrapper.get('[role="dialog"][aria-labelledby="profile-review-title"]');
+    expect(drawer.text()).toContain('Hình thức hiện tại:');
+    expect(drawer.text()).toContain('Chưa chọn hình thức');
+    expect(drawer.text()).toContain(
+      'Xác minh trực tuyến chưa khả dụng cho hồ sơ này. Vui lòng dùng hình thức gặp trực tiếp tại trụ sở.',
+    );
+    expect(drawer.findAll('button').some((b) => b.text() === 'Xác minh trực tuyến')).toBe(false);
+    expect(drawer.findAll('button').some((b) => b.text() === 'Yêu cầu gặp trực tiếp')).toBe(true);
+
+    getReview.mockResolvedValue(detailFor(true));
+    await drawer.trigger('click');
+    await flushPromises();
+    await wrapper.findAll('tbody tr')[0].trigger('click');
+    await flushPromises();
+
+    const reopened = wrapper.get('[role="dialog"][aria-labelledby="profile-review-title"]');
+    expect(reopened.findAll('button').some((b) => b.text() === 'Xác minh trực tuyến')).toBe(true);
+    expect(reopened.text()).not.toContain('chưa khả dụng');
+  });
+
   it('shows only current-attempt appointments in the summary while the history keeps every visit', async () => {
     const visit = (id: string, status: string, officeName: string, isCurrentAttempt?: boolean) => ({
       id, status, scheduledAt: '2026-11-20T08:00:00Z', officeName, note: null,

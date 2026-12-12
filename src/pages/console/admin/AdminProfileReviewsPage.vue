@@ -400,6 +400,10 @@ const modeCapableStage = computed(() =>
 const canChooseMode = computed(() =>
   canDecide.value && hasReviewModeField.value && modeCapableStage.value && !busy.value && !!detail.value?.reviewToken,
 );
+/** Release gate: absent/false capability must not offer an online start, whatever the screen renders. */
+const canStartOnlineReview = computed(() => detail.value?.onlineReviewEnabled === true);
+const ONLINE_REVIEW_UNAVAILABLE =
+  'Xác minh trực tuyến chưa khả dụng cho hồ sơ này. Vui lòng dùng hình thức gặp trực tiếp tại trụ sở.';
 /** A backend that sends review modes always sends the attempt token; legacy responses need neither. */
 const hasRequiredReviewToken = computed(() => detail.value?.reviewMode === undefined || !!detail.value?.reviewToken);
 const REVIEW_TOKEN_MISSING = 'Hồ sơ chưa có mã xét duyệt hiện hành, vui lòng tải lại hồ sơ.';
@@ -773,6 +777,11 @@ const approve = async () => {
 
 const chooseOnlineMode = async () => {
   if (!detail.value || busy.value) return;
+  // Re-read the capability here: a stale screen must never start an online attempt on a backend that disabled it.
+  if (!canStartOnlineReview.value) {
+    error.value = ONLINE_REVIEW_UNAVAILABLE;
+    return;
+  }
   if (openScheduledVisit.value) {
     error.value = 'Hồ sơ đang có lịch hẹn trụ sở chưa xử lý. Vui lòng xử lý lịch hẹn trước khi chuyển sang xác minh trực tuyến.';
     return;
@@ -1320,9 +1329,12 @@ const confirmReject = async () => {
                   {{ openScheduledVisit.isCurrentAttempt === false ? 'Còn lịch hẹn trụ sở của lượt xét duyệt trước chưa xử lý.' : 'Hồ sơ đang có lịch hẹn trụ sở.' }}
                   Cần xử lý lịch hẹn trước khi chuyển sang xác minh trực tuyến.
                 </p>
+                <p v-if="canDecide && modeCapableStage && detail.reviewMode === null && !canStartOnlineReview" class="text-xs text-ink-500">
+                  {{ ONLINE_REVIEW_UNAVAILABLE }}
+                </p>
                 <div v-if="canChooseMode" class="flex flex-wrap gap-2 pt-1">
                   <FhButton
-                    v-if="detail.reviewMode !== 'online'"
+                    v-if="detail.reviewMode !== 'online' && canStartOnlineReview"
                     variant="secondary"
                     size="sm"
                     :disabled="busy || !!openScheduledVisit"
