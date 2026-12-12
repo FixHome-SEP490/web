@@ -1,6 +1,6 @@
 # Context repo web — FixHome
 
-> Cập nhật lần cuối: 2026-12-09 14:32 (UTC+7) · Người cập nhật (git): ToanAltF4 · Nhánh: fix/sm-cancel-for-customer-boost
+> Cập nhật lần cuối: 2026-12-12 00:05 (UTC+7) · Người cập nhật (git): truonghoang_11 · Nhánh: hoang_ĐKT
 
 ## 0. Quy tắc cập nhật file này (bắt buộc)
 
@@ -91,6 +91,8 @@ Ba điều không đổi giữa các repo:
 Luật nghiệp vụ gốc nằm ở tài liệu dự án (bản chính thức của nhóm). Mâu thuẫn giữa code và tài liệu thì ghi vào mục 8 và hỏi PO, không tự quyết.
 
 ## 3. Trạng thái hiện tại
+
+- Đăng ký kỹ thuật viên: giới hạn kinh nghiệm theo tuổi Việt Nam và ngày sinh hồ sơ KYC; nhãn kinh nghiệm tổng thể độc lập tay nghề từng dịch vụ; cam kết chủ động tại bước cá nhân và gửi hồ sơ (phiên bản 2026-12-11). Điểm khởi tạo 5,0 chỉ hiển thị cho thợ được duyệt, đang hoạt động và chưa có đánh giá thật; không thay đổi xếp hạng.
 
 ### Captcha và trang Giám sát bảo mật (SEP-184, 05/12/2026)
 
@@ -583,6 +585,8 @@ Role trong web là enum viết hoa `UserRole`; `auth.store` đổi role viết t
 
 ## 8. Việc đang dở và rủi ro đã biết
 
+- Đăng ký kỹ thuật viên: migration 1797000000000 chưa áp dụng; kiểm thử PostgreSQL thật, duyệt KYC thực tế và giao diện trên thiết bị: NOT VERIFIED. Backend/Web/Mobile cần phát hành đồng bộ hợp đồng declarationAccepted/declarationVersion.
+
 - Hai bảng hoàn trả và vi phạm bỏ kết quả request cũ, hiển thị `—` khi tải hoặc lỗi; kiểm thử trình duyệt CHƯA KIỂM CHỨNG.
 
 - OTP qua SMS (25/11/2026): trang đăng ký có chọn kênh nhận mã Email hoặc SMS (SMS bắt buộc nhập số điện thoại), `VerifyOtpPage` gửi và gửi lại mã theo kênh; thẻ `ContactVerificationCard` trong hồ sơ khách hàng và kỹ thuật viên xác thực email/SĐT qua `/auth/verify-email|verify-phone`. Phụ thuộc backend (migration `UserPhoneVerified` chưa chạy, Twilio trial chỉ gửi tới số đã verify). CHƯA KIỂM CHỨNG với backend thật. Khi backend trả 403 `PHONE_NOT_VERIFIED` (khách đặt lịch, thợ nhận việc), `api/client.ts` phát sự kiện và `App.vue` hiện toast kèm nút "Xác thực ngay" dẫn tới hồ sơ; banner `PhoneVerifyNotice` hiện ở trang đặt lịch và trang lời mời của thợ khi `isPhoneVerified === false` (không khoá nút, backend quyết định vì khoá có thể tắt). CHƯA KIỂM CHỨNG với backend thật.
@@ -653,6 +657,8 @@ Role trong web là enum viết hoa `UserRole`; `auth.store` đổi role viết t
 - Tích hợp Web T4b + T3c trên nhánh `foxonworld/fixhome-platform-first-web-integration-20261029` giữ cả luồng gián đoạn/đặt lại điền sẵn T4b và nhóm linh kiện lịch sử chỉ đọc T3c; conflict chỉ ở `docs/CONTEXT.md`. Focused và full gate đã chạy; chưa push, chưa release, signed-in E2E, Browser và Backend DEV CHƯA KIỂM CHỨNG. Chi tiết `docs/PLATFORM-FIRST-WEB-INTEGRATION-REVIEW.md`.
 
 ## 9. Nhật ký cập nhật context
+
+- 2026-12-12 00:05 (UTC+7) | truonghoang_11 | hoang_ĐKT | Hoàn thiện giới hạn kinh nghiệm, cam kết thông tin và điểm khởi tạo; thêm kiểm thử hồi quy, chưa chạy migration hay triển khai.
 - 2026-12-09 14:32 (UTC+7) | ToanAltF4 | fix/sm-cancel-for-customer-boost | Hộp Huỷ đơn của SM có ô Huỷ theo yêu cầu của khách (gửi onBehalfOfCustomer); trang Huỷ đơn hiện nút Cấp Boost theo cờ boostEligible của server
 - 2026-12-09 13:53 (UTC+7) | ToanAltF4 | fix/change-password-captcha | Thẻ Đổi mật khẩu ở hồ sơ khách/thợ có ô xác nhận Cloudflare, gửi mã kèm captcha như trang Quên mật khẩu (trước đây bấm Gửi mã xác nhận luôn bị đòi xác nhận người máy mà không có ô)
 - 2026-12-08 22:40 (UTC+7) | ToanAltF4 | feat/admin-personal-vouchers | Tab Cấp cá nhân: chọn nhiều khách (tên/email/SĐT) cấp một lần, danh sách Voucher đã cấp có tìm, lọc chiến dịch/trạng thái, xoá voucher chưa dùng; menu chiến dịch có Xoá chiến dịch kèm hộp xác nhận.
@@ -689,7 +695,3 @@ Role trong web là enum viết hoa `UserRole`; `auth.store` đổi role viết t
 - 2026-11-26 14:30 (UTC+7) | Hgnv11 | dev | PO 26/11: console bảo hành bỏ Phân công/Phân công lại và bộ lọc Chưa có kỹ thuật viên; thợ không còn nút Không nhận được; modal đóng chỉ cho Không được bảo hành khi kết luận not_covered; nút Đóng ẩn với SM đã duyệt claim đang khiếu nại; route chi tiết bảo hành thêm quyền support:read_all
 - 2026-11-26 10:17 (UTC+7) | hoangtruong01 | dev | Sửa thứ tự thời gian và giữ 40 dòng nhật ký mới nhất trong context để qua CI
 - 2026-11-25 22:26 (UTC+7) | Lạc Vỹ | LacVy | Gộp dev (a0eedb4) vào LacVy: giữ nhật ký cả hai bên và giữ nhãn Hỗ trợ và khiếu nại trong console-navigation.ts
-- 2026-11-25 21:37 (UTC+7) | Hgnv11 | dev | Thêm chọn kênh OTP Email/SMS khi đăng ký và thẻ xác thực email/SĐT trong hồ sơ; CHƯA KIỂM CHỨNG với backend thật
-- 2026-11-25 20:48 (UTC+7) | Hgnv11 | dev | Duyệt hồ sơ: ô lý do cho kỹ năng không xác nhận (từng dịch vụ và chung cả nhóm), bắt buộc; CHƯA KIỂM CHỨNG trên trình duyệt
-- 2026-11-25 20:37 (UTC+7) | Hgnv11 | dev | Đổi nhãn buổi hẹn "Đã gặp" thành "Đã có mặt" ở Lịch hẹn trụ sở và Duyệt hồ sơ; enum attended giữ nguyên
-- 2026-11-25 20:01 (UTC+7) | Hgnv11 | dev | Chuông thông báo của SM: TECHNICIAN_PROFILE_SUBMITTED dẫn tới Duyệt danh tính; CHƯA KIỂM CHỨNG trên trình duyệt

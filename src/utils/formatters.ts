@@ -122,7 +122,9 @@ export const NO_RATING_LABEL = 'Chưa có đánh giá';
 export function ratingLabel(
   value: number | string | null | undefined,
   ratingCount?: number | string | null,
+  initialRating?: number | null,
 ): string {
+  if (Number(ratingCount) === 0 && initialRating === 5) return '5,0';
   if (ratingCount != null && !(Number(ratingCount) > 0)) return NO_RATING_LABEL;
   return formatRating(value) ?? NO_RATING_LABEL;
 }
@@ -131,8 +133,9 @@ export function ratingLabel(
 export function hasRating(
   value: number | string | null | undefined,
   ratingCount?: number | string | null,
+  initialRating?: number | null,
 ): boolean {
-  return ratingLabel(value, ratingCount) !== NO_RATING_LABEL;
+  return ratingLabel(value, ratingCount, initialRating) !== NO_RATING_LABEL;
 }
 
 /**
