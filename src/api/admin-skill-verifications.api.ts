@@ -1,4 +1,4 @@
-import apiClient from './client';
+import apiClient, { staffKycRequestConfig, type StaffKycRequestScope } from './client';
 import type { PaginationMeta } from '../types';
 
 export type SkillVerificationStatus = 'PENDING' | 'VERIFIED' | 'REJECTED';
@@ -143,9 +143,10 @@ export const adminSkillVerificationsApi = {
     return normalizeVerification(res.data.data);
   },
 
-  async getDocumentAccess(id: string, documentId: string): Promise<{ signedUrl: string }> {
+  async getDocumentAccess(id: string, documentId: string, scope?: StaffKycRequestScope): Promise<{ signedUrl: string }> {
     const res = await apiClient.get<{ signedUrl?: string; data?: { signedUrl: string } }>(
       `/admin/technician-skill-verifications/${id}/documents/${documentId}/access`,
+      scope ? staffKycRequestConfig(scope) : undefined,
     );
     const signedUrl = res.data.signedUrl ?? res.data.data?.signedUrl;
     if (!signedUrl) throw new Error('Backend did not return a signed document URL.');

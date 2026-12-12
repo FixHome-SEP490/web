@@ -1,4 +1,4 @@
-import apiClient from './client';
+import apiClient, { staffKycRequestConfig, type StaffKycRequestScope } from './client';
 import type { PaginationMeta } from '../types';
 
 export type VerificationStatus = 'PENDING' | 'VERIFIED' | 'REJECTED';
@@ -11,6 +11,36 @@ export interface VerificationDocument {
   fileName: string;
   fileSize: number;
   mimeType: string;
+}
+
+export type SupplementalDocumentCategory = 'identity_support' | 'certificate' | 'experience' | 'meeting_record' | 'other';
+export type SupplementalDocumentMimeType = 'image/jpeg' | 'image/png' | 'application/pdf';
+
+/** Staff-only evidence appended to the technician's existing verification dossier. */
+export interface StaffSupplementalDocumentDto {
+  id: string;
+  verificationId: string;
+  source: 'SM_SUPPLEMENT';
+  category: SupplementalDocumentCategory;
+  fileName: string;
+  fileSize: number;
+  mimeType: SupplementalDocumentMimeType;
+  createdAt: string;
+  uploaderDisplayName: string;
+  internalNote?: string;
+}
+
+export interface StaffSupplementalDocumentPage {
+  data: StaffSupplementalDocumentDto[];
+  meta: { page: number; limit: number; total: number; totalPages: number };
+}
+
+export interface UploadStaffSupplementalDocumentInput {
+  file: File;
+  category: SupplementalDocumentCategory;
+  internalNote?: string;
+  requestId: string;
+  onProgress?: (percent: number) => void;
 }
 
 export interface VerificationTechnician {
@@ -77,7 +107,86 @@ export interface VerificationsResponse {
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+const SUPPLEMENTAL_CATEGORIES: SupplementalDocumentCategory[] = [
+  'identity_support',
+  'certificate',
+  'experience',
+  'meeting_record',
+  'other',
+];
+const SUPPLEMENTAL_MIME_TYPES: SupplementalDocumentMimeType[] = ['image/jpeg', 'image/png', 'application/pdf'];
+
+function normalizeSupplementalDocument(payload: unknown): StaffSupplementalDocumentDto {
+  if (!isRecord(payload)) throw new Error('Backend returned an invalid supplemental document.');
+  const document = payload;
+  if (
+    document.source !== 'SM_SUPPLEMENT' ||
+    typeof document.id !== 'string' || !document.id ||
+    typeof document.verificationId !== 'string' || !document.verificationId ||
+    typeof document.category !== 'string' || !SUPPLEMENTAL_CATEGORIES.includes(document.category as SupplementalDocumentCategory) ||
+    typeof document.fileName !== 'string' || !document.fileName ||
+    typeof document.fileSize !== 'number' || !Number.isSafeInteger(document.fileSize) || document.fileSize < 0 ||
+    typeof document.mimeType !== 'string' || !SUPPLEMENTAL_MIME_TYPES.includes(document.mimeType as SupplementalDocumentMimeType) ||
+    typeof document.createdAt !== 'string' || Number.isNaN(Date.parse(document.createdAt)) ||
+    typeof document.uploaderDisplayName !== 'string'
+  ) {
+    throw new Error('Backend returned an invalid supplemental document.');
+  }
+  if (document.internalNote != null && typeof document.internalNote !== 'string') {
+    throw new Error('Backend returned an invalid supplemental document.');
+  }
+  return {
+    id: document.id,
+    verificationId: document.verificationId,
+    source: 'SM_SUPPLEMENT',
+    category: document.category as SupplementalDocumentCategory,
+    fileName: document.fileName,
+    fileSize: document.fileSize,
+    mimeType: document.mimeType as SupplementalDocumentMimeType,
+    createdAt: document.createdAt,
+    uploaderDisplayName: document.uploaderDisplayName,
+    ...(typeof document.internalNote === 'string' ? { internalNote: document.internalNote } : {}),
+  };
+}
+
+function unwrapSupplementalDocuments(payload: unknown, verificationId: string): StaffSupplementalDocumentPage {
+  const outer = isRecord(payload) ? payload : {};
+  const candidate = isRecord(outer.data) ? outer.data : outer;
+  const rows = candidate.data;
+  const meta = candidate.meta;
+  if (!Array.isArray(rows) || !isRecord(meta)) {
+    throw new Error('Backend returned an invalid supplemental document response.');
+  }
+  const page = Number(meta.page);
+  const limit = Number(meta.limit);
+  const total = Number(meta.total);
+  const totalPages = Number(meta.totalPages);
+  if (
+    !Number.isSafeInteger(page) || page < 1 ||
+    !Number.isSafeInteger(limit) || limit < 1 ||
+    !Number.isSafeInteger(total) || total < 0 ||
+    !Number.isSafeInteger(totalPages) || totalPages < 0
+  ) {
+    throw new Error('Backend returned an invalid supplemental document response.');
+  }
+  const data = rows.map(normalizeSupplementalDocument);
+  if (data.some((document) => document.verificationId !== verificationId)) {
+    throw new Error('Backend returned an invalid supplemental document response.');
+  }
+  return { data, meta: { page, limit, total, totalPages } };
+}
+
+function unwrapSupplementalDocument(payload: unknown, verificationId: string): StaffSupplementalDocumentDto {
+  const outer = isRecord(payload) ? payload : {};
+  const candidate = isRecord(outer.data) ? outer.data : payload;
+  const document = normalizeSupplementalDocument(candidate);
+  if (document.verificationId !== verificationId) {
+    throw new Error('Backend returned an invalid supplemental document.');
+  }
+  return document;
 }
 
 function normalizeStatus(value: unknown): VerificationStatus {
@@ -199,18 +308,64 @@ export const adminVerificationsApi = {
     return unwrapVerifications(response.data);
   },
 
-  async getVerification(id: string): Promise<TechnicianVerification> {
-    const response = await apiClient.get<unknown>(`/admin/technician-verifications/${id}`);
+  async getVerification(id: string, scope: StaffKycRequestScope): Promise<TechnicianVerification> {
+    const response = await apiClient.get<unknown>(`/admin/technician-verifications/${id}`, staffKycRequestConfig(scope));
     return unwrapVerification(response.data);
   },
 
-  async getDocumentAccess(verificationId: string, documentId: string): Promise<string> {
+  async getDocumentAccess(verificationId: string, documentId: string, scope: StaffKycRequestScope): Promise<string> {
     const response = await apiClient.get<{ signedUrl?: string; data?: { signedUrl?: string } }>(
       `/admin/technician-verifications/${verificationId}/documents/${documentId}/access`,
+      staffKycRequestConfig(scope),
     );
     const url = response.data.signedUrl ?? response.data.data?.signedUrl;
     if (!url) throw new Error('Backend did not return a signed document URL.');
     return url;
+  },
+
+  async listSupplementalDocuments(
+    verificationId: string,
+    params: { page: number; limit: number },
+    scope: StaffKycRequestScope,
+  ): Promise<StaffSupplementalDocumentPage> {
+    const response = await apiClient.get<unknown>(
+      `/admin/technician-verifications/${verificationId}/supplemental-documents`,
+      staffKycRequestConfig(scope, { params }),
+    );
+    return unwrapSupplementalDocuments(response.data, verificationId);
+  },
+
+  async uploadSupplementalDocument(
+    verificationId: string,
+    input: UploadStaffSupplementalDocumentInput,
+    scope: StaffKycRequestScope,
+  ): Promise<StaffSupplementalDocumentDto> {
+    const body = new FormData();
+    body.append('file', input.file);
+    body.append('requestId', input.requestId);
+    body.append('category', input.category);
+    if (input.internalNote?.trim()) body.append('internalNote', input.internalNote.trim());
+    const response = await apiClient.post<unknown>(
+      `/admin/technician-verifications/${verificationId}/supplemental-documents`,
+      body,
+      staffKycRequestConfig(scope, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+        timeout: 60_000,
+        onUploadProgress: (event) => {
+          if (event.total && event.total > 0) input.onProgress?.(Math.round((event.loaded / event.total) * 100));
+        },
+      }),
+    );
+    return unwrapSupplementalDocument(response.data, verificationId);
+  },
+
+  async getSupplementalDocumentContent(verificationId: string, documentId: string, scope: StaffKycRequestScope): Promise<Blob> {
+    const response = await apiClient.get<Blob>(
+      `/admin/technician-verifications/${verificationId}/supplemental-documents/${documentId}/content`,
+      staffKycRequestConfig(scope, { responseType: 'blob' }),
+    );
+    if (!(response.data instanceof Blob)) throw new Error('Backend returned invalid document content.');
+    return response.data;
   },
 
   async approveVerification(id: string): Promise<TechnicianVerification> {

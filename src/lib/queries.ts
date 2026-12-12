@@ -1,7 +1,7 @@
-// Cached reads shared by a page and by the link that leads to it: the page uses
-// the same key and the same read, so data read ahead on hover of a sidebar link
-// is exactly what the page shows when it opens.
+// Shared reads for pages that can safely display a previously authorized result.
+// The console dashboard is intentionally verified by its page on every activation.
 import type { QueryClient, QueryKey } from '@tanstack/vue-query';
+import { toValue, type MaybeRefOrGetter } from 'vue';
 import { bookingsApi } from '../api/bookings.api';
 import { dashboardApi, type OperationalDashboard } from '../api/dashboard.api';
 import { isHistoricalOrder, ordersApi, type ServiceOrderItem } from '../api/orders.api';
@@ -9,14 +9,21 @@ import { technicianOnboardingApi } from '../api/technician-onboarding.api';
 import { technicianProfileApi } from '../api/technician-profile.api';
 import { walletApi } from '../api/wallet.api';
 import { queryKeys } from './query-keys';
+import { useAuthStore } from '../stores/auth.store';
 
 export interface ConsoleDashboardData {
   ops: OperationalDashboard;
-  /** Recent orders for the dashboard table and daily trend chart. */
-  allOrders?: ServiceOrderItem[];
-  /** Up to five orders in progress. */
-  watchOrders: ServiceOrderItem[];
 }
+
+const consoleDashboardKey = () => {
+  const auth = useAuthStore();
+  return [
+    ...queryKeys.consoleDashboard,
+    auth.user?.id ?? 'anonymous',
+    auth.userRole ?? 'unknown',
+    [...auth.permissions].sort(),
+  ] as const;
+};
 
 export const sharedQueries = {
   /** Technician dashboard: the jobs that are not old orders of a previous technician. */
@@ -46,17 +53,10 @@ export const sharedQueries = {
     fetch: () => ordersApi.getCustomerOrders(),
   },
   consoleDashboard: {
-    key: queryKeys.consoleDashboard,
-    fetch: async (): Promise<ConsoleDashboardData> => {
-      const [ops, orders] = await Promise.all([dashboardApi.getOperational(), ordersApi.getConsoleOrders()]);
-      return {
-        ops,
-        allOrders: orders,
-        watchOrders: orders.filter((o) => ['ACCEPTED', 'EN_ROUTE', 'UNDER_REPAIR'].includes(o.status)).slice(0, 5),
-      };
-    },
+    key: consoleDashboardKey,
+    fetch: async (): Promise<ConsoleDashboardData> => ({ ops: await dashboardApi.getOperational() }),
   },
-} satisfies Record<string, { key: QueryKey; fetch: () => Promise<unknown> }>;
+} satisfies Record<string, { key: MaybeRefOrGetter<QueryKey>; fetch: () => Promise<unknown> }>;
 
 type SharedQueryName = keyof typeof sharedQueries;
 
@@ -67,13 +67,12 @@ const ROUTE_QUERIES: Record<string, readonly SharedQueryName[]> = {
   '/tech/wallet': ['technicianWallet'],
   '/tech/earnings': ['technicianWallet'],
   '/app': ['customerRecentOrders'],
-  '/console': ['consoleDashboard'],
 };
 
 /** Reads ahead what the page at `path` shows first (fresh data is not read again). */
 export function prefetchRoute(client: QueryClient, path: string): void {
   for (const name of ROUTE_QUERIES[path] ?? []) {
-    const { key, fetch } = sharedQueries[name];
-    void client.prefetchQuery({ queryKey: key, queryFn: fetch as () => Promise<unknown> });
+    const query = sharedQueries[name] as { key: MaybeRefOrGetter<QueryKey>; fetch: () => Promise<unknown> };
+    void client.prefetchQuery({ queryKey: toValue(query.key), queryFn: query.fetch });
   }
 }

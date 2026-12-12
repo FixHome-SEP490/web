@@ -16,9 +16,8 @@ import {
   ChevronRight,
   RotateCcw,
   Check,
-  X,
 } from 'lucide-vue-next';
-import { FhConfirmDialog, FhSkeleton } from '../../components';
+import { FhConfirmDialog } from '../../components';
 import ConsoleLoadError from '../../components/console/ConsoleLoadError.vue';
 import ConsoleStatCard from '../../components/console/ConsoleStatCard.vue';
 import ConsoleTitleArtwork from '../../components/console/ConsoleTitleArtwork.vue';
@@ -36,8 +35,11 @@ import TechnicianVerificationDrawer from '../../components/console/TechnicianVer
 import CustomerVerificationsTab from '../../components/console/CustomerVerificationsTab.vue';
 import { useQueryChoice } from '../../composables/useQueryState';
 import { useCanDecideReview } from '../../composables/useCanDecideReview';
+import { useAuthStore } from '../../stores/auth';
+import { getHttpStatus } from '../../api/client';
 
 const canDecide = useCanDecideReview();
+const auth = useAuthStore();
 
 // Admin reviews identity checks of technicians and customers before withdrawal:
 // Two tabs: 'technicians' | 'customers' (?tab=customers)
@@ -249,10 +251,14 @@ onMounted(() => {
 
 onUnmounted(() => {
   window.removeEventListener('click', onDocClick);
+  drawerRequestRevision += 1;
+  drawerRequestController?.abort();
+  drawerRequestController = null;
 });
 
 // Switch tabs
 watch(activeTab, (tab) => {
+  showDrawer.value = false;
   if (tab === 'technicians') {
     void loadVerifications();
     void loadTechStats();
@@ -340,20 +346,77 @@ const actionLoadingId = ref<string | null>(null);
 
 const showDrawer = ref(false);
 const selectedVerification = ref<TechnicianVerification | null>(null);
+let drawerRequestRevision = 0;
+let drawerRequestController: AbortController | null = null;
+const maskCitizenId = (value: string | null | undefined) => value
+  ? `••••${value.length > 4 ? value.slice(-4) : ''}`
+  : value ?? null;
+const verificationForDrawer = computed(() => {
+  const verification = selectedVerification.value;
+  if (!verification) return null;
+  return {
+    ...verification,
+    identityCardNumber: maskCitizenId(verification.identityCardNumber),
+    technician: verification.technician
+      ? { ...verification.technician, citizenIdNumber: maskCitizenId(verification.technician.citizenIdNumber) }
+      : verification.technician,
+  };
+});
 
 const openDrawer = async (verification: TechnicianVerification) => {
+  drawerRequestController?.abort();
+  const requestRevision = ++drawerRequestRevision;
+  const controller = new AbortController();
+  drawerRequestController = controller;
+  const accessToken = auth.token;
+  const userId = auth.user?.id;
+  const role = String(auth.userRole ?? '').toUpperCase();
+  if (!accessToken || !userId || !['ADMIN', 'SERVICE_MANAGER'].includes(role)) {
+    showDrawer.value = false;
+    selectedVerification.value = null;
+    return;
+  }
   selectedVerification.value = verification;
   showDrawer.value = true;
 
   try {
-    const fullVerification = await adminVerificationsApi.getVerification(verification.id);
-    if (showDrawer.value && selectedVerification.value?.id === fullVerification.id) {
+    const fullVerification = await adminVerificationsApi.getVerification(verification.id, { accessToken, signal: controller.signal });
+    if (
+      requestRevision === drawerRequestRevision && showDrawer.value && selectedVerification.value?.id === fullVerification.id &&
+      auth.token === accessToken && auth.user?.id === userId && String(auth.userRole ?? '').toUpperCase() === role
+    ) {
       selectedVerification.value = fullVerification;
     }
-  } catch {
+  } catch (reason) {
     // Keep summary
+    if (requestRevision === drawerRequestRevision && [401, 403].includes(getHttpStatus(reason) ?? 0)) {
+      showDrawer.value = false;
+      selectedVerification.value = null;
+    }
+  } finally {
+    if (drawerRequestController === controller) drawerRequestController = null;
   }
 };
+
+watch(showDrawer, (open) => {
+  if (open) return;
+  drawerRequestRevision += 1;
+  drawerRequestController?.abort();
+  drawerRequestController = null;
+  selectedVerification.value = null;
+}, { flush: 'sync' });
+
+watch(
+  () => [auth.token, auth.user?.id, auth.userRole] as const,
+  () => {
+    drawerRequestRevision += 1;
+    drawerRequestController?.abort();
+    drawerRequestController = null;
+    showDrawer.value = false;
+    selectedVerification.value = null;
+  },
+  { flush: 'sync' },
+);
 
 const approveVerification = async (verification: TechnicianVerification) => {
   if (actionLoadingId.value) return;
@@ -362,7 +425,7 @@ const approveVerification = async (verification: TechnicianVerification) => {
   successMessage.value = '';
   try {
     await adminVerificationsApi.approveVerification(verification.id);
-    successMessage.value = `Đã xác nhận danh tính của ${verification.technician?.fullName ?? 'kỹ thuật viên'}. Thợ sẽ nhận thông báo đặt lịch lên trụ sở; hồ sơ được duyệt ở mục "Duyệt hồ sơ" sau buổi gặp.`;
+    successMessage.value = `Đã xác nhận danh tính của ${verification.technician?.fullName ?? 'kỹ thuật viên'}. Hồ sơ chuyển sang bước xác minh hồ sơ và kỹ năng đăng ký; thợ sẽ nhận thông báo bước tiếp theo.`;
     showDrawer.value = false; // The drawer still holds the PENDING record; close it like the reject does.
     await Promise.all([loadVerifications(), loadTechStats()]);
   } catch (reason) {
@@ -403,29 +466,6 @@ const confirmReject = async () => {
     error.value = getErrorMessage(reason, 'Chưa từ chối được hồ sơ, vui lòng thử lại.');
   } finally {
     actionLoadingId.value = null;
-  }
-};
-
-const previewUrl = ref('');
-const showPreviewModal = ref(false);
-const previewTitle = ref('');
-const previewLoading = ref(false);
-
-const openDocumentAccess = async (title: string, documentId: string) => {
-  if (!selectedVerification.value) return;
-  previewTitle.value = title;
-  previewUrl.value = '';
-  showPreviewModal.value = true;
-  previewLoading.value = true;
-
-  try {
-    const url = await adminVerificationsApi.getDocumentAccess(selectedVerification.value.id, documentId);
-    previewUrl.value = url;
-  } catch (reason) {
-    showPreviewModal.value = false;
-    error.value = getErrorMessage(reason, 'Chưa mở được tài liệu, vui lòng thử lại.');
-  } finally {
-    previewLoading.value = false;
   }
 };
 
@@ -914,67 +954,13 @@ function getInitials(name?: string | null): string {
       </Transition>
     </FhConfirmDialog>
 
-    <!-- Document preview modal -->
-    <Teleport to="body">
-      <Transition name="fh-modal">
-        <div
-          v-if="showPreviewModal"
-          class="fixed inset-0 z-[100] flex items-center justify-center bg-ink-950/60 p-4 sm:p-6"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="doc-preview-title"
-          @click.self="showPreviewModal = false"
-          @keydown.esc="showPreviewModal = false"
-        >
-          <div class="fh-modal-panel flex max-h-[92dvh] w-full max-w-5xl flex-col overflow-hidden rounded-[var(--radius-lg)] border border-ink-200 bg-white shadow-(--shadow-e3)">
-            <div class="flex items-center justify-between gap-3 border-b border-ink-200 bg-ink-25/60 px-6 py-4">
-              <h3 id="doc-preview-title" class="truncate text-base font-semibold text-ink-900">{{ previewTitle }}</h3>
-              <button
-                type="button"
-                class="cursor-pointer rounded-[var(--radius-sm)] p-1.5 text-ink-500 transition-colors hover:bg-ink-100 hover:text-ink-900"
-                aria-label="Đóng"
-                @click="showPreviewModal = false"
-              >
-                <X :size="18" aria-hidden="true" />
-              </button>
-            </div>
-            <div class="relative flex min-h-[360px] flex-1 items-center justify-center overflow-auto overscroll-contain bg-ink-100 p-4 sm:p-6">
-              <FhSkeleton v-if="previewLoading" width="320px" height="420px" rounded="md" />
-              <template v-else-if="previewUrl">
-                <video
-                  v-if="previewTitle.toLowerCase().includes('video')"
-                  :src="previewUrl"
-                  controls
-                  autoplay
-                  class="max-h-[min(72dvh,680px)] max-w-full rounded-[var(--radius-md)] bg-black shadow-(--shadow-e2)"
-                ></video>
-                <img
-                  v-else-if="previewTitle.toLowerCase().includes('ảnh') || previewTitle.toLowerCase().includes('cccd')"
-                  :src="previewUrl"
-                  class="max-h-[min(72dvh,680px)] max-w-full rounded-[var(--radius-md)] border border-ink-200 bg-white object-contain shadow-(--shadow-e2)"
-                  :alt="previewTitle"
-                />
-                <iframe
-                  v-else
-                  :src="previewUrl"
-                  :title="previewTitle"
-                  class="h-[min(72dvh,680px)] w-full rounded-[var(--radius-md)] border border-ink-200 bg-white shadow-(--shadow-e2)"
-                ></iframe>
-              </template>
-            </div>
-          </div>
-        </div>
-      </Transition>
-    </Teleport>
-
     <!-- Detail Drawer -->
     <TechnicianVerificationDrawer
       v-model:open="showDrawer"
-      :verification="selectedVerification"
+      :verification="verificationForDrawer"
       :loadingApprove="actionLoadingId === selectedVerification?.id"
       @approve="approveVerification"
       @reject="openReject"
-      @preview="openDocumentAccess"
     />
   </div>
 </template>

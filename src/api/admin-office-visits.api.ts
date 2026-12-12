@@ -1,7 +1,7 @@
-import apiClient from './client';
+import apiClient, { staffKycRequestConfig, type StaffKycRequestScope } from './client';
 import type { SkillEvidenceDetails } from './admin-skill-verifications.api';
 
-// Duyệt danh tính → hẹn lên trụ sở → duyệt hồ sơ (PO 09/11/2026). Hợp đồng bám theo backend `technician-office-visits`.
+// Duyệt danh tính → chọn xác minh trực tuyến hoặc hẹn lên trụ sở → duyệt hồ sơ (PO 09/11/2026). Hợp đồng bám theo backend `technician-office-visits`.
 
 export type ReviewStage =
   | 'identity_review'
@@ -12,6 +12,9 @@ export type ReviewStage =
   | 'approved'
   | 'identity_rejected'
   | 'profile_rejected';
+
+/** How the current review attempt is verified: online, or after a meeting at the office. Unknown/absent keeps the legacy visit workflow. */
+export type ReviewMode = 'online' | 'in_person';
 
 export type OfficeVisitStatus = 'scheduled' | 'attended' | 'missed' | 'cancelled';
 
@@ -57,6 +60,8 @@ export interface ProfileReviewRow {
   stage: ReviewStage | null;
   visit: { id: string; status: OfficeVisitStatus; scheduledAt: string; officeName: string } | null;
   missedVisits: number;
+  /** Absent against a backend that predates review modes; `null` means the mode is not chosen yet. */
+  reviewMode?: ReviewMode | null;
 }
 
 export interface ProfileReviewSkill {
@@ -67,6 +72,10 @@ export interface ProfileReviewSkill {
   declaredLevel: string | null;
   level: string;
   verificationStatus: string;
+  /** Only active skills belong to the current application and can be decided. */
+  isActive?: boolean;
+  /** Opaque version of this skill's evidence; send it back so a stale screen cannot overwrite a newer decision. */
+  reviewVersion?: string | null;
 }
 
 /** One paper the technician sent, once per stored file, with the skills it covers. */
@@ -95,7 +104,28 @@ export interface ProfileReviewDetail {
   verificationId: string | null;
   faceMatchScore: number | null;
   documents: { id: string; documentType: string; fileName: string }[];
-  visits: { id: string; status: OfficeVisitStatus; scheduledAt: string; officeName: string; note: string | null }[];
+  visits: {
+    id: string;
+    status: OfficeVisitStatus;
+    scheduledAt: string;
+    officeName: string;
+    note: string | null;
+    /** `false` = an appointment of an earlier attempt (history only). Absent against an older backend: treated as current. */
+    isCurrentAttempt?: boolean;
+  }[];
+  /** Absent against a backend that predates review modes; `null` means the mode is not chosen yet. */
+  reviewMode?: ReviewMode | null;
+  /** Opaque token of the current review attempt; every decision sends it so a stale drawer is visible as a 409. */
+  reviewToken?: string | null;
+  /**
+   * Release gate for the online workflow: only `true` lets a staff Service Manager start an online review.
+   * Absent/false keeps the visit-only workflow so an incompatible applicant client cannot be stranded.
+   */
+  onlineReviewEnabled?: boolean;
+  /** The declared years of experience are impossible next to the technician's current age. */
+  experienceExceedsAge?: boolean;
+  /** Stable backend codes of the profile requirements still missing before a final approval. */
+  missingRequirements?: string[] | null;
 }
 
 export interface SkillDecision {
@@ -104,7 +134,29 @@ export interface SkillDecision {
   approved: boolean;
   /** Why the skill is not confirmed (needed when `approved` is false); the technician reads it. */
   reason?: string;
+  /** Version of the skill evidence this decision was based on, when the backend sends one. */
+  expectedSkillReviewVersion?: string;
 }
+
+export interface ReviewModeInput {
+  mode: ReviewMode;
+  /** Internal only: why the profile needs a meeting at the office. Never shown to the technician. */
+  reason?: string;
+  expectedReviewToken: string;
+}
+
+export interface ReviewModeResult {
+  technicianId: string;
+  reviewMode: ReviewMode;
+  stage: ReviewStage | null;
+  reviewToken: string;
+}
+
+type ReviewMutationOptions = {
+  /** Opaque token of the review attempt the caller saw; the backend rejects a stale one with 409. */
+  expectedReviewToken?: string | null;
+  scope?: StaffKycRequestScope;
+};
 
 type Wrapped<T> = { data: T } | T;
 const unwrap = <T>(body: Wrapped<T>): T => ((body as { data?: T })?.data !== undefined ? (body as { data: T }).data : (body as T));
@@ -136,16 +188,44 @@ export const adminOfficeVisitsApi = {
   async listReviews(): Promise<ProfileReviewRow[]> {
     return unwrap((await apiClient.get<Wrapped<ProfileReviewRow[]>>('/admin/technician-profile-reviews')).data);
   },
-  async getReview(technicianId: string): Promise<ProfileReviewDetail> {
-    return unwrap((await apiClient.get<Wrapped<ProfileReviewDetail>>(`/admin/technician-profile-reviews/${technicianId}`)).data);
+  async getReview(technicianId: string, scope?: StaffKycRequestScope): Promise<ProfileReviewDetail> {
+    return unwrap((await apiClient.get<Wrapped<ProfileReviewDetail>>(
+      `/admin/technician-profile-reviews/${technicianId}`,
+      scope ? staffKycRequestConfig(scope) : undefined,
+    )).data);
   },
-  async approveReview(technicianId: string, skills: SkillDecision[]): Promise<void> {
-    await apiClient.patch(`/admin/technician-profile-reviews/${technicianId}/approve`, { skills });
+  async approveReview(technicianId: string, skills: SkillDecision[], options: ReviewMutationOptions = {}): Promise<void> {
+    const body: { skills: SkillDecision[]; expectedReviewToken?: string } = { skills };
+    if (options.expectedReviewToken) body.expectedReviewToken = options.expectedReviewToken;
+    await apiClient.patch(
+      `/admin/technician-profile-reviews/${technicianId}/approve`,
+      body,
+      options.scope ? staffKycRequestConfig(options.scope) : undefined,
+    );
   },
-  async reopenReview(technicianId: string): Promise<void> {
-    await apiClient.patch(`/admin/technician-profile-reviews/${technicianId}/reopen`);
+  async reopenReview(technicianId: string, options: ReviewMutationOptions = {}): Promise<void> {
+    const body: { expectedReviewToken?: string } = {};
+    if (options.expectedReviewToken) body.expectedReviewToken = options.expectedReviewToken;
+    await apiClient.patch(
+      `/admin/technician-profile-reviews/${technicianId}/reopen`,
+      body,
+      options.scope ? staffKycRequestConfig(options.scope) : undefined,
+    );
   },
-  async rejectReview(technicianId: string, reason: string): Promise<void> {
-    await apiClient.patch(`/admin/technician-profile-reviews/${technicianId}/reject`, { reason });
+  async rejectReview(technicianId: string, reason: string, options: ReviewMutationOptions = {}): Promise<void> {
+    const body: { reason: string; expectedReviewToken?: string } = { reason };
+    if (options.expectedReviewToken) body.expectedReviewToken = options.expectedReviewToken;
+    await apiClient.patch(
+      `/admin/technician-profile-reviews/${technicianId}/reject`,
+      body,
+      options.scope ? staffKycRequestConfig(options.scope) : undefined,
+    );
+  },
+  async setReviewMode(technicianId: string, input: ReviewModeInput, scope?: StaffKycRequestScope): Promise<ReviewModeResult> {
+    return unwrap((await apiClient.patch<Wrapped<ReviewModeResult>>(
+      `/admin/technician-profile-reviews/${technicianId}/review-mode`,
+      input,
+      scope ? staffKycRequestConfig(scope) : undefined,
+    )).data);
   },
 };

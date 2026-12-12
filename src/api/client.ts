@@ -1,5 +1,5 @@
 // src/api/client.ts
-import axios, { type AxiosInstance, type InternalAxiosRequestConfig, type AxiosResponse, type AxiosError } from 'axios';
+import axios, { AxiosHeaders, type AxiosInstance, type AxiosRequestConfig, type RawAxiosHeaders, type InternalAxiosRequestConfig, type AxiosResponse, type AxiosError } from 'axios';
 import { transportMessage } from '../utils/user-facing-error';
 import { isPhoneNotVerified, PHONE_NOT_VERIFIED_EVENT } from '../utils/phone-verification';
 
@@ -17,6 +17,29 @@ const apiClient: AxiosInstance = axios.create({
     'X-Client': 'web',
   },
 });
+
+/** Captured staff-session credentials for KYC evidence requests that must not cross accounts. */
+export interface StaffKycRequestScope {
+  accessToken: string;
+  signal: AbortSignal;
+}
+
+type StaffKycScopedConfig = AxiosRequestConfig & { staffKycScoped?: true };
+type InternalStaffKycScopedConfig = InternalAxiosRequestConfig & { staffKycScoped?: true };
+
+/** Preserve the token captured when a staff KYC request was created, even if localStorage changes later. */
+export function staffKycRequestConfig(
+  scope: StaffKycRequestScope,
+  config: AxiosRequestConfig = {},
+): StaffKycScopedConfig {
+  const headers = AxiosHeaders.from(config.headers as unknown as RawAxiosHeaders | AxiosHeaders | undefined);
+  headers.set('Authorization', `Bearer ${scope.accessToken}`);
+  return { ...config, headers, signal: scope.signal, staffKycScoped: true };
+}
+
+function isStaffKycScoped(config: InternalAxiosRequestConfig | undefined): boolean {
+  return (config as InternalStaffKycScopedConfig | undefined)?.staffKycScoped === true;
+}
 
 export const AUTH_SESSION_INVALIDATED_EVENT = 'fixhome:auth-session-invalidated';
 
@@ -63,6 +86,7 @@ function invalidateAuthSession() {
 // Request interceptor – attach JWT token
 apiClient.interceptors.request.use(
   (config: InternalAxiosRequestConfig) => {
+    if (isStaffKycScoped(config)) return config;
     const token = localStorage.getItem('access_token');
     if (token && config.headers) {
       config.headers.Authorization = `Bearer ${token}`;
@@ -92,6 +116,7 @@ apiClient.interceptors.response.use(
     return response;
   },
   async (error: AxiosError) => {
+    if (isStaffKycScoped(error.config)) return Promise.reject(humanize(error));
     if (isPhoneNotVerified(error) && typeof window !== 'undefined') window.dispatchEvent(new Event(PHONE_NOT_VERIFIED_EVENT));
     if (getHttpStatus(error) !== 401) return Promise.reject(humanize(error));
     const original = error.config as (InternalAxiosRequestConfig & { _retry?: boolean }) | undefined;

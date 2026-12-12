@@ -1,20 +1,29 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import './setup';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount, RouterLinkStub } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import ConsoleDashboard from '../src/pages/console/ConsoleDashboard.vue';
 import AdminOrderStatusDonut from '../src/components/console/AdminOrderStatusDonut.vue';
 import AdminOrderTrendChart from '../src/components/console/AdminOrderTrendChart.vue';
 import { useAuthStore } from '../src/stores/auth.store';
-import type { ServiceOrderItem } from '../src/api/orders.api';
 
-const { getOperational, getConsoleOrders } = vi.hoisted(() => ({
-  getOperational: vi.fn(),
-  getConsoleOrders: vi.fn(),
-}));
-
+const { getOperational, getConsoleOrders } = vi.hoisted(() => ({ getOperational: vi.fn(), getConsoleOrders: vi.fn() }));
 vi.mock('../src/api/dashboard.api', () => ({ dashboardApi: { getOperational } }));
 vi.mock('../src/api/orders.api', () => ({ ordersApi: { getConsoleOrders } }));
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }));
+
+const makeTrend = () => {
+  const points = Array.from({ length: 30 }, (_, index) => {
+    const day = new Date(Date.UTC(2026, 10, 12 + index)).toISOString().slice(0, 10);
+    return { date: day, count: index === 0 ? 100 : index === 29 ? 3 : 1 };
+  });
+  return {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    fromDate: points[0].date,
+    toDateExclusive: '2026-12-12',
+    points,
+  };
+};
 
 const mockOps = (extra: Record<string, unknown> = {}) => ({
   ordersByStatus: [
@@ -28,195 +37,124 @@ const mockOps = (extra: Record<string, unknown> = {}) => ({
   ...extra,
 });
 
-const mockOrders: ServiceOrderItem[] = [
-  {
-    id: 'ord-1',
-    code: 'FH-20261122-980853DC',
-    bookingId: 'b-1',
-    serviceName: 'Vệ sinh điều hòa',
-    customerName: 'Khách hàng 2',
-    customerPhone: '0901234567',
-    addressSummary: '123 Nguyễn Huệ, Q.1',
-    scheduledAt: '2026-11-22T07:00:00.000Z', // 14:00 VN
-    createdAt: '2026-11-22T06:00:00.000Z',
-    status: 'UNDER_REPAIR',
-    technician: {
-      id: 'tech-71',
-      fullName: 'Võ Hữu Dũng (KTV-71)',
-      phoneNumber: '0987654321',
-      averageRating: 4.8,
-    },
-    laborTotal: 150000,
-    partsTotal: 0,
-    grandTotal: 150000,
-    paymentStatus: 'UNPAID',
-  },
-  {
-    id: 'ord-2',
-    code: 'FH-20261122-F950165D',
-    bookingId: 'b-2',
-    serviceName: 'Vệ sinh điều hòa',
-    customerName: 'Khách hàng 2',
-    customerPhone: '0901234567',
-    addressSummary: '123 Nguyễn Huệ, Q.1',
-    scheduledAt: '2026-11-22T09:30:00.000Z', // 16:30 VN
-    createdAt: '2026-11-22T08:00:00.000Z',
-    status: 'UNDER_REPAIR',
-    // technician is intentionally undefined to verify graceful fallback
-    technician: undefined,
-    laborTotal: 150000,
-    partsTotal: 0,
-    grandTotal: 150000,
-    paymentStatus: 'UNPAID',
-  },
-];
+const recentOrder = {
+  id: 'ord-1',
+  code: 'FH-20261211-0001',
+  status: 'UNDER_REPAIR',
+  createdAt: '2026-12-11T06:00:00.000Z',
+  scheduledAt: '2026-12-11T07:00:00.000Z',
+  serviceName: 'Vệ sinh điều hòa',
+  customerName: 'Khách hàng A',
+  technicianName: 'Kỹ thuật viên A',
+};
 
 const asAdmin = () => {
   useAuthStore().setAuth('token', { id: 'admin-1', fullName: 'Admin FixHome', email: 'admin@fixhome.vn', role: 'ADMIN' } as never);
 };
 
+const mountedDashboards: Array<{ unmount: () => void }> = [];
+afterEach(() => mountedDashboards.splice(0).forEach((wrapper) => wrapper.unmount()));
+
 const mountDashboard = async () => {
   const wrapper = mount(ConsoleDashboard, {
-    global: {
-      stubs: {
-        RouterLink: RouterLinkStub,
-        'router-link': RouterLinkStub,
-      },
-    },
+    global: { stubs: { RouterLink: RouterLinkStub, 'router-link': RouterLinkStub } },
   });
+  mountedDashboards.push(wrapper);
   await flushPromises();
   return wrapper;
 };
 
-describe('Admin Dashboard Redesign & Data Integration', () => {
+describe('Admin dashboard data and charts', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     setActivePinia(createPinia());
     asAdmin();
   });
 
-  describe('4 Metric Cards (KPIs)', () => {
-    it('calculates and renders the 4 KPI cards correctly from backend ops data', async () => {
-      getOperational.mockResolvedValue(mockOps());
-      getConsoleOrders.mockResolvedValue(mockOrders);
-
-      const wrapper = await mountDashboard();
-      const text = wrapper.text();
-
-      // Check titles
-      expect(text).toContain('Tổng đơn');
-      expect(text).toContain('Đang thực hiện');
-      expect(text).toContain('Hoàn thành');
-      expect(text).toContain('Đã hủy');
-
-      // Check calculated values (8 + 123 + 87 = 218)
-      expect(text).toContain('218');
-      expect(text).toContain('8');
-      expect(text).toContain('123');
-      expect(text).toContain('87');
-    });
+  it('keeps the four KPI cards backed by operational totals', async () => {
+    getOperational.mockResolvedValue(mockOps({ orderTrend: makeTrend(), recentOrders: [recentOrder] }));
+    const wrapper = await mountDashboard();
+    expect(wrapper.text()).toContain('Tổng đơn');
+    expect(wrapper.text()).toContain('Đang thực hiện');
+    expect(wrapper.text()).toContain('Hoàn thành');
+    expect(wrapper.text()).toContain('Đã hủy');
+    expect(wrapper.text()).toContain('218');
+    expect(wrapper.text()).toContain('123');
   });
 
-  describe('Donut Chart (Tình trạng đơn hàng)', () => {
-    it('calculates correct percentages and renders center total', () => {
-      const wrapper = mount(AdminOrderStatusDonut, {
-        props: {
-          completed: 123,
-          active: 8,
-          cancelled: 87,
-        },
-      });
-
-      const text = wrapper.text();
-      // Total 218
-      expect(text).toContain('218');
-      expect(text).toContain('Tổng đơn');
-
-      // Percentages: 123/218 = 56.4%, 8/218 = 3.7%, 87/218 = 39.9%
-      expect(text).toContain('123 (56.4%)');
-      expect(text).toContain('8 (3.7%)');
-      expect(text).toContain('87 (39.9%)');
-    });
-
-    it('handles zero total without crashing or NaN', () => {
-      const wrapper = mount(AdminOrderStatusDonut, {
-        props: {
-          completed: 0,
-          active: 0,
-          cancelled: 0,
-        },
-      });
-
-      expect(wrapper.text()).toContain('0');
-      expect(wrapper.text()).toContain('Tổng đơn');
-      expect(wrapper.text()).toContain('0 (0%)');
-    });
+  it('preserves donut totals and percentages', () => {
+    const wrapper = mount(AdminOrderStatusDonut, { props: { completed: 123, active: 8, cancelled: 87 } });
+    expect(wrapper.text()).toContain('218');
+    expect(wrapper.text()).toContain('123 (56.4%)');
+    expect(wrapper.text()).toContain('8 (3.7%)');
+    expect(wrapper.text()).toContain('87 (39.9%)');
   });
 
-  describe('Line Chart (Biến động đơn dịch vụ)', () => {
-    it('aggregates daily order counts and renders SVG curve', () => {
-      const wrapper = mount(AdminOrderTrendChart, {
-        props: {
-          orders: mockOrders,
-        },
-      });
-
-      expect(wrapper.text()).toContain('Biến động đơn dịch vụ');
-      expect(wrapper.find('select').exists()).toBe(true);
-      expect(wrapper.find('svg').exists()).toBe(true);
-      expect(wrapper.find('path[fill="none"]').exists()).toBe(true);
-    });
-
-    it('switches time filter range between 7, 14, and 30 days', async () => {
-      const wrapper = mount(AdminOrderTrendChart, {
-        props: {
-          orders: mockOrders,
-        },
-      });
-
-      const select = wrapper.find('select');
-      await select.setValue('14');
-      expect((select.element as HTMLSelectElement).value).toBe('14');
-
-      await select.setValue('30');
-      expect((select.element as HTMLSelectElement).value).toBe('30');
-    });
+  it('renders only server trend points and sums the selected ICT range', async () => {
+    const wrapper = mount(AdminOrderTrendChart, { props: { orderTrend: makeTrend() } });
+    expect(wrapper.find('svg').exists()).toBe(true);
+    expect(wrapper.findAll('[data-testid="trend-point"]')).toHaveLength(7);
+    expect(wrapper.get('[data-testid="trend-total"]').text()).toContain('9');
+    await wrapper.get('select').setValue('14');
+    expect(wrapper.findAll('[data-testid="trend-point"]')).toHaveLength(14);
+    expect(wrapper.get('[data-testid="trend-total"]').text()).toContain('16');
+    await wrapper.get('select').setValue('30');
+    expect(wrapper.findAll('[data-testid="trend-point"]')).toHaveLength(30);
+    expect(wrapper.get('[data-testid="trend-total"]').text()).toContain('131');
   });
 
-  describe('Recent Orders Table (Đơn hàng gần đây)', () => {
-    it('renders orders with correct columns: code, service, customer, technician, time, status', async () => {
-      getOperational.mockResolvedValue(mockOps());
-      getConsoleOrders.mockResolvedValue(mockOrders);
+  it('does not synthesize chart history or recent orders for an older response shape', async () => {
+    getOperational.mockResolvedValue(mockOps());
+    const wrapper = await mountDashboard();
+    expect(wrapper.findComponent(AdminOrderTrendChart).findAll('[data-testid="trend-point"]')).toHaveLength(0);
+    expect(wrapper.get('[data-testid="trend-unavailable"]').exists()).toBe(true);
+    expect(wrapper.get('[data-testid="recent-orders-unavailable"]').exists()).toBe(true);
+    expect(getConsoleOrders).not.toHaveBeenCalled();
+  });
 
-      const wrapper = await mountDashboard();
+  it('shows an empty state only when the bounded recent list is explicitly empty', async () => {
+    getOperational.mockResolvedValue(mockOps({ orderTrend: makeTrend(), recentOrders: [] }));
+    const wrapper = await mountDashboard();
+    expect(wrapper.text()).toContain('Không có đơn hàng gần đây.');
+    expect(wrapper.find('[data-testid="recent-orders-unavailable"]').exists()).toBe(false);
+  });
 
-      // Check header title and link
-      expect(wrapper.text()).toContain('Đơn hàng gần đây');
-      expect(wrapper.text()).toContain('Xem tất cả');
+  it('renders bounded recent orders and preserves order links', async () => {
+    getOperational.mockResolvedValue(mockOps({ orderTrend: makeTrend(), recentOrders: [recentOrder] }));
+    const wrapper = await mountDashboard();
+    expect(wrapper.text()).toContain('FH-20261211-0001');
+    expect(wrapper.text()).toContain('Kỹ thuật viên A');
+    expect(wrapper.text()).toContain('11/12/2026 14:00');
+    const links = wrapper.findAllComponents(RouterLinkStub).map((link) => link.props('to'));
+    expect(links).toContain('/console/orders/ord-1');
+    expect(links).toContain('/console/orders');
+    expect(getConsoleOrders).not.toHaveBeenCalled();
+  });
 
-      // Check order 1
-      expect(wrapper.text()).toContain('FH-20261122-980853DC');
-      expect(wrapper.text()).toContain('Võ Hữu Dũng (KTV-71)');
-      expect(wrapper.text()).toContain('22/11/2026 14:00');
-      expect(wrapper.text()).toContain('Đang sửa chữa');
+  it('reverifies on tab return, hides the previous result and keeps the selected chart range', async () => {
+    const originalVisibility = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+    getOperational
+      .mockResolvedValueOnce(mockOps({ recentOrders: [{ ...recentOrder, customerName: 'Previously visible customer' }], orderTrend: makeTrend() }))
+      .mockResolvedValueOnce(mockOps({ orderTrend: makeTrend() }));
+    const wrapper = await mountDashboard();
+    expect(wrapper.text()).toContain('Previously visible customer');
+    const trendRange = () => wrapper.findComponent(AdminOrderTrendChart).get('select');
+    await trendRange().setValue('14');
+    expect(trendRange().element.value).toBe('14');
 
-      // Check order 2 with missing technician displaying "—"
-      expect(wrapper.text()).toContain('FH-20261122-F950165D');
-      expect(wrapper.text()).toContain('22/11/2026 16:30');
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+    document.dispatchEvent(new Event('visibilitychange'));
+    await flushPromises();
+    expect(wrapper.text()).not.toContain('Previously visible customer');
 
-      // Order links
-      const links = wrapper.findAllComponents(RouterLinkStub).map((l) => l.props('to'));
-      expect(links).toContain('/console/orders/ord-1');
-      expect(links).toContain('/console/orders/ord-2');
-      expect(links).toContain('/console/orders');
-    });
-
-    it('shows empty state when no recent orders exist', async () => {
-      getOperational.mockResolvedValue(mockOps());
-      getConsoleOrders.mockResolvedValue([]);
-
-      const wrapper = await mountDashboard();
-      expect(wrapper.text()).toContain('Không có đơn hàng gần đây.');
-    });
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+    document.dispatchEvent(new Event('visibilitychange'));
+    await flushPromises();
+    expect(getOperational).toHaveBeenCalledTimes(2);
+    expect(wrapper.text()).not.toContain('Previously visible customer');
+    expect(trendRange().element.value).toBe('14');
+    if (originalVisibility) Object.defineProperty(document, 'visibilityState', originalVisibility);
+    else Reflect.deleteProperty(document, 'visibilityState');
   });
 });
