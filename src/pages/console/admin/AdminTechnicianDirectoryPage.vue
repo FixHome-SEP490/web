@@ -168,7 +168,7 @@ function resetSearch() {
             <dl class="mt-2 grid grid-cols-1 gap-x-4 gap-y-1.5 text-xs sm:grid-cols-2">
               <div><dt class="text-ink-500">KYC</dt><dd class="text-ink-900">{{ label(KYC, detail.profile.verificationStatus) }}<template v-if="detail.verification?.submittedAt">, nộp <span class="font-num">{{ vnDateString(detail.verification.submittedAt) }}</span></template></dd></div>
               <div><dt class="text-ink-500">Nhận việc</dt><dd class="text-ink-900">{{ detail.profile.isAvailable ? 'Đang bật' : 'Đang tắt' }}, bán kính <span class="font-num">{{ detail.profile.serviceRadiusKm }}</span>&nbsp;km</dd></div>
-              <div><dt class="text-ink-500">Đánh giá</dt><dd class="font-num text-ink-900">{{ detail.profile.averageRating !== null ? `${detail.profile.averageRating.toFixed(1)} (${detail.profile.ratingCount})` : 'Chưa có đánh giá' }}</dd></div>
+              <div><dt class="text-ink-500">Đánh giá</dt><dd class="font-num text-ink-900">{{ detail.profile.initialRating === 5 ? '5,0 · 0 đánh giá · Thợ mới · Điểm khởi tạo' : detail.profile.averageRating !== null ? `${detail.profile.averageRating.toFixed(1)} (${detail.profile.ratingCount})` : 'Chưa có đánh giá' }}</dd></div>
               <div><dt class="text-ink-500">Kinh nghiệm</dt><dd class="font-num text-ink-900">{{ detail.profile.yearsExperience }} năm</dd></div>
               <div class="sm:col-span-2"><dt class="text-ink-500">Địa chỉ</dt><dd class="text-ink-900">{{ detail.profile.fullAddress || '—' }}</dd></div>
               <div v-if="detail.profile.workSuspendedUntil"><dt class="text-ink-500">Tạm khoá nhận việc</dt><dd class="font-num text-danger-700">Tới {{ vnDateTimeString(detail.profile.workSuspendedUntil) }}</dd></div>

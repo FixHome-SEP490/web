@@ -148,6 +148,7 @@ export interface TechnicianCandidate {
   /** null until the technician has at least one review. */
   averageRating: number | null;
   ratingCount: number;
+  initialRating?: number | null;
   yearsExperience: number;
   reliabilityScore: number | null;
   distanceKm?: number;

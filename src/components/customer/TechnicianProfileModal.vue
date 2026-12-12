@@ -150,13 +150,14 @@ const handleClose = () => emit('close');
             </div>
             <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs sm:text-sm text-ink-600">
               <span class="flex items-center gap-1 whitespace-nowrap font-num">
-                <template v-if="hasRating(candidate.averageRating, candidate.ratingCount)">
+                <template v-if="hasRating(candidate.averageRating, candidate.ratingCount, candidate.initialRating)">
                   <Star :size="14" class="fill-warning-400 text-warning-500" />
-                  <span class="font-bold text-ink-900">{{ ratingLabel(candidate.averageRating, candidate.ratingCount) }}</span>
+                  <span class="font-bold text-ink-900">{{ ratingLabel(candidate.averageRating, candidate.ratingCount, candidate.initialRating) }}</span>
                   <span class="text-ink-500">({{ candidate.ratingCount }} đánh giá)</span>
                 </template>
                 <template v-else>Chưa có đánh giá</template>
               </span>
+              <span v-if="candidate.initialRating === 5" class="text-xs text-ink-600">Thợ mới · Điểm khởi tạo</span>
               <span class="flex items-center gap-1 whitespace-nowrap">
                 <Briefcase :size="14" class="text-ink-400" />
                 {{ candidate.yearsExperience }} năm kinh nghiệm
@@ -289,7 +290,7 @@ const handleClose = () => emit('close');
               <div class="flex items-center gap-5 p-4 rounded-2xl bg-ink-50/80 border border-ink-100">
                 <div class="text-center shrink-0 px-2">
                   <div class="text-3xl sm:text-4xl font-bold text-ink-900 font-num tracking-tight">
-                    {{ ratingLabel(candidate.averageRating, candidate.ratingCount) }}
+                    {{ ratingLabel(candidate.averageRating, candidate.ratingCount, candidate.initialRating) }}
                   </div>
                   <div class="flex items-center justify-center gap-0.5 my-1 text-warning-400">
                     <Star v-for="i in 5" :key="i" :size="13" class="fill-warning-400 text-warning-500" />

@@ -13,6 +13,7 @@ export interface AdminTechnicianRow {
   isAvailable: boolean | null;
   averageRating: number | null;
   ratingCount: number;
+  initialRating?: number | null;
   workSuspendedUntil: string | null;
   createdAt: string;
 }
@@ -26,6 +27,7 @@ export interface AdminTechnicianDetail {
   profile: {
     id: string; verificationStatus: string; yearsExperience: number; bio: string | null; averageRating: number | null;
     ratingCount: number; reliabilityScore: number; isAvailable: boolean; serviceRadiusKm: number; fullAddress: string | null;
+    initialRating?: number | null;
     workSuspendedUntil: string | null; priorityBoostUntil: string | null; lastLocationAt: string | null; onboardingStep: number;
   } | null;
   skills: Array<{ serviceName: string; listedLaborPrice: number | null; verificationStatus: string; isActive: boolean }>;

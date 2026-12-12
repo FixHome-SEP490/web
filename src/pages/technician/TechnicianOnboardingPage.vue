@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import TechnicianDeclarationDialog from '../../components/technician/TechnicianDeclarationDialog.vue';
+import { DECLARATION_VERSION, experienceLevel, experienceError } from '../../utils/technician-declaration';
 import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue';
 import { useRouter } from 'vue-router';
 import { useAuthStore } from '../../stores/auth';
@@ -387,7 +389,22 @@ const pendingPapers = ref<PendingPaper[]>([]);
 const loadSentPapers = async () => {
   sentPapers.value = await technicianProfileApi.getMySkillEvidence().catch(() => []);
 };
-const yearsExperience = ref<number>(2);
+const yearsExperience = ref<number>(0);
+const maxExperience = computed(() => statusData.value?.maxExperienceYears ?? null);
+const declarationTarget = ref<'personal' | 'final' | null>(null);
+const declarationError = ref('');
+function requestDeclaration(target: 'personal' | 'final') {
+  if (saving.value) return;
+  if (target === 'personal' && !personalLocked.value && !validateStep1()) return;
+  if (target === 'personal' && personalLocked.value) { currentStep.value = 2; return; }
+  declarationError.value = '';
+  declarationTarget.value = target;
+}
+async function confirmDeclaration() {
+  if (saving.value) return;
+  if (declarationTarget.value === 'personal') await handleSaveStep1();
+  else await handleFinalSubmit();
+}
 const bio = ref<string>('');
 const skillSearch = ref<string>('');
 
@@ -1019,6 +1036,7 @@ onUnmounted(() => {
 
 // Step Handlers
 const handleSaveStep1 = async () => {
+  if (saving.value) return;
   if (personalLocked.value) {
     currentStep.value = 2;
     return;
@@ -1031,6 +1049,8 @@ const handleSaveStep1 = async () => {
   saving.value = true;
   try {
     const updated = await technicianOnboardingApi.savePersonalInfo({
+      declarationAccepted: true,
+      declarationVersion: DECLARATION_VERSION,
       fullName: fullName.value.trim(),
       dateOfBirth: dateOfBirth.value,
       gender: gender.value,
@@ -1040,8 +1060,10 @@ const handleSaveStep1 = async () => {
     statusData.value = updated;
     currentStep.value = 2;
     toast.success('Đã lưu thông tin cá nhân thành công');
+    declarationTarget.value = null;
   } catch (err: unknown) {
     const msg = getErrorMessage(err, 'Lỗi khi lưu thông tin cá nhân');
+    declarationError.value = msg;
     toast.error(msg);
   } finally {
     saving.value = false;
@@ -1056,6 +1078,9 @@ const handleSaveStep2 = async () => {
 };
 
 const handleSaveStep3 = async () => {
+  if (saving.value) return;
+  const error = experienceError(yearsExperience.value, maxExperience.value);
+  if (error) { toast.error(error); return; }
   if (selectedServiceIds.value.length === 0) {
     toast.error('Vui lòng chọn ít nhất 1 kỹ năng dịch vụ chuyên môn');
     return;
@@ -1138,14 +1163,17 @@ const handleSaveStep4 = async () => {
 };
 
 const handleFinalSubmit = async () => {
+  if (saving.value) return;
   saving.value = true;
   try {
-    const res = await technicianOnboardingApi.submit();
+    const res = await technicianOnboardingApi.submit({ declarationAccepted: true, declarationVersion: DECLARATION_VERSION });
+    declarationTarget.value = null;
     statusData.value = res;
     isReviewing.value = false;
     toast.success('Hồ sơ của bạn đã được gửi phê duyệt thành công!');
   } catch (err: unknown) {
     const msg = getErrorMessage(err, 'Không thể nộp hồ sơ. Vui lòng kiểm tra lại các bước.');
+    declarationError.value = msg;
     toast.error(msg);
   } finally {
     saving.value = false;
@@ -1526,7 +1554,7 @@ const handleLogout = async () => {
           </div>
 
           <div class="flex justify-end pt-4 border-t border-ink-100">
-            <FhButton variant="primary" size="lg" :loading="saving" @click="handleSaveStep1">
+            <FhButton variant="primary" size="lg" :loading="saving" @click="requestDeclaration('personal')">
               <span>Tiếp tục: Bước 2</span>
               <ArrowRight :size="16" class="ml-2" />
             </FhButton>
@@ -1708,13 +1736,18 @@ const handleLogout = async () => {
                 v-model.number="yearsExperience"
                 type="number"
                 min="0"
-                max="50"
+                :max="maxExperience ?? 0"
+                step="1"
+                :disabled="maxExperience === null"
                 class="w-full h-11 px-4 text-sm bg-ink-50 border border-ink-200 rounded-xl font-bold font-num focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-500"
               />
             </div>
           </div>
 
           <!-- Services Grid by Category (open, no nested scroll trap) -->
+          <p class="text-xs text-ink-600">{{ maxExperience === null ? 'Vui lòng kiểm tra ngày sinh trong hồ sơ xác minh danh tính.' : `Tối đa ${maxExperience} năm, tính từ năm 15 tuổi theo ngày sinh trên CCCD.` }}</p>
+          <p class="text-sm text-ink-800">Cấp độ kinh nghiệm: {{ experienceLevel(yearsExperience) }}</p>
+          <p v-if="experienceError(yearsExperience, maxExperience)" role="alert" class="text-xs text-danger-600">{{ experienceError(yearsExperience, maxExperience) }}</p>
           <div class="space-y-5 pt-2 border-t border-ink-100">
             <div v-for="group in groupedServices" :key="group.category.id" class="space-y-2">
               <h4 class="text-xs font-bold text-ink-500 flex items-center gap-1.5">
@@ -2334,7 +2367,7 @@ const handleLogout = async () => {
               variant="primary"
               size="lg"
               :loading="saving"
-              @click="handleFinalSubmit"
+              @click="requestDeclaration('final')"
             >
               <CheckCircle2 :size="16" class="mr-2" />
               <span>{{ (isRejected || isReviewing) ? 'Gửi lại hồ sơ xét duyệt' : 'Gửi hồ sơ xét duyệt' }}</span>
@@ -2353,6 +2386,8 @@ const handleLogout = async () => {
       </div>
     </main>
 
+    <TechnicianDeclarationDialog :open="declarationTarget !== null" :loading="saving" :error="declarationError"
+      @cancel="declarationTarget = null" @confirm="confirmDeclaration" />
     <!-- Camera Modal for Live Face Photo -->
     <Transition name="fh-modal">
       <div
