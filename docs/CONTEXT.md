@@ -1,6 +1,6 @@
 # Context repo web — FixHome
 
-> Cập nhật lần cuối: 2026-12-12 10:43 (UTC+7) · Người cập nhật (git): Nguyen Hoai Anh · Nhánh: fixhome-sm-dashboard-kyc-web
+> Cập nhật lần cuối: 2026-12-12 16:05 (UTC+7) · Người cập nhật (git): Nguyen Hoai Anh · Nhánh: fixhome-sm-dashboard-kyc-web
 
 ## 0. Quy tắc cập nhật file này (bắt buộc)
 
@@ -91,6 +91,8 @@ Ba điều không đổi giữa các repo:
 Luật nghiệp vụ gốc nằm ở tài liệu dự án (bản chính thức của nhóm). Mâu thuẫn giữa code và tài liệu thì ghi vào mục 8 và hỏi PO, không tự quyết.
 
 ## 3. Trạng thái hiện tại
+
+- Đăng ký kỹ thuật viên: giới hạn kinh nghiệm theo tuổi Việt Nam và ngày sinh hồ sơ KYC; nhãn kinh nghiệm tổng thể độc lập tay nghề từng dịch vụ; cam kết chủ động tại bước cá nhân và gửi hồ sơ (phiên bản 2026-12-11). Điểm khởi tạo 5,0 chỉ hiển thị cho thợ được duyệt, đang hoạt động và chưa có đánh giá thật; không thay đổi xếp hạng.
 
 ### Dashboard vận hành và duyệt hồ sơ kỹ thuật viên R0–R2 (12/12/2026)
 
@@ -589,21 +591,19 @@ Role trong web là enum viết hoa `UserRole`; `auth.store` đổi role viết t
 
 ## 8. Việc đang dở và rủi ro đã biết
 
+- Đăng ký kỹ thuật viên: migration 1797000000000 chưa áp dụng; kiểm thử PostgreSQL thật, duyệt KYC thực tế và giao diện trên thiết bị: NOT VERIFIED. Backend/Web/Mobile cần phát hành đồng bộ hợp đồng declarationAccepted/declarationVersion.
 - Hai bảng hoàn trả và vi phạm bỏ kết quả request cũ, hiển thị `—` khi tải hoặc lỗi; kiểm thử trình duyệt CHƯA KIỂM CHỨNG.
 - R0–R2 dashboard và duyệt hồ sơ kỹ thuật viên đã qua kiểm thử Web CI (lint, typecheck, unit, build) trên `60fa5f4`. Tích hợp Backend, quyền KYC thực tế và runtime applicant/Mobile CHƯA KIỂM CHỨNG.
 - OTP qua SMS (25/11/2026): trang đăng ký có chọn kênh nhận mã Email hoặc SMS (SMS bắt buộc nhập số điện thoại), `VerifyOtpPage` gửi và gửi lại mã theo kênh; thẻ `ContactVerificationCard` trong hồ sơ khách hàng và kỹ thuật viên xác thực email/SĐT qua `/auth/verify-email|verify-phone`. Phụ thuộc backend (migration `UserPhoneVerified` chưa chạy, Twilio trial chỉ gửi tới số đã verify). CHƯA KIỂM CHỨNG với backend thật. Khi backend trả 403 `PHONE_NOT_VERIFIED` (khách đặt lịch, thợ nhận việc), `api/client.ts` phát sự kiện và `App.vue` hiện toast kèm nút "Xác thực ngay" dẫn tới hồ sơ; banner `PhoneVerifyNotice` hiện ở trang đặt lịch và trang lời mời của thợ khi `isPhoneVerified === false` (không khoá nút, backend quyết định vì khoá có thể tắt). CHƯA KIỂM CHỨNG với backend thật.
 - Đợt 12–13/11/2026: Các màn redesign UI/UX (Thợ, Khách hàng, Landing/Services) cùng tích hợp mới từ dev (#247: `invoiceShipping`, `TechnicianPrivateNote`, `QuotationPartsSourcingNote` trên `TechnicianJobDetailPage`) đã qua kiểm tra unit test + typecheck + lint, nhưng giao diện render trực tiếp trên trình duyệt thật CHƯA KIỂM CHỨNG.
 - W3 DELIVERY phí dương và 0 ₫, bằng chứng/đồng thuận, physical handoff và frozen invoice snapshot đã merge/deploy DEV trong ngày 07/11. Đợt sửa W1–W3 auditfix xử lý đổi đơn A→B (remount và hủy subscription cũ) và hiển thị tổng chia 70/30 từ từng shipment làm tròn riêng, không tính lại trên tổng. Focused Web RED→GREEN 22/22, typecheck/lint PASS; PR/DEV deploy của đợt sửa đang chờ. UAT đăng nhập do owner tự kiểm tra, CHƯA KIỂM CHỨNG.
 - W3 Admin lifecycle Web source nối API mới trong Backend worktree đang phát triển. Chỉ cấu hình vận hành; `ACTIVE` không mở Finance 70/30, không payout, không legal/ledger approval. Cần Lead review source/schema và phối hợp release Backend trước runtime QA; migration/DB/JWT/DEV/browser: NOT VERIFIED. Khi Backend chỉ là bản cũ (lifecycle GET 404), Web giữ legacy DRAFT; 503 hoặc schema sai đóng action lifecycle.
-
 - Physical preview Web chỉ hoàn tất source chỉ đọc; chưa chứng minh trên authenticated DEV hoặc Mobile. BE cũ 404 hoặc thiếu migration 0007 trả 503 thì Web đóng chi tiết, không fake chứng từ, phí hay phê duyệt. Release vẫn bị chặn đến khi lead xác minh shared DEV Supabase, migration/RLS/grants, Finance/legal và bằng chứng giao nhận thật. Không seed, bật cờ, stage/commit/push/merge/deploy trong task này; sau rollout riêng được duyệt cần hard-refresh Web trước UAT. Browser/DEV/migration/Finance/legal/physical proof: NOT VERIFIED.
 - W3 Web PR #211 đã merge vào DEV tại `fb06c6f`; CI/deploy thành công theo xác nhận của lead. Backend PR #197 HEAD `9e456f8` chứa source delivery operations, nhưng chưa xác nhận deploy hoặc migration 0007 trên DEV. Web operations UI source trong worktree này hỗ trợ explicit zero-fee và W3 phí dương 70/30 qua Terms endpoint; luôn giữ financial execution `BLOCKED`, không dùng Admin DRAFT/preview làm shipping approval hoặc mở tài chính. DEV runtime cho nhánh Web hiện tại, migration/PG/RLS/grants, legal/Finance signoff và giao nhận thật: NOT VERIFIED. Lead sở hữu PR/release; task writer không deploy.
-
 - W1/W2 Web đã gộp `origin/dev` `1110b4a` và đẩy lên PR #209; chưa merge/deploy. Chờ CI Web và Backend W2 PR #195 cùng migration/reconciliation trước DEV rollout. Shared DEV và browser runtime CHƯA KIỂM CHỨNG. Rollout phụ thuộc kho Admin tạo thật, quản lý đang hoạt động, stock-in có chứng từ và custody tracking-only activation đúng cohort; không có dữ liệu kho/stock seed. Nếu không đủ kho cho mọi SKU, hỗ trợ thủ công; không chia nhiều kho. DELIVERY và 70/30 ngoài scope.
 - W2 Web hotfix trên nhánh `foxonworld/fixhome-w2-e2e-web-hotfix-20261108` nối warehouse success envelope và client `GET /part-requests/warehouse-tasks`; Backend endpoint đang được writer khác triển khai. Source/API tests không chứng minh route đã tích hợp, SM scope đúng trên DB, Kho20 hoặc PR-B3980BAA xuất hiện trên runtime. Không push/PR/merge/deploy hoặc ghi DB trong task này. Signed-in E2E, stock/custody exactly-once, cross-SM denial và browser UAT CHƯA KIỂM CHỨNG.
 - Bảo hành 04/11: Mobile chưa cập nhật nên chưa có luồng tự chọn linh kiện, đóng `unfixed` hay xét từ chối; thợ dùng Mobile vẫn gửi lý do `busy` (vào hàng chờ xét) và gửi kết luận lỗi linh kiện không kèm ảnh sẽ bị Backend từ chối. Màn Console chưa có bộ chọn nhiều linh kiện; Backend nhận nhiều.
 - P2 booking draft Web đã sẵn sàng lead review, chưa commit/push/deploy. Cần xác minh Backend/API transactional receipt và quota trên DEV, sau đó QA bằng tài khoản đăng nhập; ảnh upload hết hạn sau 2 giờ nên khi khôi phục luôn yêu cầu khách tải lại nếu cần. 56 test API/UI tập trung, typecheck, lint và build PASS; full suite chờ CI. Mobile parity CHƯA KIỂM CHỨNG.
-
 - P1 max5: chỉ release Web cùng Backend P1 sau forward migration do lead xác minh; trước đó contact API giữ mức 3. Focused tests/typecheck/lint/build không chứng minh giao dịch DB, tiền/linh kiện/bảo hành thực tế hoặc E2E đăng nhập. Browser, shared DEV và Mobile parity: CHƯA KIỂM CHỨNG. Hard-refresh sau coordinated rollout; không chạy Docker/deploy hoặc ghi DB trong task writer.
 
 - Đợt rebook/voucher/history 02/11: Backend urgent/history phải được tích hợp, kiểm thử và rollout trước Web. Recovery terminal voucher/A→B→A mới qua adapter/component tests; runtime Backend đăng nhập, PSP/refund thật và Mobile NOT VERIFIED. REFUNDED hoặc hóa đơn chưa xác minh PAID giữ trạng thái chặn thu, không suy ra có thể trả lại tổng gốc. Trình duyệt cục bộ dùng fixture giả, chặn API thật ở 360/768/1440 px: địa chỉ đầy đủ, chọn địa chỉ, urgent, disclosure máy dừng, voucher held/đóng/mở lại/keyboard không reset countdown, không tràn ngang hoặc lỗi console. Không chứng minh E2E có đăng nhập, nguyên tử/idempotency DB, payment pending/PSP thật hoặc Mobile parity: NOT VERIFIED. Source Mobile đã đối chiếu booking/technician jobs, chưa có các thay đổi Web này. Backend hiện chưa cung cấp lý do rời phân công chi tiết nên không phân biệt chắc rút với bị thay thế; Web giữ nhãn trung tính. Thiếu HTTP Date thì đồng hồ chỉ báo chưa xác định. Cần hard-refresh Web sau rollout và restart Backend mới trước QA.
@@ -657,7 +657,9 @@ Role trong web là enum viết hoa `UserRole`; `auth.store` đổi role viết t
 - Tích hợp Web T4b + T3c trên nhánh `foxonworld/fixhome-platform-first-web-integration-20261029` giữ cả luồng gián đoạn/đặt lại điền sẵn T4b và nhóm linh kiện lịch sử chỉ đọc T3c; conflict chỉ ở `docs/CONTEXT.md`. Focused và full gate đã chạy; chưa push, chưa release, signed-in E2E, Browser và Backend DEV CHƯA KIỂM CHỨNG. Chi tiết `docs/PLATFORM-FIRST-WEB-INTEGRATION-REVIEW.md`.
 
 ## 9. Nhật ký cập nhật context
+- 2026-12-12 16:05 (UTC+7) | Nguyen Hoai Anh | fixhome-sm-dashboard-kyc-web | Đồng bộ context R0–R2 với luồng đăng ký, cam kết và giới hạn kinh nghiệm kỹ thuật viên đã vào dev.
 - 2026-12-12 10:43 (UTC+7) | Nguyen Hoai Anh | fixhome-sm-dashboard-kyc-web | Ghi nhận checkpoint R0–R2: dashboard vận hành, chứng từ KYC theo phiên nhân viên và xác minh trực tuyến chỉ khi onlineReviewEnabled=true
+- 2026-12-12 00:05 (UTC+7) | truonghoang_11 | hoang_ĐKT | Hoàn thiện giới hạn kinh nghiệm, cam kết thông tin và điểm khởi tạo; thêm kiểm thử hồi quy, chưa chạy migration hay triển khai.
 - 2026-12-09 14:32 (UTC+7) | ToanAltF4 | fix/sm-cancel-for-customer-boost | Hộp Huỷ đơn của SM có ô Huỷ theo yêu cầu của khách (gửi onBehalfOfCustomer); trang Huỷ đơn hiện nút Cấp Boost theo cờ boostEligible của server
 - 2026-12-09 13:53 (UTC+7) | ToanAltF4 | fix/change-password-captcha | Thẻ Đổi mật khẩu ở hồ sơ khách/thợ có ô xác nhận Cloudflare, gửi mã kèm captcha như trang Quên mật khẩu (trước đây bấm Gửi mã xác nhận luôn bị đòi xác nhận người máy mà không có ô)
 - 2026-12-08 22:40 (UTC+7) | ToanAltF4 | feat/admin-personal-vouchers | Tab Cấp cá nhân: chọn nhiều khách (tên/email/SĐT) cấp một lần, danh sách Voucher đã cấp có tìm, lọc chiến dịch/trạng thái, xoá voucher chưa dùng; menu chiến dịch có Xoá chiến dịch kèm hộp xác nhận.
@@ -695,5 +697,3 @@ Role trong web là enum viết hoa `UserRole`; `auth.store` đổi role viết t
 - 2026-11-26 10:17 (UTC+7) | hoangtruong01 | dev | Sửa thứ tự thời gian và giữ 40 dòng nhật ký mới nhất trong context để qua CI
 - 2026-11-25 22:26 (UTC+7) | Lạc Vỹ | LacVy | Gộp dev (a0eedb4) vào LacVy: giữ nhật ký cả hai bên và giữ nhãn Hỗ trợ và khiếu nại trong console-navigation.ts
 - 2026-11-25 21:37 (UTC+7) | Hgnv11 | dev | Thêm chọn kênh OTP Email/SMS khi đăng ký và thẻ xác thực email/SĐT trong hồ sơ; CHƯA KIỂM CHỨNG với backend thật
-- 2026-11-25 20:48 (UTC+7) | Hgnv11 | dev | Duyệt hồ sơ: ô lý do cho kỹ năng không xác nhận (từng dịch vụ và chung cả nhóm), bắt buộc; CHƯA KIỂM CHỨNG trên trình duyệt
-- 2026-11-25 20:37 (UTC+7) | Hgnv11 | dev | Đổi nhãn buổi hẹn "Đã gặp" thành "Đã có mặt" ở Lịch hẹn trụ sở và Duyệt hồ sơ; enum attended giữ nguyên

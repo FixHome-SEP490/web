@@ -11,6 +11,7 @@ interface Props {
   cancelText?: string;
   danger?: boolean;
   loading?: boolean;
+  confirmDisabled?: boolean;
 }
 
 withDefaults(defineProps<Props>(), {
@@ -93,6 +94,7 @@ const emit = defineEmits<{
             :variant="danger ? 'danger' : 'primary'"
             size="md"
             :loading="loading"
+            :disabled="confirmDisabled"
             @click="emit('confirm')"
           >
             {{ confirmText }}

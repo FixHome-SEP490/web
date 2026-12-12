@@ -29,6 +29,9 @@ export interface TechnicianProfileView {
   /** null until the technician has at least one review. */
   averageRating: number | null;
   ratingCount: number;
+  initialRating?: number | null;
+  maxExperienceYears?: number | null;
+  experienceLevel?: string | null;
   reliabilityScore: number | null;
   serviceRadiusKm: number;
   /** Labor warranty given when a service has none of its own; null when never set. */
@@ -231,6 +234,9 @@ function normalizeTimeOff(payload: unknown): TechnicianTimeOffView {
 function normalizeProfile(payload: unknown): TechnicianProfileView {
   const profile = isRecord(payload) ? payload : {};
   return {
+    initialRating: profile?.initialRating === 5 && Number(profile?.ratingCount) === 0 ? 5 : null,
+    maxExperienceYears: profile?.maxExperienceYears == null ? null : Number(profile.maxExperienceYears),
+    experienceLevel: typeof profile?.experienceLevel === "string" ? profile.experienceLevel : null,
     bio: profile.bio == null ? null : String(profile.bio),
     yearsExperience: Number(profile.yearsExperience ?? 0),
     isAvailable: typeof profile.isAvailable === 'boolean' ? profile.isAvailable : null,
@@ -268,6 +274,8 @@ export const technicianProfileApi = {
     bio?: string;
     isAvailable?: boolean;
     yearsExperience?: number;
+    declarationAccepted?: boolean;
+    declarationVersion?: string;
     serviceRadiusKm?: number;
     autoAcceptInvitations?: boolean;
   }): Promise<TechnicianProfileView> {
