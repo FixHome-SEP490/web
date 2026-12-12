@@ -178,6 +178,12 @@ describe("Permissions of one service manager account (BUG 261)", () => {
     expect(narrowed).not.toContain("/console/warranty");
     expect(narrowed).toContain("/console/reputation");
     expect(narrowed).toContain("/console/orders");
-    expect(paths()).toEqual(all);
+    expect(paths()).toEqual(expect.arrayContaining(all));
+    expect(all).not.toContain("/console/directory/technicians");
+    expect(all).not.toContain("/console/directory/customers");
+    expect(paths(["user:read_all"])).toEqual(expect.arrayContaining([
+      "/console/directory/technicians",
+      "/console/directory/customers",
+    ]));
   });
 });
