@@ -1,6 +1,9 @@
+import './setup';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, DOMWrapper, mount, RouterLinkStub } from '@vue/test-utils';
+import { createPinia, setActivePinia } from 'pinia';
 import router from '../src/router';
+import { useAuthStore } from '../src/stores/auth';
 import { consoleNavigation } from '../src/components/console/console-navigation';
 import ConsoleTable from '../src/components/console/ConsoleTable.vue';
 import ConsoleMoreMenu from '../src/components/console/ConsoleMoreMenu.vue';
@@ -21,8 +24,11 @@ import { auditActionLabel, auditResourceLabel } from '../src/components/console/
 // Console redesign (PO 10/10/2026): one header per page, compact toolbars,
 // plain tables, one "⋯" menu for secondary actions, no codes on screen.
 
-const { getConsoleOrdersPage } = vi.hoisted(() => ({ getConsoleOrdersPage: vi.fn() }));
-vi.mock('../src/api/orders.api', () => ({ ordersApi: { getConsoleOrdersPage } }));
+const { getConsoleOrdersBoardPage } = vi.hoisted(() => ({ getConsoleOrdersBoardPage: vi.fn() }));
+vi.mock('../src/api/orders.api', () => ({ ordersApi: { getConsoleOrdersBoardPage } }));
+vi.mock('../src/api/catalog.api', () => ({
+  catalogApi: { getServices: vi.fn().mockResolvedValue({ data: [], meta: { page: 1, limit: 100, total: 0, totalPages: 1 } }) },
+}));
 const { getServiceAreas } = vi.hoisted(() => ({ getServiceAreas: vi.fn() }));
 vi.mock('../src/api/service-areas.api', () => ({ serviceAreasApi: { getServiceAreas } }));
 
@@ -208,17 +214,22 @@ describe('Codes in words', () => {
 });
 
 describe('Console pages on a failed load', () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    setActivePinia(createPinia());
+    useAuthStore().setAuth('staff-token', { id: 'admin-1', fullName: 'Admin', email: 'admin@fixhome.vn', role: 'ADMIN' } as never);
+  });
   const stubs = { 'router-link': RouterLinkStub, RouterLink: RouterLinkStub };
 
   it('orders: one plain sentence and a retry, no status code or English', async () => {
-    getConsoleOrdersPage.mockRejectedValueOnce(Object.assign(new Error('Request failed with status code 500'), { response: { status: 500 } }));
+    getConsoleOrdersBoardPage.mockRejectedValueOnce(Object.assign(new Error('Request failed with status code 500'), { response: { status: 500 } }));
     const { default: Page } = await import('../src/pages/console/ConsoleOrdersPage.vue');
     const w = mount(Page, { global: { stubs } });
     await flushPromises();
     expect(w.text()).toContain(CONSOLE_LOAD_ERROR);
     expect(w.text()).not.toMatch(/500|status code|Request failed/);
-    getConsoleOrdersPage.mockResolvedValueOnce({ items: [], total: 0, page: 1, pageSize: 20 });
+    getConsoleOrdersBoardPage.mockResolvedValueOnce({ items: [], total: 0, page: 1, pageSize: 20 });
     await w.findAll('button').find((b) => b.text() === 'Thử lại')!.trigger('click');
     await flushPromises();
     expect(w.text()).toContain('Không có đơn nào phù hợp.');
@@ -234,7 +245,7 @@ describe('Console pages on a failed load', () => {
   });
 
   it('orders: status filter speaks Vietnamese only', async () => {
-    getConsoleOrdersPage.mockResolvedValueOnce({ items: [], total: 0, page: 1, pageSize: 20 });
+    getConsoleOrdersBoardPage.mockResolvedValueOnce({ items: [], total: 0, page: 1, pageSize: 20 });
     const { default: Page } = await import('../src/pages/console/ConsoleOrdersPage.vue');
     const w = mount(Page, { global: { stubs } });
     await flushPromises();

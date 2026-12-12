@@ -1,10 +1,19 @@
 // Lists that used to stop silently at the server's first 20 rows (PO 12/10/2026):
 // each now asks for a page and shows the numbered pager.
+import './setup';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount, RouterLinkStub } from '@vue/test-utils';
+import { createPinia, setActivePinia } from 'pinia';
+import { useAuthStore } from '../src/stores/auth';
 
 const { mockGet, mockPost, push } = vi.hoisted(() => ({ mockGet: vi.fn(), mockPost: vi.fn(), push: vi.fn() }));
-vi.mock('../src/api/client', () => ({ default: { get: mockGet, post: mockPost } }));
+vi.mock('../src/api/client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/api/client')>();
+  return {
+    ...actual,
+    default: { get: mockGet, post: mockPost },
+  };
+});
 vi.mock('vue-router', () => ({ useRouter: () => ({ push }), useRoute: () => ({ params: {}, query: {} }) }));
 const notifStore = vi.hoisted(() => ({ unreadCount: 2, markAsRead: vi.fn(), markAllAsRead: vi.fn(), fetchUnreadCount: vi.fn() }));
 vi.mock('../src/stores/notifications.store', () => ({ useNotificationsStore: () => notifStore }));
@@ -218,28 +227,34 @@ describe('Customer warranties', () => {
 describe('Console orders', () => {
   it('pages the board on the server, by state and by a search on code, customer and service', async () => {
     vi.useFakeTimers();
+    localStorage.clear();
+    setActivePinia(createPinia());
+    useAuthStore().setAuth('staff-token', { id: 'admin-1', fullName: 'Admin', email: 'admin@fixhome.vn', role: 'ADMIN' } as never);
     try {
-      mockGet.mockImplementation(async (_url: string, opts: { params: Params }) => listed(many(`p${opts.params.page}-`, opts.params.page === 3 ? 7 : 20), 47));
+      mockGet.mockImplementation(async (url: string, opts: { params: Params }) => {
+        if (url === '/services') return { data: { success: true, statusCode: 200, message: 'ok', data: [], meta: { page: 1, limit: 100, total: 0, totalPages: 1 } } };
+        return listed(many(`p${opts.params.page}-`, opts.params.page === 3 ? 7 : 20), 47);
+      });
       const wrapper = mount(ConsoleOrdersPage, { global: { stubs } });
       await flushPromises();
-      expect(paramsOf('/service-orders')).toEqual([{ page: 1, pageSize: 20 }]);
+      expect(paramsOf('/service-orders/board')).toEqual([{ page: 1, pageSize: 20 }]);
       expect(wrapper.get('[data-testid="pagination-summary"]').text()).toBe('1–20 / 47');
       expect(wrapper.text()).toContain('47');
 
       await wrapper.get('[data-testid="pagination-page-3"]').trigger('click');
       await flushPromises();
-      expect(paramsOf('/service-orders').at(-1)).toEqual({ page: 3, pageSize: 20 });
+      expect(paramsOf('/service-orders/board').at(-1)).toEqual({ page: 3, pageSize: 20 });
       expect(wrapper.findAll('tbody tr')).toHaveLength(7);
 
       await wrapper.get('select').setValue('COMPLETED');
       await flushPromises();
-      expect(paramsOf('/service-orders').at(-1)).toEqual({ page: 1, pageSize: 20, status: 'completed' });
+      expect(paramsOf('/service-orders/board').at(-1)).toEqual({ page: 1, pageSize: 20, status: 'completed' });
 
       expect(wrapper.get('input[type="search"]').attributes('placeholder')).toBe('Tìm mã đơn, khách hàng, dịch vụ');
       await wrapper.get('input[type="search"]').setValue('nguyen van a');
       await vi.advanceTimersByTimeAsync(400);
       await flushPromises();
-      expect(paramsOf('/service-orders').at(-1)).toEqual({ page: 1, pageSize: 20, status: 'completed', search: 'nguyen van a' });
+      expect(paramsOf('/service-orders/board').at(-1)).toEqual({ page: 1, pageSize: 20, status: 'completed', search: 'nguyen van a' });
     } finally {
       vi.useRealTimers();
     }
@@ -248,10 +263,16 @@ describe('Console orders', () => {
 
 describe('Console stopped-work status', () => {
   it('shows a server-proven stop instead of the historical under_repair label and leaves active orders unchanged', async () => {
-    mockGet.mockResolvedValue(listed([
-      order('stopped', 'under_repair', { workStopped: true, operationalDisposition: 'STOPPED' }),
-      order('active', 'under_repair', { workStopped: false }),
-    ], 2));
+    localStorage.clear();
+    setActivePinia(createPinia());
+    useAuthStore().setAuth('staff-token', { id: 'admin-1', fullName: 'Admin', email: 'admin@fixhome.vn', role: 'ADMIN' } as never);
+    mockGet.mockImplementation(async (url: string) => {
+      if (url === '/services') return { data: { success: true, statusCode: 200, message: 'ok', data: [], meta: { page: 1, limit: 100, total: 0, totalPages: 1 } } };
+      return listed([
+        order('stopped', 'under_repair', { workStopped: true, operationalDisposition: 'STOPPED' }),
+        order('active', 'under_repair', { workStopped: false }),
+      ], 2);
+    });
     const wrapper = mount(ConsoleOrdersPage, { global: { stubs } });
     await flushPromises();
     const rows = wrapper.findAll('tbody tr');

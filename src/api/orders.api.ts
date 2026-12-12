@@ -1,10 +1,45 @@
 // src/api/orders.api.ts
 import apiClient from './client';
+import * as clientModule from './client';
+import type { StaffKycRequestScope } from './client';
 import { filterParams, readPage, type ListFilter, type PageResult } from './paging';
 import type { WarrantyClaimStatus } from '../utils/warranty-claim';
 import type { BookingSlot, SessionOption } from '../utils/booking-session';
 import { readFailedWorkFinance } from './stopped-work-finance.api';
 import { isOrderWorkStopped } from '../utils/order-work-stopped';
+import { parseDayKey } from '../utils/vn-time';
+
+export type ConsoleOrderBoardDateField = 'createdAt' | 'scheduledAt';
+
+export interface ConsoleOrderBoardFilter extends ListFilter {
+  serviceId?: string | null;
+  dateField?: ConsoleOrderBoardDateField | null;
+  dateFrom?: string | null;
+  dateTo?: string | null;
+}
+
+const BOARD_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isValidBoardDayKey(key: string): boolean {
+  const parsed = parseDayKey(key);
+  if (!parsed) return false;
+  if (parsed.month < 1 || parsed.month > 12 || parsed.day < 1 || parsed.day > 31) return false;
+  const utc = new Date(Date.UTC(parsed.year, parsed.month - 1, parsed.day));
+  return utc.getUTCFullYear() === parsed.year && utc.getUTCMonth() === parsed.month - 1 && utc.getUTCDate() === parsed.day;
+}
+
+function buildBoardRequestConfig(scope: StaffKycRequestScope, params: Record<string, string | number>) {
+  const helper = (clientModule as { staffKycRequestConfig?: typeof import('./client').staffKycRequestConfig }).staffKycRequestConfig;
+  if (typeof helper === 'function') {
+    return helper(scope, { params });
+  }
+  return {
+    params,
+    headers: { Authorization: `Bearer ${scope.accessToken}` },
+    signal: scope.signal,
+    staffKycScoped: true as const,
+  };
+}
 
 export type CanonicalOrderStatus =
   | 'ACCEPTED'
@@ -624,6 +659,61 @@ export const ordersApi = {
   /** Staff board, one page; `search` matches order code, customer and service name. */
   async getConsoleOrdersPage(page: number, pageSize: number, filter: ListFilter = {}): Promise<PageResult<ServiceOrderItem>> {
     const res = await apiClient.get<unknown>('/service-orders', { params: { page, pageSize, ...filterParams(filter) } });
+    return readPage(res.data, { page, pageSize }, normalizeOrder);
+  },
+
+  /** R5-51 opt-in staff board read: server-filtered by service/ICT dates, session-pinned and abortable. */
+  async getConsoleOrdersBoardPage(
+    page: number,
+    pageSize: number,
+    filter: ConsoleOrderBoardFilter = {},
+    scope?: StaffKycRequestScope,
+  ): Promise<PageResult<ServiceOrderItem>> {
+    const params: Record<string, string | number> = {
+      page,
+      pageSize,
+      ...filterParams(filter),
+    };
+    const serviceId = filter.serviceId?.trim();
+    if (serviceId) {
+      if (!BOARD_UUID_RE.test(serviceId)) {
+        throw new Error('Dịch vụ được chọn không hợp lệ.');
+      }
+      params.serviceId = serviceId;
+    }
+    const dateFrom = filter.dateFrom?.trim();
+    if (dateFrom) {
+      if (!isValidBoardDayKey(dateFrom)) {
+        throw new Error('Từ ngày không hợp lệ.');
+      }
+      params.dateFrom = dateFrom;
+    }
+    const dateTo = filter.dateTo?.trim();
+    if (dateTo) {
+      if (!isValidBoardDayKey(dateTo)) {
+        throw new Error('Đến ngày không hợp lệ.');
+      }
+      params.dateTo = dateTo;
+    }
+    if (dateFrom && dateTo && dateFrom > dateTo) {
+      throw new Error('Từ ngày không được lớn hơn đến ngày.');
+    }
+    if (filter.dateField !== undefined && filter.dateField !== null) {
+      if (filter.dateField !== 'createdAt' && filter.dateField !== 'scheduledAt') {
+        throw new Error('Mốc thời gian lọc không hợp lệ.');
+      }
+      if (filter.dateField === 'scheduledAt' || dateFrom || dateTo) {
+        params.dateField = filter.dateField;
+      }
+    }
+    if (scope !== undefined) {
+      if (!scope.accessToken) {
+        throw new Error('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
+      }
+      const res = await apiClient.get<unknown>('/service-orders/board', buildBoardRequestConfig(scope, params));
+      return readPage(res.data, { page, pageSize }, normalizeOrder);
+    }
+    const res = await apiClient.get<unknown>('/service-orders/board', { params });
     return readPage(res.data, { page, pageSize }, normalizeOrder);
   },
 

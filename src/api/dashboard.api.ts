@@ -1,5 +1,5 @@
 // src/api/dashboard.api.ts
-import apiClient from './client';
+import apiClient, { staffKycRequestConfig, type StaffKycRequestScope } from './client';
 
 export interface OperationalDashboard {
   ordersByStatus: { status: string; count: string }[];
@@ -39,8 +39,11 @@ export interface DashboardRecentOrder {
 }
 
 export const dashboardApi = {
-  async getOperational(): Promise<OperationalDashboard> {
-    const res = await apiClient.get<{ data: OperationalDashboard }>('/dashboard/operations');
+  async getOperational(scope?: StaffKycRequestScope): Promise<OperationalDashboard> {
+    const res = await apiClient.get<{ data: OperationalDashboard }>(
+      '/dashboard/operations',
+      scope ? staffKycRequestConfig(scope) : undefined,
+    );
     return res.data.data;
   },
 };
