@@ -9,7 +9,8 @@
 // TransformInterceptor wraps it again. This adapter tolerates exactly that
 // currently observed nested detail form locally and does not generalize into
 // a permissive fallback. Do not reuse this tolerance elsewhere.
-import apiClient from './client';
+import apiClient, { staffKycRequestConfig, type StaffKycRequestScope } from './client';
+import { readConsolePartRecordSummary, type ConsolePartRecordSummary } from './orders.api';
 
 export type ConsoleOrderStatus =
   | 'ACCEPTED'
@@ -68,6 +69,7 @@ export interface ConsoleOrderMedia {
 }
 
 export interface ConsoleOrderContext {
+  partRecord?: ConsolePartRecordSummary;
   visitGroupId?: string | null;
   id: string;
   code: string;
@@ -262,7 +264,9 @@ function normalizeMediaItem(payload: unknown): ConsoleOrderMedia | null {
 
 function normalizeConsoleOrderContext(payload: unknown): ConsoleOrderContext {
   if (!isRecord(payload)) invalid('Backend returned an invalid service order response.');
+  const partRecord = readConsolePartRecordSummary(payload);
   const context: ConsoleOrderContext = {
+    ...(partRecord ? { partRecord } : {}),
     ...(payload.visitGroupId === null || typeof payload.visitGroupId === 'string' ? { visitGroupId: payload.visitGroupId } : {}),
     id: requiredString(payload.id, 'Backend returned an invalid service order response.'),
     code: requiredString(payload.code, 'Backend returned an invalid service order response.'),
@@ -367,9 +371,12 @@ function unwrapDetailEnvelope(payload: unknown): unknown {
 }
 
 export const consoleOrderContextApi = {
-  async getConsoleOrderContext(orderId: string): Promise<ConsoleOrderContext> {
+  async getConsoleOrderContext(orderId: string, scope?: StaffKycRequestScope): Promise<ConsoleOrderContext> {
     const id = requiredString(orderId, 'A service order id is required.');
-    const response = await apiClient.get<unknown>(`/service-orders/${encodeURIComponent(id)}`);
+    const path = `/service-orders/${encodeURIComponent(id)}`;
+    const response = scope
+      ? await apiClient.get<unknown>(path, staffKycRequestConfig(scope))
+      : await apiClient.get<unknown>(path);
     return normalizeConsoleOrderContext(unwrapDetailEnvelope(response.data));
   },
 };

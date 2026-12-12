@@ -1,6 +1,6 @@
 # Context repo web — FixHome
 
-> Cập nhật lần cuối: 2026-12-12 21:11 (UTC+7) · Người cập nhật (git): Nguyen Hoai Anh · Nhánh: fixhome-sm-r5-orders-web
+> Cập nhật lần cuối: 2026-12-13 02:02 (UTC+7) · Người cập nhật (git): Nguyen Hoai Anh · Nhánh: fixhome-sm-r5-orders-web
 
 ## 0. Quy tắc cập nhật file này (bắt buộc)
 
@@ -92,7 +92,7 @@ Luật nghiệp vụ gốc nằm ở tài liệu dự án (bản chính thức c
 
 ## 3. Trạng thái hiện tại
 
-- R5-51 dùng lọc dịch vụ và khoảng ngày theo giờ Việt Nam trên bảng đơn. Bộ lọc, trang và tổng số dùng kết quả máy chủ. Danh mục dịch vụ lấy từ API và CSV xuất trang hiện tại.
+- R5-51 dùng lọc dịch vụ và khoảng ngày theo giờ Việt Nam trên bảng đơn. Bộ lọc, trang và tổng số dùng kết quả máy chủ. Danh mục dịch vụ lấy từ API và CSV xuất trang hiện tại. R5-52 thêm đối chiếu tài chính và hồ sơ linh kiện chỉ đọc trong chi tiết đơn. Hai khối tải khi mở, dọn dữ liệu khi mất quyền hoặc đổi phiên.
 - R4 thêm hàng đợi điều phối chỉ đọc tại `/console/matching`. Dashboard dẫn tới nhóm đang chờ khi có quyền `booking:read_all`. Mỗi nhóm thiết bị chiếm một dòng trong hàng đợi, còn bộ đếm Dashboard vẫn tính từng booking.
 - R3 thêm mục Tra cứu cho SM với `/console/directory/technicians` và `/console/directory/customers`. Chỉ hiển thị liên hệ đã che và liên kết được cấp quyền. Tab ẩn hoặc phiên đổi sẽ dọn dữ liệu cũ trước lần đọc mới.
 - Đăng ký kỹ thuật viên: giới hạn kinh nghiệm theo tuổi Việt Nam và ngày sinh hồ sơ KYC; nhãn kinh nghiệm tổng thể độc lập tay nghề từng dịch vụ; cam kết chủ động tại bước cá nhân và gửi hồ sơ (phiên bản 2026-12-11). Điểm khởi tạo 5,0 chỉ hiển thị cho thợ được duyệt, đang hoạt động và chưa có đánh giá thật; không thay đổi xếp hạng.
@@ -512,7 +512,7 @@ Role trong web là enum viết hoa `UserRole`; `auth.store` đổi role viết t
 
 ## 5. Hợp đồng với repo khác
 
-- Bảng SM dùng `GET /service-orders/board` với `serviceId`, `dateField`, `dateFrom` và `dateTo`, tương ứng `serviceId`, `dateField`, `from` và `to` trên URL. Bộ lọc đặt lại trang khi người dùng đổi, lịch sử điều hướng giữ trang đã chọn. Ba GET bảng đơn, danh mục và KPI dùng token/tín hiệu hủy của đúng phiên. Kiểm thử trọng tâm và Chromium synthetic đạt. Tích hợp DEV CHƯA KIỂM CHỨNG.
+- Bảng SM dùng `GET /service-orders/board` với `serviceId`, `dateField`, `dateFrom` và `dateTo`, tương ứng `serviceId`, `dateField`, `from` và `to` trên URL. Bộ lọc đặt lại trang khi người dùng đổi, lịch sử điều hướng giữ trang đã chọn. Ba GET bảng đơn, danh mục và KPI dùng token/tín hiệu hủy của đúng phiên. Kiểm thử trọng tâm và Chromium synthetic đạt. Tích hợp DEV CHƯA KIỂM CHỨNG. Đối chiếu tài chính gọi `GET /service-orders/:id/finance-trace` khi có cả `order:read_related` và `invoice:read_related`. Khoản của lượt nhóm tách khỏi phân bổ hóa đơn. Hồ sơ linh kiện gọi `GET /service-orders/:id/part-declarations?all=true&photoAccess=expiring` theo phiên và chỉ hiển thị URL ảnh có thời hạn. Khoản khách báo trả đọc từ `partRecord.customerReportedPaidVnd` của chi tiết đơn. Kiểm thử và Chromium synthetic đạt. Cloudinary thật và tích hợp DEV CHƯA KIỂM CHỨNG.
 - R4 dùng GET `/service-manager/matching/queue`, `/units/:unitId` và `/units/:unitId/candidate-diagnostics` dưới cùng tiền tố. Web gắn token/tín hiệu hủy của đúng phiên, dọn dữ liệu khi mất quyền, tách lịch quá hạn, lời mời hết hạn và trạng thái đóng chưa rõ nguyên nhân. Chỉ hiển thị liên hệ đã che, khoảng cách theo dải và liên kết được phép. Runtime BE–Web/DEV CHƯA KIỂM CHỨNG.
 - R3 đọc năm GET dưới `/service-manager` qua `sm-directory.api.ts`, dùng token và tín hiệu hủy của đúng phiên. Bộ lọc danh tính khách cần `technician:verify`. Nếu lần đọc có bộ lọc bị 403, Web dọn danh sách và drawer rồi thử một GET cơ bản trong cùng phiên. Lịch hiển thị ngày kết thúc loại trừ theo giờ Việt Nam và phân biệt lượt xét cũ. Tích hợp runtime Backend–Web và DEV CHƯA KIỂM CHỨNG.
 - W3 positive-fee conditional terms: GET `/part-requests/:id/delivery/terms`; POST `/terms/consent` cho owning Customer hoặc assigned Technician với `quoteVersion`, `quoteFingerprint`, tổng và share; proposal/actual/evidence là Backend routes nhưng Web hiện không gọi. `recordedConditionalCeilings` gồm đúng `{count, shipping, customer, technician}`; các tổng tiền là chuỗi số nguyên không âm chuẩn và `customer + technician = shipping` được Web kiểm bằng `BigInt`. Snapshot scope `CONDITIONAL_TERMS_ONLY`, `financialExecution=BLOCKED`, `laborBudget=null`, `aggregateBudgetVerified=false`, `paymentVerified=false`; tổng điều khoản chỉ là server-recorded ceiling. Migration `1793466000010-DeliveryConditionalFeeTerms`, DB tests và authenticated Web runtime CHƯA KIỂM CHỨNG.
@@ -657,6 +657,7 @@ Role trong web là enum viết hoa `UserRole`; `auth.store` đổi role viết t
 - Admin voucher DRAFT/PUBLISHED/PAUSED/ARCHIVED và Web tương ứng vẫn cần migration Backend mới, review RLS/quyền truy cập và kiểm thử thật. Không bỏ guard để mở tính năng. Vẫn chưa xác minh checkout voucher bằng tài khoản thật, ảnh riêng tư trên DEV hay E2E toàn VisitGroup.
 - Tích hợp Web T4b + T3c trên nhánh `foxonworld/fixhome-platform-first-web-integration-20261029` giữ cả luồng gián đoạn/đặt lại điền sẵn T4b và nhóm linh kiện lịch sử chỉ đọc T3c; conflict chỉ ở `docs/CONTEXT.md`. Focused và full gate đã chạy; chưa push, chưa release, signed-in E2E, Browser và Backend DEV CHƯA KIỂM CHỨNG. Chi tiết `docs/PLATFORM-FIRST-WEB-INTEGRATION-REVIEW.md`.
 ## 9. Nhật ký cập nhật context
+- 2026-12-13 02:02 (UTC+7) | Nguyen Hoai Anh | fixhome-sm-r5-orders-web | Thêm đối chiếu tài chính và chứng từ linh kiện theo đơn cho SM/Admin.
 - 2026-12-12 21:11 (UTC+7) | Nguyen Hoai Anh | fixhome-sm-r5-orders-web | Gắn bảng SM vào API lọc đơn và đồng bộ bộ lọc, trang với URL.
 - 2026-12-12 16:31 (UTC+7) | Nguyen Hoai Anh | fixhome-sm-r4-matching-web | Thêm hàng đợi điều phối chỉ đọc, chi tiết lời mời và liên kết Dashboard cho SM.
 - 2026-12-12 16:11 (UTC+7) | Nguyen Hoai Anh | fixhome-sm-r3-directory-web | Thêm hai trang tra cứu R3 và kiểm thử thay đổi quyền giữa phiên.
@@ -696,4 +697,3 @@ Role trong web là enum viết hoa `UserRole`; `auth.store` đổi role viết t
 - 2026-11-26 19:15 (UTC+7) | Hgnv11 | feat/warranty-same-technician | Đăng ký thợ trên web ngang mobile: wizard gửi cấp tự khai skills[] và giấy tờ nghề theo nhóm (gắn sau khi lưu kỹ năng, chặn trùng cùng loại + số hiệu), bỏ ảnh chứng chỉ khỏi KYC, khóa bước 1 sau khi nộp KYC; màn trạng thái theo reviewStage (8 giai đoạn) và trang /tech/office-visit đặt lịch trụ sở (GET/POST technicians/me/office-visit); chỉ onboardingStatus approved mới là được duyệt (KYC verified chưa đủ); hồ sơ thợ có tab Giấy tờ, dòng kỹ năng chọn lại giấy tờ đã up (documents/reuse) và Gửi lại, ô Tay nghề chỉ đọc và không gửi level; chuông thợ định tuyến SKILL_*, KYC_IDENTITY_APPROVED, OFFICE_VISIT_*, PROFILE_REJECTED; nhãn kỹ năng Chờ duyệt/Đã duyệt/Bị từ chối. Chưa kiểm trên trình duyệt thật
 - 2026-11-26 15:46 (UTC+7) | ToanAltF4 | fix/part-returns-groups-302 | BUG 302: trang Linh kiện cần trả của thợ đọc từng nhóm từ /part-returns/mine?status=, ô đếm và tab lấy số từ meta máy chủ, tab Đã hoàn tất hiện đúng danh sách, nhãn Chưa ghi dùng
 - 2026-11-26 15:04 (UTC+7) | Hgnv11 | dev | PO 26/11: duyệt kỹ năng: phiếu thợ gửi lại hiện nhãn Gửi lại lần N ở danh sách và khung Lý do từ chối trước trong drawer (backend trả attemptNumber, previousRejectionReason); chuông thông báo SM mở trang Duyệt kỹ năng khi có SKILL_VERIFICATION_RESUBMITTED; cần backend mới
-- 2026-11-26 14:30 (UTC+7) | Hgnv11 | dev | PO 26/11: console bảo hành bỏ Phân công/Phân công lại và bộ lọc Chưa có kỹ thuật viên; thợ không còn nút Không nhận được; modal đóng chỉ cho Không được bảo hành khi kết luận not_covered; nút Đóng ẩn với SM đã duyệt claim đang khiếu nại; route chi tiết bảo hành thêm quyền support:read_all

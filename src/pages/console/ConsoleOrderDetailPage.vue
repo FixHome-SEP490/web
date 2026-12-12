@@ -38,6 +38,8 @@ import {
 import ConsoleLoadError from '../../components/console/ConsoleLoadError.vue';
 import GroupStopIncidentsPanel from '../../components/console/GroupStopIncidentsPanel.vue';
 import StoppedWorkFinancePanel from '../../components/console/StoppedWorkFinancePanel.vue';
+import SmPartDeclarationsPanel from '../../components/console/SmPartDeclarationsPanel.vue';
+import SmFinanceTracePanel from '../../components/console/SmFinanceTracePanel.vue';
 import ConsoleMoreMenu from '../../components/console/ConsoleMoreMenu.vue';
 import ConsoleMenuItem from '../../components/console/ConsoleMenuItem.vue';
 import { orderStatusLabel, paymentStatusLabel, roleLabel } from '../../components/console/console-labels';
@@ -48,6 +50,7 @@ import { supportCasesApi, type SupportCaseSummary } from '../../api/support-case
 import { supportCaseStatusLabels, supportCaseTypeLabels } from './support-cases.utils';
 import { categoryIcon } from '../../components/booking/service-icons';
 import { useAuthStore } from '../../stores/auth';
+import type { StaffKycRequestScope } from '../../api/client';
 import { vnDateTimeString } from '../../utils/vn-time';
 import { ordersApi, type AdditionalCostRecord, type ArrivalProof, type OrderEvidenceRecord } from '../../api/orders.api';
 import { consoleTextarea } from '../../components/console/console-ui';
@@ -62,10 +65,25 @@ const authStore = useAuthStore();
 const isServiceManager = computed(() => authStore.userRole === 'SERVICE_MANAGER');
 const isStaffMediaViewerAllowed = computed(() => ['ADMIN', 'SERVICE_MANAGER'].includes(String(authStore.userRole ?? '').toUpperCase()));
 const isAdminOrSm = computed(() => ['ADMIN', 'SERVICE_MANAGER'].includes(String(authStore.userRole ?? '').toUpperCase()));
+const canReadPartDeclarations = computed(() => isAdminOrSm.value
+  && typeof authStore.hasPermission === 'function'
+  && authStore.hasPermission('order:read_related'));
+const canReadFinanceTrace = computed(() => isAdminOrSm.value
+  && typeof authStore.hasPermission === 'function'
+  && authStore.hasPermission('order:read_related')
+  && authStore.hasPermission('invoice:read_related'));
+const canReadSupportEvidence = computed(() => typeof authStore.hasPermission === 'function' && authStore.hasPermission('support:read_all'));
+const staffSessionKey = computed(() => JSON.stringify({
+  id: authStore.user?.id ?? '',
+  role: String(authStore.userRole ?? '').toUpperCase(),
+  token: authStore.token ?? '',
+  permissions: [...(authStore.permissions ?? [])].sort(),
+}));
 
 let orderId = String(route.params.id ?? '');
 let loadGeneration = 0;
 let disposed = false;
+let activeOrderController: AbortController | null = null;
 
 const loading = ref(true);
 const loadError = ref(false);
@@ -115,10 +133,32 @@ function supportCaseTitle(item: SupportCaseSummary): string {
 const loadOrder = async (requestedOrderId = orderId, quiet = false) => {
   const generation = ++loadGeneration;
   const requestedRole = String(authStore.userRole ?? '').toUpperCase();
+  const requestedSessionKey = staffSessionKey.value;
+  const isStaffRequest = ['ADMIN', 'SERVICE_MANAGER'].includes(requestedRole);
+  activeOrderController?.abort();
+  activeOrderController = null;
+  let requestScope: StaffKycRequestScope | undefined;
+  if (isStaffRequest) {
+    if (!authStore.token) {
+      order.value = null;
+      bookingForMedia.value = null;
+      orderSupportCases.value = [];
+      orderAdditionalCosts.value = [];
+      fieldEvidence.value = [];
+      arrivalProof.value = null;
+      loadError.value = true;
+      loading.value = false;
+      return;
+    }
+    const controller = new AbortController();
+    activeOrderController = controller;
+    requestScope = { accessToken: authStore.token, signal: controller.signal };
+  }
   const isCurrent = () => !disposed
     && generation === loadGeneration
     && requestedOrderId === orderId
-    && requestedRole === String(authStore.userRole ?? '').toUpperCase();
+    && requestedRole === String(authStore.userRole ?? '').toUpperCase()
+    && requestedSessionKey === staffSessionKey.value;
   if (!quiet) loading.value = true;
   if (!quiet) {
     loadError.value = false;
@@ -129,7 +169,7 @@ const loadOrder = async (requestedOrderId = orderId, quiet = false) => {
     arrivalProof.value = null;
   }
   try {
-    const nextOrder = await consoleOrderContextApi.getConsoleOrderContext(requestedOrderId);
+    const nextOrder = await consoleOrderContextApi.getConsoleOrderContext(requestedOrderId, requestScope);
     if (!isCurrent()) return;
     order.value = nextOrder;
 
@@ -186,6 +226,7 @@ const loadOrder = async (requestedOrderId = orderId, quiet = false) => {
     order.value = null;
     loadError.value = true;
   } finally {
+    if (requestScope && activeOrderController?.signal === requestScope.signal) activeOrderController = null;
     if (isCurrent()) loading.value = false;
   }
 };
@@ -211,9 +252,16 @@ watch(() => String(route.params.id ?? ''), (nextId, previousId) => {
   void loadOrder(nextId);
 });
 
-watch(() => String(authStore.userRole ?? '').toUpperCase(), (nextRole, previousRole) => {
-  if (nextRole === previousRole) return;
+watch(staffSessionKey, (nextKey, previousKey) => {
+  if (nextKey === previousKey) return;
+  activeOrderController?.abort();
+  activeOrderController = null;
+  order.value = null;
   bookingForMedia.value = null;
+  orderSupportCases.value = [];
+  orderAdditionalCosts.value = [];
+  fieldEvidence.value = [];
+  arrivalProof.value = null;
   void loadOrder(orderId);
 });
 
@@ -227,6 +275,8 @@ useLiveOrderRefresh(
 onUnmounted(() => {
   disposed = true;
   loadGeneration += 1;
+  activeOrderController?.abort();
+  activeOrderController = null;
   bookingForMedia.value = null;
 });
 
@@ -1050,6 +1100,24 @@ function scrollToAudit() {
               </div>
             </div>
           </section>
+
+          <SmPartDeclarationsPanel
+            v-if="isAdminOrSm"
+            :order-id="order.id"
+            :access-token="authStore.token"
+            :session-key="staffSessionKey"
+            :can-read="canReadPartDeclarations"
+            :summary="order.partRecord"
+          />
+
+          <SmFinanceTracePanel
+            v-if="isAdminOrSm"
+            :order-id="order.id"
+            :access-token="authStore.token"
+            :session-key="staffSessionKey"
+            :can-read="canReadFinanceTrace"
+            :can-read-support="canReadSupportEvidence"
+          />
 
           <!-- Card: Báo giá & hạng mục thực hiện -->
           <div class="rounded-2xl border border-ink-100 bg-white p-5 sm:p-6 shadow-xs space-y-4">

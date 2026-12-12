@@ -11,6 +11,30 @@ import { parseDayKey } from '../utils/vn-time';
 
 export type ConsoleOrderBoardDateField = 'createdAt' | 'scheduledAt';
 
+export type PartRecordFlag = 'PARTS_RATIO_HIGH' | 'RECEIPT_MARKUP_HIGH' | 'SERIAL_DUPLICATE' | 'CUSTOMER_PAID_MISMATCH';
+export interface ConsolePartRecordSummary {
+  customerReportedPaidVnd: number | null | undefined;
+  flags: PartRecordFlag[] | undefined;
+}
+
+const PART_RECORD_FLAGS = new Set<PartRecordFlag>(['PARTS_RATIO_HIGH', 'RECEIPT_MARKUP_HIGH', 'SERIAL_DUPLICATE', 'CUSTOMER_PAID_MISMATCH']);
+
+/** Read only the named staff-facing fields from the existing service-order response. */
+export function readConsolePartRecordSummary(value: unknown): ConsolePartRecordSummary | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const partRecord = (value as { partRecord?: unknown }).partRecord;
+  if (!partRecord || typeof partRecord !== 'object' || Array.isArray(partRecord)) return undefined;
+  const summary = partRecord as { customerReportedPaidVnd?: unknown; flags?: unknown };
+  const amount = summary.customerReportedPaidVnd;
+  const customerReportedPaidVnd = amount === null
+    ? null
+    : typeof amount === 'number' && Number.isFinite(amount) && amount >= 0 ? amount : undefined;
+  const flags = Array.isArray(summary.flags)
+    ? summary.flags.filter((flag): flag is PartRecordFlag => PART_RECORD_FLAGS.has(flag as PartRecordFlag))
+    : undefined;
+  return { customerReportedPaidVnd, flags };
+}
+
 export interface ConsoleOrderBoardFilter extends ListFilter {
   serviceId?: string | null;
   dateField?: ConsoleOrderBoardDateField | null;
