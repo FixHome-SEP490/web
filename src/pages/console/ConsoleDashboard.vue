@@ -24,6 +24,10 @@ import { getHttpStatus } from '../../api/client';
 import { STALE_TIME } from '../../lib/query-client';
 import { vnDateString, vnTimeString } from '../../utils/vn-time';
 import { getServiceArtworkUrl } from '../../utils/service-presentation';
+import { useAuthStore } from '../../stores/auth';
+
+const authStore = useAuthStore();
+const canReadMatchingQueue = computed(() => authStore.hasPermission('booking:read_all'));
 
 const queryClient = useQueryClient();
 const dashboardKey = computed(() => toValue(sharedQueries.consoleDashboard.key));
@@ -354,14 +358,28 @@ interface AttentionRow {
   testId?: string;
   label: string;
   count: number | null;
+  note?: string;
+  drillDown?: { label: string; to: string };
   links?: { label: string; count: number; to: string }[];
 }
 
 const attention = computed<AttentionRow[]>(() => {
   if (!ops.value) return [];
   const support = ops.value.supportByStatus;
+  const matchingDrillDown = canReadMatchingQueue.value
+    ? {
+        note: 'Số trên tổng quan đếm từng yêu cầu đặt lịch (booking); hàng đợi điều phối gộp mỗi lượt nhiều thiết bị thành 1 đơn vị điều phối.',
+        drillDown: { label: 'Mở hàng đợi điều phối', to: '/console/matching?bucket=waiting' },
+      }
+    : {};
   return [
-    { key: 'matching', testId: 'ops-matching', label: 'Yêu cầu đang chờ thợ nhận', count: ops.value.matchingBookings },
+    {
+      key: 'matching',
+      testId: 'ops-matching',
+      label: 'Yêu cầu đang chờ thợ nhận',
+      count: ops.value.matchingBookings,
+      ...matchingDrillDown,
+    },
     {
       key: 'replacements',
       testId: 'ops-replacements',
@@ -633,6 +651,17 @@ function formatAppointmentTime(row: DashboardRecentOrder): string {
                 class="shrink-0 inline-flex min-w-6 items-center justify-center rounded-full px-2 py-0.5 font-num text-xs font-semibold"
                 :class="row.count !== null && row.count > 0 ? 'border border-warning-200/80 bg-warning-50 text-warning-700' : 'text-ink-400'"
               >{{ row.count ?? '—' }}</span>
+            </div>
+            <div v-if="row.drillDown" class="space-y-1.5 pl-2">
+              <router-link
+                :to="row.drillDown.to"
+                data-testid="ops-matching-link"
+                class="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-ink-200 px-3 py-1 text-xs font-medium text-brand-700 transition-colors hover:border-brand-300 hover:bg-brand-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+              >
+                <span>{{ row.drillDown.label }}</span>
+                <ArrowRight :size="13" :stroke-width="2" aria-hidden="true" />
+              </router-link>
+              <p v-if="row.note" class="text-xs text-ink-500" data-testid="ops-matching-scope-note">{{ row.note }}</p>
             </div>
             <div v-if="row.links" class="flex flex-wrap gap-2 pl-2">
               <router-link

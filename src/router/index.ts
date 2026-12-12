@@ -328,6 +328,13 @@ const routes: RouteRecordRaw[] = [
         meta: { title: 'Đơn sửa chữa', roles: ['SERVICE_MANAGER', 'ADMIN'] },
       },
       {
+        // R4-41: read-only matching queue, unit detail and candidate diagnostics.
+        path: 'matching',
+        name: 'console-matching',
+        component: () => import('../pages/console/ConsoleMatchingQueuePage.vue'),
+        meta: { title: 'Hàng đợi điều phối', roles: ['SERVICE_MANAGER', 'ADMIN'], permission: 'booking:read_all' },
+      },
+      {
         path: 'orders/:id',
         name: 'console-order-detail',
         component: () => import('../pages/console/ConsoleOrderDetailPage.vue'),

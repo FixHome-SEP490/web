@@ -103,13 +103,27 @@ describe('Manager overview: operational attention', () => {
       .not.toContain('/console/support?status=open');
   });
 
-  it('keeps matching bookings and no-departure history as separate non-link counts', async () => {
+  it('keeps matching bookings and no-departure history as separate non-link counts without booking:read_all', async () => {
     getOperational.mockResolvedValue(ops({ matchingBookings: 4, noDepartureCancellations7d: 2 }));
     const wrapper = await mountPage();
     expect(wrapper.get('[data-testid="ops-matching"]').text()).toContain('4');
     expect(wrapper.get('[data-testid="ops-no-departure"]').text()).toContain('2');
-    expect(wrapper.findAllComponents(RouterLinkStub).map((link) => link.props('to')))
-      .not.toContain('/console/bookings');
+    const links = wrapper.findAllComponents(RouterLinkStub).map((link) => link.props('to'));
+    expect(links).not.toContain('/console/bookings');
+    expect(links).not.toContain('/console/matching?bucket=waiting');
+  });
+
+  it('links ops-matching to the read-only matching queue only with booking:read_all and preserves booking count', async () => {
+    asRole('service_manager', ['support:read_all', 'booking:read_all']);
+    getOperational.mockResolvedValue(ops({ matchingBookings: 7 }));
+    const wrapper = await mountPage();
+    const matchingRow = wrapper.get('[data-testid="ops-matching"]');
+    expect(matchingRow.text()).toContain('7');
+    const drillDown = matchingRow.get('[data-testid="ops-matching-link"]');
+    expect(wrapper.findAllComponents(RouterLinkStub).find((link) => link.props('to') === '/console/matching?bucket=waiting')).toBeTruthy();
+    expect(drillDown.text()).not.toContain('7');
+    expect(matchingRow.get('[data-testid="ops-matching-scope-note"]').text()).toContain('yêu cầu đặt lịch');
+    expect(matchingRow.get('[data-testid="ops-matching-scope-note"]').text()).toContain('nhiều thiết bị');
   });
 
   it('shows authorized admin support links without service-manager cancellation pages', async () => {

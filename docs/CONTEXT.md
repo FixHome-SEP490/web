@@ -1,6 +1,6 @@
 # Context repo web — FixHome
 
-> Cập nhật lần cuối: 2026-12-12 16:11 (UTC+7) · Người cập nhật (git): Nguyen Hoai Anh · Nhánh: fixhome-sm-r3-directory-web
+> Cập nhật lần cuối: 2026-12-12 16:31 (UTC+7) · Người cập nhật (git): Nguyen Hoai Anh · Nhánh: fixhome-sm-r4-matching-web
 
 ## 0. Quy tắc cập nhật file này (bắt buộc)
 
@@ -92,6 +92,7 @@ Luật nghiệp vụ gốc nằm ở tài liệu dự án (bản chính thức c
 
 ## 3. Trạng thái hiện tại
 
+- R4 thêm hàng đợi điều phối chỉ đọc tại `/console/matching`. Dashboard dẫn tới nhóm đang chờ khi có quyền `booking:read_all`. Mỗi nhóm thiết bị chiếm một dòng trong hàng đợi, còn bộ đếm Dashboard vẫn tính từng booking.
 - R3 thêm mục Tra cứu cho SM với `/console/directory/technicians` và `/console/directory/customers`. Chỉ hiển thị liên hệ đã che và liên kết được cấp quyền. Tab ẩn hoặc phiên đổi sẽ dọn dữ liệu cũ trước lần đọc mới.
 - Đăng ký kỹ thuật viên: giới hạn kinh nghiệm theo tuổi Việt Nam và ngày sinh hồ sơ KYC; nhãn kinh nghiệm tổng thể độc lập tay nghề từng dịch vụ; cam kết chủ động tại bước cá nhân và gửi hồ sơ (phiên bản 2026-12-11). Điểm khởi tạo 5,0 chỉ hiển thị cho thợ được duyệt, đang hoạt động và chưa có đánh giá thật; không thay đổi xếp hạng.
 
@@ -510,6 +511,7 @@ Role trong web là enum viết hoa `UserRole`; `auth.store` đổi role viết t
 
 ## 5. Hợp đồng với repo khác
 
+- R4 dùng GET `/service-manager/matching/queue`, `/units/:unitId` và `/units/:unitId/candidate-diagnostics` dưới cùng tiền tố. Web gắn token/tín hiệu hủy của đúng phiên, dọn dữ liệu khi mất quyền, tách lịch quá hạn, lời mời hết hạn và trạng thái đóng chưa rõ nguyên nhân. Chỉ hiển thị liên hệ đã che, khoảng cách theo dải và liên kết được phép. Runtime BE–Web/DEV CHƯA KIỂM CHỨNG.
 - R3 đọc năm GET dưới `/service-manager` qua `sm-directory.api.ts`, dùng token và tín hiệu hủy của đúng phiên. Bộ lọc danh tính khách cần `technician:verify`. Nếu lần đọc có bộ lọc bị 403, Web dọn danh sách và drawer rồi thử một GET cơ bản trong cùng phiên. Lịch hiển thị ngày kết thúc loại trừ theo giờ Việt Nam và phân biệt lượt xét cũ. Tích hợp runtime Backend–Web và DEV CHƯA KIỂM CHỨNG.
 - W3 positive-fee conditional terms: GET `/part-requests/:id/delivery/terms`; POST `/terms/consent` cho owning Customer hoặc assigned Technician với `quoteVersion`, `quoteFingerprint`, tổng và share; proposal/actual/evidence là Backend routes nhưng Web hiện không gọi. `recordedConditionalCeilings` gồm đúng `{count, shipping, customer, technician}`; các tổng tiền là chuỗi số nguyên không âm chuẩn và `customer + technician = shipping` được Web kiểm bằng `BigInt`. Snapshot scope `CONDITIONAL_TERMS_ONLY`, `financialExecution=BLOCKED`, `laborBudget=null`, `aggregateBudgetVerified=false`, `paymentVerified=false`; tổng điều khoản chỉ là server-recorded ceiling. Migration `1793466000010-DeliveryConditionalFeeTerms`, DB tests và authenticated Web runtime CHƯA KIỂM CHỨNG.
 
@@ -635,9 +637,7 @@ Role trong web là enum viết hoa `UserRole`; `auth.store` đổi role viết t
 - V5.3 source đã qua `npm run lint`, `npm run typecheck`, `npm test -- --maxWorkers=4` (164 files/1.465 tests) và `npm run build`; focused navigator/status/route/CustomerVisit: 4 files/60 tests PASS. Một số test ghi `ECONNREFUSED localhost:3000` nhưng suite vẫn hoàn tất với exit 0. Runtime browser với tài khoản customer/technician an toàn, E2E, Backend DEV và parity Mobile CHƯA KIỂM CHỨNG. `origin/dev` Web bằng base `01ea209` tại kiểm tra S0.
 
 - P013: browser fixture cục bộ đã kiểm 360/768/1440 px cho ranh giới 0/4.999/5.000 và khóa lệch báo giá; không phải bằng chứng tích hợp tài chính. Backend thật, QR/kho thật và Web–Mobile parity CHƯA KIỂM CHỨNG. Không tự sửa hóa đơn cũ, không thanh toán thật. Cần Backend P013 triển khai trước Web và hard-refresh khi QA.
-
 - Lượt sửa nhiều thiết bị: Web giữ editor theo từng máy với mô tả/ảnh riêng, sửa/lưu/hủy sửa, bỏ/hoàn tác, review chung trước khi gửi; từ 2–5 máy tạo đúng một lượt theo giới hạn Backend, một máy dùng Booking thường. Ở giới hạn Backend, SupportCase chỉ được yêu cầu qua cú nhấp gửi tường minh; hotline lấy từ contact API và có thể vắng mặt. Trang lượt hiển thị thẻ gọn theo máy, chỉ tải `BookingMediaViewer` khi mở chi tiết; đọc tối đa 5 child ServiceOrder và chỉ hiện một CTA duyệt báo giá khi đúng child có `order.status === EN_ROUTE && quotation.status === SENT`, lỗi đọc thì không có CTA. Trạng thái `UNDER_REPAIR` thực của child khóa đổi lịch/hủy sau khi đọc xong status; checkout VisitGroup cập nhật theo trạng thái chờ, sẵn sàng, đã thanh toán, không phát sinh, tiền mặt chờ xác nhận, ví thiếu và VNPay; khoản 0 ₫ không được ghi là đã thanh toán. `npm test` 1.414 PASS, typecheck/lint/build PASS; focused visit-groups 14 PASS. Browser, Backend DEV runtime và Mobile parity CHƯA KIỂM CHỨNG; UI vẫn phụ thuộc feature flag do Backend trả về. Trên Technician JobDetail, lượt có thanh chuyển Máy 1–5 từ checkout đã được cấp quyền, không tải liên kết khi thiếu quyền; linh kiện/QR vẫn thuộc từng ServiceOrder đang chọn. Lời mời thợ vốn đã liệt kê mô tả, ảnh và giá theo từng máy trước khi chấp nhận. Web cũng có parent lists phân trang cho khách/thợ và lịch sử group terminal; danh sách cũ bật lọc server `excludeVisitGroups=true`, còn history gộp các status terminal mutually exclusive trước khi cắt trang cha. Thay đổi này qua focused tests; shared DEV, browser 360/390/430 và Mobile parity CHƯA KIỂM CHỨNG.
-
 - Thông báo nhận đẩy qua socket (`notification:new`); chưa có push lên điện thoại.
 - Đợt 18/10/2026 phụ thuộc backend nhánh `feat/po-batch-2026-10-18` (migration 037 và 038): với backend cũ, video, link xem và đính kèm chat trả 404, lời mời không có mô tả/ảnh/khoảng cách (web tự ẩn các dòng đó), không có sự kiện realtime (các màn chỉ cập nhật bằng polling dự phòng khi socket rớt, còn khi socket nối thì chờ sự kiện). Nén video trên máy chạy theo tốc độ phần cứng, máy yếu có thể mất cả phút cho một clip 60 giây (khách vẫn nhắn tiếp được); CHƯA đo trên điện thoại thật. Chunk `video-shrink` khoảng 137 KB gzip, `mediabunny-aac-encoder` khoảng 260 KB gzip, chỉ tải khi cần.
 - Hoàn trả linh kiện FixHome (P1) có test Web (`tests/part-returns.spec.ts`); CHƯA KIỂM CHỨNG runtime với Backend tích hợp và Mobile; cờ custody chưa được phép kích hoạt trên môi trường dùng chung. Nhóm linh kiện lịch sử T3c/T11 chỉ cho SM, observation tách khỏi nhận kho, cũng CHƯA KIỂM CHỨNG runtime/E2E đăng nhập.
@@ -657,6 +657,7 @@ Role trong web là enum viết hoa `UserRole`; `auth.store` đổi role viết t
 - Admin voucher DRAFT/PUBLISHED/PAUSED/ARCHIVED và Web tương ứng vẫn cần migration Backend mới, review RLS/quyền truy cập và kiểm thử thật. Không bỏ guard để mở tính năng. Vẫn chưa xác minh checkout voucher bằng tài khoản thật, ảnh riêng tư trên DEV hay E2E toàn VisitGroup.
 - Tích hợp Web T4b + T3c trên nhánh `foxonworld/fixhome-platform-first-web-integration-20261029` giữ cả luồng gián đoạn/đặt lại điền sẵn T4b và nhóm linh kiện lịch sử chỉ đọc T3c; conflict chỉ ở `docs/CONTEXT.md`. Focused và full gate đã chạy; chưa push, chưa release, signed-in E2E, Browser và Backend DEV CHƯA KIỂM CHỨNG. Chi tiết `docs/PLATFORM-FIRST-WEB-INTEGRATION-REVIEW.md`.
 ## 9. Nhật ký cập nhật context
+- 2026-12-12 16:31 (UTC+7) | Nguyen Hoai Anh | fixhome-sm-r4-matching-web | Thêm hàng đợi điều phối chỉ đọc, chi tiết lời mời và liên kết Dashboard cho SM.
 - 2026-12-12 16:11 (UTC+7) | Nguyen Hoai Anh | fixhome-sm-r3-directory-web | Thêm hai trang tra cứu R3 và kiểm thử thay đổi quyền giữa phiên.
 - 2026-12-12 16:05 (UTC+7) | Nguyen Hoai Anh | fixhome-sm-dashboard-kyc-web | Đồng bộ context R0–R2 với luồng đăng ký, cam kết và giới hạn kinh nghiệm kỹ thuật viên đã vào dev.
 - 2026-12-12 10:43 (UTC+7) | Nguyen Hoai Anh | fixhome-sm-dashboard-kyc-web | Ghi nhận checkpoint R0–R2: dashboard vận hành, chứng từ KYC theo phiên nhân viên và xác minh trực tuyến chỉ khi onlineReviewEnabled=true
@@ -696,4 +697,3 @@ Role trong web là enum viết hoa `UserRole`; `auth.store` đổi role viết t
 - 2026-11-26 15:04 (UTC+7) | Hgnv11 | dev | PO 26/11: duyệt kỹ năng: phiếu thợ gửi lại hiện nhãn Gửi lại lần N ở danh sách và khung Lý do từ chối trước trong drawer (backend trả attemptNumber, previousRejectionReason); chuông thông báo SM mở trang Duyệt kỹ năng khi có SKILL_VERIFICATION_RESUBMITTED; cần backend mới
 - 2026-11-26 14:30 (UTC+7) | Hgnv11 | dev | PO 26/11: console bảo hành bỏ Phân công/Phân công lại và bộ lọc Chưa có kỹ thuật viên; thợ không còn nút Không nhận được; modal đóng chỉ cho Không được bảo hành khi kết luận not_covered; nút Đóng ẩn với SM đã duyệt claim đang khiếu nại; route chi tiết bảo hành thêm quyền support:read_all
 - 2026-11-26 10:17 (UTC+7) | hoangtruong01 | dev | Sửa thứ tự thời gian và giữ 40 dòng nhật ký mới nhất trong context để qua CI
-- 2026-11-25 22:26 (UTC+7) | Lạc Vỹ | LacVy | Gộp dev (a0eedb4) vào LacVy: giữ nhật ký cả hai bên và giữ nhãn Hỗ trợ và khiếu nại trong console-navigation.ts

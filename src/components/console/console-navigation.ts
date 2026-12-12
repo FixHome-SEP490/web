@@ -8,6 +8,7 @@ import {
   Gauge,
   LayoutDashboard,
   LifeBuoy,
+  ListFilter,
   MapPinned,
   Receipt,
   ScanFace,
@@ -49,6 +50,7 @@ const item = (label: string, path: string, icon: Component, permission?: string)
   permission ? { label, path, icon, permission } : { label, path, icon };
 
 const overview = item('Tổng quan', '/console', LayoutDashboard);
+const matchingQueue = item('Hàng đợi điều phối', '/console/matching', ListFilter, 'booking:read_all');
 const orders = item('Đơn sửa chữa', '/console/orders', Wrench);
 const officeVisits = item('Lịch hẹn trụ sở', '/console/office-visits', CalendarClock);
 const identityReview = item('Duyệt danh tính', '/console/technicians', UserCheck);
@@ -77,7 +79,7 @@ export function consoleNavigation(
     const groups: ConsoleNavGroup[] = [
       {
         group: 'Vận hành',
-        items: [overview, orders, checkinFaces, payouts, serviceAreas],
+        items: [overview, matchingQueue, orders, checkinFaces, payouts, serviceAreas],
       },
       {
         group: 'Kỹ thuật viên',
