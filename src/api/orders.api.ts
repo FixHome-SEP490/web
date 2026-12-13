@@ -1,5 +1,5 @@
 // src/api/orders.api.ts
-import apiClient from './client';
+import apiClient, { staffKycRequestConfig } from './client';
 import * as clientModule from './client';
 import type { StaffKycRequestScope } from './client';
 import { filterParams, readPage, type ListFilter, type PageResult } from './paging';
@@ -791,8 +791,9 @@ export const ordersApi = {
     return (res.data?.data || res.data || {}) as Record<string, unknown>;
   },
 
-  async getEvidence(orderId: string): Promise<OrderEvidenceRecord[]> {
-    const res = await apiClient.get<ApiResponse<OrderEvidenceRecord[]>>(`/service-orders/${orderId}/evidence`);
+  async getEvidence(orderId: string, scope?: StaffKycRequestScope): Promise<OrderEvidenceRecord[]> {
+    const config = scope ? staffKycRequestConfig(scope) : undefined;
+    const res = await apiClient.get<ApiResponse<OrderEvidenceRecord[]>>(`/service-orders/${orderId}/evidence`, config);
     const rows = (res.data?.data || res.data || []) as OrderEvidenceRecord[];
     if (!Array.isArray(rows)) return [];
     // Types come back lower case; anything unknown is left out rather than shown under a wrong label.

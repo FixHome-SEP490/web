@@ -21,6 +21,13 @@ describe('staff KYC request session scope', () => {
   const refreshed = vi.fn();
 
   beforeEach(() => {
+    const stored = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      clear: () => stored.clear(),
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => { stored.set(key, String(value)); },
+      removeItem: (key: string) => { stored.delete(key); },
+    });
     localStorage.clear();
     localStorage.setItem('access_token', 'original-session-token');
     localStorage.setItem('refresh_token', 'original-refresh-token');
@@ -35,6 +42,7 @@ describe('staff KYC request session scope', () => {
     registerAuthSessionInvalidator(null);
     registerTokenRefreshed(null);
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   it('does not replay a late 401 or affect the newly active account', async () => {

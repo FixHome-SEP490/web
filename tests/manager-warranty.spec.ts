@@ -104,9 +104,15 @@ describe('warrantyManagerApi', () => {
 describe('WarrantyDecisionModal', () => {
   beforeEach(() => vi.clearAllMocks());
   const submit = (wrapper: ReturnType<typeof mountModal>) => wrapper.findAll('button').at(-1)!;
+  const scopedPost = expect.objectContaining({
+    headers: expect.objectContaining({ Authorization: 'Bearer test-token' }),
+    signal: expect.any(AbortSignal),
+    staffKycScoped: true,
+  });
+  const expectPost = (url: string, payload: unknown) => expect(apiClientMock.post).toHaveBeenCalledWith(url, payload, scopedPost);
   const mountModal = (mode: 'approve' | 'reject' | 'close' | 'review', c = claim()) =>
     mount(WarrantyDecisionModal, {
-      props: { claim: c, mode },
+      props: { claim: c, mode, readScope: { accessToken: 'test-token', sessionKey: 'manager-a:token-a:scope-a', canRead: true, active: true } },
       attachTo: document.body,
     });
 
@@ -131,13 +137,13 @@ describe('WarrantyDecisionModal', () => {
     // Unchanged: nothing extra is sent.
     await submit(wrapper).trigger('click');
     await flushPromises();
-    expect(apiClientMock.post).toHaveBeenLastCalledWith('/service-manager/warranty-claims/claim-1/approve', {});
+    expectPost('/service-manager/warranty-claims/claim-1/approve', {});
 
     // Changed: the manager's lines are sent.
     await boxes[0].setValue(true);
     await submit(wrapper).trigger('click');
     await flushPromises();
-    expect(apiClientMock.post).toHaveBeenLastCalledWith('/service-manager/warranty-claims/claim-1/approve', { coveredCoverageIds: expect.arrayContaining(['cov-labor', 'cov-part']) });
+    expectPost('/service-manager/warranty-claims/claim-1/approve', { coveredCoverageIds: expect.arrayContaining(['cov-labor', 'cov-part']) });
 
     // None left: refused.
     await boxes[0].setValue(false);
@@ -155,8 +161,52 @@ describe('WarrantyDecisionModal', () => {
     expect(wrapper.text()).toContain('Linh kiện bị nứt ở mối ghép');
     await submit(wrapper).trigger('click');
     await flushPromises();
-    expect(apiClientMock.post).toHaveBeenCalledWith('/service-manager/warranty-claims/claim-1/approve', {});
+    expectPost('/service-manager/warranty-claims/claim-1/approve', {});
     expect(wrapper.emitted('done')).toHaveLength(1);
+    wrapper.unmount();
+  });
+
+  it('aborts late proof for a replaced claim and never renders the old claim evidence', async () => {
+    let finishProof!: (value: unknown) => void;
+    apiClientMock.get.mockImplementationOnce((_url, config) => new Promise((resolve) => {
+      finishProof = resolve;
+      expect(config.signal).toBeInstanceOf(AbortSignal);
+    }));
+    const proof = { proofRequired: true, enRouteAt: null, departAvailableAt: null, arrivalVerifiedAt: null, arrivalResult: null, distanceMeters: null, faceStatus: null, faceSimilarity: null, faceClearedAt: null, beforeCount: 0, afterCount: 0, completeDistanceMeters: null };
+    const first = claim({ id: 'claim-a', visit: { ...claim().visit!, proof } });
+    const wrapper = mountModal('approve', first);
+    await flushPromises();
+    const firstRequest = apiClientMock.get.mock.calls[0]![1];
+    const next = claim({ id: 'claim-b', visit: { ...claim().visit!, proof } });
+    await wrapper.setProps({ claim: next, readScope: { accessToken: 'new-token', sessionKey: 'manager-b:token-b:scope-b', canRead: true, active: true } });
+    expect(firstRequest.signal.aborted).toBe(true);
+    finishProof({ data: { data: [{ id: 'old-photo', type: 'before', url: 'https://cdn.test/old.jpg', capturedAt: '', note: null }] } });
+    await flushPromises();
+    expect(wrapper.find('img[src="https://cdn.test/old.jpg"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it('aborts a pending decision post and clears drafts when claim/session changes', async () => {
+    let failPost!: (reason: unknown) => void;
+    apiClientMock.post.mockImplementationOnce((_url, _body, config) => new Promise((_resolve, reject) => {
+      failPost = reject;
+      expect(config.staffKycScoped).toBe(true);
+    }));
+    const wrapper = mountModal('approve', claim({ id: 'claim-a' }));
+    await wrapper.get('#warranty-customer-note').setValue('Ghi chú của hồ sơ cũ.');
+    await submit(wrapper).trigger('click');
+    await flushPromises();
+    const [, , firstRequest] = apiClientMock.post.mock.calls[0]!;
+    const next = claim({ id: 'claim-b' });
+    await wrapper.setProps({ claim: next, readScope: { accessToken: 'new-token', sessionKey: 'manager-b:token-b:scope-b', canRead: true, active: true } });
+    expect(firstRequest.signal.aborted).toBe(true);
+    expect((wrapper.get('#warranty-customer-note').element as HTMLTextAreaElement).value).toBe('');
+    failPost({ response: { status: 401 } });
+    await flushPromises();
+    expect(wrapper.emitted('done')).toBeUndefined();
+    expect(wrapper.emitted('close')).toBeUndefined();
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(true);
+    expect(wrapper.text()).toContain('SO-1');
     wrapper.unmount();
   });
 
@@ -187,7 +237,7 @@ describe('WarrantyDecisionModal', () => {
     await wrapper.get('#warranty-override-reason').setValue('Ảnh cho thấy linh kiện mòn đều theo thời gian.');
     await submit(wrapper).trigger('click');
     await flushPromises();
-    expect(apiClientMock.post).toHaveBeenCalledWith('/service-manager/warranty-claims/claim-1/approve', {
+    expectPost('/service-manager/warranty-claims/claim-1/approve', {
       result: 'not_covered',
       reasonCode: 'normal_wear',
       customerNote: 'Linh kiện đã hao mòn tự nhiên theo thời gian.',
@@ -214,7 +264,7 @@ describe('WarrantyDecisionModal', () => {
     await wrapper.get('#warranty-review-note').setValue('Lịch của kỹ thuật viên còn trống hôm đó.');
     await submit(wrapper).trigger('click');
     await flushPromises();
-    expect(apiClientMock.post).toHaveBeenCalledWith('/service-manager/warranty-claims/claim-1/review-decline', {
+    expectPost('/service-manager/warranty-claims/claim-1/review-decline', {
       valid: false,
       note: 'Lịch của kỹ thuật viên còn trống hôm đó.',
     });
@@ -244,7 +294,7 @@ describe('WarrantyDecisionModal', () => {
     await wrapper.get('#warranty-refund').setValue('250000');
     await submit(wrapper).trigger('click');
     await flushPromises();
-    expect(apiClientMock.post).toHaveBeenCalledWith('/service-manager/warranty-claims/claim-1/close', {
+    expectPost('/service-manager/warranty-claims/claim-1/close', {
       outcome: 'unfixed',
       note: 'Đã thử hai lần nhưng không khắc phục được.',
       refundAmount: 250000,
@@ -259,7 +309,7 @@ describe('WarrantyDecisionModal', () => {
     apiClientMock.post.mockResolvedValueOnce({ data: { data: claim({ status: 'resolved' }) } });
     await submit(wrapper).trigger('click');
     await flushPromises();
-    expect(apiClientMock.post).toHaveBeenCalledWith('/service-manager/warranty-claims/claim-1/close', {
+    expectPost('/service-manager/warranty-claims/claim-1/close', {
       outcome: 'unfixed',
       note: 'Linh kiện không còn bán, không sửa được.',
     });
@@ -276,7 +326,7 @@ describe('WarrantyDecisionModal', () => {
     await wrapper.get('#warranty-reject-note').setValue('Hạng mục đã hết hạn bảo hành từ tuần trước.');
     await submit(wrapper).trigger('click');
     await flushPromises();
-    expect(apiClientMock.post).toHaveBeenCalledWith('/service-manager/warranty-claims/claim-1/reject', {
+    expectPost('/service-manager/warranty-claims/claim-1/reject', {
       reasonCode: 'expired',
       customerNote: 'Hạng mục đã hết hạn bảo hành từ tuần trước.',
     });
@@ -288,7 +338,7 @@ describe('WarrantyDecisionModal', () => {
     apiClientMock.post.mockResolvedValueOnce({ data: { data: claim({ status: 'rejected' }) } });
     await submit(agreed).trigger('click');
     await flushPromises();
-    expect(apiClientMock.post).toHaveBeenCalledWith('/service-manager/warranty-claims/claim-1/close', { outcome: 'rejected' });
+    expectPost('/service-manager/warranty-claims/claim-1/close', { outcome: 'rejected' });
     agreed.unmount();
 
     vi.clearAllMocks();
@@ -314,11 +364,12 @@ describe('WarrantyDecisionModal', () => {
 describe('ConsoleWarrantyPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.stubGlobal('localStorage', { getItem: vi.fn(() => null), setItem: vi.fn(), removeItem: vi.fn() });
     setActivePinia(createPinia());
   });
 
-  const asRole = (role: string) => {
-    useAuthStore().setAuth('token', { id: 'u1', fullName: 'Quản lý', email: 'sm@test.vn', role } as never);
+  const asRole = (role: string, permissions = ['support:read_all', 'support:resolve']) => {
+    useAuthStore().setAuth('token', { id: 'u1', fullName: 'Quản lý', email: 'sm@test.vn', role, permissions } as never);
   };
 
   it('lists claims with their status, flags and decision buttons for a service manager', async () => {
@@ -377,7 +428,76 @@ describe('ConsoleWarrantyPage', () => {
     await flushPromises();
     expect(apiClientMock.get).toHaveBeenLastCalledWith('/service-manager/warranty-claims', {
       params: { page: 1, limit: 10, declineReview: 'pending' },
+      headers: expect.anything(),
+      signal: expect.any(AbortSignal),
+      staffKycScoped: true,
     });
+  });
+
+  it('sends trimmed search to the server without filtering the current page', async () => {
+    asRole('service_manager');
+    apiClientMock.get.mockResolvedValue(listResponse([claim({ id: 'a' }), claim({ id: 'b' })]));
+    const wrapper = mount(ConsoleWarrantyPage, { global: { stubs: routerStub } });
+    await flushPromises();
+    const search = wrapper.find('input[type="search"]');
+    await search.setValue(`  ${'x'.repeat(120)}  `);
+    await new Promise((resolve) => setTimeout(resolve, 320));
+    await flushPromises();
+    const [, config] = apiClientMock.get.mock.calls.at(-1)!;
+    expect(config.params.search).toBe('x'.repeat(100));
+    expect(wrapper.findAll('tbody tr')).toHaveLength(2);
+  });
+
+  it('aborts an old staff session and ignores its late response after account change', async () => {
+    asRole('service_manager');
+    let finishOld!: (value: unknown) => void;
+    apiClientMock.get.mockImplementationOnce(() => new Promise((resolve) => { finishOld = resolve; }));
+    apiClientMock.get.mockResolvedValueOnce(listResponse([claim({ order: { ...claim().order, serviceName: 'new-session' } })]));
+    const wrapper = mount(ConsoleWarrantyPage, { global: { stubs: routerStub } });
+    await flushPromises();
+    const firstConfig = apiClientMock.get.mock.calls[0]![1];
+    useAuthStore().setAuth('new-token', { id: 'u2', fullName: 'Quản lý mới', email: 'new@test.vn', role: 'service_manager', permissions: ['support:read_all', 'support:resolve'] } as never);
+    await flushPromises();
+    expect(firstConfig.signal.aborted).toBe(true);
+    finishOld(listResponse([claim({ order: { ...claim().order, serviceName: 'old-session' } })]));
+    await flushPromises();
+    expect(wrapper.text()).toContain('new-session');
+    expect(wrapper.text()).not.toContain('old-session');
+  });
+
+  it('aborts old stats on session change and ignores late rows', async () => {
+    asRole('service_manager');
+    apiClientMock.get.mockResolvedValueOnce(listResponse([]));
+    const wrapper = mount(ConsoleWarrantyPage, { global: { stubs: routerStub } });
+    await flushPromises();
+    let finishOld!: (value: unknown) => void;
+    apiClientMock.get.mockImplementationOnce((_url, config) => new Promise((resolve) => {
+      finishOld = resolve;
+      expect(config.staffKycScoped).toBe(true);
+    }));
+    await wrapper.findAll('[role="tab"]').find((b) => b.text().includes('Tỷ lệ'))!.trigger('click');
+    await flushPromises();
+    const oldConfig = apiClientMock.get.mock.calls.at(-1)![1];
+    apiClientMock.get.mockResolvedValueOnce({ data: { data: [{ technicianId: 't-new', fullName: 'Phiên mới', ordersWithWarranty: 1, claims: 0, claimRate: 0, covered: 0, notCovered: 0, notCoveredRate: 0, overridden: 0, overriddenRate: 0, disputed: 0, disputedRate: 0, declines: 0, declineRate: 0, lowSample: false }] } });
+    useAuthStore().setAuth('new-token', { id: 'u2', fullName: 'Quản lý mới', email: 'new@test.vn', role: 'service_manager', permissions: ['support:read_all', 'support:resolve'] } as never);
+    await flushPromises();
+    expect(oldConfig.signal.aborted).toBe(true);
+    finishOld({ data: { data: [{ technicianId: 't-old', fullName: 'Phiên cũ', ordersWithWarranty: 1, claims: 1, claimRate: 1, covered: 1, notCovered: 0, notCoveredRate: 0, overridden: 0, overriddenRate: 0, disputed: 0, disputedRate: 0, declines: 0, declineRate: 0, lowSample: false }] } });
+    await flushPromises();
+    expect(wrapper.text()).toContain('Phiên mới');
+    expect(wrapper.text()).not.toContain('Phiên cũ');
+  });
+
+  it('clears queue rows when a refresh is forbidden', async () => {
+    asRole('service_manager');
+    apiClientMock.get.mockResolvedValueOnce(listResponse([claim({ id: 'visible-before-403' })]));
+    apiClientMock.get.mockRejectedValueOnce({ response: { status: 403 } });
+    const wrapper = mount(ConsoleWarrantyPage, { global: { stubs: routerStub } });
+    await flushPromises();
+    await wrapper.find('button[title]').trigger('click');
+    await flushPromises();
+    expect(wrapper.findAll('tbody tr')).toHaveLength(0);
+    expect(wrapper.text()).toContain('không có quyền');
   });
 
   it('hides every decision button for an administrator (read only)', async () => {
@@ -410,10 +530,31 @@ describe('ConsoleWarrantyPage', () => {
     await wrapper.findAll('[role="tab"]').find((b) => b.text().includes('Tỷ lệ'))!.trigger('click');
     await flushPromises();
 
-    expect(apiClientMock.get).toHaveBeenLastCalledWith('/service-manager/warranty-claims/stats/technicians', { params: { windowDays: 90 } });
+    expect(apiClientMock.get).toHaveBeenLastCalledWith('/service-manager/warranty-claims/stats/technicians', expect.objectContaining({
+      params: { windowDays: 90 },
+      headers: expect.objectContaining({ Authorization: 'Bearer token' }),
+      signal: expect.any(AbortSignal),
+      staffKycScoped: true,
+    }));
     expect(wrapper.text()).toContain('Kỹ thuật viên A');
     expect(wrapper.text()).toContain('25%');
     expect(wrapper.text()).toContain('Ít dữ liệu');
+  });
+
+  it('clears technician stats after a current scoped stats read is forbidden', async () => {
+    asRole('service_manager');
+    apiClientMock.get.mockResolvedValueOnce(listResponse([]));
+    const wrapper = mount(ConsoleWarrantyPage, { global: { stubs: routerStub } });
+    await flushPromises();
+    apiClientMock.get.mockResolvedValueOnce({ data: { data: [{ technicianId: 't1', fullName: 'Stats cũ', ordersWithWarranty: 1, claims: 1, claimRate: 1, covered: 1, notCovered: 0, notCoveredRate: 0, overridden: 0, overriddenRate: 0, disputed: 0, disputedRate: 0, declines: 0, declineRate: 0, lowSample: false }] } });
+    await wrapper.findAll('[role="tab"]').find((b) => b.text().includes('Tỷ lệ'))!.trigger('click');
+    await flushPromises();
+    expect(wrapper.text()).toContain('Stats cũ');
+    apiClientMock.get.mockRejectedValueOnce({ response: { status: 403 } });
+    await wrapper.find('select[aria-label="Khoảng thời gian"]').setValue('30');
+    await flushPromises();
+    expect(wrapper.text()).not.toContain('Stats cũ');
+    expect(wrapper.text()).toContain('không có quyền');
   });
 
   it('shows an empty state and a load error', async () => {
