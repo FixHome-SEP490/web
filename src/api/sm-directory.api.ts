@@ -427,11 +427,11 @@ function mapSkill(value: unknown): TechnicianSkillRef {
 
 function mapProfileStatus(value: unknown): TechnicianProfileStatus {
   const status = isRecord(value) ? value : {};
+  const mode = String(status.reviewMode ?? '').trim().toLowerCase();
   return {
     verificationStatus: optionalString(status.verificationStatus),
     onboardingStatus: optionalString(status.onboardingStatus),
-    // This release keeps the legacy office-visit workflow; retain the wire field but do not infer an online mode.
-    reviewMode: null,
+    reviewMode: mode === 'online' || mode === 'in_person' ? (mode as ReviewMode) : null,
     reviewStage: optionalString(status.reviewStage),
   };
 }
