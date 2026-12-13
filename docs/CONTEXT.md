@@ -1,6 +1,6 @@
 # Context repo web — FixHome
 
-> Cập nhật lần cuối: 2026-12-12 00:05 (UTC+7) · Người cập nhật (git): truonghoang_11 · Nhánh: hoang_ĐKT
+> Cập nhật lần cuối: 2026-12-13 11:05 (UTC+7) · Người cập nhật (git): hoangtruong01 · Nhánh: hoang_ĐKT
 
 ## 0. Quy tắc cập nhật file này (bắt buộc)
 
@@ -91,6 +91,7 @@ Ba điều không đổi giữa các repo:
 Luật nghiệp vụ gốc nằm ở tài liệu dự án (bản chính thức của nhóm). Mâu thuẫn giữa code và tài liệu thì ghi vào mục 8 và hỏi PO, không tự quyết.
 
 ## 3. Trạng thái hiện tại
+- Route guard /tech kiểm tra onboardingStatus=approved; lỗi API về onboarding, giữ đường onboarding và lịch trụ sở. Không đổi Customer/SM/Admin hoặc giao diện. Thiết bị thật và E2E liên thông CHƯA KIỂM CHỨNG.
 
 - Đăng ký kỹ thuật viên: giới hạn kinh nghiệm theo tuổi Việt Nam và ngày sinh hồ sơ KYC; nhãn kinh nghiệm tổng thể độc lập tay nghề từng dịch vụ; cam kết chủ động tại bước cá nhân và gửi hồ sơ (phiên bản 2026-12-11). Điểm khởi tạo 5,0 chỉ hiển thị cho thợ được duyệt, đang hoạt động và chưa có đánh giá thật; không thay đổi xếp hạng.
 
@@ -657,6 +658,7 @@ Role trong web là enum viết hoa `UserRole`; `auth.store` đổi role viết t
 - Tích hợp Web T4b + T3c trên nhánh `foxonworld/fixhome-platform-first-web-integration-20261029` giữ cả luồng gián đoạn/đặt lại điền sẵn T4b và nhóm linh kiện lịch sử chỉ đọc T3c; conflict chỉ ở `docs/CONTEXT.md`. Focused và full gate đã chạy; chưa push, chưa release, signed-in E2E, Browser và Backend DEV CHƯA KIỂM CHỨNG. Chi tiết `docs/PLATFORM-FIRST-WEB-INTEGRATION-REVIEW.md`.
 
 ## 9. Nhật ký cập nhật context
+- 2026-12-13 11:05 (UTC+7) | hoangtruong01 | hoang_ĐKT | Siết truy cập workspace kỹ thuật viên theo duyệt hồ sơ cuối, giữ nguyên đăng ký và xét duyệt.
 
 - 2026-12-12 00:05 (UTC+7) | truonghoang_11 | hoang_ĐKT | Hoàn thiện giới hạn kinh nghiệm, cam kết thông tin và điểm khởi tạo; thêm kiểm thử hồi quy, chưa chạy migration hay triển khai.
 - 2026-12-09 14:32 (UTC+7) | ToanAltF4 | fix/sm-cancel-for-customer-boost | Hộp Huỷ đơn của SM có ô Huỷ theo yêu cầu của khách (gửi onBehalfOfCustomer); trang Huỷ đơn hiện nút Cấp Boost theo cờ boostEligible của server
