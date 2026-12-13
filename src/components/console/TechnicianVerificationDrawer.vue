@@ -13,7 +13,7 @@ import {
 } from 'lucide-vue-next';
 import type { TechnicianVerification } from '../../api/admin-verifications.api';
 import { useCanDecideReview } from '../../composables/useCanDecideReview';
-import StaffSupplementalEvidencePanel from './StaffSupplementalEvidencePanel.vue';
+import StaffVerificationEvidencePanel from './StaffVerificationEvidencePanel.vue';
 
 const canDecide = useCanDecideReview();
 
@@ -223,10 +223,9 @@ const recordCode = computed(() => {
             </div>
           </section>
 
-          <StaffSupplementalEvidencePanel
+          <StaffVerificationEvidencePanel
+            :key="verification.id"
             :verification-id="verification.id"
-            :verification-status="verification.status"
-            :can-upload="canDecide && (isPending(verification.status) || isVerified(verification.status))"
             :existing-documents="verification.documents"
           />
           <!-- 3. Khớp khuôn mặt -->

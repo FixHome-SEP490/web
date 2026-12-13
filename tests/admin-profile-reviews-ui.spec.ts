@@ -4,7 +4,7 @@ import { createPinia, setActivePinia } from 'pinia';
 import { flushPromises, mount } from '@vue/test-utils';
 import { useAuthStore } from '../src/stores/auth';
 
-const { listReviews, getReview, approveReview, getVerifications, getVerification, getDocumentAccess, getSkillDocumentAccess, listSupplementalDocuments } = vi.hoisted(() => ({
+const { listReviews, getReview, approveReview, getVerifications, getVerification, getDocumentAccess, getSkillDocumentAccess } = vi.hoisted(() => ({
   listReviews: vi.fn(),
   getReview: vi.fn(),
   approveReview: vi.fn(),
@@ -12,7 +12,6 @@ const { listReviews, getReview, approveReview, getVerifications, getVerification
   getVerification: vi.fn(),
   getDocumentAccess: vi.fn(),
   getSkillDocumentAccess: vi.fn(),
-  listSupplementalDocuments: vi.fn(),
 }));
 
 vi.mock('../src/api/admin-office-visits.api', () => ({
@@ -30,7 +29,6 @@ vi.mock('../src/api/admin-verifications.api', () => ({
     getVerifications,
     getVerification,
     getDocumentAccess,
-    listSupplementalDocuments,
     approveVerification: vi.fn(),
     rejectVerification: vi.fn(),
   },
@@ -126,7 +124,6 @@ describe('AdminProfileReviewsPage UI & Bug Fixes', () => {
       status: 'ACTIVE',
     } as never);
     vi.clearAllMocks();
-    listSupplementalDocuments.mockResolvedValue({ data: [], meta: { page: 1, limit: 10, total: 0, totalPages: 0 } });
   });
 
   it('renders correct stats from actual data rows', async () => {
@@ -144,7 +141,7 @@ describe('AdminProfileReviewsPage UI & Bug Fixes', () => {
     const text = wrapper.text();
     // Header
     expect(text).toContain('Duyệt hồ sơ');
-    expect(text).toContain('Xác minh hồ sơ và kỹ năng đăng ký của kỹ thuật viên: đối chiếu danh tính, chọn hình thức trực tuyến hoặc gặp trực tiếp, rồi duyệt cấp độ kỹ năng.');
+    expect(text).toContain('Xác minh hồ sơ và kỹ năng đăng ký của kỹ thuật viên: đối chiếu danh tính, lịch hẹn tại trụ sở và cấp độ kỹ năng.');
 
     // Stats cards
     expect(text).toContain('Chờ đặt lịch');
@@ -581,50 +578,6 @@ describe('AdminProfileReviewsPage UI & Bug Fixes', () => {
     expect(getVerification).toHaveBeenCalledTimes(2);
   });
 
-  it('lets any Service Manager supplement a verified dossier while Admin stays view-only', async () => {
-    useAuthStore().setAuth('token', {
-      id: 'sm-1', fullName: 'Service Manager', email: 'sm@fixhome.vn', role: 'SERVICE_MANAGER', status: 'ACTIVE',
-    } as never);
-    listReviews.mockResolvedValue(sampleRows);
-    const detail = mockDetail('tech-1', 'profile_rejected');
-    detail.verificationId = 'verification-1';
-    getReview.mockResolvedValue(detail);
-    getVerification.mockResolvedValue({
-      id: 'verification-1', technicianId: 'tech-1', status: 'VERIFIED', submittedAt: '2026-12-01T08:00:00Z', documents: [],
-    });
-    const wrapper = mount(AdminProfileReviewsPage, {
-      global: { stubs: { teleport: true }, provide: { 'Symbol(router)': { push: vi.fn() } } },
-    });
-    await flushPromises();
-    await wrapper.findAll('tbody tr')[0].trigger('click');
-    await flushPromises();
-
-    expect(wrapper.get('[data-testid="staff-evidence-upload"]').exists()).toBe(true);
-    expect(listSupplementalDocuments).toHaveBeenCalledWith(
-      'verification-1',
-      { page: 1, limit: 10 },
-      expect.objectContaining({ accessToken: 'token', signal: expect.any(AbortSignal) }),
-    );
-
-    wrapper.unmount();
-    useAuthStore().setAuth('token', {
-      id: 'admin-1', fullName: 'Admin', email: 'admin@fixhome.vn', role: 'admin', status: 'ACTIVE',
-    } as never);
-    listReviews.mockResolvedValue(sampleRows);
-    getReview.mockResolvedValue(detail);
-    getVerification.mockResolvedValue({
-      id: 'verification-1', technicianId: 'tech-1', status: 'VERIFIED', submittedAt: '2026-12-01T08:00:00Z', documents: [],
-    });
-    const adminWrapper = mount(AdminProfileReviewsPage, {
-      global: { stubs: { teleport: true }, provide: { 'Symbol(router)': { push: vi.fn() } } },
-    });
-    await flushPromises();
-    await adminWrapper.findAll('tbody tr')[0].trigger('click');
-    await flushPromises();
-    expect(adminWrapper.find('[data-testid="staff-evidence-upload"]').exists()).toBe(false);
-    expect(adminWrapper.get('[data-testid="staff-evidence-panel"]').exists()).toBe(true);
-  });
-
   it('keeps the legacy visit-only drawer when the backend sends no review mode fields', async () => {
     listReviews.mockResolvedValue(sampleRows);
     getReview.mockResolvedValue(mockDetail('tech-1', 'profile_review'));
@@ -664,236 +617,6 @@ describe('AdminProfileReviewsPage UI & Bug Fixes', () => {
     expect(wrapper.text()).not.toContain('unmapped_code');
     expect(wrapper.text()).toContain('Còn thông tin bắt buộc chưa đầy đủ, chưa thể duyệt hồ sơ.');
     expect(wrapper.findAll('button').some((b) => b.text() === 'Duyệt hồ sơ')).toBe(false);
-  });
-
-  it('maps the current backend missing requirement codes to meaningful staff labels', async () => {
-    listReviews.mockResolvedValue(sampleRows);
-    const detail = mockDetail('tech-1', 'profile_review');
-    detail.skills = [];
-    getReview.mockResolvedValue({
-      ...detail,
-      reviewMode: null,
-      reviewToken: 'review-token-1',
-      missingRequirements: [
-        'profile_not_submitted',
-        'identity_not_verified',
-        'date_of_birth_missing',
-        'gender_missing',
-        'citizen_id_missing',
-        'address_missing',
-        'service_area_missing',
-        'active_skill_missing',
-        'unmapped_new_code',
-      ],
-    });
-    const wrapper = mount(AdminProfileReviewsPage, {
-      global: { stubs: { teleport: true }, provide: { 'Symbol(router)': { push: vi.fn() } } },
-    });
-    await flushPromises();
-    await wrapper.findAll('tbody tr')[0].trigger('click');
-    await flushPromises();
-
-    const missingSection = wrapper.findAll('section')
-      .find((section) => section.find('h4').exists() && section.find('h4').text() === 'Thông tin còn thiếu')!;
-    expect(missingSection.findAll('li').map((item) => item.text())).toEqual([
-      'Hồ sơ chưa gửi',
-      'Xác minh danh tính',
-      'Ngày sinh',
-      'Giới tính',
-      'Số CCCD',
-      'Địa chỉ',
-      'Khu vực phục vụ',
-      'Kỹ năng đăng ký',
-      'Thông tin bắt buộc chưa đầy đủ',
-    ]);
-    expect(wrapper.text()).not.toContain('unmapped_new_code');
-    expect(wrapper.findAll('button').some((b) => b.text() === 'Duyệt hồ sơ')).toBe(false);
-  });
-
-  it('labels an online profile_review without claiming an office meeting', async () => {
-    const onlineRow = {
-      technicianId: 'tech-online', fullName: 'Nguyễn Văn Online', email: 'online@fixhome.vn', phoneNumber: null,
-      identityVerifiedAt: '2026-11-13T03:00:00Z', stage: 'profile_review' as const, visit: null, missedVisits: 0,
-      reviewMode: 'online' as const,
-    };
-    listReviews.mockResolvedValue([onlineRow]);
-    getReview.mockResolvedValue({
-      ...mockDetail('tech-online', 'profile_review'),
-      reviewMode: 'online',
-      reviewToken: 'review-token-1',
-      missingRequirements: [],
-      visits: [],
-    });
-    const wrapper = mount(AdminProfileReviewsPage, {
-      global: { stubs: { teleport: true }, provide: { 'Symbol(router)': { push: vi.fn() } } },
-    });
-    await flushPromises();
-
-    const listRow = wrapper.findAll('tbody tr')[0];
-    expect(listRow.text()).toContain('Chờ duyệt hồ sơ trực tuyến');
-    expect(listRow.text()).not.toContain('Đã có mặt, chờ duyệt hồ sơ');
-
-    await listRow.trigger('click');
-    await flushPromises();
-
-    const drawer = wrapper.get('[role="dialog"][aria-labelledby="profile-review-title"]');
-    expect(drawer.text()).toContain('Chờ duyệt hồ sơ trực tuyến');
-    expect(drawer.text()).not.toContain('Đã có mặt, chờ duyệt hồ sơ');
-    const savedSection = drawer.findAll('section')
-      .find((section) => section.find('h4').exists() && section.find('h4').text() === 'Thông tin xét duyệt đã lưu')!;
-    expect(savedSection.text()).toContain('Chờ duyệt hồ sơ trực tuyến');
-    const visitSection = drawer.findAll('section')
-      .find((section) => section.find('h4').exists() && section.find('h4').text() === 'Buổi gặp tại trụ sở')!;
-    expect(visitSection.text()).toContain('Hình thức xác minh trực tuyến không cần lịch hẹn tại trụ sở.');
-    expect(visitSection.text()).not.toContain('Thợ chưa đặt lịch.');
-    // The no-visit consequence is stated once in the drawer, not repeated in the mode block.
-    expect(drawer.text().split('Hình thức xác minh trực tuyến không cần lịch hẹn tại trụ sở.').length - 1).toBe(1);
-    expect(drawer.text()).not.toContain('Hồ sơ được xét duyệt trực tuyến');
-  });
-
-  it('keeps the visit-based label and expected visit for in-person and legacy profiles', async () => {
-    const inPersonRow = {
-      technicianId: 'tech-in-person', fullName: 'Trần Thị Hẹn', email: 'inperson@fixhome.vn', phoneNumber: null,
-      identityVerifiedAt: '2026-11-13T03:00:00Z', stage: 'profile_review' as const, visit: null, missedVisits: 0,
-      reviewMode: 'in_person' as const,
-    };
-    listReviews.mockResolvedValue([inPersonRow]);
-    getReview.mockResolvedValue({
-      ...mockDetail('tech-in-person', 'profile_review'),
-      reviewMode: 'in_person',
-      reviewToken: 'review-token-2',
-      missingRequirements: [],
-      visits: [],
-    });
-    const wrapper = mount(AdminProfileReviewsPage, {
-      global: { stubs: { teleport: true }, provide: { 'Symbol(router)': { push: vi.fn() } } },
-    });
-    await flushPromises();
-
-    const inPersonListRow = wrapper.findAll('tbody tr')[0];
-    expect(inPersonListRow.text()).toContain('Đã có mặt, chờ duyệt hồ sơ');
-    expect(inPersonListRow.text()).not.toContain('Chờ duyệt hồ sơ trực tuyến');
-    await inPersonListRow.trigger('click');
-    await flushPromises();
-    const inPersonDrawer = wrapper.get('[role="dialog"][aria-labelledby="profile-review-title"]');
-    expect(inPersonDrawer.text()).toContain('Đã có mặt, chờ duyệt hồ sơ');
-    expect(inPersonDrawer.text()).toContain('Thợ chưa đặt lịch.');
-
-    wrapper.unmount();
-    listReviews.mockResolvedValue([{
-      ...inPersonRow, technicianId: 'tech-legacy', fullName: 'Lê Văn Cũ', email: 'legacy@fixhome.vn', reviewMode: undefined,
-    }]);
-    getReview.mockResolvedValue(mockDetail('tech-legacy', 'profile_review'));
-    const legacyWrapper = mount(AdminProfileReviewsPage, {
-      global: { stubs: { teleport: true }, provide: { 'Symbol(router)': { push: vi.fn() } } },
-    });
-    await flushPromises();
-
-    const legacyListRow = legacyWrapper.findAll('tbody tr')[0];
-    expect(legacyListRow.text()).toContain('Đã có mặt, chờ duyệt hồ sơ');
-    expect(legacyListRow.text()).not.toContain('Chờ duyệt hồ sơ trực tuyến');
-    await legacyListRow.trigger('click');
-    await flushPromises();
-    const legacyDrawer = legacyWrapper.get('[role="dialog"][aria-labelledby="profile-review-title"]');
-    expect(legacyDrawer.text()).toContain('Đã có mặt, chờ duyệt hồ sơ');
-    expect(legacyDrawer.text()).toContain('Thợ chưa đặt lịch.');
-    expect(legacyDrawer.text()).not.toContain('Chờ duyệt hồ sơ trực tuyến');
-  });
-
-  it('hides the online start and explains why when the backend capability is off, keeping in-person', async () => {
-    useAuthStore().setAuth('token', {
-      id: 'sm-1', fullName: 'Quản lý', email: 'sm@fixhome.vn', role: 'service_manager', status: 'ACTIVE',
-    } as never);
-    listReviews.mockResolvedValue([sampleRows[2]]);
-    const detailFor = (onlineReviewEnabled: boolean) => ({
-      ...mockDetail('tech-3', 'profile_review'),
-      reviewMode: null,
-      reviewToken: 'review-token-3',
-      onlineReviewEnabled,
-      missingRequirements: [],
-    });
-    getReview.mockResolvedValue(detailFor(false));
-    const wrapper = mount(AdminProfileReviewsPage, {
-      global: { stubs: { teleport: true }, provide: { 'Symbol(router)': { push: vi.fn() } } },
-    });
-    await flushPromises();
-    await wrapper.findAll('tbody tr')[0].trigger('click');
-    await flushPromises();
-
-    const drawer = wrapper.get('[role="dialog"][aria-labelledby="profile-review-title"]');
-    expect(drawer.text()).toContain('Hình thức hiện tại:');
-    expect(drawer.text()).toContain('Chưa chọn hình thức');
-    expect(drawer.text()).toContain(
-      'Xác minh trực tuyến chưa khả dụng cho hồ sơ này. Vui lòng dùng hình thức gặp trực tiếp tại trụ sở.',
-    );
-    expect(drawer.findAll('button').some((b) => b.text() === 'Xác minh trực tuyến')).toBe(false);
-    expect(drawer.findAll('button').some((b) => b.text() === 'Yêu cầu gặp trực tiếp')).toBe(true);
-
-    getReview.mockResolvedValue(detailFor(true));
-    await drawer.trigger('click');
-    await flushPromises();
-    await wrapper.findAll('tbody tr')[0].trigger('click');
-    await flushPromises();
-
-    const reopened = wrapper.get('[role="dialog"][aria-labelledby="profile-review-title"]');
-    expect(reopened.findAll('button').some((b) => b.text() === 'Xác minh trực tuyến')).toBe(true);
-    expect(reopened.text()).not.toContain('chưa khả dụng');
-  });
-
-  it('shows only current-attempt appointments in the summary while the history keeps every visit', async () => {
-    const visit = (id: string, status: string, officeName: string, isCurrentAttempt?: boolean) => ({
-      id, status, scheduledAt: '2026-11-20T08:00:00Z', officeName, note: null,
-      ...(isCurrentAttempt === undefined ? {} : { isCurrentAttempt }),
-    });
-    const open = async (visits: unknown[]) => {
-      listReviews.mockResolvedValue([{ ...sampleRows[2], technicianId: 'tech-attempt' }]);
-      getReview.mockResolvedValue({
-        ...mockDetail('tech-attempt', 'profile_review'), reviewMode: 'in_person', reviewToken: 'review-token-1', missingRequirements: [], visits,
-      });
-      const wrapper = mount(AdminProfileReviewsPage, {
-        global: { stubs: { teleport: true }, provide: { 'Symbol(router)': { push: vi.fn() } } },
-      });
-      await flushPromises();
-      await wrapper.findAll('tbody tr')[0].trigger('click');
-      await flushPromises();
-      const drawer = wrapper.get('[role="dialog"][aria-labelledby="profile-review-title"]');
-      const section = (title: string) => drawer.findAll('section')
-        .find((s) => s.find('h4').exists() && s.find('h4').text() === title)!;
-      return { wrapper, summary: section('Buổi gặp tại trụ sở').text(), history: section('Lịch sử hẹn tại trụ sở').text() };
-    };
-
-    // Fresh attempt: the old attendance is history only and attendance is not suggested as done.
-    const fresh = await open([visit('v-old', 'attended', 'Trụ sở Cũ', false), visit('v-gone', 'missed', 'Trụ sở Cũ', false)]);
-    expect(fresh.summary).not.toContain('Đã có mặt tại trụ sở');
-    expect(fresh.summary).toContain('Thợ chưa đặt lịch.');
-    expect(fresh.summary).toContain('ở mục "Lịch hẹn trụ sở"');
-    expect(fresh.history).toContain('Đã có mặt · Trụ sở Cũ');
-    expect(fresh.history).toContain('Vắng mặt · Trụ sở Cũ');
-    expect(fresh.history).toContain('Thuộc lượt xét duyệt trước');
-    fresh.wrapper.unmount();
-
-    // Current appointment wins over an old open one, which is not shown as the appointment.
-    const mixed = await open([visit('v-old', 'scheduled', 'Trụ sở Cũ', false), visit('v-now', 'scheduled', 'Trụ sở Mới', true)]);
-    expect(mixed.summary).toContain('Trụ sở Mới');
-    expect(mixed.summary).not.toContain('Trụ sở Cũ');
-    expect(mixed.history).toContain('Trụ sở Cũ');
-    expect(mixed.history).toContain('Trụ sở Mới');
-    mixed.wrapper.unmount();
-
-    // Current attendance is reported even when an older attempt also exists.
-    const attended = await open([visit('v-old', 'scheduled', 'Trụ sở Cũ', false), visit('v-now', 'attended', 'Trụ sở Mới', true)]);
-    expect(attended.summary).toContain('Đã có mặt tại trụ sở (Trụ sở Mới');
-    expect(attended.summary).not.toContain('Trụ sở Cũ');
-    attended.wrapper.unmount();
-
-    // A backend that sends no flag keeps the legacy display: every visit is current.
-    const legacyScheduled = await open([visit('v-1', 'scheduled', 'Trụ sở Legacy')]);
-    expect(legacyScheduled.summary).toContain('Trụ sở Legacy');
-    expect(legacyScheduled.summary).not.toContain('Thợ chưa đặt lịch.');
-    expect(legacyScheduled.history).not.toContain('Thuộc lượt xét duyệt trước');
-    legacyScheduled.wrapper.unmount();
-    const legacyAttended = await open([visit('v-2', 'attended', 'Trụ sở Legacy')]);
-    expect(legacyAttended.summary).toContain('Đã có mặt tại trụ sở (Trụ sở Legacy');
   });
 
   it('sends a neutral next-step message after confirming an identity', async () => {

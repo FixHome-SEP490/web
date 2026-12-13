@@ -55,9 +55,9 @@ describe('staff KYC request session scope', () => {
       throw denied(config);
     };
 
-    await expect(adminVerificationsApi.listSupplementalDocuments(
+    await expect(adminVerificationsApi.getDocumentAccess(
       'verification-1',
-      { page: 1, limit: 10 },
+      'document-1',
       { accessToken: 'original-session-token', signal: new AbortController().signal },
     )).rejects.toMatchObject({ response: { status: 401 } });
 
@@ -79,9 +79,9 @@ describe('staff KYC request session scope', () => {
       config.signal?.addEventListener('abort', () => reject(new CanceledError('aborted', config)), { once: true });
     });
 
-    const request = adminVerificationsApi.listSupplementalDocuments(
+    const request = adminVerificationsApi.getDocumentAccess(
       'verification-1',
-      { page: 1, limit: 10 },
+      'document-1',
       { accessToken: 'original-session-token', signal: controller.signal },
     );
     await requestStarted;
