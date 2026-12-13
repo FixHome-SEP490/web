@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import { reactive } from 'vue';
+import { createPinia, setActivePinia } from 'pinia';
+import { useAuthStore } from '../src/stores/auth';
+import { UserRole } from '../src/types/auth.types';
 
 const mocks = vi.hoisted(() => ({
   getTechnicianOrder: vi.fn(),
@@ -11,7 +14,6 @@ const mocks = vi.hoisted(() => ({
   getBooking: vi.fn(),
   getBookingMediaContent: vi.fn(),
   getConsoleOrderContext: vi.fn(),
-  authStore: { userRole: 'ADMIN' as string, hasPermission: () => true },
   routeProxy: { current: null as null | { params: { id: string } } },
 }));
 
@@ -54,7 +56,6 @@ vi.mock('../src/api/console-order-context.api', () => ({
   consoleOrderContextApi: { getConsoleOrderContext: mocks.getConsoleOrderContext },
 }));
 
-vi.mock('../src/stores/auth', () => ({ useAuthStore: () => mocks.authStore }));
 vi.mock('../src/stores/chat.store', () => ({
   useChatStore: () => ({
     openConversationForBooking: vi.fn(),
@@ -132,6 +133,10 @@ const stubs = {
 };
 
 beforeEach(() => {
+  setActivePinia(createPinia());
+  useAuthStore().setAuth('staff-test-token', {
+    id: 'staff-test-user', fullName: 'Staff Test', email: 'staff@example.test', role: UserRole.ADMIN, status: 'active',
+  });
   mocks.getTechnicianOrder.mockReset().mockResolvedValue(activeJob);
   mocks.getCashSettlement.mockReset().mockResolvedValue(null);
   mocks.getAdditionalCosts.mockReset().mockResolvedValue([]);
@@ -140,8 +145,6 @@ beforeEach(() => {
   mocks.getBooking.mockReset().mockResolvedValue(fullBooking());
   mocks.getBookingMediaContent.mockReset().mockResolvedValue(new Blob(['private'], { type: 'image/jpeg' }));
   mocks.getConsoleOrderContext.mockReset().mockResolvedValue(consoleOrder());
-  mocks.authStore = reactive(mocks.authStore);
-  mocks.authStore.userRole = 'ADMIN';
   if (!mocks.routeProxy.current) {
     mocks.routeProxy.current = reactive({ params: { id: 'job-1' } });
   } else {
@@ -338,20 +341,28 @@ describe('technician ServiceOrder private media access', () => {
 });
 
 describe('staff console private media access', () => {
-  it.each(['ADMIN', 'SERVICE_MANAGER'])('shows private media for authorized %s context', async (role) => {
-    mocks.authStore.userRole = role;
+  it.each([UserRole.ADMIN, UserRole.SERVICE_MANAGER])('shows private media for authorized %s context', async (role) => {
+    useAuthStore().setAuth('staff-test-token', {
+      id: 'staff-test-user', fullName: 'Staff Test', email: 'staff@example.test',
+      role, status: 'active',
+    });
     mocks.getBooking.mockResolvedValueOnce(fullBooking('booking-console'));
     const wrapper = mount(ConsoleOrderDetailPage, { global: { stubs } });
     await flushPromises();
 
-    expect(mocks.getConsoleOrderContext).toHaveBeenCalledWith('job-1');
+    expect(mocks.getConsoleOrderContext).toHaveBeenCalledWith('job-1', expect.objectContaining({
+      accessToken: 'staff-test-token',
+      signal: expect.any(AbortSignal),
+    }));
     expect(mocks.getBooking).toHaveBeenCalledWith('booking-console');
     expect(wrapper.find('[data-testid="booking-media-viewer"]').exists()).toBe(true);
     wrapper.unmount();
   });
 
   it('does not fetch or show private media for other roles', async () => {
-    mocks.authStore.userRole = 'TECHNICIAN';
+    useAuthStore().setAuth('technician-test-token', {
+      id: 'tech-test-user', fullName: 'Technician Test', email: 'tech@example.test', role: UserRole.TECHNICIAN, status: 'active',
+    });
     const wrapper = mount(ConsoleOrderDetailPage, { global: { stubs } });
     await flushPromises();
 
@@ -366,7 +377,9 @@ describe('staff console private media access', () => {
     await flushPromises();
     expect(wrapper.find('[data-testid="booking-media-viewer"]').exists()).toBe(true);
 
-    mocks.authStore.userRole = 'TECHNICIAN';
+    useAuthStore().setAuth('technician-test-token', {
+      id: 'tech-test-user', fullName: 'Technician Test', email: 'tech@example.test', role: UserRole.TECHNICIAN, status: 'active',
+    });
     await flushPromises();
 
     expect(wrapper.find('[data-testid="booking-media-viewer"]').exists()).toBe(false);

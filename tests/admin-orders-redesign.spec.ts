@@ -1,3 +1,4 @@
+import './setup';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount, RouterLinkStub } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
@@ -5,9 +6,10 @@ import ConsoleOrdersPage from '../src/pages/console/ConsoleOrdersPage.vue';
 import { useAuthStore } from '../src/stores/auth';
 import type { ServiceOrderItem } from '../src/api/orders.api';
 
-const { getOperational, getConsoleOrdersPage } = vi.hoisted(() => ({
+const { getOperational, getConsoleOrdersBoardPage, getServices } = vi.hoisted(() => ({
   getOperational: vi.fn(),
-  getConsoleOrdersPage: vi.fn(),
+  getConsoleOrdersBoardPage: vi.fn(),
+  getServices: vi.fn(),
 }));
 
 vi.mock('../src/api/dashboard.api', () => ({
@@ -15,7 +17,11 @@ vi.mock('../src/api/dashboard.api', () => ({
 }));
 
 vi.mock('../src/api/orders.api', () => ({
-  ordersApi: { getConsoleOrdersPage },
+  ordersApi: { getConsoleOrdersBoardPage },
+}));
+
+vi.mock('../src/api/catalog.api', () => ({
+  catalogApi: { getServices },
 }));
 
 const mockOps = () => ({
@@ -173,13 +179,26 @@ const mountPage = async () => {
   return wrapper;
 };
 
+const SERVICE_AC_INSTALL = '11111111-1111-4111-8111-111111111111';
+const SERVICE_AC_CLEAN = '11111111-1111-4111-8111-111111111112';
+const SERVICE_WASHER_REPAIR = '11111111-1111-4111-8111-111111111113';
+
 describe('Admin Repair Order List Redesign & API Integration', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    localStorage.clear();
     setActivePinia(createPinia());
     asAdmin();
     getOperational.mockResolvedValue(mockOps());
-    getConsoleOrdersPage.mockResolvedValue({
+    getServices.mockResolvedValue({
+      data: [
+        { id: SERVICE_AC_INSTALL, name: 'Lắp đặt điều hòa', categoryId: 'cat-1', code: 'AC_INSTALL', isActive: true, estimatedMinutes: 60 },
+        { id: SERVICE_AC_CLEAN, name: 'Vệ sinh điều hòa', categoryId: 'cat-1', code: 'AC_CLEAN', isActive: true, estimatedMinutes: 45 },
+        { id: SERVICE_WASHER_REPAIR, name: 'Sửa máy giặt', categoryId: 'cat-2', code: 'WASHER_REPAIR', isActive: true, estimatedMinutes: 60 },
+      ],
+      meta: { page: 1, limit: 100, total: 3, totalPages: 1 },
+    });
+    getConsoleOrdersBoardPage.mockResolvedValue({
       items: mockOrders,
       total: 218,
       page: 1,
@@ -236,7 +255,7 @@ describe('Admin Repair Order List Redesign & API Integration', () => {
       expect(options).toContain('Đã huỷ');
     });
 
-    it('renders service type filter select with options and filters list', async () => {
+    it('renders service type filter select from catalog and sends serviceId to board API', async () => {
       const wrapper = await mountPage();
       const serviceSelect = wrapper.find('select[aria-label="Lọc theo loại dịch vụ"]');
       expect(serviceSelect.exists()).toBe(true);
@@ -244,9 +263,22 @@ describe('Admin Repair Order List Redesign & API Integration', () => {
       expect(serviceSelect.text()).toContain('Lắp đặt điều hòa');
       expect(serviceSelect.text()).toContain('Sửa máy giặt');
 
-      // Select 'Sửa máy giặt'
-      await serviceSelect.setValue('Sửa máy giặt');
+      getConsoleOrdersBoardPage.mockResolvedValueOnce({
+        items: [mockOrders[4]],
+        total: 1,
+        page: 1,
+        pageSize: 20,
+      });
+
+      // Select 'Sửa máy giặt' by service UUID
+      await serviceSelect.setValue(SERVICE_WASHER_REPAIR);
       await flushPromises();
+      expect(getConsoleOrdersBoardPage).toHaveBeenLastCalledWith(
+        1,
+        20,
+        expect.objectContaining({ serviceId: SERVICE_WASHER_REPAIR }),
+        expect.objectContaining({ accessToken: 'token', signal: expect.any(AbortSignal) }),
+      );
       const rows = wrapper.findAll('tbody tr');
       expect(rows).toHaveLength(1);
       expect(rows[0].text()).toContain('FH-20261122-90DCA5DB');
@@ -271,7 +303,7 @@ describe('Admin Repair Order List Redesign & API Integration', () => {
       expect(wrapper.find('button:has(svg)').text()).not.toContain('Đặt lại');
 
       const serviceSelect = wrapper.find('select[aria-label="Lọc theo loại dịch vụ"]');
-      await serviceSelect.setValue('Sửa máy giặt');
+      await serviceSelect.setValue(SERVICE_WASHER_REPAIR);
       await flushPromises();
 
       const resetBtn = wrapper.findAll('button').find((b) => b.text().includes('Đặt lại'));
@@ -280,6 +312,12 @@ describe('Admin Repair Order List Redesign & API Integration', () => {
       // Reset
       await resetBtn?.trigger('click');
       await flushPromises();
+      expect(getConsoleOrdersBoardPage).toHaveBeenLastCalledWith(
+        1,
+        20,
+        expect.objectContaining({ serviceId: undefined }),
+        expect.any(Object),
+      );
       expect(wrapper.findAll('tbody tr')).toHaveLength(6);
     });
 

@@ -1,4 +1,4 @@
-import apiClient from './client';
+import apiClient, { staffKycRequestConfig, type StaffKycRequestScope } from './client';
 import type { PaginationMeta } from '../types';
 
 export type VerificationStatus = 'PENDING' | 'VERIFIED' | 'REJECTED';
@@ -77,7 +77,7 @@ export interface VerificationsResponse {
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function normalizeStatus(value: unknown): VerificationStatus {
@@ -199,14 +199,15 @@ export const adminVerificationsApi = {
     return unwrapVerifications(response.data);
   },
 
-  async getVerification(id: string): Promise<TechnicianVerification> {
-    const response = await apiClient.get<unknown>(`/admin/technician-verifications/${id}`);
+  async getVerification(id: string, scope: StaffKycRequestScope): Promise<TechnicianVerification> {
+    const response = await apiClient.get<unknown>(`/admin/technician-verifications/${id}`, staffKycRequestConfig(scope));
     return unwrapVerification(response.data);
   },
 
-  async getDocumentAccess(verificationId: string, documentId: string): Promise<string> {
+  async getDocumentAccess(verificationId: string, documentId: string, scope: StaffKycRequestScope): Promise<string> {
     const response = await apiClient.get<{ signedUrl?: string; data?: { signedUrl?: string } }>(
       `/admin/technician-verifications/${verificationId}/documents/${documentId}/access`,
+      staffKycRequestConfig(scope),
     );
     const url = response.data.signedUrl ?? response.data.data?.signedUrl;
     if (!url) throw new Error('Backend did not return a signed document URL.');

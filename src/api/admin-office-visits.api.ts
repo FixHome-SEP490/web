@@ -1,4 +1,4 @@
-import apiClient from './client';
+import apiClient, { staffKycRequestConfig, type StaffKycRequestScope } from './client';
 import type { SkillEvidenceDetails } from './admin-skill-verifications.api';
 
 // Duyệt danh tính → hẹn lên trụ sở → duyệt hồ sơ (PO 09/11/2026). Hợp đồng bám theo backend `technician-office-visits`.
@@ -67,6 +67,8 @@ export interface ProfileReviewSkill {
   declaredLevel: string | null;
   level: string;
   verificationStatus: string;
+  /** Only active skills belong to the current application and can be decided. */
+  isActive?: boolean;
 }
 
 /** One paper the technician sent, once per stored file, with the skills it covers. */
@@ -95,7 +97,17 @@ export interface ProfileReviewDetail {
   verificationId: string | null;
   faceMatchScore: number | null;
   documents: { id: string; documentType: string; fileName: string }[];
-  visits: { id: string; status: OfficeVisitStatus; scheduledAt: string; officeName: string; note: string | null }[];
+  visits: {
+    id: string;
+    status: OfficeVisitStatus;
+    scheduledAt: string;
+    officeName: string;
+    note: string | null;
+  }[];
+  /** The declared years of experience are impossible next to the technician's current age. */
+  experienceExceedsAge?: boolean;
+  /** Stable backend codes of the profile requirements still missing before a final approval. */
+  missingRequirements?: string[] | null;
 }
 
 export interface SkillDecision {
@@ -105,6 +117,10 @@ export interface SkillDecision {
   /** Why the skill is not confirmed (needed when `approved` is false); the technician reads it. */
   reason?: string;
 }
+
+type ReviewMutationOptions = {
+  scope?: StaffKycRequestScope;
+};
 
 type Wrapped<T> = { data: T } | T;
 const unwrap = <T>(body: Wrapped<T>): T => ((body as { data?: T })?.data !== undefined ? (body as { data: T }).data : (body as T));
@@ -136,16 +152,25 @@ export const adminOfficeVisitsApi = {
   async listReviews(): Promise<ProfileReviewRow[]> {
     return unwrap((await apiClient.get<Wrapped<ProfileReviewRow[]>>('/admin/technician-profile-reviews')).data);
   },
-  async getReview(technicianId: string): Promise<ProfileReviewDetail> {
-    return unwrap((await apiClient.get<Wrapped<ProfileReviewDetail>>(`/admin/technician-profile-reviews/${technicianId}`)).data);
+  async getReview(technicianId: string, scope?: StaffKycRequestScope): Promise<ProfileReviewDetail> {
+    return unwrap((await apiClient.get<Wrapped<ProfileReviewDetail>>(
+      `/admin/technician-profile-reviews/${technicianId}`,
+      scope ? staffKycRequestConfig(scope) : undefined,
+    )).data);
   },
-  async approveReview(technicianId: string, skills: SkillDecision[]): Promise<void> {
-    await apiClient.patch(`/admin/technician-profile-reviews/${technicianId}/approve`, { skills });
+  async approveReview(technicianId: string, skills: SkillDecision[], options: ReviewMutationOptions = {}): Promise<void> {
+    const path = `/admin/technician-profile-reviews/${technicianId}/approve`;
+    if (options.scope) await apiClient.patch(path, { skills }, staffKycRequestConfig(options.scope));
+    else await apiClient.patch(path, { skills });
   },
-  async reopenReview(technicianId: string): Promise<void> {
-    await apiClient.patch(`/admin/technician-profile-reviews/${technicianId}/reopen`);
+  async reopenReview(technicianId: string, options: ReviewMutationOptions = {}): Promise<void> {
+    const path = `/admin/technician-profile-reviews/${technicianId}/reopen`;
+    if (options.scope) await apiClient.patch(path, undefined, staffKycRequestConfig(options.scope));
+    else await apiClient.patch(path);
   },
-  async rejectReview(technicianId: string, reason: string): Promise<void> {
-    await apiClient.patch(`/admin/technician-profile-reviews/${technicianId}/reject`, { reason });
+  async rejectReview(technicianId: string, reason: string, options: ReviewMutationOptions = {}): Promise<void> {
+    const path = `/admin/technician-profile-reviews/${technicianId}/reject`;
+    if (options.scope) await apiClient.patch(path, { reason }, staffKycRequestConfig(options.scope));
+    else await apiClient.patch(path, { reason });
   },
 };

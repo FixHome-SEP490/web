@@ -1,12 +1,17 @@
+import './setup';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { flushPromises, mount } from '@vue/test-utils';
 import { useAuthStore } from '../src/stores/auth';
 
-const { listReviews, getReview, approveReview } = vi.hoisted(() => ({
+const { listReviews, getReview, approveReview, getVerifications, getVerification, getDocumentAccess, getSkillDocumentAccess } = vi.hoisted(() => ({
   listReviews: vi.fn(),
   getReview: vi.fn(),
   approveReview: vi.fn(),
+  getVerifications: vi.fn(),
+  getVerification: vi.fn(),
+  getDocumentAccess: vi.fn(),
+  getSkillDocumentAccess: vi.fn(),
 }));
 
 vi.mock('../src/api/admin-office-visits.api', () => ({
@@ -20,10 +25,21 @@ vi.mock('../src/api/admin-office-visits.api', () => ({
 }));
 
 vi.mock('../src/api/admin-verifications.api', () => ({
-  adminVerificationsApi: { getDocumentAccess: vi.fn() },
+  adminVerificationsApi: {
+    getVerifications,
+    getVerification,
+    getDocumentAccess,
+    approveVerification: vi.fn(),
+    rejectVerification: vi.fn(),
+  },
+}));
+
+vi.mock('../src/api/admin-skill-verifications.api', () => ({
+  adminSkillVerificationsApi: { getDocumentAccess: getSkillDocumentAccess },
 }));
 
 import AdminProfileReviewsPage from '../src/pages/console/admin/AdminProfileReviewsPage.vue';
+import ConsoleTechniciansPage from '../src/pages/console/ConsoleTechniciansPage.vue';
 
 const sampleRows = [
   {
@@ -91,6 +107,12 @@ const mockDetail = (id: string, stage: string) => ({
   visits: [],
 });
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => { resolve = res; });
+  return { promise, resolve };
+}
+
 describe('AdminProfileReviewsPage UI & Bug Fixes', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
@@ -119,7 +141,7 @@ describe('AdminProfileReviewsPage UI & Bug Fixes', () => {
     const text = wrapper.text();
     // Header
     expect(text).toContain('Duyệt hồ sơ');
-    expect(text).toContain('Xác nhận thông tin kỹ thuật viên, đặt lịch lên trụ sở để kiểm tra và duyệt cấp độ kỹ năng.');
+    expect(text).toContain('Xác minh hồ sơ và kỹ năng đăng ký của kỹ thuật viên: đối chiếu danh tính, lịch hẹn tại trụ sở và cấp độ kỹ năng.');
 
     // Stats cards
     expect(text).toContain('Chờ đặt lịch');
@@ -257,8 +279,8 @@ describe('AdminProfileReviewsPage UI & Bug Fixes', () => {
     await flushPromises();
 
     // The open detail drawer must show tech-2, NOT tech-1
-    expect(wrapper.text()).toContain('Duyệt hồ sơ: Kỹ thuật viên tech-2');
-    expect(wrapper.text()).not.toContain('Duyệt hồ sơ: Kỹ thuật viên tech-1');
+    expect(wrapper.text()).toContain('Xác minh hồ sơ: Kỹ thuật viên tech-2');
+    expect(wrapper.text()).not.toContain('Xác minh hồ sơ: Kỹ thuật viên tech-1');
   });
 
   it('resets loading state when API fails, avoiding infinite spinner', async () => {
@@ -338,7 +360,283 @@ describe('AdminProfileReviewsPage UI & Bug Fixes', () => {
     await rows[0].trigger('click');
     await flushPromises();
 
-    expect(getReview).toHaveBeenCalledWith('tech-1');
-    expect(wrapper.text()).toContain('Duyệt hồ sơ: Kỹ thuật viên tech-1');
+    expect(getReview).toHaveBeenCalledWith(
+      'tech-1',
+      expect.objectContaining({ accessToken: 'token', signal: expect.any(AbortSignal) }),
+    );
+    expect(wrapper.text()).toContain('Xác minh hồ sơ: Kỹ thuật viên tech-1');
+  });
+
+  it('aborts and ignores a pending profile detail when the page closes', async () => {
+    listReviews.mockResolvedValue(sampleRows);
+    const pendingDetail = deferred<ReturnType<typeof mockDetail>>();
+    getReview.mockReturnValueOnce(pendingDetail.promise);
+    const wrapper = mount(AdminProfileReviewsPage, {
+      global: { stubs: { teleport: true }, provide: { 'Symbol(router)': { push: vi.fn() } } },
+    });
+    await flushPromises();
+    await wrapper.findAll('tbody tr')[0].trigger('click');
+    const scope = getReview.mock.calls[0]?.[1] as { signal: AbortSignal };
+    wrapper.unmount();
+    expect(scope.signal.aborted).toBe(true);
+
+    pendingDetail.resolve(mockDetail('tech-1', 'visit_required'));
+    await flushPromises();
+
+    expect(getVerification).not.toHaveBeenCalled();
+  });
+
+  it('aborts and ignores a pending profile detail after an account switch', async () => {
+    listReviews.mockResolvedValue(sampleRows);
+    const pendingDetail = deferred<ReturnType<typeof mockDetail>>();
+    getReview.mockReturnValueOnce(pendingDetail.promise);
+    const wrapper = mount(AdminProfileReviewsPage, {
+      global: { stubs: { teleport: true }, provide: { 'Symbol(router)': { push: vi.fn() } } },
+    });
+    await flushPromises();
+    await wrapper.findAll('tbody tr')[0].trigger('click');
+    const scope = getReview.mock.calls[0]?.[1] as { signal: AbortSignal };
+
+    useAuthStore().setAuth('replacement-token', {
+      id: 'service-manager-2', fullName: 'Service manager', email: 'sm@example.test', role: 'service_manager', status: 'ACTIVE',
+    } as never);
+    expect(scope.signal.aborted).toBe(true);
+    pendingDetail.resolve(mockDetail('tech-1', 'visit_required'));
+    await flushPromises();
+
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false);
+    expect(wrapper.find('#profile-review-title').exists()).toBe(false);
+    expect(getVerification).not.toHaveBeenCalled();
+  });
+
+  it('shows the authorized profile detail with masked identity and real visit states', async () => {
+    listReviews.mockResolvedValue(sampleRows);
+    const detail = mockDetail('tech-1', 'visit_required');
+    detail.technician.citizenIdNumber = '012345678901';
+    detail.visits = [
+      { id: 'visit-old', status: 'missed', scheduledAt: '2026-11-20T08:00:00Z', officeName: 'Trụ sở cũ', note: 'Vắng mặt' },
+      { id: 'visit-new', status: 'scheduled', scheduledAt: '2026-11-28T08:00:00Z', officeName: 'Trụ sở Quận 1', note: null },
+    ];
+    getReview.mockResolvedValue(detail);
+    const wrapper = mount(AdminProfileReviewsPage, {
+      global: { stubs: { teleport: true }, provide: { 'Symbol(router)': { push: vi.fn() } } },
+    });
+    await flushPromises();
+    await wrapper.findAll('tbody tr')[0].trigger('click');
+    await flushPromises();
+
+    const text = wrapper.text();
+    expect(text).toContain('••••8901');
+    expect(text).not.toContain('012345678901');
+    expect(text).toContain('Chưa có kết quả so khớp khuôn mặt.');
+    expect(text).toContain('Lịch sử hẹn tại trụ sở');
+    expect(text).toContain('Vắng mặt');
+    expect(text).toContain('Đã đặt lịch');
+    expect(text).toContain('Chưa có dữ liệu lịch sử xét duyệt.');
+  });
+
+  it('uses safe evidence labels while retaining signed document viewing and isolating previews', async () => {
+    listReviews.mockResolvedValue(sampleRows);
+    const sensitiveFileName = 'CCCD_012345678901_private_evidence.pdf';
+    const detail = mockDetail('tech-1', 'visit_required');
+    detail.verificationId = 'verification-1';
+    detail.documents = [
+      { id: 'document-pdf', documentType: 'other', fileName: sensitiveFileName },
+      { id: 'document-image', documentType: 'other', fileName: 'CCCD_012345678901_private_image.jpg' },
+    ];
+    detail.evidence = [{
+      verificationId: 'skill-verification-7',
+      documentId: 'skill-document',
+      fileName: sensitiveFileName,
+      mimeType: 'application/pdf',
+      skillIds: [],
+      evidenceType: null,
+      evidenceGroup: null,
+      issuer: null,
+      referenceNumber: null,
+      issuedAt: null,
+      expiresAt: null,
+      claimedYears: null,
+    }];
+    getReview.mockResolvedValue(detail);
+    getDocumentAccess.mockResolvedValue('https://files.example.test/signed.pdf');
+    getSkillDocumentAccess.mockResolvedValue({ signedUrl: 'https://files.example.test/signed-evidence.pdf' });
+    const wrapper = mount(AdminProfileReviewsPage, {
+      global: { stubs: { teleport: true }, provide: { 'Symbol(router)': { push: vi.fn() } } },
+    });
+    await flushPromises();
+    await wrapper.findAll('tbody tr')[0].trigger('click');
+    await flushPromises();
+
+    expect(wrapper.text()).not.toContain(sensitiveFileName);
+    expect(wrapper.text()).not.toContain('CCCD_012345678901_private_image.jpg');
+    expect(wrapper.findAll('[title]').every((element) => !element.attributes('title')?.includes('012345678901'))).toBe(true);
+    const externalImages = wrapper.findAll('img').filter((image) => image.attributes('src')?.startsWith('https://files.example.test'));
+    expect(externalImages).toHaveLength(0);
+    expect(detail.documents[0].fileName).toBe(sensitiveFileName);
+
+    await wrapper.get('[data-testid="staff-evidence-view-skill-document"]').trigger('click');
+    await flushPromises();
+    expect(getSkillDocumentAccess).toHaveBeenCalledWith(
+      'skill-verification-7',
+      'skill-document',
+      expect.objectContaining({ accessToken: 'token', signal: expect.any(AbortSignal) }),
+    );
+    expect(wrapper.text()).not.toContain(sensitiveFileName);
+    const evidencePreview = wrapper.findAll('[role="dialog"]').find((dialog) => dialog.find('iframe').exists())!;
+    expect(evidencePreview.text()).not.toContain(sensitiveFileName);
+    expect(evidencePreview.find('iframe').attributes('referrerpolicy')).toBe('no-referrer');
+    expect(evidencePreview.find('iframe').attributes('title')).not.toContain('012345678901');
+    expect(evidencePreview.find('iframe').attributes('sandbox')).toBe('allow-downloads');
+    expect(evidencePreview.get('a[data-testid="staff-evidence-pdf-download"]').attributes('href')).toBe('https://files.example.test/signed-evidence.pdf');
+    expect(evidencePreview.get('a[data-testid="staff-evidence-pdf-download"]').attributes('target')).toBeUndefined();
+    expect(evidencePreview.get('a[data-testid="staff-evidence-pdf-download"]').attributes('referrerpolicy')).toBe('no-referrer');
+
+    const skillRow = wrapper.findAll('[data-testid="staff-evidence-row"]')
+      .find((row) => row.find('[data-testid="staff-evidence-view-skill-document"]').exists())!;
+    const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    const skillDownload = skillRow.findAll('button')
+      .find((button) => button.attributes('aria-label')?.startsWith('Tải xuống'))!;
+    await skillDownload.trigger('click');
+    await flushPromises();
+    expect(getSkillDocumentAccess).toHaveBeenLastCalledWith(
+      'skill-verification-7',
+      'skill-document',
+      expect.objectContaining({ accessToken: 'token', signal: expect.any(AbortSignal) }),
+    );
+    expect(getSkillDocumentAccess).not.toHaveBeenCalledWith('verification-1', 'skill-document', expect.anything());
+    expect(anchorClick).toHaveBeenCalledTimes(1);
+    expect((anchorClick.mock.contexts[0] as HTMLAnchorElement).href).toBe('https://files.example.test/signed-evidence.pdf');
+
+    await wrapper.get('[data-testid="staff-evidence-view-document-pdf"]').trigger('click');
+    await flushPromises();
+    expect(getDocumentAccess).toHaveBeenCalledWith(
+      'verification-1',
+      'document-pdf',
+      expect.objectContaining({ accessToken: 'token', signal: expect.any(AbortSignal) }),
+    );
+  });
+
+  it('labels the profile list as capped when the 200-row limit is reached', async () => {
+    listReviews.mockResolvedValue(Array.from({ length: 205 }, (_, index) => ({
+      ...sampleRows[0], technicianId: `tech-${index}`,
+    })));
+    const wrapper = mount(AdminProfileReviewsPage, {
+      global: { stubs: { teleport: true }, provide: { 'Symbol(router)': { push: vi.fn() } } },
+    });
+    await flushPromises();
+    expect(wrapper.text()).toContain('Đang hiển thị tối đa 200 hồ sơ.');
+    expect(wrapper.text()).toContain('trên 200 hồ sơ');
+  });
+
+  it('passes a masked identity number to the technician verification drawer', async () => {
+    const verification = {
+      id: 'v-1',
+      technicianId: 'tech-1',
+      status: 'PENDING',
+      submittedAt: '2026-12-01T08:00:00Z',
+      documents: [],
+      identityCardNumber: '012345678901',
+      technician: { id: 'tech-1', fullName: 'Nguyễn Văn A', email: 'tech@example.vn', phoneNumber: '0900000000', citizenIdNumber: '012345678901' },
+      faceMatchScore: null,
+    };
+    getVerifications.mockResolvedValue({ data: [verification], meta: { page: 1, limit: 10, total: 1, totalPages: 1 } });
+    getVerification.mockResolvedValue(verification);
+    const wrapper = mount(ConsoleTechniciansPage, { global: { stubs: { teleport: true } } });
+    await flushPromises();
+    await wrapper.findAll('button').find((button) => button.text().includes('Nguyễn Văn A'))!.trigger('click');
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('••••8901');
+    expect(wrapper.text()).not.toContain('012345678901');
+  });
+
+  it('aborts and ignores the first same-ID verification read when the drawer closes and reopens', async () => {
+    const summary = {
+      id: 'v-1', technicianId: 'tech-1', status: 'PENDING', submittedAt: '2026-12-01T08:00:00Z', documents: [],
+      identityCardNumber: '012345678901', technician: { id: 'tech-1', fullName: 'Nguyễn Văn A', email: 'tech@example.vn', phoneNumber: '0900000000', citizenIdNumber: '012345678901' },
+    };
+    const first = deferred<typeof summary>();
+    const second = deferred<typeof summary>();
+    getVerifications.mockResolvedValue({ data: [summary], meta: { page: 1, limit: 10, total: 1, totalPages: 1 } });
+    getVerification.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    const wrapper = mount(ConsoleTechniciansPage, { global: { stubs: { teleport: true } } });
+    await flushPromises();
+    const open = () => wrapper.findAll('button').find((button) => button.text().includes('Nguyễn Văn A'))!.trigger('click');
+    await open();
+    const firstScope = getVerification.mock.calls[0]?.[1] as { signal: AbortSignal };
+    await wrapper.get('[role="dialog"] button[aria-label="Đóng"]').trigger('click');
+    expect(firstScope.signal.aborted).toBe(true);
+    await open();
+    first.resolve({ ...summary, identityCardNumber: '111111111111' });
+    await flushPromises();
+    expect(wrapper.text()).not.toContain('••••1111');
+
+    second.resolve({ ...summary, identityCardNumber: '222222222222' });
+    await flushPromises();
+    expect(wrapper.text()).toContain('••••2222');
+    expect(getVerification).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the legacy visit-only drawer when the backend sends no review mode fields', async () => {
+    listReviews.mockResolvedValue(sampleRows);
+    getReview.mockResolvedValue(mockDetail('tech-1', 'profile_review'));
+    const wrapper = mount(AdminProfileReviewsPage, {
+      global: { stubs: { teleport: true }, provide: { 'Symbol(router)': { push: vi.fn() } } },
+    });
+    await flushPromises();
+    await wrapper.findAll('tbody tr')[0].trigger('click');
+    await flushPromises();
+
+    expect(wrapper.text()).not.toContain('Hình thức xác minh');
+    expect(wrapper.text()).not.toContain('Thông tin còn thiếu');
+    expect(wrapper.text()).not.toContain('nhiều hơn tuổi hiện tại');
+  });
+
+  it('shows the experience warning and maps only known missing requirement codes', async () => {
+    listReviews.mockResolvedValue(sampleRows);
+    const detail = mockDetail('tech-1', 'profile_review');
+    detail.skills = [];
+    getReview.mockResolvedValue({
+      ...detail,
+      reviewMode: null,
+      reviewToken: 'review-token-1',
+      experienceExceedsAge: true,
+      missingRequirements: ['date_of_birth', 'unmapped_code'],
+    });
+    const wrapper = mount(AdminProfileReviewsPage, {
+      global: { stubs: { teleport: true }, provide: { 'Symbol(router)': { push: vi.fn() } } },
+    });
+    await flushPromises();
+    await wrapper.findAll('tbody tr')[0].trigger('click');
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('Kinh nghiệm khai báo (3 năm) nhiều hơn tuổi hiện tại của thợ.');
+    expect(wrapper.text()).toContain('Ngày sinh');
+    expect(wrapper.text()).toContain('Thông tin bắt buộc chưa đầy đủ');
+    expect(wrapper.text()).not.toContain('unmapped_code');
+    expect(wrapper.text()).toContain('Còn thông tin bắt buộc chưa đầy đủ, chưa thể duyệt hồ sơ.');
+    expect(wrapper.findAll('button').some((b) => b.text() === 'Duyệt hồ sơ')).toBe(false);
+  });
+
+  it('sends a neutral next-step message after confirming an identity', async () => {
+    useAuthStore().setAuth('token', {
+      id: 'sm-1', fullName: 'Service Manager', email: 'sm@fixhome.vn', role: 'SERVICE_MANAGER', status: 'ACTIVE',
+    } as never);
+    const verification = {
+      id: 'v-1', technicianId: 'tech-1', status: 'PENDING', submittedAt: '2026-12-01T08:00:00Z', documents: [],
+      identityCardNumber: '012345678901',
+      technician: { id: 'tech-1', fullName: 'Nguyễn Văn A', email: 'tech@example.vn', phoneNumber: '0900000000', citizenIdNumber: '012345678901' },
+      faceMatchScore: null,
+    };
+    getVerifications.mockResolvedValue({ data: [verification], meta: { page: 1, limit: 10, total: 1, totalPages: 1 } });
+    const wrapper = mount(ConsoleTechniciansPage, { global: { stubs: { teleport: true } } });
+    await flushPromises();
+
+    await wrapper.findAll('button').find((b) => b.text() === 'Xác nhận')!.trigger('click');
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('Hồ sơ chuyển sang bước xác minh hồ sơ và kỹ năng đăng ký');
+    expect(wrapper.text()).not.toContain('sau buổi gặp');
   });
 });

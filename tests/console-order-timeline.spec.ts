@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
+import { nextTick, reactive } from 'vue';
 
 const mocks = vi.hoisted(() => ({
   getConsoleOrderContext: vi.fn(),
   listCases: vi.fn(),
   getAdditionalCosts: vi.fn(),
-  authStore: { userRole: 'ADMIN' as string, hasPermission: () => true },
+  authStore: { userRole: 'ADMIN' as string, token: 'staff-token-a' as string, user: { id: 'staff-a' }, permissions: ['order:read_related', 'invoice:read_related', 'support:read_all'], hasPermission: () => true },
   route: { params: { id: 'order-1' } },
 }));
 
@@ -72,7 +73,7 @@ describe('Service Manager console order timeline', () => {
     wrapper.unmount();
   });
   beforeEach(() => {
-    mocks.authStore.userRole = 'ADMIN';
+    mocks.authStore = reactive({ userRole: 'ADMIN', token: 'staff-token-a', user: { id: 'staff-a' }, permissions: ['order:read_related', 'invoice:read_related', 'support:read_all'], hasPermission: () => true });
     mocks.route.params.id = 'order-1';
     mocks.getConsoleOrderContext.mockReset();
     mocks.getConsoleOrderContext.mockResolvedValue(order());
@@ -165,6 +166,30 @@ describe('Service Manager console order timeline', () => {
 
     expect(wrapper.find('[aria-busy="true"]').exists()).toBe(true);
     expect(wrapper.text()).not.toContain('Chưa có lịch sử trạng thái.');
+    wrapper.unmount();
+  });
+
+  it('pins the primary detail GET to a staff session and aborts it on a same-role principal switch', async () => {
+    let resolveFirst!: (value: ReturnType<typeof order>) => void;
+    mocks.getConsoleOrderContext
+      .mockReturnValueOnce(new Promise(resolve => { resolveFirst = resolve; }))
+      .mockResolvedValueOnce(order());
+    const wrapper = mountPage();
+    expect(mocks.getConsoleOrderContext).toHaveBeenCalledTimes(1);
+    const firstScope = mocks.getConsoleOrderContext.mock.calls[0]?.[1] as { accessToken: string; signal: AbortSignal };
+    expect(firstScope.accessToken).toBe('staff-token-a');
+
+    mocks.authStore.token = 'staff-token-b';
+    mocks.authStore.user.id = 'staff-b';
+    await nextTick();
+    await flushPromises();
+
+    expect(mocks.getConsoleOrderContext).toHaveBeenCalledTimes(2);
+    expect(firstScope.signal.aborted).toBe(true);
+    expect(mocks.getConsoleOrderContext.mock.calls[1]?.[1]).toEqual(expect.objectContaining({ accessToken: 'staff-token-b', signal: expect.any(AbortSignal) }));
+    resolveFirst(order());
+    await flushPromises();
+    expect(wrapper.text()).toContain('SO-1');
     wrapper.unmount();
   });
 
