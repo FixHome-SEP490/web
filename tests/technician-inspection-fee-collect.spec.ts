@@ -1,0 +1,83 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
+
+// The quoting technician collects the inspection fee of an order the customer cancelled by refusing the quote.
+enableAutoUnmount(afterEach);
+const { mockGet, mockPost } = vi.hoisted(() => ({ mockGet: vi.fn(), mockPost: vi.fn() }));
+vi.mock('../src/api/client', () => ({ default: { get: mockGet, post: mockPost }, getHttpStatus: (err: unknown) => (err as { response?: { status?: number } } | null)?.response?.status }));
+vi.mock('vue-router', () => ({ useRoute: () => ({ params: { id: 'old-order' } }), useRouter: () => ({ push: vi.fn() }) }));
+vi.mock('../src/stores/chat.store', () => ({ useChatStore: () => ({ openConversationForBooking: vi.fn(), toggleWidget: vi.fn(), conversations: [] }) }));
+import TechnicianJobDetailPage from '../src/pages/technician/TechnicianJobDetailPage.vue';
+
+const historical = { id: 'old-order', code: 'SO-OLD', status: 'CANCELLED', historical: true, createdAt: '2030-01-01T00:00:00Z', completedAt: null, cancelledAt: '2030-01-01T02:00:00Z' };
+const feeInvoice = { id: 'inv-fee', serviceOrderId: 'old-order', kind: 'INSPECTION', laborTotal: 50000, partsTotal: 0, grandTotal: 50000, paymentStatus: 'unpaid', items: [] };
+
+function route(invoice: unknown, settlement: unknown = null) {
+  mockGet.mockImplementation(async (path: string) => {
+    if (path === '/service-orders/old-order') return { data: { data: historical } };
+    if (path === '/service-orders/old-order/invoice') {
+      if (invoice instanceof Error || (invoice as { response?: unknown })?.response) throw invoice;
+      return { data: { data: invoice } };
+    }
+    if (path === '/service-orders/old-order/cash-settlement') return { data: { data: settlement } };
+    throw new Error('Unexpected endpoint ' + path);
+  });
+}
+const mountPage = async () => {
+  const wrapper = mount(TechnicianJobDetailPage, { global: { stubs: { FhCard: true, FhStatusPill: true, FhCostBreakdown: true } } });
+  await flushPromises();
+  return wrapper;
+};
+
+describe('technician inspection fee collection', () => {
+  beforeEach(() => { mockGet.mockReset(); mockPost.mockReset(); });
+
+  it('declares the cash of an unpaid INSPECTION invoice once with the server total', async () => {
+    route(feeInvoice);
+    let finish!: () => void;
+    mockPost.mockImplementation(() => new Promise(resolve => { finish = () => resolve({ data: { data: {} } }); }));
+    const w = await mountPage();
+    const card = w.get('[data-testid="inspection-fee-collect"]');
+    expect(card.text()).toContain('Thu phí kiểm tra');
+    expect(card.text()).toContain('Khách từ chối báo giá.');
+    const button = w.get('[data-testid="inspection-fee-declare"]');
+    expect(button.text()).toContain('Tôi đã nhận tiền mặt 50.000 ₫');
+    await button.trigger('click');
+    await button.trigger('click');
+    expect(mockPost).toHaveBeenCalledTimes(1);
+    expect(mockPost).toHaveBeenCalledWith('/service-orders/old-order/cash-settlement/declare', { declaredAmount: 50000 });
+    finish();
+    await flushPromises();
+    expect(w.get('[data-testid="inspection-fee-declared"]').text()).toBe('Đã báo nhận tiền mặt, chờ khách xác nhận');
+    expect(w.get('[data-testid="inspection-fee-declare"]').attributes('disabled')).toBeDefined();
+  });
+
+  it('shows the declared state when a cash declaration is already waiting', async () => {
+    route(feeInvoice, { status: 'pending_confirmation', declaredAmount: 50000 });
+    const w = await mountPage();
+    expect(w.find('[data-testid="inspection-fee-declared"]').exists()).toBe(true);
+    expect(w.get('[data-testid="inspection-fee-declare"]').attributes('disabled')).toBeDefined();
+  });
+
+  it.each([
+    ['a 403', { response: { status: 403 } }],
+    ['a paid fee', { ...feeInvoice, paymentStatus: 'paid' }],
+    ['a REPAIR invoice', { ...feeInvoice, kind: 'REPAIR' }],
+  ])('shows nothing for %s', async (_label, invoice) => {
+    route(invoice);
+    const w = await mountPage();
+    expect(w.find('[data-testid="inspection-fee-collect"]').exists()).toBe(false);
+    expect(w.find('[data-testid="inspection-fee-collect-read-error"]').exists()).toBe(false);
+    expect(mockPost).not.toHaveBeenCalled();
+  });
+
+  it('offers a retry when the invoice could not be read', async () => {
+    route(new Error('network'));
+    const w = await mountPage();
+    expect(w.find('[data-testid="inspection-fee-collect-read-error"]').exists()).toBe(true);
+    route(feeInvoice);
+    await w.get('[data-testid="inspection-fee-collect-read-error"] button').trigger('click');
+    await flushPromises();
+    expect(w.find('[data-testid="inspection-fee-collect"]').exists()).toBe(true);
+  });
+});

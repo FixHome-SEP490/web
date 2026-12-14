@@ -1,6 +1,6 @@
 # Context repo web — FixHome
 
-> Cập nhật lần cuối: 2026-12-13 11:05 (UTC+7) · Người cập nhật (git): hoangtruong01 · Nhánh: hoang_ĐKT
+> Cập nhật lần cuối: 2026-12-14 23:32 (UTC+7) · Người cập nhật (git): hoangtruong01 · Nhánh: feat/inspection-fee
 
 ## 0. Quy tắc cập nhật file này (bắt buộc)
 
@@ -504,13 +504,11 @@ Lịch kiểm tra và tự duyệt bảo hành (PO 07/11/2026, Backend `dev`): m
 Role trong web là enum viết hoa `UserRole`; `auth.store` đổi role viết thường của `backend` sang viết hoa.
 
 ## 5. Hợp đồng với repo khác
+- Phí kiểm tra (Backend nhánh `feat/inspection-fee`, CHƯA KIỂM CHỨNG runtime): `GET /inspection-fee/policy` trả `{enabled, amountVnd, policyVersion}`; `POST /bookings` và `POST /visit-groups` nhận `inspectionFeeConsent {policyVersion}` khi phí bật và có máy cần báo giá (422 `INSPECTION_FEE_CONSENT_REQUIRED`, 409 `INSPECTION_FEE_POLICY_CHANGED`, `details.policy`); `POST /quotations/:id/decision` nhận `inspectionFeeAcknowledged` (422 `INSPECTION_FEE_ACK_REQUIRED` `{amountVnd, policyVersion}`); hóa đơn có `kind: REPAIR|INSPECTION`; `GET /visit-groups/:id/checkout` có `inspectionFee {status, amountVnd, serviceOrderId, invoiceId}` và `devices[].charge`. Web: bước Kiểm tra lần cuối hỏi đồng ý (`utils/inspection-fee.ts`), từ chối báo giá dùng `FhConfirmDialog` và chỉ hiện ô xác nhận phí sau 422, đơn hủy có thẻ Hóa đơn phí kiểm tra (không ưu đãi), lượt hiện một dòng phí, thợ báo nhận tiền mặt, admin có `inspection_fee.enabled` và `inspection_fee.amount_vnd`.
 
 - W3 positive-fee conditional terms: GET `/part-requests/:id/delivery/terms`; POST `/terms/consent` cho owning Customer hoặc assigned Technician với `quoteVersion`, `quoteFingerprint`, tổng và share; proposal/actual/evidence là Backend routes nhưng Web hiện không gọi. `recordedConditionalCeilings` gồm đúng `{count, shipping, customer, technician}`; các tổng tiền là chuỗi số nguyên không âm chuẩn và `customer + technician = shipping` được Web kiểm bằng `BigInt`. Snapshot scope `CONDITIONAL_TERMS_ONLY`, `financialExecution=BLOCKED`, `laborBudget=null`, `aggregateBudgetVerified=false`, `paymentVerified=false`; tổng điều khoản chỉ là server-recorded ceiling. Migration `1793466000010-DeliveryConditionalFeeTerms`, DB tests và authenticated Web runtime CHƯA KIỂM CHỨNG.
-
 - W3 physical preview theo Backend source tại PR #197, commit `0b0cf5bf6d478114a777b681e366b1841403a539` (lead cung cấp; controller/service đã đọc): GET `/part-requests/:id/delivery-physical/preview` qua envelope chuẩn. Chỉ owning Customer/active Technician; không SM/Admin. Body `NON_EXECUTABLE_PREVIEW/NON_ATOMIC`, eligibility `PENDING_ASSISTANCE|INELIGIBLE`, reason `LEGACY_OR_NOT_ENROLLED|SCOPE_OR_PARTS_SOURCE_UNVERIFIED|SHIPPING_APPROVAL_SOURCE_UNVERIFIED`, `lastAssessment` nullable có version/status/reason; evidence `NOT_RECORDED|RECORDED_NOT_EXTERNALLY_VERIFIED`. `physicalExecution`, `financialExecution` và actions reserve/issueToCourier/dispatch/technicianReceipt đều `BLOCKED`; `actualCourierCost=null`, `courierPayment=NOT_RECORDED`, blockers bắt buộc vẫn đóng vật lý/tài chính. Không có W3 HTTP POST/PATCH physical command contract cho Web; không gọi proposed operational routes. Runtime shared DEV và migration `1793466000007` NOT VERIFIED; không tạo Backend/DB mới.
-
 - W3 Admin B3a source-only, đối chiếu controller/DTO/service/store Backend và mục 14 `WAREHOUSE_W3_FINANCE_CONTRACT.md`: `/admin/w3-delivery-policy/{current,history,drafts,preview}`; PATCH `/drafts/:id` tạo snapshot UUID mới. Create dùng `expectedRevision:0`, revise/preview dùng revision đã đọc. Preview gửi draftId và mẫu nhập thủ công với tuổi bằng chứng nullable; không đọc hóa đơn/đề xuất thật. History trả tối đa 20 snapshot mới nhất, phân trang cũ hơn bằng `beforeRevision`; Web kiểm thứ tự revision, ID, status DRAFT và blockers trước khi hiển thị. Không có ACTIVE/RETIRED/effective API. Mọi phản hồi giữ mode preview, finance BLOCKED, effectivePolicy null và đủ sáu blockers. Backend PR #197 vẫn là draft; DEV, migration 0006, HTTP/DB và financial activation NOT VERIFIED.
-
 - Lịch sử cựu phân công: `GET /service-orders/my?page&pageSize&history=withdrawn` chỉ kỹ thuật viên, không kết hợp status/stage hoặc `excludeVisitGroups`. Backend trả từng HistoricalOrderSummary kể cả child trong VisitGroup, không chạy sweep trễ ở nhánh này. Web chỉ giữ `id, code, status, createdAt, completedAt, cancelledAt, historical, serviceName, cancelledBy, cancelReason` và cặp `workStopped=true/operationalDisposition=STOPPED` có chứng cứ; từ chối ID/status/shape lạ, không fallback sang live order. Không có group/customer/booking metadata trong DTO mới. Đối chiếu source Backend writer; rollout Backend trước Web, runtime chưa kiểm chứng.
 
 - Group stop (nguồn worktree Backend đang viết ngày 01/11/2026): `GET /visit-groups/:id/contact-readiness?selectedOrderId=...` trả `contactCount`, `notificationSent`, `callsSpaced`, `nextCallAt`, `nextEligibleAt`, `serverNow`, `ready`. `POST /visit-groups/:id/contact-attempt` nhận `selectedOrderId, commandId, kind` (`CALL_ATTEMPT|IN_APP_NOTIFICATION`), trả thêm `evidenceId, recordedAt, callConnectionVerified=false`. `POST /visit-groups/:id/cannot-continue` nhận `selectedOrderId, commandId, reasonClass, reasonCode, reason, photoEvidenceIds`; Web chỉ gửi hai lý do nhóm với `non_technician_exception`, mô tả trim 10–2.000 ký tự, tối đa 3 UUID ảnh. Kết quả xác minh `groupId/commandId`, `stopped`, `preserved`, giữ nghĩa vụ cũ và không tự áp trách nhiệm. GET `/:id/stop-incidents` chỉ cho SM/Admin; Web không dùng endpoint này cho thợ.
@@ -585,6 +583,7 @@ Role trong web là enum viết hoa `UserRole`; `auth.store` đổi role viết t
 - F3 wallet-only source/UX change remains pending backend PR and Web CI verification; not yet available to DEV users.
 
 ## 8. Việc đang dở và rủi ro đã biết
+- Phí kiểm tra: Backend chưa trả `inspectionFeeTerms` trong đơn nên Web chỉ biết cần xác nhận phí khi bị 422; tóm tắt lịch sử của thợ không có `visitGroupId` nên thợ chỉ thu phí cả lượt khi trang còn biết lượt; gửi qua bản nháp (`/booking-drafts/:id/submit`) Backend không lưu điều khoản phí. Kiểm thử Web, trình duyệt và Mobile: CHƯA KIỂM CHỨNG.
 
 - Đăng ký kỹ thuật viên: migration 1797000000000 chưa áp dụng; kiểm thử PostgreSQL thật, duyệt KYC thực tế và giao diện trên thiết bị: NOT VERIFIED. Backend/Web/Mobile cần phát hành đồng bộ hợp đồng declarationAccepted/declarationVersion.
 
@@ -658,6 +657,7 @@ Role trong web là enum viết hoa `UserRole`; `auth.store` đổi role viết t
 - Tích hợp Web T4b + T3c trên nhánh `foxonworld/fixhome-platform-first-web-integration-20261029` giữ cả luồng gián đoạn/đặt lại điền sẵn T4b và nhóm linh kiện lịch sử chỉ đọc T3c; conflict chỉ ở `docs/CONTEXT.md`. Focused và full gate đã chạy; chưa push, chưa release, signed-in E2E, Browser và Backend DEV CHƯA KIỂM CHỨNG. Chi tiết `docs/PLATFORM-FIRST-WEB-INTEGRATION-REVIEW.md`.
 
 ## 9. Nhật ký cập nhật context
+- 2026-12-14 23:32 (UTC+7) | hoangtruong01 | feat/inspection-fee | Thêm hợp đồng và rủi ro phí kiểm tra ở mục 5 và 8 (đồng ý khi đặt, xác nhận khi từ chối báo giá, hóa đơn INSPECTION, dòng phí của lượt, cấu hình admin).
 - 2026-12-13 11:05 (UTC+7) | hoangtruong01 | hoang_ĐKT | Siết truy cập workspace kỹ thuật viên theo duyệt hồ sơ cuối, giữ nguyên đăng ký và xét duyệt.
 
 - 2026-12-12 00:05 (UTC+7) | truonghoang_11 | hoang_ĐKT | Hoàn thiện giới hạn kinh nghiệm, cam kết thông tin và điểm khởi tạo; thêm kiểm thử hồi quy, chưa chạy migration hay triển khai.

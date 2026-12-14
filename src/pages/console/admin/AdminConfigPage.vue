@@ -28,6 +28,8 @@ interface ConfigDefinition {
   max?: number;
   maxLength?: number;
   enumValues?: string[];
+  /** One short line shown under the setting and in its edit box. */
+  help?: string;
 }
 
 // Ranges the server enforces (admin-config.service KEY_VALIDATION) for settings this page
@@ -42,7 +44,10 @@ const SERVER_LIMITS: Record<string, { min?: number; max?: number; maxLength?: nu
   'office.max_missed_visits': { min: 1, max: 5 },
   'office.visit_days_ahead': { min: 1, max: 30 },
   'office.min_notice_hours': { min: 0, max: 72 },
+  'inspection_fee.amount_vnd': { min: 5000, max: 1_000_000 },
 };
+
+const INSPECTION_FEE_HELP = 'Chỉ áp dụng cho lượt đặt mới; lượt đã đặt giữ mức đã đồng ý.';
 
 interface ConfigRow extends ConfigDefinition {
   value: string | null;
@@ -77,6 +82,8 @@ const configDefinitions: ConfigDefinition[] = [
   { key: 'ai.timeout_ms', valueType: 'int', effectStatus: 'TO_WIRE', min: 1000, max: 60000, description: 'Thời gian chờ AI trả lời tối đa (mili giây).' },
   { key: 'ai.rate_limit_per_user_per_hour', valueType: 'int', effectStatus: 'TO_WIRE', min: 1, max: 1000, description: 'Số lần hỏi AI tối đa của mỗi người trong một giờ.' },
   { key: 'payment.mode', valueType: 'enum', effectStatus: 'ACTIVE', enumValues: ['DEMO', 'LIVE'], description: 'Chế độ thanh toán.' },
+  { key: 'inspection_fee.enabled', valueType: 'boolean', effectStatus: 'ACTIVE', enumValues: ['true', 'false'], description: 'Phí kiểm tra – Bật/Tắt', help: INSPECTION_FEE_HELP },
+  { key: 'inspection_fee.amount_vnd', valueType: 'int', effectStatus: 'ACTIVE', ...SERVER_LIMITS['inspection_fee.amount_vnd'], description: 'Phí kiểm tra (₫/lượt)', help: INSPECTION_FEE_HELP },
 ];
 
 const columns: ConsoleColumn[] = [
@@ -322,6 +329,7 @@ const statusClass = (status: ConfigEffectStatus) => ({
         <template #cell-description="{ row }">
           <div class="max-w-xl space-y-1">
             <p class="font-medium text-ink-900 text-pretty">{{ row.description }}</p>
+            <p v-if="row.help" class="text-xs text-ink-500 text-pretty">{{ row.help }}</p>
             <span class="inline-block rounded-md bg-ink-100 px-2 py-0.5 text-[11px] font-medium text-ink-600">{{ categoryLabel(row.key) }}</span>
           </div>
         </template>
@@ -370,6 +378,7 @@ const statusClass = (status: ConfigEffectStatus) => ({
           <p v-if="configToEdit && (configToEdit.min !== undefined || configToEdit.max !== undefined)" class="inline-block rounded-lg bg-ink-50 px-2.5 py-1 text-xs text-ink-600 border border-ink-200/70">
             Giới hạn: <span class="font-num font-medium text-ink-900">{{ configToEdit.min ?? '—' }}</span> đến <span class="font-num font-medium text-ink-900">{{ configToEdit.max ?? '—' }}</span>
           </p>
+          <p v-if="configToEdit?.help" class="text-xs text-ink-500" data-testid="config-help">{{ configToEdit.help }}</p>
           <p v-if="validationError" class="text-sm text-danger-600" role="alert">{{ validationError }}</p>
           <div class="flex justify-end gap-2 pt-1">
             <FhButton variant="secondary" size="sm" :disabled="saveLoading" @click="showEditModal = false">Huỷ</FhButton>

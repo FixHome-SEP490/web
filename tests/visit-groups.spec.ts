@@ -111,6 +111,9 @@ describe('customer visit page', () => {
     ],
   };
   const device = (bookingId: string, extra: object) => ({ sequence: bookingId === 'b2' ? 2 : 1, deviceLabel: null, bookingId, serviceName: null, serviceOrderId: `o-${bookingId}`, orderCode: 'FH', invoiceId: null, amount: 0, paid: false, ...extra });
+  /** A button of the quotation refusal dialog, by its label. */
+  const rejectDialogButton = (w: import('@vue/test-utils').VueWrapper, label: string) =>
+    w.get('[role="dialog"]').findAll('button').find(button => button.text().trim() === label)!;
   const checkout = (extra: object = {}) => ({
     visitGroupId: 'v1', total: 250000, waiting: 0, ready: true, paid: false, pendingCash: null,
     devices: [device('b1', { state: 'succeeded', amount: 250000, invoiceId: 'inv1' }), device('b2', { state: 'failed' })],
@@ -846,11 +849,13 @@ describe('customer visit page', () => {
     visitApi.checkout.mockResolvedValue(checkout());
     orders.getOrder.mockImplementation(async id => ({ id, status: 'EN_ROUTE', quotation: { id: 'q1', status: 'SENT' } }));
     orders.rejectQuotation.mockRejectedValue(new Error('network'));
-    const confirm = vi.fn(() => true); vi.stubGlobal('confirm', confirm);
     const w = await mountPage();
     await w.get('[data-testid="visit-quote-reject"]').trigger('click');
     await flushPromises();
-    vi.unstubAllGlobals();
+    // The refusal is confirmed in the dialog (was window.confirm before the inspection fee dialog).
+    await rejectDialogButton(w, 'Từ chối báo giá').trigger('click');
+    await flushPromises();
+    expect(w.find('[role="dialog"]').exists()).toBe(false);
     expect(w.get('[role="alert"]').text()).toContain('Chưa gửi được lựa chọn');
     expect(w.text()).not.toContain('Đã từ chối báo giá của máy này.');
     expect(visitApi.checkout).toHaveBeenCalledTimes(2);
@@ -860,13 +865,76 @@ describe('customer visit page', () => {
   it('asks before rejecting a device quotation and keeps it when the customer backs out', async () => {
     visitApi.checkout.mockResolvedValue(checkout());
     orders.getOrder.mockImplementation(async id => ({ id, status: 'EN_ROUTE', quotation: { id: 'q1', status: 'SENT' } }));
-    const confirm = vi.fn(() => false); vi.stubGlobal('confirm', confirm);
     const w = await mountPage();
     await w.get('[data-testid="visit-quote-reject"]').trigger('click');
     await flushPromises();
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('dừng sửa máy này'));
-    vi.unstubAllGlobals();
+    // Same guarantee as the former window.confirm: the dialog states the consequence and nothing is sent yet.
+    expect(w.get('[role="dialog"]').text()).toContain('Thiết bị này sẽ không được sửa.');
+    expect(w.get('[role="dialog"]').text()).not.toContain('Phí kiểm tra');
     expect(orders.rejectQuotation).not.toHaveBeenCalled();
+    await rejectDialogButton(w, 'Quay lại').trigger('click');
+    await flushPromises();
+    expect(w.find('[role="dialog"]').exists()).toBe(false);
+    expect(orders.rejectQuotation).not.toHaveBeenCalled();
+  });
+
+  it('asks for the inspection fee acknowledgement when the server requires it, then sends it', async () => {
+    visitApi.checkout.mockResolvedValue(checkout());
+    orders.getOrder.mockImplementation(async id => ({ id, status: 'EN_ROUTE', quotation: { id: 'q1', status: 'SENT' } }));
+    orders.rejectQuotation
+      .mockRejectedValueOnce({ response: { status: 422, data: { error: { code: 'INSPECTION_FEE_ACK_REQUIRED', message: 'x', details: { amountVnd: 50000, policyVersion: 'IF1-50000' } } } } })
+      .mockResolvedValueOnce({});
+    const w = await mountPage();
+    await w.get('[data-testid="visit-quote-reject"]').trigger('click');
+    await flushPromises();
+    await rejectDialogButton(w, 'Từ chối báo giá').trigger('click');
+    await flushPromises();
+    expect(orders.rejectQuotation).toHaveBeenNthCalledWith(1, 'q1', 'Khách từ chối báo giá', {});
+    const dialog = w.get('[role="dialog"]');
+    expect(dialog.text()).toContain('Phí kiểm tra tối đa 50.000 ₫ cho cả lượt');
+    expect(dialog.text()).not.toMatch(/trả .*kỹ thuật viên/i);
+    expect(w.text()).not.toContain('Chưa gửi được lựa chọn');
+    const confirm = rejectDialogButton(w, 'Từ chối báo giá');
+    expect(confirm.attributes('disabled')).toBeDefined();
+    await w.get('[data-testid="visit-reject-inspection-ack"]').setValue(true);
+    await rejectDialogButton(w, 'Từ chối báo giá').trigger('click');
+    await flushPromises();
+    expect(orders.rejectQuotation).toHaveBeenNthCalledWith(2, 'q1', 'Khách từ chối báo giá', { inspectionFeeAcknowledged: true });
+    expect(w.find('[role="dialog"]').exists()).toBe(false);
+  });
+
+  it('shows the visit inspection fee as one line, never per device, and hides vouchers while due', async () => {
+    visitApi.checkout.mockResolvedValue(checkout({
+      total: 50000,
+      devices: [device('b1', { state: 'quote_declined', amount: 50000, invoiceId: 'inv-fee', charge: 'inspection' }), device('b2', { state: 'failed', charge: 'none' })],
+      inspectionFee: { status: 'due', amountVnd: 50000, serviceOrderId: 'o-b1', invoiceId: 'inv-fee' },
+    }));
+    const w = await mountPage();
+    const row = w.get('[data-testid="visit-invoice-row-1"]');
+    expect(row.text()).toContain('Không duyệt báo giá');
+    expect(row.find('[data-testid="visit-invoice-amount"]').exists()).toBe(false);
+    expect(w.get('[data-testid="visit-inspection-fee"]').text()).toContain('Phí kiểm tra');
+    expect(w.get('[data-testid="visit-inspection-fee"]').text()).toContain('50000');
+    expect(w.get('[data-testid="visit-invoice-unpaid"]').text()).toContain('50000');
+    expect(w.find('[data-testid="visit-voucher-picker"]').exists()).toBe(false);
+    expect(w.find('[data-testid="visit-inspection-no-voucher"]').exists()).toBe(true);
+  });
+
+  it.each([
+    ['paid', 'Đã thanh toán phí kiểm tra'],
+    ['included_in_labor', 'Phí kiểm tra đã nằm trong tiền công'],
+    ['pending', 'Phí kiểm tra (nếu có) được xác định khi mọi thiết bị có kết quả'],
+  ] as const)('shows the %s visit inspection fee state as one line', async (status, text) => {
+    visitApi.checkout.mockResolvedValue(checkout({ inspectionFee: { status, amountVnd: 50000, serviceOrderId: null, invoiceId: null } }));
+    const w = await mountPage();
+    expect(w.get('[data-testid="visit-inspection-fee"]').text()).toContain(text);
+  });
+
+  it('shows nothing for a not applicable or missing inspection fee and keeps the checkout valid', async () => {
+    visitApi.checkout.mockResolvedValue(checkout({ inspectionFee: { status: 'not_applicable', amountVnd: 50000, serviceOrderId: null, invoiceId: null } }));
+    const w = await mountPage();
+    expect(w.find('[data-testid="visit-inspection-fee"]').exists()).toBe(false);
+    expect(w.find('[data-testid="visit-checkout-error"]').exists()).toBe(false);
   });
 
   it('does not show an incomplete checkout as paid or free', async () => {

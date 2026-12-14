@@ -737,7 +737,13 @@ export const ordersApi = {
 
   async approveQuotation(quotationId: string): Promise<Record<string, unknown>> { const res = await apiClient.post<{data: Record<string,unknown>}>(`/quotations/${quotationId}/decision`, {action:'APPROVE'}); return res.data.data; },
 
-  async rejectQuotation(quotationId: string, reason?: string): Promise<Record<string, unknown>> { void reason; const res = await apiClient.post<{data: Record<string,unknown>}>(`/quotations/${quotationId}/decision`, {action:'REJECT'}); return res.data.data; },
+  async rejectQuotation(quotationId: string, reason?: string, options: { inspectionFeeAcknowledged?: boolean } = {}): Promise<Record<string, unknown>> {
+    void reason;
+    // The acknowledgement is sent only when the customer ticked it (booking agreed to the inspection fee).
+    const body = options.inspectionFeeAcknowledged ? { action: 'REJECT', inspectionFeeAcknowledged: true } : { action: 'REJECT' };
+    const res = await apiClient.post<{data: Record<string,unknown>}>(`/quotations/${quotationId}/decision`, body);
+    return res.data.data;
+  },
 
   // ── Chi phí phát sinh (Additional Cost) ──
 

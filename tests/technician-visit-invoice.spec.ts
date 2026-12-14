@@ -83,4 +83,33 @@ describe('technician visit invoices (display-only)', () => {
     expect(summary?.rows[2]?.amount).toBeNull();
     expect(summary?.pending).toBe(1);
   });
+
+  it('does not count the inspection fee host as pending nor sum its amount per device', () => {
+    const visit = checkout();
+    visit.devices = [
+      { ...visit.devices[0]!, state: 'quote_declined', amount: 50000, invoiceId: 'invoice-fee', charge: 'inspection' },
+      { ...visit.devices[1]!, state: 'failed', amount: 0, invoiceId: null, charge: 'none' },
+    ];
+    visit.total = 50000;
+    visit.inspectionFee = { status: 'due', amountVnd: 50000, serviceOrderId: 'order-1', invoiceId: 'invoice-fee' };
+    // The invoice reader must not be consulted for the fee host.
+    const summary = summarizeTechnicianVisitInvoices(visit, () => { throw new Error('not a repair invoice'); });
+    expect(summary).toMatchObject({ pending: 0, confirmedGross: 50000, unpaidGross: 50000 });
+    expect(summary?.rows[0]).toMatchObject({ amount: 0, stateOnly: true, state: 'quote_declined' });
+    expect(summary?.inspectionLine).toEqual({ text: 'Phí kiểm tra', amount: 50000 });
+  });
+
+  it('keeps totals unchanged when the fee is included in labor and shows its line', () => {
+    const visit = checkout();
+    visit.inspectionFee = { status: 'included_in_labor', amountVnd: 50000, serviceOrderId: null, invoiceId: null };
+    const summary = summarizeTechnicianVisitInvoices(visit, invoices({ 'order-1': 16000, 'order-2': 30000, 'order-3': 539000 }));
+    expect(summary).toMatchObject({ pending: 0, confirmedGross: 585000, unpaidGross: 585000 });
+    expect(summary?.inspectionLine).toEqual({ text: 'Phí kiểm tra đã nằm trong tiền công', amount: null });
+  });
+
+  it('shows no fee line without an inspection fee', () => {
+    const summary = summarizeTechnicianVisitInvoices(checkout(), invoices({ 'order-1': 16000, 'order-2': 30000, 'order-3': 539000 }));
+    expect(summary?.inspectionFee).toBeNull();
+    expect(summary?.inspectionLine).toBeNull();
+  });
 });
