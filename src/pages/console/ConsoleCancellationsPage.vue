@@ -7,6 +7,7 @@ import ConsolePagination from '../../components/console/ConsolePagination.vue';
 import ConsoleTable, { type ConsoleColumn } from '../../components/console/ConsoleTable.vue';
 import { cancelReasonLabel, orderStatusLabel, roleLabel } from '../../components/console/console-labels';
 import { ordersApi, type CancellationRecord } from '../../api/orders.api';
+import { useAuthStore } from '../../stores/auth';
 import { usePagedList } from '../../composables/usePagedList';
 import { useCacheUpdates } from '../../composables/useCachedQuery';
 import { affectedBy, queryKeys } from '../../lib/query-keys';
@@ -26,6 +27,8 @@ const columns: ConsoleColumn[] = [
 ];
 
 const PAGE_SIZE = 20;
+const auth = useAuthStore();
+const canDecideCompensation = computed(() => auth.userRole === 'SERVICE_MANAGER' && auth.hasPermission('compensation:decide'));
 const boostError = ref('');
 const busyId = ref('');
 const cache = useCacheUpdates();
@@ -69,11 +72,11 @@ function pointsLabel(row: CancellationRow): string {
  * (kể cả quản lý huỷ theo yêu cầu của khách, PO 09/12/2026); bản cũ chưa có cờ thì tự xét.
  */
 function boostEligible(row: CancellationRow): boolean {
-  if (typeof row.boostEligible === 'boolean') return row.boostEligible;
-  return String(row.actor).toLowerCase() === 'customer' && String(row.stateAtCancel).toLowerCase() === 'under_repair';
+  return row.boostEligible === true;
 }
 
 async function handleGrantBoost(row: CancellationRow) {
+  if (!canDecideCompensation.value) return;
   busyId.value = row.id;
   boostError.value = '';
   try {
@@ -143,7 +146,7 @@ async function handleGrantBoost(row: CancellationRow) {
         <template #cell-actions="{ row }">
           <span v-if="row.reviewedByUserId" class="whitespace-nowrap text-xs font-medium text-ink-500">Đã xử lý</span>
           <FhButton
-            v-else-if="boostEligible(row)"
+            v-else-if="canDecideCompensation && boostEligible(row)"
             variant="secondary"
             size="sm"
             :disabled="busyId === row.id"

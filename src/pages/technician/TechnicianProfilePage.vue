@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import TechnicianDeclarationDialog from '../../components/technician/TechnicianDeclarationDialog.vue';
+import { DECLARATION_VERSION, experienceError, experienceLevel } from '../../utils/technician-declaration';
 import { tidyAddressText } from '../../utils/address-text';
 import { addressFieldError, normalizeAddressText } from '../../utils/address-input';
 import { containsUnsafeText, validateFullName, validatePhoneNumber } from '../../utils/input-validation';
@@ -792,22 +794,26 @@ const savedLocationDraft = ref('');
 const infoDraftKey = () => JSON.stringify([fullName.value, phoneNumber.value, bio.value, yearsExperience.value]);
 const locationDraftKey = () => JSON.stringify([locationLine1.value, locationWard.value, locationDistrict.value, locationProvince.value, locationLat.value, locationLng.value, locationRadiusKm.value]);
 const infoChanged = computed(() => infoDraftKey() !== savedInfoDraft.value);
+const showDeclaration = ref(false);
+const declarationError = ref('');
 const scheduleChanged = computed(() => JSON.stringify(weeklyScheduleDraft.value) !== savedScheduleDraft.value);
 const locationChanged = computed(() => locationDraftKey() !== savedLocationDraft.value || serviceAreasChanged.value);
 
 // ----------------- Actions -----------------
-const handleSaveProfileInfo = async () => {
+const handleSaveProfileInfo = async (accepted: boolean | MouseEvent = false) => {
   if (isSavingInfo.value) return;
   // Same rules as the server (UpdateProfileDto, UpdateTechnicianProfileDto).
   const infoError = validateFullName(fullName.value)
     || (phoneNumber.value.trim() ? validatePhoneNumber(phoneNumber.value) : '')
     || (bio.value.trim().length > 2000 ? 'Giới thiệu tối đa 2000 ký tự.' : '')
-    || (!Number.isInteger(yearsExperience.value) || yearsExperience.value < 0 || yearsExperience.value > 80
-      ? 'Số năm kinh nghiệm là số nguyên từ 0 đến 80.' : '');
+    || (yearsExperience.value !== technicianProfile.value?.yearsExperience
+      ? experienceError(yearsExperience.value, technicianProfile.value?.maxExperienceYears) : '');
   if (infoError) {
     showFeedback(infoError, 'error');
+    declarationError.value = infoError;
     return;
   }
+  if (accepted !== true) { declarationError.value = ''; showDeclaration.value = true; return; }
   const submittedDraft = infoDraftKey();
   isSavingInfo.value = true;
   try {
@@ -817,6 +823,8 @@ const handleSaveProfileInfo = async () => {
         phoneNumber: phoneNumber.value.replace(/\s+/g, '').replace(/^\+84/, '0') || undefined,
       }),
       technicianProfileApi.updateMyProfile({
+        declarationAccepted: true,
+        declarationVersion: DECLARATION_VERSION,
         bio: bio.value.trim(),
         yearsExperience: yearsExperience.value,
       }),
@@ -832,7 +840,9 @@ const handleSaveProfileInfo = async () => {
     await authStore.fetchProfile();
     savedInfoDraft.value = submittedDraft;
     showFeedback('Đã lưu thay đổi.');
+    showDeclaration.value = false;
   } catch (err) {
+    declarationError.value = userFacingError(err, 'Không thể lưu hồ sơ. Vui lòng thử lại.');
     showFeedback(userFacingError(err, 'Không thể lưu hồ sơ. Vui lòng thử lại.'), 'error');
   } finally {
     isSavingInfo.value = false;
@@ -946,12 +956,13 @@ const openAvatarModal = () => {
             <span class="whitespace-nowrap">{{ technicianProfile.yearsExperience }} năm kinh nghiệm</span>
             <span class="whitespace-nowrap inline-flex items-center gap-1">
               <Star :size="14" class="text-warning-400 fill-warning-400" />
-              <template v-if="hasRating(technicianProfile.averageRating, technicianProfile.ratingCount)">
-                <strong class="font-semibold text-ink-900 font-num">{{ ratingLabel(technicianProfile.averageRating, technicianProfile.ratingCount) }}</strong>
+              <template v-if="hasRating(technicianProfile.averageRating, technicianProfile.ratingCount, technicianProfile.initialRating)">
+                <strong class="font-semibold text-ink-900 font-num">{{ ratingLabel(technicianProfile.averageRating, technicianProfile.ratingCount, technicianProfile.initialRating) }}</strong>
                 ({{ technicianProfile.ratingCount }} đánh giá)
               </template>
               <template v-else>Chưa có đánh giá</template>
             </span>
+            <span v-if="technicianProfile.initialRating === 5" class="text-xs text-ink-600">Thợ mới · Điểm khởi tạo</span>
             <span class="whitespace-nowrap">
               Độ tin cậy
               <strong class="font-semibold text-ink-900 font-num">{{ technicianProfile.reliabilityScore != null ? `${technicianProfile.reliabilityScore}%` : '—' }}</strong>
@@ -1080,10 +1091,12 @@ const openAvatarModal = () => {
                   type="number"
                   inputmode="numeric"
                   min="0"
-                  max="80"
+                  :max="technicianProfile?.maxExperienceYears ?? undefined"
+                  step="1"
                   class="w-full h-11 px-3.5 bg-white border border-ink-200 rounded-xl text-[15px] font-num focus:outline-none focus:border-brand-600 focus:ring-2 focus:ring-brand-500/20"
                 />
               </div>
+              <p class="sm:col-span-2 text-sm text-ink-600">Cấp độ kinh nghiệm: {{ experienceLevel(yearsExperience) }}. {{ technicianProfile?.maxExperienceYears == null ? 'Vui lòng kiểm tra ngày sinh trong hồ sơ xác minh danh tính.' : `Tối đa ${technicianProfile.maxExperienceYears} năm, tính từ năm 15 tuổi theo ngày sinh trên CCCD.` }}</p>
               <div class="sm:col-span-2">
                 <label for="tp-bio" class="block font-medium text-ink-700 mb-1.5">Giới thiệu</label>
                 <textarea
@@ -1594,20 +1607,21 @@ const openAvatarModal = () => {
       <div v-else-if="activeTab === 'reviews'" class="animate-slide-up grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
         <section class="bg-white rounded-2xl border border-ink-200/80 shadow-xs p-5 sm:p-6 space-y-5">
           <div class="text-center space-y-1">
-            <template v-if="hasRating(technicianProfile.averageRating, technicianProfile.ratingCount)">
+            <template v-if="hasRating(technicianProfile.averageRating, technicianProfile.ratingCount, technicianProfile.initialRating)">
               <div class="flex items-baseline justify-center gap-1">
-                <span class="text-5xl font-bold font-num text-ink-900">{{ ratingLabel(technicianProfile.averageRating, technicianProfile.ratingCount) }}</span>
+                <span class="text-5xl font-bold font-num text-ink-900">{{ ratingLabel(technicianProfile.averageRating, technicianProfile.ratingCount, technicianProfile.initialRating) }}</span>
                 <span class="text-xl font-semibold text-ink-400 font-num">/5</span>
               </div>
-              <div class="flex items-center justify-center gap-1" :aria-label="`${ratingLabel(technicianProfile.averageRating, technicianProfile.ratingCount)} trên 5 sao`">
+              <div class="flex items-center justify-center gap-1" :aria-label="`${ratingLabel(technicianProfile.averageRating, technicianProfile.ratingCount, technicianProfile.initialRating)} trên 5 sao`">
                 <Star
                   v-for="s in 5"
                   :key="s"
                   :size="20"
-                  :class="s <= Math.round(Number(technicianProfile.averageRating)) ? 'text-warning-400 fill-warning-400' : 'text-ink-200'"
+                  :class="s <= Math.round(Number(technicianProfile.initialRating ?? technicianProfile.averageRating)) ? 'text-warning-400 fill-warning-400' : 'text-ink-200'"
                 />
               </div>
               <p class="text-sm text-ink-500">{{ technicianProfile.ratingCount }} lượt đánh giá</p>
+              <p v-if="technicianProfile.initialRating === 5" class="text-sm text-ink-600">Thợ mới · Điểm khởi tạo</p>
             </template>
             <p v-else class="text-base font-semibold text-ink-500 py-4">Chưa có đánh giá</p>
           </div>
@@ -1684,6 +1698,8 @@ const openAvatarModal = () => {
     </template>
 
     <!-- Confirm Delete Time Off Dialog -->
+    <TechnicianDeclarationDialog :open="showDeclaration" :loading="isSavingInfo" :error="declarationError"
+      @cancel="showDeclaration = false" @confirm="handleSaveProfileInfo(true)" />
     <FhConfirmDialog
       :open="!!confirmDeleteTimeOff"
       title="Xoá ngày nghỉ?"

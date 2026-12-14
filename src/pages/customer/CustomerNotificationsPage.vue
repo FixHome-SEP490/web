@@ -94,9 +94,6 @@ const handleItemClick = async (item: NotificationItem) => {
   }
   const path = await resolveCustomerNotificationPath(item);
   if (path) router.push(path);
-  else if ((item.type || '').toUpperCase() === 'PART_REQUEST_READY') {
-    toast.error('Không mở được thiết bị liên quan. Vui lòng tải lại thông báo và thử lại.');
-  }
 };
 
 const handleMarkAllRead = async () => {
@@ -325,7 +322,7 @@ const formatFullDate = (dateStr: string): string => (dateStr ? vnDateTimeString(
                     v-if="item.referenceId"
                     class="inline-flex items-center gap-0.5 font-semibold text-brand-600 group-hover:text-brand-700 transition-colors"
                   >
-                    <span>{{ item.type?.toUpperCase() === 'PART_REQUEST_READY' ? 'Xem máy và linh kiện' : 'Xem chi tiết' }}</span>
+                    <span>Xem chi tiết</span>
                     <ChevronRight :size="14" class="group-hover:translate-x-0.5 transition-transform" />
                   </span>
                 </div>

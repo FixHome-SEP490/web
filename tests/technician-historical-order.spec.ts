@@ -59,8 +59,6 @@ describe('historical ServiceOrder Web adapter keeps private-free summary separat
   });
   it('shows historical detail without requesting live job financial, GPS or customer data', async () => {
     mockGet.mockImplementation(async (path: string) => {
-      // BUG DETECTOR 184: the technician's own part-return obligation is the one extra read.
-      if (path === '/service-orders/synthetic-old-order/part-returns') return { data: { data: [] } };
       if (path !== '/service-orders/synthetic-old-order') throw new Error('Unexpected private endpoint ' + path);
       return { data: { data: historical } };
     });
@@ -71,7 +69,7 @@ describe('historical ServiceOrder Web adapter keeps private-free summary separat
     expect(history.text()).toContain('SO-OLD');
     expect(wrapper.text()).not.toContain('Nhắn tin cho khách');
     expect(wrapper.text()).not.toContain('Khai báo đã thu tiền mặt');
-    expect(mockGet.mock.calls.map(([path]) => path).sort()).toEqual(['/service-orders/synthetic-old-order', '/service-orders/synthetic-old-order/part-returns']);
+    expect(mockGet.mock.calls.map(([path]) => path).sort()).toEqual(['/service-orders/synthetic-old-order']);
     wrapper.unmount();
   });  it('reads historical detail without manufacturing full order fields', async () => {
     mockGet.mockResolvedValue({ data: { data: historical } });

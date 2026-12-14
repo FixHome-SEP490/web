@@ -30,7 +30,7 @@ it('page supplies the real technician adapter to the rendered dialog', async () 
   expect(w.text()).not.toContain('Tải ảnh riêng tư hiện chưa sẵn sàng');
   await w.get('input[value="no_part"]').setValue(true);
   await w.get('[data-testid="repair-failed-confirm"]').trigger('click'); await flushPromises();
-  expect(post.mock.calls).toEqual([['/service-orders/order-B/repair-failed', { reason: 'no_part', photoEvidenceIds: [], parts: [] }]]);
+  expect(post.mock.calls).toEqual([['/service-orders/order-B/repair-failed', { reason: 'no_part', photoEvidenceIds: [] }]]);
 });
 it.each([{ status: 'en_route' }, { quotation: { ...order().quotation, status: 'sent' } }, { completionRequestedAt: '2026-10-27T02:00:00Z' }, { historical: true, status: 'cancelled' }])('does not offer reporting for ineligible %j', async overrides => {
   const w = await render(overrides);
@@ -38,32 +38,4 @@ it.each([{ status: 'en_route' }, { quotation: { ...order().quotation, status: 's
   if (more.exists()) await more.trigger('click');
   expect(w.find('[data-testid="job-repair-failed-menu"]').exists()).toBe(false);
   expect(post).not.toHaveBeenCalled();
-});
-it('blocks reporting before the selected machine parts have been read', async () => {
-  const w = await render({}, false);
-  await w.get('[data-testid="job-more-button"]').trigger('click');
-  await w.get('[data-testid="job-repair-failed-menu"]').trigger('click');
-  await w.get('input[value="no_part"]').setValue(true);
-  expect(w.get('[data-testid="repair-failed-confirm"]').attributes('disabled')).toBeDefined();
-  expect(w.text()).toContain('Chưa kiểm tra được linh kiện');
-  expect(post).not.toHaveBeenCalled();
-});
-it('declares only parts of selected B, without sending stock acceptance or requests for A/C', async () => {
-  const parts = ['A', 'B', 'C'].map(id => ({ id: `part-${id}`, serviceOrderId: `order-${id}`, technicianId: 'tech', status: 'received', requestType: 'pre_repair', items: [{ id: `item-${id}`, partNameSnapshot: `Linh kiện ${id}`, quantity: 1, usageStatus: 'pending', partSource: 'fixhome' }] }));
-  const w = await render({}, true, parts);
-  post.mockResolvedValue({ data: { data: { id: 'order-B', status: 'cancelled', laborTotal: '0', partsTotal: '0', grandTotal: '0' } } });
-  await w.get('[data-testid="job-more-button"]').trigger('click');
-  await w.get('[data-testid="job-repair-failed-menu"]').trigger('click');
-  const dialog = w.get('[data-testid="repair-failed-dialog"]');
-  expect(dialog.findAll('select')).toHaveLength(1);
-  expect(dialog.text()).toContain('Linh kiện B');
-  expect(dialog.text()).not.toContain('Linh kiện A');
-  expect(dialog.text()).not.toContain('Linh kiện C');
-  await dialog.get('input[value="no_part"]').setValue(true);
-  await dialog.get('select').setValue('returned');
-  await flushPromises();
-  expect(w.get('[data-testid="repair-failed-confirm"]').attributes('disabled'), w.text()).toBeUndefined();
-  await w.get('[data-testid="repair-failed-confirm"]').trigger('click'); await flushPromises();
-  expect(post.mock.calls).toEqual([['/service-orders/order-B/repair-failed', { reason: 'no_part', photoEvidenceIds: [], parts: [{ partRequestId: 'part-B', outcome: 'returned' }] }]]);
-  expect(dialog.text()).toContain('chưa xác nhận kho đã nhận');
 });

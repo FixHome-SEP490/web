@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import {
   AlertTriangle,
@@ -10,9 +10,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Droplets,
-  FileBadge,
   FileText,
-  Image as ImageIcon,
   Loader2,
   Mail,
   Phone,
@@ -22,12 +20,11 @@ import {
   ShieldAlert,
   Snowflake,
   Tv,
-  Video,
   Wrench,
   X,
   XCircle,
 } from 'lucide-vue-next';
-import { FhButton, FhConfirmDialog, FhSkeleton, FhStatusPill } from '../../../components';
+import { FhButton, FhConfirmDialog, FhStatusPill } from '../../../components';
 import ConsoleLoadError from '../../../components/console/ConsoleLoadError.vue';
 import ConsoleStatCard from '../../../components/console/ConsoleStatCard.vue';
 import ConsoleTitleArtwork from '../../../components/console/ConsoleTitleArtwork.vue';
@@ -35,25 +32,30 @@ import ConsoleMoreMenu from '../../../components/console/ConsoleMoreMenu.vue';
 import ConsoleMenuItem from '../../../components/console/ConsoleMenuItem.vue';
 import { CONSOLE_LOAD_ERROR, consoleTextarea } from '../../../components/console/console-ui';
 import { reviewStageLabel } from '../../../components/console/console-labels';
-import { userFacingError } from '../../../utils/user-facing-error';
+import { FORBIDDEN, SESSION_EXPIRED, userFacingError } from '../../../utils/user-facing-error';
 import { vnDateTimeString } from '../../../utils/vn-time';
-import { adminVerificationsApi } from '../../../api/admin-verifications.api';
-import { adminSkillVerificationsApi } from '../../../api/admin-skill-verifications.api';
+import { adminVerificationsApi, type TechnicianVerification } from '../../../api/admin-verifications.api';
 import {
   adminOfficeVisitsApi,
   type ProfileReviewDetail,
-  type ProfileReviewEvidence,
   type ProfileReviewRow,
+  type ReviewMode,
   type ReviewStage,
 } from '../../../api/admin-office-visits.api';
 import ProfileSkillGroups from '../../../components/console/ProfileSkillGroups.vue';
+import StaffSupplementalEvidencePanel from '../../../components/console/StaffSupplementalEvidencePanel.vue';
 import { useCanDecideReview } from '../../../composables/useCanDecideReview';
+import { useAuthStore } from '../../../stores/auth';
+import { getHttpStatus, type StaffKycRequestScope } from '../../../api/client';
 
 const router = useRouter();
 const canDecide = useCanDecideReview();
+const auth = useAuthStore();
 
 // Duyệt hồ sơ cuối: thợ đã được xác nhận danh tính và (sau khi gặp trực tiếp) admin kiểm bằng cấp, xác nhận cấp độ rồi duyệt.
+const PROFILE_REVIEW_LIST_LIMIT = 200;
 const rows = ref<ProfileReviewRow[]>([]);
+const isListCapped = computed(() => rows.value.length >= PROFILE_REVIEW_LIST_LIMIT);
 const loading = ref(true);
 const loadError = ref('');
 const error = ref('');
@@ -187,7 +189,7 @@ const load = async () => {
   loading.value = true;
   loadError.value = '';
   try {
-    rows.value = await adminOfficeVisitsApi.listReviews();
+    rows.value = (await adminOfficeVisitsApi.listReviews()).slice(0, PROFILE_REVIEW_LIST_LIMIT);
   } catch (reason) {
     rows.value = [];
     loadError.value = userFacingError(reason, CONSOLE_LOAD_ERROR);
@@ -322,89 +324,243 @@ const copyToClipboard = async (text: string, label: string) => {
 
 // ---- Chi tiết hồ sơ & Sửa lỗi Loading riêng theo từng dòng ----
 const detail = ref<ProfileReviewDetail | null>(null);
+const verificationRecord = ref<TechnicianVerification | null>(null);
 const loadingProfileId = ref<string | null>(null);
 let latestDetailRequestId = 0;
+let detailRequestController: AbortController | null = null;
+let reviewActionSequence = 0;
+let activeReviewAction: number | null = null;
+/** Drawer or staff-session changes retire an in-flight mutation so its result cannot touch the new screen. */
+const detachReviewAction = () => {
+  activeReviewAction = null;
+  busy.value = false;
+};
 
 const decisions = reactive<Record<string, { level: string; approved: boolean; reason: string }>>({});
 const showReasonErrors = ref(false);
+
+// Internal staff drafts belong to one dossier and one staff session; never carry them into another decision.
+const showModeReason = ref(false);
+const modeReason = ref('');
+const modeReasonError = ref('');
+const showReject = ref(false);
+const rejectReason = ref('');
+const rejectError = ref('');
+/** Dossier + review attempt the open internal drafts were written for; null while no draft dialog was opened. */
+const draftScope = ref<string | null>(null);
+const reviewDraftScope = (value: Pick<ProfileReviewDetail, 'technicianId' | 'reviewToken'>) =>
+  `${value.technicianId}|${value.reviewToken ?? ''}`;
+/** A draft or dialog is only live for the review token it was opened on; a rotated token hides and drops it. */
+const draftsCurrent = computed(() => !!detail.value && draftScope.value === reviewDraftScope(detail.value));
+const resetReviewTransientState = () => {
+  draftScope.value = null;
+  showModeReason.value = false;
+  modeReason.value = '';
+  modeReasonError.value = '';
+  showReject.value = false;
+  rejectReason.value = '';
+  rejectError.value = '';
+  // A save success belongs to the dossier/session that produced it; drop it before another one is shown.
+  successMessage.value = '';
+};
+const cancelModeReason = () => {
+  showModeReason.value = false;
+  modeReason.value = '';
+  modeReasonError.value = '';
+};
+const cancelReject = () => {
+  showReject.value = false;
+  rejectReason.value = '';
+  rejectError.value = '';
+};
+const openReject = () => {
+  if (!detail.value) return;
+  rejectReason.value = '';
+  rejectError.value = '';
+  draftScope.value = reviewDraftScope(detail.value);
+  showReject.value = true;
+};
+/** Drops internal drafts when the dossier or its review token is no longer the one they were written for. */
+const dropStaleDrafts = (next: Pick<ProfileReviewDetail, 'technicianId' | 'reviewToken'> | null) => {
+  if (draftScope.value !== null && (!next || draftScope.value !== reviewDraftScope(next))) resetReviewTransientState();
+};
 const changeDecisions = (ids: string[], patch: Partial<{ level: string; approved: boolean; reason: string }>) => {
   for (const id of ids) if (decisions[id]) Object.assign(decisions[id], patch);
 };
-const documentUrls = ref<Record<string, string>>({});
-const isLoadingUrls = ref(false);
 
-const attendedVisit = computed(() => detail.value?.visits.find((v) => v.status === 'attended') ?? null);
-const scheduledVisit = computed(() => detail.value?.visits.find((v) => v.status === 'scheduled') ?? null);
+// Only skills of the current application can be decided; a skill the technician removed stays visible as history.
+const activeSkills = computed(() => (detail.value?.skills ?? []).filter((skill) => skill.isActive !== false));
+const inactiveSkills = computed(() => (detail.value?.skills ?? []).filter((skill) => skill.isActive === false));
 
-const detailDocuments = computed(() => detail.value?.documents ?? []);
-const frontIdDoc = computed(() => detailDocuments.value.find((d) => d.documentType.toLowerCase() === 'citizen_id_front'));
-const backIdDoc = computed(() => detailDocuments.value.find((d) => d.documentType.toLowerCase() === 'citizen_id_back'));
-const facePhotoDoc = computed(() => detailDocuments.value.find((d) => d.documentType.toLowerCase() === 'face_photo'));
-const faceVideoDoc = computed(() => detailDocuments.value.find((d) => d.documentType.toLowerCase() === 'face_video'));
-const otherDocuments = computed(() =>
-  detailDocuments.value.filter(
-    (d) => !['citizen_id_front', 'citizen_id_back', 'face_photo', 'face_video'].includes(d.documentType.toLowerCase()),
-  ),
+/** How the current attempt is verified; the field is absent when the backend still runs the legacy visit-only flow. */
+const hasReviewModeField = computed(() => detail.value !== null && detail.value.reviewMode !== undefined);
+const modeCapableStage = computed(() =>
+  !!detail.value?.stage && ['visit_required', 'visit_scheduled', 'visit_blocked', 'profile_review'].includes(detail.value.stage),
+);
+const canChooseMode = computed(() =>
+  canDecide.value && hasReviewModeField.value && modeCapableStage.value && !busy.value && !!detail.value?.reviewToken,
+);
+/** Release gate: absent/false capability must not offer an online start, whatever the screen renders. */
+const canStartOnlineReview = computed(() => detail.value?.onlineReviewEnabled === true);
+const ONLINE_REVIEW_UNAVAILABLE =
+  'Xác minh trực tuyến chưa khả dụng cho hồ sơ này. Vui lòng dùng hình thức gặp trực tiếp tại trụ sở.';
+/** A backend that sends review modes always sends the attempt token; legacy responses need neither. */
+const hasRequiredReviewToken = computed(() => detail.value?.reviewMode === undefined || !!detail.value?.reviewToken);
+const REVIEW_TOKEN_MISSING = 'Hồ sơ chưa có mã xét duyệt hiện hành, vui lòng tải lại hồ sơ.';
+const reviewModeLabel = (mode?: ReviewMode | null) =>
+  mode === 'online' ? 'Xác minh trực tuyến' : mode === 'in_person' ? 'Gặp trực tiếp tại trụ sở' : 'Chưa chọn hình thức';
+/** The shared stage label is visit-based; an online attempt has no meeting to wait for. */
+const reviewStageDisplayLabel = (stage: ReviewStage | null, mode?: ReviewMode | null) =>
+  stage === 'profile_review' && mode === 'online' ? 'Chờ duyệt hồ sơ trực tuyến' : reviewStageLabel(stage);
+
+const missingRequirements = computed<string[] | null | undefined>(() => detail.value?.missingRequirements);
+const blockingRequirements = computed(() => missingRequirements.value ?? []);
+const canApprove = computed(
+  () => detail.value?.stage === 'profile_review' && blockingRequirements.value.length === 0,
 );
 
-const loadDocumentUrls = async (target: ProfileReviewDetail) => {
-  documentUrls.value = {};
-  if (!target.verificationId || target.documents.length === 0) {
-    isLoadingUrls.value = false;
-    return;
-  }
-  const verificationId = target.verificationId;
-  const technicianId = target.technicianId;
-  isLoadingUrls.value = true;
-  try {
-    const entries = await Promise.all(
-      target.documents.map(async (doc) => {
-        try {
-          const url = await adminVerificationsApi.getDocumentAccess(verificationId, doc.id);
-          return [doc.id, url] as const;
-        } catch {
-          return null;
-        }
-      }),
-    );
-    if (detail.value?.technicianId !== technicianId) return;
-    const nextUrls: Record<string, string> = {};
-    for (const entry of entries) {
-      if (entry) nextUrls[entry[0]] = entry[1];
-    }
-    documentUrls.value = nextUrls;
-  } finally {
-    if (detail.value?.technicianId === technicianId) {
-      isLoadingUrls.value = false;
-    }
-  }
+// Stable backend codes; an unknown code never reaches the screen raw.
+const MISSING_REQUIREMENT_LABELS: Record<string, string> = {
+  profile_not_submitted: 'Hồ sơ chưa gửi',
+  identity_not_verified: 'Xác minh danh tính',
+  date_of_birth_missing: 'Ngày sinh',
+  gender_missing: 'Giới tính',
+  citizen_id_missing: 'Số CCCD',
+  address_missing: 'Địa chỉ',
+  service_area_missing: 'Khu vực phục vụ',
+  active_skill_missing: 'Kỹ năng đăng ký',
+  dob: 'Ngày sinh',
+  date_of_birth: 'Ngày sinh',
+  'date-of-birth': 'Ngày sinh',
+  gender: 'Giới tính',
+  citizen_id: 'Số CCCD',
+  citizen_id_number: 'Số CCCD',
+  'citizen-id': 'Số CCCD',
+  cccd: 'Số CCCD',
+  address: 'Địa chỉ',
+  full_address: 'Địa chỉ',
+  'full-address': 'Địa chỉ',
+  service_area: 'Khu vực phục vụ',
+  service_areas: 'Khu vực phục vụ',
+  'service-area': 'Khu vực phục vụ',
+  skills: 'Kỹ năng đăng ký',
+  active_skills: 'Kỹ năng đăng ký',
+  'active-skills': 'Kỹ năng đăng ký',
+  identity_verification: 'Xác minh danh tính',
+  identity_verified: 'Xác minh danh tính',
+  'identity-verification': 'Xác minh danh tính',
+  kyc: 'Xác minh danh tính',
+  kyc_verified: 'Xác minh danh tính',
+  profile_submitted: 'Hồ sơ đã gửi',
+  'profile-submitted': 'Hồ sơ đã gửi',
 };
+const missingRequirementLabel = (code: string) =>
+  MISSING_REQUIREMENT_LABELS[String(code ?? '').trim().toLowerCase()] ?? 'Thông tin bắt buộc chưa đầy đủ';
+
+const identityStatusLabel = computed(() => {
+  const status = String(verificationRecord.value?.status ?? '').toUpperCase();
+  if (status === 'VERIFIED') return 'Danh tính đã xác nhận';
+  if (status === 'PENDING') return 'Đang chờ xác minh danh tính';
+  if (status === 'REJECTED') return 'Danh tính bị từ chối';
+  return 'Chưa có kết quả xác minh danh tính';
+});
+const canUploadSupplementalEvidence = computed(() =>
+  canDecide.value &&
+  !!verificationRecord.value &&
+  ['PENDING', 'VERIFIED'].includes(verificationRecord.value.status),
+);
+
+// `isCurrentAttempt === false` marks an earlier attempt: it stays in the history but is never the current appointment or
+// attendance. A backend that does not send the flag keeps the legacy display (every visit counts as current).
+const currentAttemptVisits = computed(() => (detail.value?.visits ?? []).filter((v) => v.isCurrentAttempt !== false));
+const attendedVisit = computed(() => currentAttemptVisits.value.find((v) => v.status === 'attended') ?? null);
+const scheduledVisit = computed(() => currentAttemptVisits.value.find((v) => v.status === 'scheduled') ?? null);
+/** Any open appointment, even one of an earlier attempt, blocks switching to online (no cancel); it is never changed here. */
+const openScheduledVisit = computed(() => detail.value?.visits?.find((v) => v.status === 'scheduled') ?? null);
+const visitHistory = computed(() =>
+  [...(detail.value?.visits ?? [])].sort((a, b) => new Date(b.scheduledAt).getTime() - new Date(a.scheduledAt).getTime()),
+);
+const maskCitizenId = (value: string | null | undefined) => {
+  if (!value) return 'Chưa có dữ liệu';
+  return `••••${value.length > 4 ? value.slice(-4) : ''}`;
+};
+const maskedCitizenId = computed(() => maskCitizenId(detail.value?.technician.citizenIdNumber));
+const visitStatusLabel = (status: string) => ({
+  scheduled: 'Đã đặt lịch',
+  attended: 'Đã có mặt',
+  missed: 'Vắng mặt',
+  cancelled: 'Đã hủy',
+}[status] ?? 'Trạng thái chưa xác định');
 
 const closeDetail = () => {
+  latestDetailRequestId += 1;
+  detailRequestController?.abort();
+  detailRequestController = null;
   detail.value = null;
-  documentUrls.value = {};
-  isLoadingUrls.value = false;
+  verificationRecord.value = null;
   loadingProfileId.value = null;
+  detachReviewAction();
+  resetReviewTransientState();
+  for (const key of Object.keys(decisions)) delete decisions[key];
+  showReasonErrors.value = false;
 };
 
 const openDetail = async (technicianId: string) => {
   // Ngăn chặn duplicate call khi click liên tục
   if (loadingProfileId.value === technicianId) return;
 
+  const previousTechnicianId = detail.value?.technicianId ?? null;
+  detailRequestController?.abort();
+  detachReviewAction();
+  if (previousTechnicianId !== technicianId) resetReviewTransientState();
+  const controller = new AbortController();
+  detailRequestController = controller;
+  const accessToken = auth.token;
+  const userId = auth.user?.id;
+  const role = String(auth.userRole ?? '').toUpperCase();
+  if (!accessToken || !userId || !['ADMIN', 'SERVICE_MANAGER'].includes(role)) {
+    closeDetail();
+    return;
+  }
+
   const currentRequestId = ++latestDetailRequestId;
   loadingProfileId.value = technicianId;
+  detail.value = null;
+  verificationRecord.value = null;
   error.value = '';
 
   try {
-    const data = await adminOfficeVisitsApi.getReview(technicianId);
+    const data = await adminOfficeVisitsApi.getReview(technicianId, { accessToken, signal: controller.signal });
     // Nếu người dùng đã chuyển sang hồ sơ khác thì không ghi đè dữ liệu cũ
-    if (currentRequestId !== latestDetailRequestId) return;
+    if (
+      currentRequestId !== latestDetailRequestId || auth.token !== accessToken || auth.user?.id !== userId ||
+      String(auth.userRole ?? '').toUpperCase() !== role
+    ) return;
 
     for (const key of Object.keys(decisions)) delete decisions[key];
     showReasonErrors.value = false;
-    for (const skill of data.skills) decisions[skill.id] = { level: skill.level, approved: true, reason: '' };
+    dropStaleDrafts(data);
+    for (const skill of data.skills) {
+      if (skill.isActive === false) continue;
+      decisions[skill.id] = { level: skill.level, approved: true, reason: '' };
+    }
     detail.value = data;
-    void loadDocumentUrls(data);
+    if (data.verificationId) {
+      try {
+        const verification = await adminVerificationsApi.getVerification(data.verificationId, { accessToken, signal: controller.signal });
+        if (
+          currentRequestId !== latestDetailRequestId || auth.token !== accessToken || auth.user?.id !== userId ||
+          String(auth.userRole ?? '').toUpperCase() !== role
+        ) return;
+        if (verification.id === data.verificationId) verificationRecord.value = verification;
+      } catch (reason) {
+        // Keep the legacy staff documents visible but do not enable upload without a current KYC status.
+        if ([401, 403].includes(getHttpStatus(reason) ?? 0) && currentRequestId === latestDetailRequestId) {
+          closeDetail();
+          return;
+        }
+      }
+    }
   } catch (reason) {
     if (currentRequestId === latestDetailRequestId) {
       error.value = userFacingError(reason, 'Chưa mở được hồ sơ, vui lòng thử lại.');
@@ -413,134 +569,316 @@ const openDetail = async (technicianId: string) => {
     if (currentRequestId === latestDetailRequestId) {
       loadingProfileId.value = null;
     }
+    // Keep the drawer's controller alive: review mutations reuse its signal, and closing the
+    // drawer, switching profile or switching account still aborts the whole session.
   }
 };
+
+watch(
+  () => [auth.token, auth.user?.id, auth.userRole] as const,
+  () => {
+    latestDetailRequestId += 1;
+    detailRequestController?.abort();
+    detailRequestController = null;
+    detail.value = null;
+    verificationRecord.value = null;
+    loadingProfileId.value = null;
+    detachReviewAction();
+    resetReviewTransientState();
+  },
+  { flush: 'sync' },
+);
+
+onBeforeUnmount(() => {
+  latestDetailRequestId += 1;
+  detailRequestController?.abort();
+  detailRequestController = null;
+  detachReviewAction();
+});
 
 const refreshDetail = async () => {
   if (detail.value) await openDetail(detail.value.technicianId);
   await load();
 };
 
-const act = async (task: () => Promise<unknown>, success: string, fallback: string) => {
-  if (busy.value) return;
+type ReviewActionContext = {
+  generation: number;
+  technicianId: string;
+  accessToken: string;
+  userId: string;
+  role: string;
+  signal: AbortSignal;
+};
+
+/** Captures the drawer generation, target dossier, staff actor and abort signal a mutation acts on. */
+const currentReviewAction = (technicianId: string): ReviewActionContext | undefined => {
+  const accessToken = auth.token;
+  const userId = auth.user?.id;
+  const role = String(auth.userRole ?? '').toUpperCase();
+  if (!accessToken || !userId || !['ADMIN', 'SERVICE_MANAGER'].includes(role) || !detailRequestController) return undefined;
+  if (detail.value?.technicianId !== technicianId) return undefined;
+  return { generation: latestDetailRequestId, technicianId, accessToken, userId, role, signal: detailRequestController.signal };
+};
+
+const scopeOf = (context: ReviewActionContext): StaffKycRequestScope => ({
+  accessToken: context.accessToken,
+  signal: context.signal,
+});
+
+const isSameReviewStaff = (context: ReviewActionContext) =>
+  auth.token === context.accessToken &&
+  auth.user?.id === context.userId &&
+  String(auth.userRole ?? '').toUpperCase() === context.role;
+
+const isSameReviewActor = (context: ReviewActionContext) =>
+  isSameReviewStaff(context) && !context.signal.aborted;
+
+/** The mutation still owns the open drawer, the same staff session and the same dossier. */
+const isCurrentReviewAction = (context: ReviewActionContext) =>
+  isSameReviewActor(context) &&
+  latestDetailRequestId === context.generation &&
+  detail.value?.technicianId === context.technicianId;
+
+/** Runs a drawer mutation; a 409 reloads the drawer and never resubmits the failed action by itself. */
+const act = async (
+  task: () => Promise<unknown>,
+  success: string,
+  fallback: string,
+  context: ReviewActionContext,
+  options: { closeOnSuccess?: boolean } = {},
+): Promise<boolean> => {
+  if (busy.value) return false;
+  const actionId = ++reviewActionSequence;
+  activeReviewAction = actionId;
   busy.value = true;
   error.value = '';
   successMessage.value = '';
   try {
     await task();
-    successMessage.value = success;
+    // A canceled or superseded request never closes, reloads or notifies the drawer that replaced it.
+    if (!isCurrentReviewAction(context)) return false;
+    if (options.closeOnSuccess) closeDetail();
     await refreshDetail();
+    // The reload intentionally aborts the old signal, so only the staff session and target are checked again.
+    if (!isSameReviewStaff(context)) return false;
+    if (detail.value && detail.value.technicianId !== context.technicianId) return false;
+    successMessage.value = success;
+    return true;
   } catch (reason) {
-    error.value = userFacingError(reason, fallback);
+    if (!isCurrentReviewAction(context)) return false;
+    const status = getHttpStatus(reason);
+    if (status === 401) {
+      // The current staff session is gone: close this sensitive drawer, abort its requests and drop every local draft.
+      // No refresh, retry or session change here; a stale 401 was ignored above.
+      closeDetail();
+      error.value = SESSION_EXPIRED;
+      return false;
+    }
+    if (status === 403) {
+      // This write may be a role-specific permission, not an expired session: keep the drawer and say so.
+      error.value = FORBIDDEN;
+      return false;
+    }
+    if (status === 409) {
+      await refreshDetail();
+      if (!isSameReviewStaff(context) || detail.value?.technicianId !== context.technicianId) return false;
+      error.value = 'Hồ sơ đã thay đổi hoặc còn việc cần xử lý. Đã tải lại dữ liệu mới nhất; vui lòng kiểm tra lại trước khi tiếp tục.';
+    } else {
+      error.value = userFacingError(reason, fallback);
+    }
+    return false;
   } finally {
-    busy.value = false;
+    // An older completion must not clear the busy state owned by a newer action.
+    if (activeReviewAction === actionId) {
+      activeReviewAction = null;
+      busy.value = false;
+    }
   }
 };
 
-const reopen = () =>
-  detail.value && act(() => adminOfficeVisitsApi.reopenReview(detail.value!.technicianId), 'Đã mở lại hồ sơ, thợ đặt lịch gặp lại.', 'Chưa mở lại được hồ sơ.');
+const reopen = () => {
+  if (!detail.value) return;
+  if (!hasRequiredReviewToken.value) {
+    error.value = REVIEW_TOKEN_MISSING;
+    return;
+  }
+  const technicianId = detail.value.technicianId;
+  const expectedReviewToken = detail.value.reviewToken;
+  const context = currentReviewAction(technicianId);
+  if (!context) {
+    error.value = SESSION_EXPIRED;
+    return;
+  }
+  return act(
+    () => adminOfficeVisitsApi.reopenReview(technicianId, { expectedReviewToken, scope: scopeOf(context) }),
+    'Đã mở lại hồ sơ để xét duyệt lại.',
+    'Chưa mở lại được hồ sơ.',
+    context,
+  );
+};
 
 const approve = async () => {
   if (!detail.value || busy.value) return;
   const technicianId = detail.value.technicianId;
-  const skills = detail.value.skills.map((s) => ({
-    skillId: s.id,
-    level: decisions[s.id].level,
-    approved: decisions[s.id].approved,
-    reason: decisions[s.id].approved ? undefined : decisions[s.id].reason.trim(),
-  }));
+  if (blockingRequirements.value.length > 0) {
+    error.value = 'Hồ sơ còn thông tin bắt buộc chưa đầy đủ, chưa thể duyệt.';
+    return;
+  }
+  if (!hasRequiredReviewToken.value) {
+    error.value = REVIEW_TOKEN_MISSING;
+    return;
+  }
+  const reviewableSkills = activeSkills.value;
+  if (reviewableSkills.length === 0) {
+    error.value = 'Hồ sơ chưa có kỹ năng đang đăng ký để duyệt.';
+    return;
+  }
+  const skills = reviewableSkills.map((s) => {
+    const decision = decisions[s.id] ?? { level: s.level, approved: true, reason: '' };
+    const payload: {
+      skillId: string;
+      level: string;
+      approved: boolean;
+      reason?: string;
+      expectedSkillReviewVersion?: string;
+    } = {
+      skillId: s.id,
+      level: decision.level,
+      approved: decision.approved,
+      reason: decision.approved ? undefined : decision.reason.trim(),
+    };
+    if (s.reviewVersion !== undefined && s.reviewVersion !== null) payload.expectedSkillReviewVersion = s.reviewVersion;
+    return payload;
+  });
   if (skills.some((s) => !s.approved && (s.reason?.length ?? 0) < 5)) {
     showReasonErrors.value = true;
     error.value = 'Ghi lý do (ít nhất 5 ký tự) cho mỗi kỹ năng chưa xác nhận.';
     return;
   }
+  const context = currentReviewAction(technicianId);
+  if (!context) {
+    error.value = SESSION_EXPIRED;
+    return;
+  }
+  const expectedReviewToken = detail.value.reviewToken;
   error.value = '';
   await act(
-    async () => {
-      await adminOfficeVisitsApi.approveReview(technicianId, skills);
-      closeDetail();
-    },
-    'Đã duyệt hồ sơ. Thợ có thể nạp ví và nhận việc.',
+    () => adminOfficeVisitsApi.approveReview(technicianId, skills, { expectedReviewToken, scope: scopeOf(context) }),
+    detail.value?.reviewMode === 'online'
+      ? 'Đã duyệt hồ sơ xác minh trực tuyến.'
+      : 'Đã duyệt hồ sơ.',
     'Chưa duyệt được hồ sơ, vui lòng thử lại.',
+    context,
+    { closeOnSuccess: true },
   );
 };
 
-const showPreviewModal = ref(false);
-const previewUrl = ref('');
-const previewTitle = ref('');
-const previewKind = ref<'image' | 'video' | 'file'>('image');
-const previewLoading = ref(false);
+// ---- Hình thức xác minh: trực tuyến hoặc gặp trực tiếp ----
 
-const detectDocKind = (doc: { documentType?: string; fileName?: string }): 'image' | 'video' | 'file' => {
-  const type = String(doc.documentType ?? '').toLowerCase();
-  const name = String(doc.fileName ?? '').toLowerCase();
-  if (type === 'face_video' || /\.(mp4|webm|mov)(\?|$)/.test(name)) return 'video';
-  if (
-    ['citizen_id_front', 'citizen_id_back', 'face_photo'].includes(type) ||
-    /\.(jpg|jpeg|png|webp|gif)(\?|$)/.test(name)
-  ) {
-    return 'image';
+const chooseOnlineMode = async () => {
+  if (!detail.value || busy.value) return;
+  // Re-read the capability here: a stale screen must never start an online attempt on a backend that disabled it.
+  if (!canStartOnlineReview.value) {
+    error.value = ONLINE_REVIEW_UNAVAILABLE;
+    return;
   }
-  return 'file';
+  if (openScheduledVisit.value) {
+    error.value = 'Hồ sơ đang có lịch hẹn trụ sở chưa xử lý. Vui lòng xử lý lịch hẹn trước khi chuyển sang xác minh trực tuyến.';
+    return;
+  }
+  const technicianId = detail.value.technicianId;
+  const expectedReviewToken = detail.value.reviewToken;
+  if (!expectedReviewToken) {
+    error.value = REVIEW_TOKEN_MISSING;
+    return;
+  }
+  const context = currentReviewAction(technicianId);
+  if (!context) {
+    error.value = SESSION_EXPIRED;
+    return;
+  }
+  await act(
+    () => adminOfficeVisitsApi.setReviewMode(technicianId, { mode: 'online', expectedReviewToken }, scopeOf(context)),
+    'Đã chọn xác minh trực tuyến cho hồ sơ này.',
+    'Chưa lưu được hình thức xác minh.',
+    context,
+  );
 };
 
-const openDocument = async (title: string, doc: { id: string; documentType?: string; fileName?: string }) => {
-  if (!detail.value?.verificationId) return;
-  previewTitle.value = title;
-  previewKind.value = detectDocKind(doc);
-  previewUrl.value = documentUrls.value[doc.id] ?? '';
-  showPreviewModal.value = true;
-  if (previewUrl.value) return;
-
-  previewLoading.value = true;
-  try {
-    const url = await adminVerificationsApi.getDocumentAccess(detail.value.verificationId, doc.id);
-    documentUrls.value[doc.id] = url;
-    previewUrl.value = url;
-  } catch {
-    showPreviewModal.value = false;
-    error.value = 'Chưa mở được tài liệu, vui lòng thử lại.';
-  } finally {
-    previewLoading.value = false;
-  }
+const openModeReason = () => {
+  if (!detail.value) return;
+  modeReasonError.value = '';
+  if (!draftsCurrent.value) modeReason.value = '';
+  draftScope.value = reviewDraftScope(detail.value);
+  showModeReason.value = true;
 };
 
-const previewEvidence = async (item: ProfileReviewEvidence) => {
-  previewTitle.value = item.fileName;
-  previewKind.value = item.mimeType.startsWith('image/') ? 'image' : 'file';
-  previewUrl.value = '';
-  showPreviewModal.value = true;
-  previewLoading.value = true;
-  try {
-    previewUrl.value = (await adminSkillVerificationsApi.getDocumentAccess(item.verificationId, item.documentId)).signedUrl;
-  } catch {
-    showPreviewModal.value = false;
-    error.value = 'Chưa mở được tài liệu, vui lòng thử lại.';
-  } finally {
-    previewLoading.value = false;
+const confirmInPersonMode = async () => {
+  if (!detail.value || busy.value) return;
+  if (!draftsCurrent.value) {
+    cancelModeReason();
+    return;
   }
+  const reason = modeReason.value.trim();
+  if (reason.length < 5) {
+    modeReasonError.value = 'Vui lòng nhập lý do cần gặp trực tiếp (ít nhất 5 ký tự).';
+    return;
+  }
+  if (reason.length > 500) {
+    modeReasonError.value = 'Lý do tối đa 500 ký tự.';
+    return;
+  }
+  const technicianId = detail.value.technicianId;
+  const expectedReviewToken = detail.value.reviewToken;
+  if (!expectedReviewToken) {
+    error.value = REVIEW_TOKEN_MISSING;
+    return;
+  }
+  const context = currentReviewAction(technicianId);
+  if (!context) {
+    error.value = SESSION_EXPIRED;
+    return;
+  }
+  showModeReason.value = false;
+  const saved = await act(
+    () => adminOfficeVisitsApi.setReviewMode(technicianId, { mode: 'in_person', reason, expectedReviewToken }, scopeOf(context)),
+    'Đã lưu hình thức gặp trực tiếp tại trụ sở.',
+    'Chưa lưu được hình thức xác minh.',
+    context,
+  );
+  if (saved) modeReason.value = '';
 };
 
 // ---- Từ chối ----
-const showReject = ref(false);
-const rejectReason = ref('');
-const rejectError = ref('');
 const confirmReject = async () => {
   if (!detail.value) return;
+  if (!draftsCurrent.value) {
+    cancelReject();
+    return;
+  }
   if (rejectReason.value.trim().length < 5) {
     rejectError.value = 'Vui lòng nhập lý do từ chối (ít nhất 5 ký tự).';
     return;
   }
   const technicianId = detail.value.technicianId;
   const reason = rejectReason.value.trim();
+  if (!hasRequiredReviewToken.value) {
+    error.value = REVIEW_TOKEN_MISSING;
+    return;
+  }
+  const expectedReviewToken = detail.value.reviewToken;
+  const context = currentReviewAction(technicianId);
+  if (!context) {
+    error.value = SESSION_EXPIRED;
+    return;
+  }
   showReject.value = false;
   await act(
-    async () => {
-      await adminOfficeVisitsApi.rejectReview(technicianId, reason);
-      closeDetail();
-    },
+    () => adminOfficeVisitsApi.rejectReview(technicianId, reason, { expectedReviewToken, scope: scopeOf(context) }),
     'Đã từ chối hồ sơ và thông báo cho thợ.',
     'Chưa từ chối được hồ sơ, vui lòng thử lại.',
+    context,
+    { closeOnSuccess: true },
   );
 };
 </script>
@@ -554,7 +892,7 @@ const confirmReject = async () => {
         <div>
           <h1 class="text-2xl font-bold tracking-tight text-ink-900 sm:text-3xl">Duyệt hồ sơ</h1>
           <p class="mt-0.5 text-sm text-ink-600 text-pretty">
-            Xác nhận thông tin kỹ thuật viên, đặt lịch lên trụ sở để kiểm tra và duyệt cấp độ kỹ năng.
+            Xác minh hồ sơ và kỹ năng đăng ký của kỹ thuật viên: đối chiếu danh tính, chọn hình thức trực tuyến hoặc gặp trực tiếp, rồi duyệt cấp độ kỹ năng.
           </p>
         </div>
       </div>
@@ -613,13 +951,17 @@ const confirmReject = async () => {
         :loading="loading"
         label="Chờ duyệt kỹ năng"
         :value="stats.waitingSkillApproval"
-        sublabel="Đã có mặt tại trụ sở"
+        sublabel="Hồ sơ đủ điều kiện duyệt"
         :icon="Award"
         tone="brand"
         title="Nhấn để lọc hồ sơ chờ duyệt kỹ năng"
         @click="filterByCard('WAITING_SKILL')"
       />
     </div>
+
+    <p v-if="isListCapped" role="status" class="rounded-xl border border-warning-200 bg-warning-50 px-4 py-3 text-sm text-warning-800">
+      Đang hiển thị tối đa 200 hồ sơ. Số liệu thống kê phản ánh danh sách đã tải và có thể còn hồ sơ khác.
+    </p>
 
     <!-- Thanh tìm kiếm và bộ lọc: cùng 1 hàng, cân đối, bố trí hiện đại -->
     <div class="animate-slide-up-delay-2 relative z-20 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-ink-100 bg-white p-3 shadow-2xs">
@@ -646,7 +988,7 @@ const confirmReject = async () => {
             <option value="ALL">Giai đoạn: Tất cả</option>
             <option value="visit_required">Chờ thợ đặt lịch</option>
             <option value="visit_scheduled">Đã đặt lịch lên trụ sở</option>
-            <option value="profile_review">Đã có mặt, chờ duyệt hồ sơ</option>
+            <option value="profile_review">Chờ duyệt hồ sơ và kỹ năng</option>
             <option value="profile_rejected">Hồ sơ bị từ chối</option>
             <option value="visit_blocked">Bị khóa đặt lịch</option>
           </select>
@@ -698,7 +1040,7 @@ const confirmReject = async () => {
       </p>
     </Transition>
     <Transition name="fh-fade-slide">
-      <p v-if="successMessage" class="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800" role="status">
+      <p v-if="successMessage && !detail" class="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800" role="status">
         {{ successMessage }}
       </p>
     </Transition>
@@ -816,9 +1158,10 @@ const confirmReject = async () => {
                   <div class="flex items-center gap-2 text-xs">
                     <span class="h-2 w-2 shrink-0 rounded-full" :class="getStageDotTone(row.stage)"></span>
                     <span :class="row.stage ? 'text-ink-700 font-medium' : 'text-amber-700 font-medium'">
-                      {{ reviewStageLabel(row.stage) }}
+                      {{ reviewStageDisplayLabel(row.stage, row.reviewMode) }}
                     </span>
                   </div>
+                  <span v-if="row.reviewMode" class="mt-0.5 block text-[11px] text-ink-500">{{ reviewModeLabel(row.reviewMode) }}</span>
                 </td>
 
                 <!-- Lịch hẹn -->
@@ -935,11 +1278,11 @@ const confirmReject = async () => {
           <section class="fh-drawer-panel relative flex h-full w-full max-w-2xl flex-col overflow-hidden border-l border-ink-200 bg-white shadow-(--shadow-e3)">
             <header class="flex shrink-0 items-start justify-between gap-3 border-b border-ink-200 bg-ink-25/60 px-6 py-4">
               <div class="min-w-0">
-                <h3 id="profile-review-title" class="text-base font-semibold text-ink-900">Duyệt hồ sơ: {{ detail.technician.fullName }}</h3>
+                <h3 id="profile-review-title" class="text-base font-semibold text-ink-900">Xác minh hồ sơ: {{ detail.technician.fullName }}</h3>
                 <p class="truncate font-num text-sm text-ink-500">{{ detail.technician.phoneNumber || detail.technician.email }}</p>
               </div>
               <div class="flex shrink-0 items-center gap-2">
-                <FhStatusPill :status="stageTone(detail.stage)" :label="reviewStageLabel(detail.stage)" />
+                <FhStatusPill :status="stageTone(detail.stage)" :label="reviewStageDisplayLabel(detail.stage, detail.reviewMode)" />
                 <button
                   type="button"
                   class="cursor-pointer rounded-[var(--radius-sm)] p-1.5 text-ink-500 transition-colors hover:bg-ink-100 hover:text-ink-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
@@ -955,157 +1298,130 @@ const confirmReject = async () => {
               <Transition name="fh-fade-slide">
                 <p v-if="error" role="alert" class="rounded-[var(--radius-sm)] border border-danger-200 bg-danger-50 px-3 py-2 text-sm text-danger-800">{{ error }}</p>
               </Transition>
+              <Transition name="fh-fade-slide">
+                <p v-if="successMessage" role="status" class="rounded-[var(--radius-sm)] border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{{ successMessage }}</p>
+              </Transition>
+              <section class="space-y-1.5 rounded-[var(--radius-md)] border border-ink-200 bg-white p-4 text-sm text-ink-700">
+                <h4 class="text-sm font-semibold text-ink-900">Thông tin định danh</h4>
+                <p>Họ tên: <span class="font-medium text-ink-900">{{ detail.technician.fullName || 'Chưa có dữ liệu' }}</span></p>
+                <p>Email: {{ detail.technician.email || 'Chưa có dữ liệu' }}</p>
+                <p>Số điện thoại: {{ detail.technician.phoneNumber || 'Chưa có dữ liệu' }}</p>
+                <p>CCCD: <span data-testid="masked-citizen-id" class="font-num">{{ maskedCitizenId }}</span></p>
+                <p>Kết quả xác minh danh tính: <span class="font-medium text-ink-900">{{ identityStatusLabel }}</span></p>
+              </section>
+
+              <p
+                v-if="detail.experienceExceedsAge"
+                role="status"
+                class="flex items-start gap-2 rounded-[var(--radius-md)] border border-warning-200 bg-warning-50 p-3 text-sm text-warning-800"
+              >
+                <AlertTriangle :size="16" class="mt-0.5 shrink-0" aria-hidden="true" />
+                <span>Kinh nghiệm khai báo ({{ detail.profile.yearsExperience }} năm) nhiều hơn tuổi hiện tại của thợ. Vui lòng kiểm tra lại thông tin trước khi duyệt.</span>
+              </p>
+
+              <section v-if="hasReviewModeField" class="space-y-2 rounded-[var(--radius-md)] border border-ink-200 bg-white p-4">
+                <h4 class="text-sm font-semibold text-ink-900">Hình thức xác minh</h4>
+                <p class="text-sm text-ink-700">
+                  Hình thức hiện tại:
+                  <span class="font-medium text-ink-900">{{ reviewModeLabel(detail.reviewMode) }}</span>
+                </p>
+                <p v-if="openScheduledVisit && detail.reviewMode !== 'online'" class="text-xs text-warning-700">
+                  {{ openScheduledVisit.isCurrentAttempt === false ? 'Còn lịch hẹn trụ sở của lượt xét duyệt trước chưa xử lý.' : 'Hồ sơ đang có lịch hẹn trụ sở.' }}
+                  Cần xử lý lịch hẹn trước khi chuyển sang xác minh trực tuyến.
+                </p>
+                <p v-if="canDecide && modeCapableStage && detail.reviewMode === null && !canStartOnlineReview" class="text-xs text-ink-500">
+                  {{ ONLINE_REVIEW_UNAVAILABLE }}
+                </p>
+                <div v-if="canChooseMode" class="flex flex-wrap gap-2 pt-1">
+                  <FhButton
+                    v-if="detail.reviewMode !== 'online' && canStartOnlineReview"
+                    variant="secondary"
+                    size="sm"
+                    :disabled="busy || !!openScheduledVisit"
+                    :title="openScheduledVisit ? 'Cần xử lý lịch hẹn trụ sở trước' : undefined"
+                    @click="chooseOnlineMode"
+                  >
+                    Xác minh trực tuyến
+                  </FhButton>
+                  <FhButton
+                    v-if="detail.reviewMode !== 'in_person'"
+                    variant="secondary"
+                    size="sm"
+                    :disabled="busy"
+                    @click="openModeReason"
+                  >
+                    Yêu cầu gặp trực tiếp
+                  </FhButton>
+                </div>
+                <p v-else-if="canDecide && modeCapableStage && !detail.reviewToken" class="text-xs text-ink-500">
+                  Hồ sơ chưa có mã xét duyệt hiện hành. Tải lại hồ sơ để tiếp tục.
+                </p>
+              </section>
+
+              <section v-if="missingRequirements" class="space-y-1.5 rounded-[var(--radius-md)] border border-ink-200 bg-white p-4 text-sm text-ink-700">
+                <h4 class="text-sm font-semibold text-ink-900">Thông tin còn thiếu</h4>
+                <p v-if="missingRequirements.length === 0" class="text-sm text-success-700">Đã ghi nhận đủ thông tin bắt buộc.</p>
+                <ul v-else class="list-disc space-y-1 pl-5 text-sm text-warning-800">
+                  <li v-for="code in missingRequirements" :key="code">{{ missingRequirementLabel(code) }}</li>
+                </ul>
+              </section>
+
               <section class="space-y-2 rounded-[var(--radius-md)] border border-ink-200 bg-ink-25/50 p-4">
                 <h4 class="text-sm font-semibold text-ink-900">Buổi gặp tại trụ sở</h4>
                 <p v-if="scheduledVisit" class="text-sm text-ink-700">
                   {{ scheduledVisit.officeName }}, <span class="font-num">{{ formatTime(scheduledVisit.scheduledAt) }}</span>
                 </p>
                 <p v-else-if="attendedVisit" class="text-sm font-medium text-success-700">Đã có mặt tại trụ sở ({{ attendedVisit.officeName }}, <span class="font-num">{{ formatTime(attendedVisit.scheduledAt) }}</span>).</p>
+                <p v-else-if="detail.reviewMode === 'online'" class="text-sm text-ink-500">Hình thức xác minh trực tuyến không cần lịch hẹn tại trụ sở.</p>
                 <p v-else class="text-sm text-ink-500">Thợ chưa đặt lịch.</p>
-                <p v-if="!attendedVisit" class="text-xs text-ink-500">Quản lý dịch vụ ghi nhận buổi gặp (có mặt, vắng, cho đặt lại) ở mục "Lịch hẹn trụ sở".</p>
+                <p v-if="detail.reviewMode === 'online' && (scheduledVisit || attendedVisit)" class="text-xs text-ink-500">Hình thức xác minh trực tuyến không cần lịch hẹn tại trụ sở.</p>
+                <p v-else-if="detail.reviewMode !== 'online' && !attendedVisit" class="text-xs text-ink-500">Quản lý dịch vụ ghi nhận buổi gặp (có mặt, vắng, cho đặt lại) ở mục "Lịch hẹn trụ sở".</p>
+              </section>
+
+              <section class="space-y-2 rounded-[var(--radius-md)] border border-ink-200 bg-white p-4">
+                <h4 class="text-sm font-semibold text-ink-900">Lịch sử hẹn tại trụ sở</h4>
+                <p v-if="visitHistory.length === 0" class="text-sm text-ink-500">Chưa có lịch sử hẹn tại trụ sở.</p>
+                <ul v-else class="divide-y divide-ink-100">
+                  <li v-for="visit in visitHistory" :key="visit.id" class="space-y-1 py-2 first:pt-0 last:pb-0">
+                    <p class="text-sm font-medium text-ink-800">{{ visitStatusLabel(visit.status) }} · {{ visit.officeName }}</p>
+                    <p v-if="visit.isCurrentAttempt === false" class="text-xs text-ink-500">Thuộc lượt xét duyệt trước</p>
+                    <p class="font-num text-xs text-ink-600">{{ formatTime(visit.scheduledAt) }}</p>
+                    <p v-if="visit.note" class="text-xs text-ink-600">{{ visit.note }}</p>
+                  </li>
+                </ul>
               </section>
 
               <section class="space-y-2">
                 <h4 class="text-sm font-semibold text-ink-900">Kỹ năng và cấp độ</h4>
-                <p class="text-xs text-ink-500">Mở từng nhóm để xem giấy tờ thợ nộp, chọn cấp độ và xác nhận cho cả nhóm. Bỏ chọn "Xác nhận" nếu chưa đủ căn cứ.</p>
+                <p class="text-xs text-ink-500">Tài liệu liên quan hiển thị trong danh sách hồ sơ bên dưới. Chọn cấp độ và xác nhận cho cả nhóm; bỏ chọn "Xác nhận" nếu chưa đủ căn cứ.</p>
                 <ProfileSkillGroups
-                  :skills="detail.skills"
-                  :evidence="detail.evidence ?? []"
+                  :skills="activeSkills"
+                  :evidence="[]"
                   :decisions="decisions"
                   :readonly="!canDecide"
                   :show-reason-errors="showReasonErrors"
                   @change="changeDecisions"
-                  @preview="previewEvidence"
                 />
-              </section>
-
-              <section class="space-y-3">
-                <h4 class="flex items-center gap-2 text-sm font-semibold text-ink-900">
-                  <FileBadge class="text-brand-600" :size="17" aria-hidden="true" />
-                  Giấy tờ xác minh
-                </h4>
-
-                <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                  <!-- Mặt trước -->
-                  <div class="space-y-1.5">
-                    <p class="text-center text-xs font-medium text-ink-600">CCCD mặt trước</p>
-                    <button
-                      type="button"
-                      class="group relative flex aspect-[1.6/1] w-full cursor-pointer flex-col items-center justify-center gap-2 overflow-hidden rounded-[var(--radius-sm)] border border-ink-200 bg-ink-50 p-1 transition-colors hover:border-brand-300 hover:bg-brand-50/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 disabled:cursor-default"
-                      :disabled="!frontIdDoc?.id"
-                      title="Nhấn để xem lớn"
-                      @click="frontIdDoc ? openDocument('CCCD mặt trước', frontIdDoc) : null"
-                    >
-                      <template v-if="frontIdDoc?.id">
-                        <div v-if="isLoadingUrls" class="h-full w-full animate-pulse rounded-[calc(var(--radius-sm)-2px)] bg-ink-200/70" aria-hidden="true" />
-                        <img
-                          v-else-if="documentUrls[frontIdDoc.id]"
-                          :src="documentUrls[frontIdDoc.id]"
-                          alt="CCCD mặt trước"
-                          class="h-full w-full rounded-[calc(var(--radius-sm)-2px)] object-cover transition-transform duration-200 group-hover:scale-105"
-                        />
-                        <div v-else class="flex flex-col items-center gap-1.5">
-                          <ImageIcon class="text-brand-600 transition-transform duration-150 group-hover:scale-105" :size="28" aria-hidden="true" />
-                          <span class="text-xs font-medium text-brand-700">Xem chi tiết</span>
-                        </div>
-                      </template>
-                      <span v-else class="text-xs font-medium text-ink-400">Chưa tải lên</span>
-                    </button>
-                  </div>
-
-                  <!-- Mặt sau -->
-                  <div class="space-y-1.5">
-                    <p class="text-center text-xs font-medium text-ink-600">CCCD mặt sau</p>
-                    <button
-                      type="button"
-                      class="group relative flex aspect-[1.6/1] w-full cursor-pointer flex-col items-center justify-center gap-2 overflow-hidden rounded-[var(--radius-sm)] border border-ink-200 bg-ink-50 p-1 transition-colors hover:border-brand-300 hover:bg-brand-50/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 disabled:cursor-default"
-                      :disabled="!backIdDoc?.id"
-                      title="Nhấn để xem lớn"
-                      @click="backIdDoc ? openDocument('CCCD mặt sau', backIdDoc) : null"
-                    >
-                      <template v-if="backIdDoc?.id">
-                        <div v-if="isLoadingUrls" class="h-full w-full animate-pulse rounded-[calc(var(--radius-sm)-2px)] bg-ink-200/70" aria-hidden="true" />
-                        <img
-                          v-else-if="documentUrls[backIdDoc.id]"
-                          :src="documentUrls[backIdDoc.id]"
-                          alt="CCCD mặt sau"
-                          class="h-full w-full rounded-[calc(var(--radius-sm)-2px)] object-cover transition-transform duration-200 group-hover:scale-105"
-                        />
-                        <div v-else class="flex flex-col items-center gap-1.5">
-                          <ImageIcon class="text-brand-600 transition-transform duration-150 group-hover:scale-105" :size="28" aria-hidden="true" />
-                          <span class="text-xs font-medium text-brand-700">Xem chi tiết</span>
-                        </div>
-                      </template>
-                      <span v-else class="text-xs font-medium text-ink-400">Chưa tải lên</span>
-                    </button>
-                  </div>
-
-                  <!-- Chân dung / Video -->
-                  <div class="space-y-1.5">
-                    <p class="text-center text-xs font-medium text-ink-600">Khuôn mặt</p>
-                    <button
-                      type="button"
-                      class="group relative flex aspect-[1.6/1] w-full cursor-pointer flex-col items-center justify-center gap-2 overflow-hidden rounded-[var(--radius-sm)] border border-ink-200 bg-ink-50 p-1 transition-colors hover:border-brand-300 hover:bg-brand-50/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 disabled:cursor-default"
-                      :disabled="!facePhotoDoc?.id && !faceVideoDoc?.id"
-                      title="Nhấn để xem lớn"
-                      @click="(facePhotoDoc || faceVideoDoc) ? openDocument('Xác minh khuôn mặt', (facePhotoDoc || faceVideoDoc)!) : null"
-                    >
-                      <template v-if="facePhotoDoc?.id || faceVideoDoc?.id">
-                        <div v-if="isLoadingUrls" class="h-full w-full animate-pulse rounded-[calc(var(--radius-sm)-2px)] bg-ink-200/70" aria-hidden="true" />
-                        <template v-else-if="facePhotoDoc?.id && documentUrls[facePhotoDoc.id]">
-                          <img
-                            :src="documentUrls[facePhotoDoc.id]"
-                            alt="Xác minh khuôn mặt"
-                            class="h-full w-full rounded-[calc(var(--radius-sm)-2px)] object-cover transition-transform duration-200 group-hover:scale-105"
-                          />
-                        </template>
-                        <template v-else-if="faceVideoDoc?.id && documentUrls[faceVideoDoc.id]">
-                          <div class="relative flex h-full w-full items-center justify-center overflow-hidden rounded-[calc(var(--radius-sm)-2px)] bg-ink-950 transition-transform duration-200 group-hover:scale-105">
-                            <Video class="absolute z-10 text-white opacity-80" :size="28" aria-hidden="true" />
-                            <video :src="documentUrls[faceVideoDoc.id]" class="h-full w-full object-cover opacity-50"></video>
-                          </div>
-                        </template>
-                        <div v-else class="flex flex-col items-center gap-1.5">
-                          <Video v-if="faceVideoDoc" class="text-brand-600 transition-transform duration-150 group-hover:scale-105" :size="28" aria-hidden="true" />
-                          <ImageIcon v-else class="text-brand-600 transition-transform duration-150 group-hover:scale-105" :size="28" aria-hidden="true" />
-                          <span class="text-xs font-medium text-brand-700">Xem chi tiết</span>
-                        </div>
-                      </template>
-                      <span v-else class="text-xs font-medium text-ink-400">Chưa tải lên</span>
-                    </button>
-                  </div>
-                </div>
-
-                <div v-if="otherDocuments.length > 0" class="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-2">
-                  <button
-                    v-for="document in otherDocuments"
-                    :key="document.id"
-                    type="button"
-                    class="group flex cursor-pointer items-center gap-3 rounded-[var(--radius-sm)] border border-ink-200 bg-ink-50 p-2 text-left transition-colors hover:border-brand-300 hover:bg-brand-50/50 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
-                    @click="openDocument(document.fileName, document)"
-                  >
-                    <div class="flex h-12 w-16 shrink-0 items-center justify-center overflow-hidden rounded-[calc(var(--radius-sm)-2px)] border border-ink-200 bg-white">
-                      <Loader2 v-if="isLoadingUrls" class="animate-spin text-brand-500" :size="16" aria-hidden="true" />
-                      <img
-                        v-else-if="detectDocKind(document) === 'image' && documentUrls[document.id]"
-                        :src="documentUrls[document.id]"
-                        :alt="document.fileName"
-                        class="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
-                      />
-                      <FileText v-else class="text-brand-600" :size="18" aria-hidden="true" />
-                    </div>
-                    <div class="min-w-0 flex-1">
-                      <div class="truncate text-xs font-medium text-ink-900">{{ document.fileName }}</div>
-                      <div class="text-xs text-brand-700">Nhấn để xem lớn</div>
-                    </div>
-                  </button>
-                </div>
-
-                <p v-if="detail.faceMatchScore != null" class="text-xs text-ink-600">
-                  Độ khớp ảnh CCCD và chân dung tham khảo: <strong class="font-num text-ink-900">{{ detail.faceMatchScore }}%</strong>.
+                <p v-if="inactiveSkills.length > 0" class="text-xs text-ink-500">
+                  Kỹ năng không còn trong đợt đăng ký hiện tại: {{ inactiveSkills.map((skill) => skill.serviceName).join(', ') }}.
                 </p>
               </section>
 
+              <StaffSupplementalEvidencePanel
+                :verification-id="detail.verificationId"
+                :verification-status="verificationRecord?.status ?? null"
+                :can-upload="canUploadSupplementalEvidence"
+                :existing-documents="verificationRecord?.documents ?? detail.documents"
+                :skill-evidence="detail.evidence"
+                :skills="detail.skills"
+              />
+              <section class="space-y-1.5 rounded-[var(--radius-md)] border border-ink-200 bg-white p-4 text-sm text-ink-700">
+                <h4 class="text-sm font-semibold text-ink-900">Đối chiếu danh tính</h4>
+                <p v-if="detail.faceMatchScore != null" class="text-xs text-ink-600">
+                  Độ khớp ảnh CCCD và chân dung tham khảo: <strong class="font-num text-ink-900">{{ detail.faceMatchScore }}%</strong>.
+                </p>
+                <p v-else class="text-xs text-ink-500">Chưa có kết quả so khớp khuôn mặt.</p>
+              </section>
               <section class="space-y-1.5 rounded-[var(--radius-md)] border border-ink-200 bg-ink-25/50 p-4 text-sm text-ink-700">
                 <h4 class="text-sm font-semibold text-ink-900">Hồ sơ nghề</h4>
                 <p>Kinh nghiệm: <span class="font-num font-medium text-ink-900">{{ detail.profile.yearsExperience }}</span> năm. Bán kính phục vụ: <span class="font-num font-medium text-ink-900">{{ detail.profile.serviceRadiusKm }}</span> km.</p>
@@ -1113,16 +1429,26 @@ const confirmReject = async () => {
                 <p class="text-pretty">Giới thiệu: {{ detail.profile.bio || 'Chưa cập nhật' }}</p>
                 <p v-if="detail.profile.rejectionReason" class="text-danger-700">Lý do từ chối trước đó: {{ detail.profile.rejectionReason }}</p>
               </section>
+
+              <section class="space-y-1.5 rounded-[var(--radius-md)] border border-ink-200 bg-white p-4 text-sm text-ink-700">
+                <h4 class="text-sm font-semibold text-ink-900">Thông tin xét duyệt đã lưu</h4>
+                <p>Trạng thái hiện tại: {{ reviewStageDisplayLabel(detail.stage, detail.reviewMode) }}</p>
+                <p v-if="detail.profile.rejectionReason" class="text-danger-700">Lý do từ chối đã lưu: {{ detail.profile.rejectionReason }}</p>
+                <p v-else class="text-ink-500">Chưa có dữ liệu lịch sử xét duyệt.</p>
+              </section>
             </div>
 
             <footer class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-ink-200 bg-ink-25/60 px-6 py-4">
-              <p v-if="detail.stage !== 'profile_review'" class="text-xs text-ink-500">Chỉ duyệt hồ sơ sau khi đã gặp trực tiếp tại trụ sở.</p>
+              <p v-if="detail.stage !== 'profile_review'" class="text-xs text-ink-500">
+                {{ detail.reviewMode === 'in_person' ? 'Cần ghi nhận buổi gặp tại trụ sở trước khi duyệt hồ sơ.' : 'Chỉ duyệt hồ sơ khi thông tin và kỹ năng đăng ký đã đủ căn cứ.' }}
+              </p>
+              <p v-else-if="blockingRequirements.length > 0" class="text-xs text-warning-700">Còn thông tin bắt buộc chưa đầy đủ, chưa thể duyệt hồ sơ.</p>
               <span v-else />
               <div class="flex flex-wrap justify-end gap-2">
                 <FhButton variant="secondary" size="sm" @click="closeDetail">Đóng</FhButton>
                 <FhButton v-if="canDecide && detail.stage === 'profile_rejected'" variant="secondary" size="sm" :disabled="busy" @click="reopen">Mở lại hồ sơ</FhButton>
-                <FhButton v-if="canDecide && detail.stage !== 'profile_rejected' && detail.stage !== 'approved'" variant="secondary" size="sm" :disabled="busy" @click="showReject = true; rejectReason = ''; rejectError = ''">Từ chối</FhButton>
-                <FhButton v-if="canDecide && detail.stage === 'profile_review'" variant="primary" size="sm" :loading="busy" :disabled="busy" @click="approve">Duyệt hồ sơ</FhButton>
+                <FhButton v-if="canDecide && detail.stage !== 'profile_rejected' && detail.stage !== 'approved'" variant="secondary" size="sm" :disabled="busy" @click="openReject">Từ chối</FhButton>
+                <FhButton v-if="canDecide && canApprove" variant="primary" size="sm" :loading="busy" :disabled="busy" @click="approve">Duyệt hồ sơ</FhButton>
               </div>
             </footer>
           </section>
@@ -1130,74 +1456,41 @@ const confirmReject = async () => {
       </Transition>
     </Teleport>
 
-    <!-- Document preview modal -->
-    <Teleport to="body">
-      <Transition name="fh-modal">
-        <div
-          v-if="showPreviewModal"
-          class="fixed inset-0 z-[100] flex items-center justify-center bg-ink-950/60 p-4 sm:p-6"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="profile-doc-preview-title"
-          @click.self="showPreviewModal = false"
-          @keydown.esc="showPreviewModal = false"
-        >
-          <div class="fh-modal-panel flex max-h-[92dvh] w-full max-w-5xl flex-col overflow-hidden rounded-[var(--radius-lg)] border border-ink-200 bg-white shadow-(--shadow-e3)">
-            <div class="flex items-center justify-between gap-3 border-b border-ink-200 bg-ink-25/60 px-6 py-4">
-              <h3 id="profile-doc-preview-title" class="truncate text-base font-semibold text-ink-900">{{ previewTitle }}</h3>
-              <button
-                type="button"
-                class="cursor-pointer rounded-[var(--radius-sm)] p-1.5 text-ink-500 transition-colors hover:bg-ink-100 hover:text-ink-900"
-                aria-label="Đóng"
-                @click="showPreviewModal = false"
-              >
-                <X :size="18" aria-hidden="true" />
-              </button>
-            </div>
-            <div class="relative flex min-h-[360px] flex-1 items-center justify-center overflow-auto overscroll-contain bg-ink-100 p-4 sm:p-6">
-              <FhSkeleton v-if="previewLoading" width="320px" height="420px" rounded="md" />
-              <template v-else-if="previewUrl">
-                <video
-                  v-if="previewKind === 'video'"
-                  :src="previewUrl"
-                  controls
-                  autoplay
-                  class="max-h-[min(72dvh,680px)] max-w-full rounded-[var(--radius-md)] bg-black shadow-(--shadow-e2)"
-                ></video>
-                <img
-                  v-else-if="previewKind === 'image'"
-                  :src="previewUrl"
-                  class="max-h-[min(72dvh,680px)] max-w-full rounded-[var(--radius-md)] border border-ink-200 bg-white object-contain shadow-(--shadow-e2)"
-                  :alt="previewTitle"
-                />
-                <iframe
-                  v-else
-                  :src="previewUrl"
-                  :title="previewTitle"
-                  class="h-[min(72dvh,680px)] w-full rounded-[var(--radius-md)] border border-ink-200 bg-white shadow-(--shadow-e2)"
-                ></iframe>
-              </template>
-            </div>
-          </div>
-        </div>
-      </Transition>
-    </Teleport>
-
     <!-- Dialog từ chối hồ sơ -->
     <FhConfirmDialog
-      :open="showReject"
+      :open="showReject && draftsCurrent"
       :loading="busy"
       title="Từ chối hồ sơ"
       consequence="Thợ sẽ nhận thông báo kèm lý do và có thể chỉnh sửa rồi gửi lại."
       confirm-text="Từ chối"
       cancel-text="Quay lại"
       @confirm="confirmReject"
-      @cancel="showReject = false"
+      @cancel="cancelReject"
     >
       <label class="block text-sm font-medium text-ink-700" for="profile-reject-reason">Lý do từ chối</label>
       <textarea id="profile-reject-reason" v-model="rejectReason" maxlength="2000" rows="3" class="mt-1.5" :class="consoleTextarea" placeholder="Ví dụ: bản công chứng bằng cấp không rõ"></textarea>
       <Transition name="fh-fade-slide">
         <p v-if="rejectError" class="mt-1 text-sm text-danger-600" role="alert">{{ rejectError }}</p>
+      </Transition>
+    </FhConfirmDialog>
+
+    <!-- Dialog chọn hình thức gặp trực tiếp: lý do chỉ dùng nội bộ -->
+    <FhConfirmDialog
+      :open="showModeReason && draftsCurrent"
+      :loading="busy"
+      :danger="false"
+      title="Yêu cầu gặp trực tiếp"
+      consequence="Lý do chỉ dùng nội bộ để đối chiếu; thợ sẽ nhận hướng dẫn bước tiếp theo, không thấy nội dung này."
+      confirm-text="Lưu hình thức"
+      cancel-text="Quay lại"
+      @confirm="confirmInPersonMode"
+      @cancel="cancelModeReason"
+    >
+      <label class="block text-sm font-medium text-ink-700" for="profile-mode-reason">Lý do cần gặp trực tiếp</label>
+      <textarea id="profile-mode-reason" v-model="modeReason" maxlength="500" rows="3" class="mt-1.5" :class="consoleTextarea" placeholder="Ví dụ: cần đối chiếu giấy tờ gốc tại trụ sở"></textarea>
+      <p class="mt-1 text-xs text-ink-500">Từ 5 đến 500 ký tự. Nội dung này không gửi cho thợ.</p>
+      <Transition name="fh-fade-slide">
+        <p v-if="modeReasonError" class="mt-1 text-sm text-danger-600" role="alert">{{ modeReasonError }}</p>
       </Transition>
     </FhConfirmDialog>
   </div>

@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { orderBilling, paymentChannels } from '../src/utils/order-billing';
 import type { ServiceOrderItem, AdditionalCostRecord } from '../src/api/orders.api';
-import type { PartRequest } from '../src/api/part-requests.api';
 
 const part = { type: 'PARTS', description: 'Van', quantity: 1, unitPrice: 550000, lineTotal: 550000, partSource: 'fixhome', partCatalogId: 'sku1' };
 const order = { quotation: { id: 'q1', status: 'approved', items: [part] }, laborTotal: 0, partsTotal: 0, grandTotal: 0 } as unknown as ServiceOrderItem;
@@ -11,7 +10,7 @@ describe('phase-specific billing', () => {
   it('uses the approved quotation plus approved extras before invoicing', () => {
     const costs = [{ status: 'APPROVED', totalLaborDelta: 10000, totalPartsDelta: 20000, shippingFee: 5000, items: [] },
       { status: 'REJECTED', totalLaborDelta: 999, totalPartsDelta: 999, items: [] }] as unknown as AdditionalCostRecord[];
-    expect(orderBilling(order, null, costs)).toMatchObject({ labor: 10000, parts: 570000, total: 585000, final: false });
+    expect(orderBilling(order, null, costs)).toMatchObject({ labor: 10000, parts: 570000, total: 580000, final: false });
   });
   it('keeps invoice zero authoritative and flags a positive approved quote', () => {
     expect(orderBilling(order, free)).toMatchObject({ labor: 0, parts: 0, total: 0, items: [], mismatch: true, final: true });
@@ -36,17 +35,6 @@ describe('phase-specific billing', () => {
     expect(orderBilling({ ...order, quotation: undefined }, { ...free, laborTotal: 5000 }).mismatch).toBe(true);
     expect(orderBilling({ ...order, quotation: undefined }, { id: 'inv1', grandTotal: 0 }).mismatch).toBe(true);
     expect(orderBilling({ ...order, quotation: undefined, pricingMode: 'fixed_price', fixedUnitPrice: 5000 }, free).mismatch).toBe(true);
-  });
-  it('accepts zero only with complete matching received RETURNED proof', () => {
-    const request = { requestType: 'pre_repair', status: 'received', receivedAt: '2026-10-20', items: [{ ...part, partSource: 'fixhome', usageStatus: 'returned' }] } as unknown as PartRequest;
-    expect(orderBilling(order, free, [], [request]).mismatch).toBe(false);
-    for (const change of [{ status: 'ready' }, { requestType: 'additional', additionalCostId: 'other' }, { receivedAt: null },
-      { items: [{ ...request.items[0], usageStatus: 'pending' }] }, { items: [{ ...request.items[0], partCatalogId: 'other' }] }]) {
-      expect(orderBilling(order, free, [], [{ ...request, ...change } as PartRequest]).mismatch).toBe(true);
-    }
-    expect(orderBilling(order, free, [], [{ ...request, items: [{ ...request.items[0], quantity: NaN }] }]).mismatch).toBe(true);
-    const duplicated = { ...order, quotation: { ...order.quotation!, items: [order.quotation!.items[0], order.quotation!.items[0]] } };
-    expect(orderBilling(duplicated, free, [], [request]).mismatch).toBe(true);
   });
   it('shows invoice lines and totals without reusing quoted lines', () => {
     const item = { type: 'labor', description: 'Công thực tế', quantity: 1, unitPrice: '5000', lineTotal: '5000' };

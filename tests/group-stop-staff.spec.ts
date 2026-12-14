@@ -27,12 +27,11 @@ it('shows one logical incident with protected child, call attempts and child lin
   expect(w.text()).toContain('chưa xác minh kết nối');
   expect(w.find('a[href="/console/support/case"]').exists()).toBe(true);
   expect(w.find('a[href="/console/orders/completed"]').exists()).toBe(true);
-  expect(w.find('a[href="/console/part-returns"]').exists()).toBe(false);
 });
 it('keeps management links scoped to SM and rejects unsupported roles before reading', async () => {
   auth.userRole = 'SERVICE_MANAGER';
   const w = mountPanel(); await flushPromises();
-  expect(w.find('a[href="/console/part-returns"]').exists()).toBe(true);
+  expect(w.find('[data-testid="group-stop-incidents"]').exists()).toBe(true);
   auth.userRole = 'CUSTOMER'; await flushPromises();
   expect(w.find('[data-testid="group-stop-incidents"]').exists()).toBe(false);
 });

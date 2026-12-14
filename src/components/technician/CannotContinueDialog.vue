@@ -12,13 +12,13 @@ import { userFacingError } from '../../utils/user-facing-error';
 
 const props = defineProps<{
   orderId: string; bookingId: string; visitGroupId: string | null; allowed: boolean;
-  parts: Array<{ id: string; label: string }>; partsKnown: boolean; port: CannotContinuePort;
+  port: CannotContinuePort;
   unified?: boolean; supportAllowed?: boolean; groupPort?: GroupStopPort; customerPhone?: string | null;
   groupDevices?: Array<{ id: string; label: string; disposition: 'active' | 'protected' | 'unknown' }>;
   devices?: Array<{ id: string; label: string }>;
   evidence?: Array<{ url: string; label: string }>;
 }>();
-const emit = defineEmits<{ close: []; parts: []; recorded: [result: CustomerContinuation]; supported: []; device: [id: string]; groupRecorded: [result: GroupStopResult] }>();
+const emit = defineEmits<{ close: []; recorded: [result: CustomerContinuation]; supported: []; device: [id: string]; groupRecorded: [result: GroupStopResult] }>();
 const groupPending = props.visitGroupId ? props.groupPort?.pending(props.visitGroupId) : null;
 const groupCommandPending = ref(!!groupPending);
 const pending = groupPending ?? props.port.pending(props.orderId);
@@ -216,12 +216,6 @@ async function submit() {
           <TransitionGroup v-if="photos.length" name="fh-list" tag="ul" class="grid grid-cols-3 gap-2"><li v-for="(photo, index) in photos" :key="photo.url" class="min-w-0 transition-all duration-150"><img :src="photo.url" :alt="`Ảnh chứng cứ ${index + 1}`" class="aspect-square w-full rounded-xl object-cover" /><button type="button" :disabled="locked || busy || uploading" :aria-label="`Xóa ảnh ${index + 1}`" class="flex min-h-11 w-full items-center justify-center gap-1 rounded-lg text-ink-600 hover:text-danger-700 transition-colors focus-visible:ring-2 focus-visible:ring-brand-600" @click="removePhoto(index)"><Trash2 :size="16" />Xóa</button><p v-if="photo.error" role="alert" class="break-words text-danger-700">{{ photo.error }}</p><FhButton v-if="photo.error" variant="secondary" size="md" :disabled="locked || busy || uploading" @click="retryPhoto(index)">Thử lại ảnh</FhButton></li></TransitionGroup>
         </fieldset>
         <fieldset v-if="mode === 'support' && !groupScope && evidence?.length" :disabled="busy" class="space-y-2"><legend class="font-medium">Ảnh đã có (không bắt buộc)</legend><label v-for="item in evidence" :key="item.url" class="flex min-h-11 items-center gap-3"><input v-model="supportEvidence" type="checkbox" :value="item.url" data-testid="report-support-evidence" />{{ item.label }}</label></fieldset>
-        <div v-if="parts.length || !partsKnown" class="space-y-2 rounded-xl bg-warning-50 p-3 text-warning-800">
-          <p v-if="!partsKnown">Chưa kiểm tra đủ linh kiện; không thể kết luận đã trả hết.</p>
-          <p v-if="parts.length">Linh kiện FixHome đã nhận: {{ parts.map(part => part.label).join('; ') }}.</p>
-          <p>Ghi nhận số thực dùng và khai số thực trả ở phần Linh kiện. Quản lý dịch vụ phải kiểm đếm và nhận thực tế; gửi yêu cầu này không xác nhận kho đã nhận.</p>
-          <FhButton variant="secondary" size="md" :disabled="busy || uploading" data-testid="cannot-continue-parts" @click="emit('parts')">Mở phần linh kiện</FhButton>
-        </div>
         <label v-if="mode === 'stop' || groupScope" class="flex min-h-11 cursor-pointer items-start gap-3"><input v-model="confirmedIntent" type="checkbox" :disabled="locked || busy" class="mt-1 h-4 w-4 shrink-0 accent-brand-600 focus-visible:ring-2 focus-visible:ring-brand-600" data-testid="cannot-continue-confirm-intent" /><span>{{ groupScope ? 'Tôi xác nhận dừng cả lượt đối với các máy đủ điều kiện, giữ nguyên máy được bảo vệ.' : 'Tôi xác nhận không thể tiếp tục, không chỉ yêu cầu hỗ trợ.' }}</span></label>
         <p v-if="error" role="alert" class="text-danger-700">{{ error }}<template v-if="!retryAllowed"> Đóng hộp này và tải lại công việc để đối chiếu trước khi thao tác tiếp.</template></p>
         <footer class="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end"><FhButton variant="secondary" size="md" :disabled="busy || uploading" @click="close">Quay lại</FhButton><FhButton :variant="mode === 'support' && !groupScope ? 'primary' : 'danger'" size="md" :disabled="!ready" :loading="busy" data-testid="cannot-continue-submit" @click="submit">{{ groupScope ? (locked ? 'Đối chiếu cùng lệnh cả lượt' : 'Xác nhận dừng cả lượt') : mode === 'support' ? 'Gửi báo cáo hỗ trợ' : locked ? 'Thử lại cùng nội dung' : 'Xác nhận không thể tiếp tục' }}</FhButton></footer>

@@ -257,6 +257,15 @@ describe('TechnicianOnboardingPage', () => {
     await submitBtn!.trigger('click');
     await flushPromises();
 
+    expect(technicianOnboardingApi.submit).not.toHaveBeenCalled();
+    const consent = document.querySelector('[role="dialog"] input[type="checkbox"]') as HTMLInputElement;
+    consent.checked = true;
+    consent.dispatchEvent(new Event('change', { bubbles: true }));
+    await flushPromises();
+    const confirm = Array.from(document.querySelectorAll('[role="dialog"] button')).find((b) => b.textContent?.includes('Đồng ý và tiếp tục')) as HTMLButtonElement;
+    confirm.click();
+    await flushPromises();
+
     expect(technicianOnboardingApi.submit).toHaveBeenCalledTimes(1);
 
     // After resubmitting, MUST display Submitted/Pending screen and NOT Rejected screen
@@ -431,7 +440,7 @@ describe('TechnicianOnboardingPage review stages and wizard rules', () => {
     vi.mocked(catalogApi.getServices).mockResolvedValue({ data: [{ id: 's1', name: 'Sửa điện', categoryId: 'c1' }] } as never);
     vi.mocked(technicianOnboardingApi.getStatus).mockResolvedValue({
       onboardingStatus: 'in_progress', verificationStatus: 'pending', currentStep: 3, personalInfoCompleted: true,
-      kycSubmitted: true, skillsSelected: false, addressSet: false, fullName: 'minh CU', selectedServiceIds: ['s1'],
+      kycSubmitted: true, skillsSelected: false, addressSet: false, fullName: 'minh CU', selectedServiceIds: ['s1'], maxExperienceYears: 7,
       skills: [{ serviceId: 's1', declaredLevel: 'ADVANCED', level: 'INTERMEDIATE', verificationStatus: 'pending' }],
     });
     const calls: string[] = [];

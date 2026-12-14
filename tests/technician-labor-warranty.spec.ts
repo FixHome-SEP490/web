@@ -123,50 +123,10 @@ describe('Technician labor warranty on the job page', () => {
     expect(w.find('[data-testid="quotation-form"]').exists()).toBe(false);
     await w.findAll('button').find(b => b.text() === 'Tạo báo giá')!.trigger('click');
     expect(send().attributes('disabled')).toBeDefined();
-    await w.findAll('button').find(b => b.text() === 'Thêm linh kiện')!.trigger('click');
-    expect(send().attributes('disabled')).toBeDefined();
     await w.findAll('button').find(b => b.text() === 'Hủy báo giá')!.trigger('click');
-    expect(w.find('[aria-label="Nguồn linh kiện"]').exists()).toBe(false);
     expect(w.find('[data-testid="quotation-form"]').exists()).toBe(false);
     await w.findAll('button').find(b => b.text() === 'Tạo báo giá')!.trigger('click');
     expect(send().attributes('disabled')).toBeDefined();
-    expect(mockPost).not.toHaveBeenCalled();
-    w.unmount();
-  });
-
-  it('uses the shared FixHome picker for the first EN_ROUTE quote and locks the catalog price', async () => {
-    const w = await mountPage(base);
-    const previous = mockGet.getMockImplementation()!;
-    mockGet.mockImplementation(async (path, config) => path === '/parts/catalog'
-      ? { data: { data: [{ id: 'part-792', name: 'Van xả', sku: 'VAN', sellingPrice: 65000, warrantyDays: 30 }], meta: { total: 792 } } }
-      : previous(path, config));
-    await w.findAll('button').find(b => b.text() === 'Thêm linh kiện')!.trigger('click');
-    await flushPromises();
-    expect(mockGet).toHaveBeenCalledWith('/parts/catalog', { params: { page: 1, limit: 50 } });
-    expect(w.get('[role="dialog"]').text()).toContain('792 linh kiện');
-    await w.get('[role="dialog"] li button').trigger('click');
-    await w.get('input[aria-label="Số lượng linh kiện"]').setValue(2);
-    expect(w.get('input[aria-label="Đơn giá"]').attributes('disabled')).toBeDefined();
-    await submitQuote(w);
-    const body = mockPost.mock.calls.find(([path]) => path.endsWith('/quotations'))![1];
-    expect(body.items[0]).toMatchObject({ type: 'parts_equipment', partSource: 'fixhome', partCatalogId: 'part-792', unitPrice: 65000, quantity: 2 });
-    w.unmount();
-  });
-
-  it('does not offer technician-owned parts or freeform parts in a new quote', async () => {
-    const w = await mountPage(base);
-    const previous = mockGet.getMockImplementation()!;
-    mockGet.mockImplementation(async (path, config) => path === '/parts/catalog'
-      ? { data: { data: [{ id: 'part-1', name: 'Van xả', sellingPrice: 65000 }], meta: { total: 1 } } }
-      : previous(path, config));
-    await w.findAll('button').find(b => b.text() === 'Thêm linh kiện')!.trigger('click');
-    await flushPromises();
-    await w.get('[role="dialog"] li button').trigger('click');
-    const form = w.get('[data-testid="quotation-form"]');
-    expect(form.find('select[aria-label="Nguồn linh kiện"]').exists()).toBe(false);
-    expect(form.find('input[aria-label="Tên linh kiện"]').exists()).toBe(false);
-    expect(form.text()).not.toContain('Kỹ thuật viên tự có');
-    expect(w.get('input[aria-label="Đơn giá"]').attributes('disabled')).toBeDefined();
     expect(mockPost).not.toHaveBeenCalled();
     w.unmount();
   });
@@ -186,39 +146,6 @@ describe('Technician labor warranty on the job page', () => {
     expect(mockPost).not.toHaveBeenCalled();
     w.unmount();
     expect(live.listeners.size).toBe(0);
-  });
-
-  it('shows actionable pending usage only during repair and does not block the first quote', async () => {
-    const w = await mountPage(base);
-    const parts = w.findComponent({ name: 'TechnicianPartsSection' });
-    parts.vm.$emit('pending-usage', 1);
-    await flushPromises();
-    expect(w.find('[data-testid="pending-parts-usage"]').exists()).toBe(false);
-    await w.findAll('button').find(b => b.text().includes('Thêm tiền công'))!.trigger('click');
-    await w.get('input[aria-label="Mô tả công việc"]').setValue('Sửa máy');
-    await w.get('input[aria-label="Đơn giá"]').setValue(100000);
-    expect(w.findAll('button').find(b => b.text().includes('Gửi báo giá cho khách duyệt'))!.attributes('disabled')).toBeUndefined();
-    Object.assign(base, { status: 'UNDER_REPAIR' });
-    live.listeners.get('job-1')!({ kinds: ['status'] });
-    await flushPromises();
-    expect(w.get('[data-testid="pending-parts-usage"]').text()).toContain('Ghi nhận đã dùng hoặc hoàn trả');
-    base.status = 'EN_ROUTE';
-    w.unmount();
-  });
-
-  it('keeps the paid completed job visible while waiting for a physical return, and clears the banner on acceptance', async () => {
-    const w = await mountPage({ ...base, status: 'COMPLETED', paymentStatus: 'PAID' });
-    const parts = w.findComponent({ name: 'TechnicianPartsSection' });
-    parts.vm.$emit('returns-known', true);
-    parts.vm.$emit('return-summary', { needDeclare: 2, awaitingManager: 0 });
-    parts.vm.$emit('pending-returns', 2);
-    await flushPromises();
-    expect(w.get('[data-testid="pending-parts-returns"]').text()).toContain('Còn 2 linh kiện cần trả kho');
-    expect(w.get('[data-testid="job-now"]').text()).toContain('Đơn đã hoàn thành');
-    parts.vm.$emit('pending-returns', 0);
-    await flushPromises();
-    expect(w.find('[data-testid="pending-parts-returns"]').exists()).toBe(false);
-    w.unmount();
   });
 
   it('gives the customer the labor warranty of each quote line and of the order', async () => {

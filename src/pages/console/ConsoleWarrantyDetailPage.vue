@@ -1,11 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onUnmounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import {
   AlertCircle,
   AlertTriangle,
   Ban,
-  Boxes,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -21,7 +20,7 @@ import {
   Layers,
   MapPin,
   MessageSquare,
-  PackageCheck,
+  Package,
   Phone,
   Receipt,
   ShieldCheck,
@@ -39,18 +38,15 @@ import ConsoleMoreMenu from '../../components/console/ConsoleMoreMenu.vue';
 import ConsoleMenuItem from '../../components/console/ConsoleMenuItem.vue';
 import WarrantyDecisionModal, { type WarrantyDecisionMode } from '../../components/console/WarrantyDecisionModal.vue';
 import WarrantyPhotoStrip from '../../components/console/WarrantyPhotoStrip.vue';
+import SmPartDeclarationsPanel from '../../components/console/SmPartDeclarationsPanel.vue';
 import { ordersApi, type OrderEvidenceRecord } from '../../api/orders.api';
+import { getHttpStatus } from '../../api/client';
 import { warrantyManagerApi, type WarrantyClaimDetail, type WarrantyEvidenceItem } from '../../api/warranty-claims.api';
 import { useAuthStore } from '../../stores/auth';
 import {
   managerClaimDisplayMeta,
   claimOutcomeLabels,
   declineReasonLabels,
-  faultyInspectionLabels,
-  faultyPartStatusLabels,
-  faultyPartStatusTones,
-  faultyReceivedText,
-  faultyToneClasses,
   inspectionResultLabels,
   coverageStanding,
   invoiceLineTypeLabels,
@@ -68,7 +64,10 @@ import { getServiceArtworkUrl } from '../../utils/service-presentation';
 
 const route = useRoute();
 const authStore = useAuthStore();
-const canDecide = computed(() => authStore.userRole === 'SERVICE_MANAGER');
+const canDecide = computed(() => authStore.userRole === 'SERVICE_MANAGER' && authStore.hasPermission('support:resolve'));
+const canRead = computed(() => ['SERVICE_MANAGER', 'ADMIN'].includes(authStore.userRole ?? '') && authStore.hasPermission('support:read_all'));
+const canReadPartEvidence = computed(() => canRead.value && authStore.hasPermission('order:read_related'));
+const sessionKey = computed(() => `${authStore.user?.id ?? ''}:${authStore.userRole ?? ''}:${authStore.token ?? ''}:${[...authStore.permissions].sort().join(',')}`);
 
 const claimId = computed(() => String(route.params.id));
 const claim = ref<WarrantyClaimDetail | null>(null);
@@ -79,10 +78,17 @@ const orderPhotos = ref<OrderEvidenceRecord[]>([]);
 const proofEvidences = ref<WarrantyEvidenceItem[]>([]);
 const modalMode = ref<WarrantyDecisionMode | null>(null);
 const activeTab = ref<'general' | 'history'>('general');
+let activeController: AbortController | null = null;
+let loadGeneration = 0;
+watch(canDecide, (allowed) => { if (!allowed) modalMode.value = null; });
+const partSealLabels = { intact: 'Nguyên vẹn', broken: 'Bị rách', missing: 'Bị mất' } as const;
 
 const meta = computed(() => (claim.value ? managerClaimDisplayMeta(claim.value) : null));
 const detail = computed(() => claim.value?.detail ?? null);
 const visit = computed(() => claim.value?.visit ?? claim.value?.detail.visits?.[0] ?? null);
+const recordedVisits = computed(() => claim.value?.detail.visits ?? []);
+const partObservations = computed(() => claim.value?.originalPartRecords ?? []);
+const partChecks = computed(() => claim.value?.partChecks ?? []);
 const visitProof = computed(() => visit.value?.proof ?? null);
 const proofFaceUrls = computed(() => proofEvidences.value.filter((e) => e.type === 'checkin_face').map((e) => e.url));
 const proofBeforeUrls = computed(() => proofEvidences.value.filter((e) => e.type === 'before').map((e) => e.url));
@@ -96,15 +102,6 @@ const date = (value: string | null | undefined) => formatSupportDate(value);
 const partSourceLabel = (source: string | null) => (source === 'fixhome' ? 'FixHome' : source === 'technician' ? 'Kỹ thuật viên tự mua' : '');
 const safePhotos = (urls: string[] | null | undefined) => (urls ?? []).filter(isSafeEvidenceLink);
 
-const faultyReturnLabel = computed(() => {
-  const request = detail.value?.partRequest;
-  if (!request) return '';
-  if (request.faultyReturnedAt) return `Đã nộp ${date(request.faultyReturnedAt)}`;
-  if (!request.faultyReturnDueAt) return 'Chờ kỹ thuật viên nhận linh kiện thay thế';
-  const overdue = new Date(request.faultyReturnDueAt).getTime() < Date.now();
-  const charged = request.faultyReturnChargedAt ? ', đã trừ ví kỹ thuật viên' : '';
-  return `${overdue ? 'Quá hạn' : 'Hạn'} ${date(request.faultyReturnDueAt)}${charged}`;
-});
 
 /** The one thing a manager is most likely to do next with this claim. */
 const primary = computed<{ mode: WarrantyDecisionMode; label: string } | null>(() => {
@@ -169,7 +166,6 @@ const warrantyLines = computed(() => {
 const faultyWarranty = computed(() => warrantyLines.value.filter((line) => line.faulty));
 
 const faultyLines = computed(() => (detail.value?.originalJob.lines ?? []).filter((line) => line.faulty));
-const partsValue = computed(() => (detail.value?.partRequest?.items ?? []).reduce((sum, item) => sum + (Number(item.unitPrice) || 0) * (item.quantity || 1), 0));
 const showRefund = computed(() => claim.value?.outcomeCode === 'unfixed' || (claim.value?.refundAmount ?? 0) > 0);
 
 const hasProposal = computed(() => !!visit.value?.proposedResult);
@@ -326,48 +322,107 @@ const historySteps = computed<TimelineStep[]>(() => {
 });
 
 // The technician or customer moved the claim on: read it again in place, no skeleton.
-useLiveOrderRefresh(['warranty', 'part'], async () => {
-  if (!claim.value || loading.value) return;
+useLiveOrderRefresh(['warranty'], async () => {
+  if (!claim.value || loading.value || !canRead.value || !authStore.token) return;
+  const controller = new AbortController();
+  activeController?.abort();
+  activeController = controller;
+  const token = authStore.token;
+  const session = sessionKey.value;
+  const generation = ++loadGeneration;
+  const requestedId = claimId.value;
   try {
-    claim.value = await warrantyManagerApi.getDetail(claimId.value);
-  } catch {
-    // A failed background read keeps what is on screen; the next change or reload reads again.
+    const loaded = await warrantyManagerApi.getDetail(requestedId, { accessToken: token, signal: controller.signal });
+    if (!isCurrentRead(generation, requestedId, session, controller)) return;
+    claim.value = loaded;
+    if (canReadPartEvidence.value) void loadPhotos(loaded.order.id, { accessToken: token, signal: controller.signal });
+    else orderPhotos.value = [];
+    void loadProofEvidence(loaded.id, { accessToken: token, signal: controller.signal });
+  } catch (reason) {
+    if (isCurrentRead(generation, requestedId, session, controller) && [401, 403].includes(getHttpStatus(reason) ?? 0)) {
+      clearDetailScope('Bạn không có quyền xem yêu cầu bảo hành.');
+    }
   }
 }, () => claim.value?.order.id);
 
-async function loadProofEvidence(id: string) {
+function isCurrentRead(generation: number, requestedId: string, session: string, controller: AbortController) {
+  return generation === loadGeneration && requestedId === claimId.value && session === sessionKey.value && !controller.signal.aborted;
+}
+
+function clearDetailScope(message = '') {
+  loadGeneration++;
+  activeController?.abort();
+  activeController = null;
+  claim.value = null;
+  orderPhotos.value = [];
+  proofEvidences.value = [];
+  modalMode.value = null;
+  notice.value = '';
+  loading.value = false;
+  error.value = message;
+}
+
+async function loadProofEvidence(id: string, scope: { accessToken: string; signal: AbortSignal }) {
+  const session = sessionKey.value;
   if (!visitProof.value?.proofRequired) {
     proofEvidences.value = [];
     return;
   }
   try {
-    proofEvidences.value = await warrantyManagerApi.listEvidence(id);
-  } catch {
-    proofEvidences.value = [];
+    const evidence = await warrantyManagerApi.listEvidence(id, scope);
+    if (!scope.signal.aborted && session === sessionKey.value && claim.value?.id === id) proofEvidences.value = evidence;
+  } catch (reason) {
+    if (!scope.signal.aborted && session === sessionKey.value && claim.value?.id === id) {
+      if (getHttpStatus(reason) === 401) clearDetailScope('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
+      else proofEvidences.value = [];
+    }
   }
 }
 
 async function load() {
+  activeController?.abort();
+  const controller = new AbortController();
+  activeController = controller;
+  const generation = ++loadGeneration;
+  const token = authStore.token;
+  const session = sessionKey.value;
+  if (!canRead.value || !token) {
+    clearDetailScope('Bạn không có quyền xem yêu cầu bảo hành.');
+    return;
+  }
   loading.value = true;
   error.value = '';
   try {
-    claim.value = await warrantyManagerApi.getDetail(claimId.value);
-    void loadPhotos(claim.value.order.id);
-    void loadProofEvidence(claim.value.id);
+    const loaded = await warrantyManagerApi.getDetail(claimId.value, { accessToken: token, signal: controller.signal });
+    if (!isCurrentRead(generation, claimId.value, session, controller)) return;
+    claim.value = loaded;
+    if (canReadPartEvidence.value) void loadPhotos(claim.value.order.id, { accessToken: token, signal: controller.signal });
+    else orderPhotos.value = [];
+    void loadProofEvidence(claim.value.id, { accessToken: token, signal: controller.signal });
   } catch (reason) {
-    claim.value = null;
-    error.value = getSupportErrorMessage(reason, 'Không thể tải yêu cầu bảo hành. Vui lòng thử lại.');
+    if (!isCurrentRead(generation, claimId.value, session, controller)) return;
+    clearDetailScope([401, 403].includes(getHttpStatus(reason) ?? 0)
+      ? 'Bạn không có quyền xem yêu cầu bảo hành.'
+      : getSupportErrorMessage(reason, 'Không thể tải yêu cầu bảo hành. Vui lòng thử lại.'));
   } finally {
-    loading.value = false;
+    if (generation === loadGeneration && session === sessionKey.value) loading.value = false;
   }
 }
 
-async function loadPhotos(orderId: string) {
+async function loadPhotos(orderId: string, scope: { accessToken: string; signal: AbortSignal }) {
+  if (!canReadPartEvidence.value) {
+    orderPhotos.value = [];
+    return;
+  }
+  const session = sessionKey.value;
   try {
-    const rows = await ordersApi.getEvidence(orderId);
-    if (claim.value?.order.id === orderId) orderPhotos.value = rows.filter((row) => row.type === 'before' || row.type === 'after');
-  } catch {
-    // The page is complete without the photos of the original job.
+    const rows = await ordersApi.getEvidence(orderId, scope);
+    if (!scope.signal.aborted && session === sessionKey.value && claim.value?.order.id === orderId) orderPhotos.value = rows.filter((row) => row.type === 'before' || row.type === 'after');
+  } catch (reason) {
+    if (!scope.signal.aborted && session === sessionKey.value && claim.value?.order.id === orderId) {
+      if (getHttpStatus(reason) === 401) clearDetailScope('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
+      else if (getHttpStatus(reason) === 403) orderPhotos.value = [];
+    }
   }
 }
 
@@ -382,7 +437,11 @@ async function onDone() {
   await load();
 }
 
-onMounted(load);
+watch(() => [claimId.value, sessionKey.value], () => {
+  clearDetailScope();
+  void load();
+}, { immediate: true, flush: 'pre' });
+onUnmounted(() => { loadGeneration++; activeController?.abort(); });
 </script>
 
 <template>
@@ -937,57 +996,50 @@ onMounted(load);
             </ul>
           </div>
 
-          <div v-if="detail.partRequest" class="rounded-xl border border-ink-100 bg-white p-4 shadow-xs sm:p-5" data-testid="warranty-part-card">
-            <h2 class="mb-3 flex items-center gap-2 text-sm font-semibold text-ink-900">
-              <Boxes :size="15" class="text-ink-500" aria-hidden="true" />
-              <span>Linh kiện bảo hành</span>
-            </h2>
-            <div class="space-y-2 text-[13px] text-ink-600">
-              <div v-if="detail.partRequest.faultyInspectionResult" class="flex justify-between gap-2">
-                <span class="text-ink-500">Kết quả kiểm tra (cách cũ)</span>
-                <span class="text-right font-medium text-ink-900">{{ faultyInspectionLabels[detail.partRequest.faultyInspectionResult] }}</span>
-              </div>
-              <div class="flex justify-between gap-2" data-testid="faulty-return-state">
-                <span class="inline-flex items-center gap-1 text-ink-500"><PackageCheck :size="13" /> Nộp linh kiện hỏng</span>
-                <span class="text-right font-medium text-ink-900">{{ faultyReturnLabel }}</span>
-              </div>
-              <div v-if="detail.partRequest.faultyInspectionResult || detail.partRequest.items.some((item) => item.faultyStatus === 'manufacturer_accepted' || item.faultyStatus === 'manufacturer_rejected')" class="flex justify-between gap-2">
-                <span class="text-ink-500">Người trả tiền</span>
-                <span class="font-medium text-ink-900">{{ detail.partRequest.chargeTechnician ? 'Kỹ thuật viên' : 'FixHome' }}</span>
-              </div>
-              <p v-if="detail.partRequest.faultyInspectionNote" class="text-xs text-ink-700 text-pretty">{{ detail.partRequest.faultyInspectionNote }}</p>
-              <ul v-if="detail.partRequest.items.length" class="divide-y divide-ink-100 border-t border-ink-100 pt-2">
-                <li v-for="item in detail.partRequest.items" :key="item.id" class="space-y-1 py-1.5">
-                  <div class="flex justify-between">
-                    <span>{{ item.name }} <span class="font-num text-ink-500">× {{ item.quantity }}</span></span>
-                    <span class="font-num"><FhMoney :amount="item.unitPrice * item.quantity" /></span>
-                  </div>
-                  <div v-if="item.faultyStatus" class="flex flex-wrap items-center gap-2 text-xs">
-                    <span class="inline-flex rounded-[var(--radius-sm)] px-2 py-0.5 font-medium" :class="faultyToneClasses[faultyPartStatusTones[item.faultyStatus]]">{{ faultyPartStatusLabels[item.faultyStatus] }}</span>
-                    <span class="font-num text-ink-600">{{ faultyReceivedText(item) }}</span>
-                  </div>
-                  <p v-if="item.faultyResultNote" class="text-xs text-ink-700 text-pretty">{{ item.faultyResultNote }}</p>
-                </li>
-              </ul>
-              <div v-if="detail.partRequest.items.length" class="flex justify-between border-t border-ink-100 pt-2 font-semibold text-ink-900">
-                <span>Giá trị linh kiện thay thế</span>
-                <span class="font-num"><FhMoney :amount="partsValue" /></span>
-              </div>
-              <div class="grid gap-3 pt-2 sm:grid-cols-2">
-                <div v-if="safePhotos(detail.partRequest.faultyInspectionEvidence).length">
-                  <div class="mb-1 text-xs text-ink-500">Ảnh kiểm tra linh kiện</div>
-                  <WarrantyPhotoStrip :urls="detail.partRequest.faultyInspectionEvidence" label="Ảnh kiểm tra linh kiện hỏng" />
-                </div>
-                <div v-if="safePhotos(detail.partRequest.faultyReturnEvidence).length">
-                  <div class="mb-1 text-xs text-ink-500">Ảnh nộp linh kiện</div>
-                  <WarrantyPhotoStrip :urls="detail.partRequest.faultyReturnEvidence" label="Ảnh nộp linh kiện hỏng" />
-                </div>
-              </div>
-              <p v-if="detail.partRequest.faultyReturnNote" class="text-xs text-ink-700 text-pretty">{{ detail.partRequest.faultyReturnNote }}</p>
-            </div>
-          </div>
         </div>
       </div>
+
+      <SmPartDeclarationsPanel
+        v-if="claim"
+        :key="`${claim.order.id}:${sessionKey}`"
+        :order-id="claim.order.id"
+        :access-token="authStore.token"
+        :session-key="sessionKey"
+        :can-read="canReadPartEvidence"
+      />
+
+      <section v-if="claim.originalPartRecords?.length || claim.partChecks?.length || claim.partSuggestion" class="rounded-xl border border-ink-100 bg-white p-4 shadow-xs sm:p-5" data-testid="warranty-part-observations">
+        <h2 class="mb-3 flex items-center gap-2 text-sm font-semibold text-ink-900"><Package :size="15" class="text-ink-500" aria-hidden="true" />Quan sát linh kiện đã ghi nhận</h2>
+        <p v-if="!partObservations.length && !partChecks.length" class="text-sm text-ink-600">Chưa có bản ghi hoặc kiểm tra linh kiện.</p>
+        <ul v-if="partObservations.length" class="space-y-2 text-sm">
+          <li v-for="part in partObservations" :key="part.id" class="rounded-lg border border-ink-100 p-3">
+            <div class="flex flex-wrap justify-between gap-2"><strong class="text-ink-900">{{ part.name }}<span v-if="part.brandModel" class="font-normal text-ink-600"> · {{ part.brandModel }}</span></strong><span class="text-xs text-ink-600">{{ part.status === 'installed' ? 'Đã lắp' : part.status === 'approved' ? 'Đã duyệt' : part.status === 'not_used' ? 'Không sử dụng' : part.status === 'declared' ? 'Đã khai báo' : 'Chưa rõ trạng thái' }}</span></div>
+            <p class="mt-1 text-xs text-ink-700">Số lượng {{ part.quantity }} · Mã sê-ri gốc: {{ part.noSerial ? 'Không có' : part.serial || 'Chưa ghi nhận' }}</p>
+          </li>
+        </ul>
+        <ul v-if="partChecks.length" class="mt-3 space-y-2 text-sm" aria-label="Quan sát linh kiện tại lượt kiểm tra">
+          <li v-for="(check, index) in partChecks" :key="`${check.declarationId}:${index}`" class="rounded-lg bg-ink-50 px-3 py-2">
+            <p class="text-xs font-medium text-ink-700">{{ partObservations.find((part) => part.id === check.declarationId)?.name || 'Linh kiện đã kiểm tra' }} · Quan sát tại lượt kiểm tra</p>
+            <p class="mt-1 text-xs text-ink-700">Niêm phong {{ partSealLabels[check.sealStatus] ?? 'Chưa rõ' }} · Mã quan sát: {{ check.observedSerial || 'Chưa ghi nhận' }} · Đối chiếu sê-ri: {{ check.serialMatches === true ? 'Khớp' : check.serialMatches === false ? 'Không khớp' : 'Chưa xác định' }}</p>
+          </li>
+        </ul>
+        <p v-if="claim.partSuggestion" class="mt-3 rounded-lg border border-warning-200 bg-warning-50 px-3 py-2 text-xs text-warning-800" role="note">Gợi ý cần xem xét: Backend ghi nhận dữ liệu niêm phong hoặc sê-ri có điểm cần đối chiếu; đây không phải kết luận trách nhiệm.</p>
+      </section>
+
+      <section v-if="claim.detailLoaded" class="rounded-xl border border-ink-100 bg-white p-4 shadow-xs sm:p-5" data-testid="warranty-recorded-visits">
+        <h2 class="mb-3 flex items-center gap-2 text-sm font-semibold text-ink-900"><Wrench :size="15" class="text-ink-500" aria-hidden="true" />Lượt kiểm tra đã ghi nhận</h2>
+        <p v-if="!recordedVisits.length" class="text-sm text-ink-600">Chưa có lượt kiểm tra được ghi nhận.</p>
+        <ol v-else class="space-y-3">
+          <li v-for="(record, index) in recordedVisits" :key="record.id" class="rounded-lg border border-ink-100 p-3 text-sm">
+            <div class="flex flex-wrap justify-between gap-2"><strong class="text-ink-900">Lượt {{ index + 1 }} · {{ record.technician?.fullName || 'Chưa ghi nhận kỹ thuật viên' }}</strong><span class="text-ink-600">{{ visitStatusLabels[record.status] ?? 'Khác' }}</span></div>
+            <p class="mt-1 text-xs text-ink-600">Lịch: {{ date(record.scheduledAt) }} · Có mặt: {{ date(record.checkedInAt) }} · Hoàn tất: {{ date(record.completedAt) }}</p>
+            <p v-if="record.proposedResult" class="mt-1 text-xs text-ink-700">Kết quả đề xuất: {{ resultLabel(record.proposedResult) }}<span v-if="record.notCoveredReasonCode"> · {{ reasonLabel(record.notCoveredReasonCode) }}</span></p>
+            <p v-if="record.findings" class="mt-1 whitespace-pre-line text-sm text-ink-800">{{ record.findings }}</p>
+            <p v-if="record.faultyInvoiceItemIds?.length" class="mt-1 text-xs text-ink-600">Mã hạng mục được báo lỗi: {{ record.faultyInvoiceItemIds.join(', ') }}</p>
+            <p v-if="!record.findings && !record.proposedResult && !record.faultyInvoiceItemIds?.length" class="mt-1 text-xs text-ink-500">Chưa có ghi chú, kết quả hoặc hạng mục lỗi được lưu.</p>
+          </li>
+        </ol>
+      </section>
 
       <div v-show="activeTab === 'history'" class="rounded-xl border border-ink-100 bg-white p-4 shadow-xs sm:p-5">
         <h2 class="mb-4 flex items-center gap-2 text-sm font-semibold text-ink-900">
@@ -1002,6 +1054,7 @@ onMounted(load);
       v-if="claim"
       :claim="modalMode ? claim : null"
       :mode="modalMode"
+      :read-scope="{ accessToken: authStore.token, sessionKey, canRead, active: canDecide && canRead && !!modalMode && !!claim }"
       @close="modalMode = null"
       @done="onDone"
     />

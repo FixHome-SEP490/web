@@ -1,5 +1,3 @@
-import type { FaultyPartStatus, PartRequest, PartRequestItem } from '../api/part-requests.api';
-import { vnDateTimeString } from './vn-time';
 import { formatCurrencyVND, formatDateTimeVN, formatDateVN } from './formatters';
 
 export type WarrantyClaimStatus =
@@ -122,10 +120,18 @@ export function managerClaimDisplayMeta(claim: {
 
 export type InspectionResult = 'covered_workmanship' | 'covered_part' | 'not_covered';
 
+/** Warranty covers workmanship only; `covered_part` stays for claims decided before parts left the platform. */
+export type SelectableInspectionResult = Exclude<InspectionResult, 'covered_part'>;
+
 export const inspectionResultLabels: Record<InspectionResult, string> = {
   covered_workmanship: 'Được bảo hành: lỗi do công sửa chữa',
   covered_part: 'Được bảo hành: lỗi do linh kiện đã thay',
   not_covered: 'Không được bảo hành',
+};
+
+export const selectableInspectionLabels: Record<SelectableInspectionResult, string> = {
+  covered_workmanship: inspectionResultLabels.covered_workmanship,
+  not_covered: inspectionResultLabels.not_covered,
 };
 
 export type NotCoveredReason =
@@ -163,126 +169,6 @@ export const declineReasonLabels: Record<DeclineReason, string> = {
   out_of_area: 'Ngoài khu vực nhận việc (hệ thống kiểm tra)',
   other: 'Lý do khác (quản lý dịch vụ xác nhận)',
 };
-
-/** One faulty part line: where its units are. The same words everywhere a manager or technician reads it. */
-export const faultyPartStatusLabels: Record<FaultyPartStatus, string> = {
-  awaiting: 'Chờ nộp về kho',
-  partial: 'Đã nhận một phần',
-  received: 'Đã nhận, chờ gửi hãng',
-  sent_to_manufacturer: 'Đã gửi hãng',
-  manufacturer_accepted: 'Hãng chấp nhận, lỗi nhà sản xuất',
-  manufacturer_rejected: 'Hãng từ chối, lỗi lắp đặt',
-};
-
-export type FaultyTone = 'neutral' | 'warning' | 'info' | 'success' | 'danger';
-export const faultyPartStatusTones: Record<FaultyPartStatus, FaultyTone> = {
-  awaiting: 'neutral', partial: 'warning', received: 'warning', sent_to_manufacturer: 'info',
-  manufacturer_accepted: 'success', manufacturer_rejected: 'danger',
-};
-
-export const faultyToneClasses: Record<FaultyTone, string> = {
-  neutral: 'bg-ink-100 text-ink-700',
-  warning: 'bg-warning-50 text-warning-800',
-  info: 'bg-info-50 text-info-600',
-  success: 'bg-success-50 text-success-800',
-  danger: 'bg-danger-50 text-danger-800',
-};
-
-type FaultyLine = { quantity: number; faultyStatus?: FaultyPartStatus | null; faultyReceivedQty?: number };
-
-/** "Đã nhận 1/2": how many faulty units the warehouse counted in against what was handed out. */
-export const faultyReceivedText = (line: FaultyLine) => `Đã nhận ${line.faultyReceivedQty ?? 0}/${line.quantity}`;
-
-/** Lines the manager still has something to do with, for the stat tiles and the list filter. */
-export const faultyBucket = (lines: FaultyLine[]): 'waiting' | 'partial' | 'to_ship' | 'at_manufacturer' | 'done' => {
-  const statuses = lines.map((line) => line.faultyStatus ?? 'awaiting');
-  if (statuses.some((status) => status === 'awaiting')) return 'waiting';
-  if (statuses.some((status) => status === 'partial')) return 'partial';
-  if (statuses.some((status) => status === 'received')) return 'to_ship';
-  if (statuses.some((status) => status === 'sent_to_manufacturer')) return 'at_manufacturer';
-  return 'done';
-};
-
-const FAULTY_OPEN: FaultyPartStatus[] = ['awaiting', 'partial'];
-
-export const faultyStatusOf = (item: Pick<PartRequestItem, 'faultyStatus'>): FaultyPartStatus => item.faultyStatus ?? 'awaiting';
-
-/** A replacement returned unused leaves no faulty part to hand in. */
-export const owedFaultyLines = <T extends { usageStatus?: string | null }>(items: T[] | undefined): T[] =>
-  (items ?? []).filter((item) => item.usageStatus !== 'returned');
-
-/** Faulty units the warehouse has not counted in yet. */
-export const faultyMissingUnits = (r: Pick<PartRequest, 'items'>) =>
-  owedFaultyLines(r.items).reduce((sum, item) => sum + (FAULTY_OPEN.includes(faultyStatusOf(item)) ? item.quantity - (item.faultyReceivedQty ?? 0) : 0), 0);
-
-export const isFaultyOverdue = (r: Pick<PartRequest, 'items' | 'faultyReturnDueAt'>) =>
-  !!r.faultyReturnDueAt && new Date(r.faultyReturnDueAt).getTime() < Date.now() && faultyMissingUnits(r) > 0;
-
-export type FaultyListBucket = ReturnType<typeof faultyBucket> | 'overdue';
-export const faultyBucketOf = (r: Pick<PartRequest, 'items' | 'faultyReturnDueAt'>): FaultyListBucket =>
-  (isFaultyOverdue(r) ? 'overdue' : faultyBucket(owedFaultyLines(r.items)));
-
-export const faultyBucketLabels: Record<FaultyListBucket, string> = {
-  overdue: 'Quá hạn nộp', waiting: 'Chờ xác nhận nhận', partial: 'Nhận thiếu', to_ship: 'Chờ gửi hãng', at_manufacturer: 'Đang ở hãng', done: 'Đã có kết quả',
-};
-
-export const faultyBucketTone = (r: Pick<PartRequest, 'items' | 'faultyReturnDueAt'>): string => {
-  const bucket = faultyBucketOf(r);
-  return faultyToneClasses[bucket === 'overdue' ? 'danger' : bucket === 'waiting' ? 'neutral' : bucket === 'at_manufacturer' ? 'info' : bucket === 'done' ? 'success' : 'warning'];
-};
-
-export const faultyProgress = (r: Pick<PartRequest, 'items'>) => {
-  const owed = owedFaultyLines(r.items);
-  const total = owed.reduce((sum, i) => sum + i.quantity, 0);
-  const got = owed.reduce((sum, i) => sum + (i.faultyReceivedQty ?? 0), 0);
-  return { got, total, pct: total ? Math.round((got / total) * 100) : 0 };
-};
-
-export const faultyDueText = (r: Pick<PartRequest, 'items' | 'faultyReturnDueAt' | 'faultyReturnChargedAt'>) => {
-  if (!r.faultyReturnDueAt) return 'Chờ thợ nhận linh kiện thay thế';
-  if (faultyMissingUnits(r) === 0) return 'Đã nhận đủ';
-  const overdue = isFaultyOverdue(r);
-  return `${overdue ? 'Quá hạn nộp' : 'Hạn nộp'} ${vnDateTimeString(r.faultyReturnDueAt)}${overdue && r.faultyReturnChargedAt ? ', đã trừ ví phần chưa nhận' : ''}`;
-};
-
-/** The four steps a faulty part goes through; the first one not done is the current step. */
-export const faultySteps = (r: Pick<PartRequest, 'items' | 'faultyReturnedAt'>) => {
-  const all = owedFaultyLines(r.items).map(faultyStatusOf);
-  const counted = all.every((s) => !FAULTY_OPEN.includes(s));
-  const sent = all.every((s) => ['sent_to_manufacturer', 'manufacturer_accepted', 'manufacturer_rejected'].includes(s));
-  const judged = all.every((s) => ['manufacturer_accepted', 'manufacturer_rejected'].includes(s));
-  const flags = [!!r.faultyReturnedAt || counted, counted, sent, judged];
-  const current = flags.findIndex((done) => !done);
-  return ['Thợ nộp', 'Kho nhận', 'Gửi hãng', 'Kết quả hãng'].map((label, index) => ({ label, done: flags[index], current: index === current }));
-};
-
-export type FaultyHistoryEntry = { id: string; at: string; action: string; description: string; partName?: string; quantity?: number; tone: FaultyTone };
-
-/** Timeline built from the timestamps already on the request and its lines, newest first. */
-export const buildFaultyHistory = (r: PartRequest): FaultyHistoryEntry[] => {
-  const out: FaultyHistoryEntry[] = [];
-  if (r.faultyReturnedAt) out.push({ id: 'returned', at: r.faultyReturnedAt, action: 'Thợ báo đã nộp linh kiện hỏng', description: 'Chờ kho đếm và xác nhận nhận.', tone: 'info' });
-  for (const item of r.items) {
-    const name = item.partNameSnapshot;
-    if (item.faultyReceivedAt && (item.faultyReceivedQty ?? 0) > 0) {
-      out.push({ id: `recv-${item.id}`, at: item.faultyReceivedAt, action: 'Kho xác nhận đã nhận', description: faultyReceivedText(item), partName: name, quantity: item.faultyReceivedQty, tone: 'success' });
-    }
-    if (item.faultySentAt) out.push({ id: `sent-${item.id}`, at: item.faultySentAt, action: 'Đã gửi hãng', description: 'Chờ hãng phán quyết.', partName: name, quantity: item.faultyReceivedQty, tone: 'info' });
-    if (item.faultyResolvedAt) {
-      const ok = item.faultyStatus === 'manufacturer_accepted';
-      out.push({ id: `done-${item.id}`, at: item.faultyResolvedAt, action: ok ? 'Hãng chấp nhận (lỗi nhà sản xuất)' : 'Hãng từ chối (lỗi lắp đặt)', description: item.faultyResultNote || '', partName: name, tone: ok ? 'success' : 'danger' });
-    }
-  }
-  if (r.faultyInspectedAt) out.push({ id: 'inspected', at: r.faultyInspectedAt, action: 'Kết luận kiểm tra', description: r.faultyInspectionNote || '', tone: 'neutral' });
-  if (r.faultyReturnChargedAt) out.push({ id: 'charged', at: r.faultyReturnChargedAt, action: 'Quá hạn nộp, đã trừ ví', description: 'Giá linh kiện chưa nhận được trừ vào ví thợ; kho nhận sẽ hoàn lại phần tương ứng.', tone: 'danger' });
-  return out.sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime());
-};
-
-export const faultyInspectionLabels = {
-  manufacturer: 'Lỗi nhà sản xuất, FixHome chịu',
-  installation: 'Do lắp đặt, kỹ thuật viên trả tiền',
-  undetermined: 'Không xác định, FixHome chịu',
-} as const;
 
 export const invoiceLineTypeLabels: Record<string, string> = { labor: 'Tiền công', parts_equipment: 'Linh kiện, vật tư' };
 export const paymentStatusLabels: Record<string, string> = { paid: 'Đã thanh toán', unpaid: 'Chưa thanh toán', refunded: 'Đã hoàn tiền' };
@@ -369,22 +255,11 @@ export function customerNextStep(claim: {
   }
 }
 
-type PartRequestLike = { status?: string | null; items?: { usageStatus?: string | null }[] | null } | null;
-
-/** The free replacement part is still to be received, or received but not yet declared fitted or returned. */
-export function claimPartsPending(claim: { partRequest?: PartRequestLike }): boolean {
-  const request = claim.partRequest;
-  if (!request || String(request.status).toLowerCase() === 'cancelled') return false;
-  const received = ['received', 'completed'].includes(String(request.status).toLowerCase());
-  return !received || !!request.items?.some((item) => item.usageStatus === 'pending');
-}
-
 /** What the technician should do next, or who the claim is waiting for. */
 export function technicianNextStep(claim: {
   status: string;
   customerResponse?: 'agreed' | 'disputed' | null;
   visit?: { scheduledAt?: string | null; status?: string } | null;
-  partRequest?: PartRequestLike;
 }): NextStep {
   const step = (title: string, text: string, tone: ClaimTone, urgent = false): NextStep => ({ title, text, tone, urgent });
   switch (claim.status) {
@@ -397,9 +272,7 @@ export function technicianNextStep(claim: {
         : step('Đến kiểm tra đúng lịch', when ? `Lịch kiểm tra: ${when}.` : 'Chưa có lịch kiểm tra.', 'info', true);
     }
     case 'in_progress':
-      return claimPartsPending(claim)
-        ? step('Nhận linh kiện thay thế', 'Nhận linh kiện, khai đã lắp hoặc trả lại, rồi mới báo xong.', 'warning', true)
-        : step('Báo đã bảo hành xong', 'Sửa lại cho khách rồi báo để khách xác nhận.', 'repair', true);
+      return step('Báo đã bảo hành xong', 'Sửa lại cho khách rồi báo để khách xác nhận.', 'repair', true);
     case 'inspected':
       return step('Chờ quản lý dịch vụ duyệt', 'Bạn chưa cần làm gì.', 'neutral');
     case 'awaiting_customer':

@@ -13,7 +13,7 @@ import { toast } from 'vue-sonner';
 import NotificationSemanticIcon from './NotificationSemanticIcon.vue';
 import { useAuthStore } from '../../stores/auth';
 import { useNotificationsStore } from '../../stores/notifications.store';
-import { resolveCustomerNotificationPath, resolvePartRequestServiceOrderId, getNotificationCategory, type NotificationItem } from '../../api/notifications.api';
+import { resolveCustomerNotificationPath, getNotificationCategory, type NotificationItem } from '../../api/notifications.api';
 import { vnRelativeTime } from '../../utils/vn-time';
 
 const router = useRouter();
@@ -129,12 +129,6 @@ const handleItemClick = async (item: NotificationItem) => {
       router.push('/tech/profile');
       return;
     }
-    if (itemType === 'PART_REQUEST_READY') {
-      const orderId = await resolvePartRequestServiceOrderId(item);
-      if (orderId) router.push(`/tech/jobs/${encodeURIComponent(orderId)}`);
-      else toast.error('Không mở được máy liên quan. Vui lòng tải lại thông báo và thử lại.');
-      return;
-    }
     if (refType === 'CONVERSATION' || itemType.includes('CHAT') || item.message?.toLowerCase().includes('tin nhắn')) {
       router.push('/tech/messages');
       return;
@@ -143,7 +137,7 @@ const handleItemClick = async (item: NotificationItem) => {
       router.push('/tech/invitations');
       return;
     }
-    if (refType === 'VISIT_GROUP' || refType === 'PART_REQUEST') {
+    if (refType === 'VISIT_GROUP') {
       router.push('/tech/jobs');
       return;
     }
@@ -175,14 +169,6 @@ const handleItemClick = async (item: NotificationItem) => {
     }
     if (itemType.startsWith('CHECKIN_FACE_')) {
       router.push('/console/checkin-faces');
-      return;
-    }
-    if (role === 'SERVICE_MANAGER' && itemType === 'PART_RETURN_DECLARED') {
-      router.push('/console/part-returns');
-      return;
-    }
-    if (refType.includes('PART_REQUEST') || itemType.startsWith('PART_REQUEST')) {
-      router.push('/console/part-requests');
       return;
     }
     if (role === 'SERVICE_MANAGER' && (itemType.includes('CANCEL') || itemType.includes('DISPUTE'))) {
@@ -217,10 +203,6 @@ const handleItemClick = async (item: NotificationItem) => {
   const customerPath = await resolveCustomerNotificationPath(item);
   if (customerPath) {
     router.push(customerPath);
-    return;
-  }
-  if (itemType === 'PART_REQUEST_READY') {
-    toast.error('Không mở được thiết bị liên quan. Vui lòng tải lại thông báo và thử lại.');
     return;
   }
 
@@ -407,7 +389,7 @@ const handleViewAll = () => {
                     v-if="item.referenceId"
                     class="inline-flex items-center gap-1 font-medium text-brand-700 group-hover:underline"
                   >
-                    {{ item.type?.toUpperCase() === 'PART_RETURN_DECLARED' ? 'Mở trang hoàn trả' : item.type?.toUpperCase() === 'PART_REQUEST_READY' ? 'Xem máy và linh kiện' : 'Xem chi tiết' }}
+                    Xem chi tiết
                     <ExternalLink :size="10" />
                   </span>
                 </div>

@@ -43,6 +43,7 @@ vi.mock('../src/stores/auth', () => ({
     fetchProfile: vi.fn(),
   }),
 }));
+vi.mock('../src/components/account/ContactVerificationCard.vue', () => ({ default: { template: '<div />' } }));
 vi.mock('../src/components/account/ChangePasswordCard.vue', () => ({ default: { template: '<div />' } }));
 vi.mock('../src/components/account/ReputationCard.vue', () => ({ default: { template: '<div />' } }));
 
@@ -84,7 +85,7 @@ const stubs = {
     emits: ['click'],
     template: '<button :disabled="disabled" @click="$emit(\'click\', $event)"><slot /></button>',
   },
-  FhConfirmDialog: true,
+  FhConfirmDialog: false,
   FhSkeleton: { template: '<div data-testid="skeleton" />' },
   MapTilerMap: true,
   'router-link': { props: ['to'], template: '<a :href="to"><slot /></a>' },
@@ -160,9 +161,16 @@ describe('Hồ sơ kỹ thuật viên: bố cục gọn', () => {
     technicianProfileApi.updateMyProfile.mockRejectedValueOnce(new Error('Save failed'));
     await buttonsWith(wrapper, 'Lưu thay đổi')[0].trigger('click');
     await flushPromises();
+    const consent = document.querySelector('[role="dialog"] input[type="checkbox"]') as HTMLInputElement;
+    consent.checked = true;
+    consent.dispatchEvent(new Event('change', { bubbles: true }));
+    await flushPromises();
+    const confirm = Array.from(document.querySelectorAll('[role="dialog"] button')).find((b) => b.textContent?.includes('Đồng ý và tiếp tục')) as HTMLButtonElement;
+    confirm.click();
+    await flushPromises();
     expect(wrapper.get('.profile-save').text()).toContain('Có thay đổi chưa lưu');
     technicianProfileApi.updateMyProfile.mockResolvedValueOnce({ ...PROFILE, bio: 'Giới thiệu mới' });
-    await buttonsWith(wrapper, 'Lưu thay đổi')[0].trigger('click');
+    confirm.click();
     await flushPromises();
     expect(wrapper.get('.profile-save').text()).toContain('Không có thay đổi chưa lưu');
     wrapper.unmount();

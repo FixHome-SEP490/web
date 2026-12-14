@@ -165,7 +165,7 @@ describe('TechnicianWarrantyActionModal', () => {
 
   it('demands evidence and a reason code for a not-covered proposal', async () => {
     const wrapper = mountModal('propose');
-    await wrapper.findAll('input[type="radio"]')[2].setValue();
+    await wrapper.findAll('input[type="radio"]')[1].setValue();
     await wrapper.get('#warranty-findings').setValue('Khách tự tháo lắp van sau khi sửa');
     await submitButton(wrapper).trigger('click');
     expect(apiClientMock.post).not.toHaveBeenCalled();
@@ -176,10 +176,10 @@ describe('TechnicianWarrantyActionModal', () => {
 
   it('BUG 157: tells the technician a workmanship fault needs no manager review', async () => {
     const wrapper = mountModal('propose');
-    expect(wrapper.text()).toContain('Quản lý dịch vụ sẽ duyệt');
-    await wrapper.findAll('input[type="radio"]')[0].setValue();
     expect(wrapper.text()).toContain('không cần quản lý dịch vụ duyệt');
-    expect(wrapper.text()).not.toContain('Quản lý dịch vụ sẽ duyệt');
+    await wrapper.findAll('input[type="radio"]')[1].setValue();
+    expect(wrapper.text()).toContain('Quản lý dịch vụ sẽ duyệt');
+    expect(wrapper.text()).not.toContain('không cần quản lý dịch vụ duyệt');
     wrapper.unmount();
   });
 
@@ -197,39 +197,6 @@ describe('TechnicianWarrantyActionModal', () => {
     wrapper.unmount();
   });
 
-  it('asks which part is faulty and demands a photo of it when FixHome would pay for it', async () => {
-    const withParts = claim({ order: { ...claim().order, partLines: [{ id: 'line-1', name: 'Tụ khởi động', quantity: 2, partSource: 'fixhome' }] } });
-    const wrapper = mount(TechnicianWarrantyActionModal, { props: { claim: withParts, mode: 'propose' }, attachTo: document.body });
-    expect((wrapper.findAll('input[type="radio"]')[1].element as HTMLInputElement).checked).toBe(true);
-    expect(wrapper.get('[data-testid="faulty-lines"]').text()).toContain('Tụ khởi động');
-    await wrapper.get('#warranty-findings').setValue('Linh kiện bị nứt ở mối ghép');
-    expect(wrapper.text()).toContain('bắt buộc');
-
-    await submitButton(wrapper).trigger('click');
-    expect(apiClientMock.post).not.toHaveBeenCalled();
-    expect(wrapper.text()).toContain('Chọn ít nhất một linh kiện bị hỏng');
-
-    await wrapper.get('input[type="checkbox"]').setValue(true);
-    await submitButton(wrapper).trigger('click');
-    expect(apiClientMock.post).not.toHaveBeenCalled();
-    expect(wrapper.text()).toContain('ảnh linh kiện hỏng');
-    wrapper.unmount();
-  });
-
-  it('lets the technician say how many of a x3 line are faulty and refuses more than were used', async () => {
-    const withParts = claim({ order: { ...claim().order, partLines: [{ id: 'line-1', name: 'Tụ khởi động', quantity: 3, partSource: 'fixhome' }] } });
-    const wrapper = mount(TechnicianWarrantyActionModal, { props: { claim: withParts, mode: 'propose' }, attachTo: document.body });
-    expect(wrapper.find('[data-testid="faulty-quantity"]').exists()).toBe(false);
-    await wrapper.get('input[type="checkbox"]').setValue(true);
-    const count = wrapper.get('[data-testid="faulty-quantity"] input');
-    await count.setValue(4);
-    await wrapper.get('#warranty-findings').setValue('Linh kiện bị nứt ở mối ghép');
-    await submitButton(wrapper).trigger('click');
-    expect(apiClientMock.post).not.toHaveBeenCalled();
-    expect(wrapper.text()).toContain('Số cái bị hỏng phải từ 1');
-    wrapper.unmount();
-  });
-
   it('lets the technician tick which warranty lines are faulty, with the labor lines ready for a workmanship fault', async () => {
     const lines = [
       { id: 'cov-labor', kind: 'labor', name: 'Việc 1', invoiceItemId: 'it-labor', quantity: 1, warrantyDays: 30, expiresAt: '2030-01-01T00:00:00Z', status: 'active', eligible: true },
@@ -238,7 +205,8 @@ describe('TechnicianWarrantyActionModal', () => {
     ] as unknown as NonNullable<StaffWarrantyClaim['order']['warrantyLines']>;
     apiClientMock.post.mockResolvedValue({ data: { data: claim({ status: 'inspected' }) } });
     const wrapper = mount(TechnicianWarrantyActionModal, { props: { claim: claim({ order: { ...claim().order, warrantyLines: lines } }), mode: 'propose' }, attachTo: document.body });
-    expect(wrapper.get('[data-testid="covered-lines"]').text()).toContain('Bạc đạn quạt trần');
+    expect(wrapper.get('[data-testid="covered-lines"]').text()).toContain('Việc 1');
+    expect(wrapper.get('[data-testid="covered-lines"]').text()).not.toContain('Bạc đạn quạt trần');
     expect(wrapper.get('[data-testid="covered-lines"]').text()).not.toContain('Đã hết hạn lúc gửi');
 
     // A workmanship fault starts from the labor lines.
@@ -249,19 +217,6 @@ describe('TechnicianWarrantyActionModal', () => {
     await flushPromises();
     expect(apiClientMock.post).toHaveBeenLastCalledWith('/warranty-claims/claim-1/propose', { result: 'covered_workmanship', coveredCoverageIds: ['cov-labor'], findings: 'Mối nối bị lỏng do lắp chưa chặt' });
 
-    // A part fault starts from none; the technician must name a part and how many are faulty.
-    await wrapper.findAll('input[type="radio"]')[1].setValue();
-    expect(wrapper.findAll('[data-testid="covered-lines"] input[type="checkbox"]').every((box) => !(box.element as HTMLInputElement).checked)).toBe(true);
-    apiClientMock.post.mockClear();
-    await submitButton(wrapper).trigger('click');
-    expect(apiClientMock.post).not.toHaveBeenCalled();
-    expect(wrapper.text()).toContain('Chọn ít nhất một hạng mục bảo hành bị lỗi');
-    wrapper.unmount();
-  });
-
-  it('cannot propose a part fault when the original job had no part', async () => {
-    const wrapper = mountModal('propose');
-    expect(wrapper.get('[data-testid="faulty-lines"]').text()).toContain('Đơn gốc không có linh kiện');
     wrapper.unmount();
   });
 
@@ -303,32 +258,6 @@ describe('TechnicianWarrantyPage', () => {
     await flushPromises();
     return wrapper;
   };
-
-  it('offers a way to collect the warranty part while it is still at the warehouse', async () => {
-    const part = (status: string) => ({ id: `pr-${status}`, status, faultyReturnDueAt: null, faultyReturnedAt: null, faultyReturnChargedAt: null, faultyInspectionResult: null, chargeTechnician: false });
-    const wrapper = await mountPage([
-      claim({ id: 'r', status: 'in_progress', partRequest: part('ready') } as Partial<StaffWarrantyClaim>),
-      claim({ id: 'x', status: 'in_progress', partRequest: part('received') } as Partial<StaffWarrantyClaim>),
-    ]);
-    expect(wrapper.find('[data-testid="warranty-part-pickup-r"]').text()).toContain('Nhận linh kiện bảo hành');
-    expect(wrapper.find('[data-testid="warranty-part-pickup-x"]').exists()).toBe(false);
-  });
-
-  it('blocks "report done" while the replacement part is not declared, and lists the todo group by urgency', async () => {
-    const part = (status: string, usageStatus = 'pending') => ({ id: `pr-${status}`, status, faultyReturnDueAt: null, faultyReturnedAt: null, faultyReturnChargedAt: null, faultyInspectionResult: null, chargeTechnician: false, items: [{ id: 'i', name: 'Van', quantity: 1, usageStatus }] });
-    const wrapper = await mountPage([
-      claim({ id: 'late', status: 'accepted', visit: visit({ scheduledAt: '2026-10-05T03:00:00.000Z' }) }),
-      claim({ id: 'soon', status: 'accepted', visit: visit({ scheduledAt: '2026-10-01T03:00:00.000Z' }) }),
-      claim({ id: 'new', status: 'submitted' }),
-      claim({ id: 'wait', status: 'in_progress', partRequest: part('received') } as Partial<StaffWarrantyClaim>),
-      claim({ id: 'free', status: 'in_progress', partRequest: part('received', 'used') } as Partial<StaffWarrantyClaim>),
-    ]);
-    const ids = wrapper.findAll('li[data-testid^="warranty-claim-"]').map((row) => row.attributes('data-testid'));
-    expect(ids).toEqual(['warranty-claim-new', 'warranty-claim-soon', 'warranty-claim-late', 'warranty-claim-wait', 'warranty-claim-free']);
-    const done = (id: string) => wrapper.get(`[data-testid="warranty-claim-${id}"]`).findAll('button').find((b) => b.text().includes('Báo đã bảo hành xong'))!;
-    expect(done('wait').attributes('disabled')).toBeDefined();
-    expect(done('free').attributes('disabled')).toBeUndefined();
-  });
 
   it('groups claims and offers the next step for each status', async () => {
     const wrapper = await mountPage([

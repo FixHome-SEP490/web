@@ -527,7 +527,7 @@ function invoiceSummaryRow(item: Visit['items'][number]) {
     lines.push({ id: line.id, description: line.description, quantity: line.quantity, unitPrice, lineTotal });
   }
   const fees: Array<{ label: string; amount: number }> = [];
-  for (const [field, label] of [['shippingFee', 'Phí giao linh kiện'], ['technicianPartWarrantyFeeTotal', 'Phí bảo hành linh kiện']] as const) {
+  for (const [field, label] of [['technicianPartWarrantyFeeTotal', 'Phí bảo hành linh kiện']] as const) {
     if (invoice[field] == null) continue;
     const fee = billingAmount(invoice[field]);
     if (fee === null) return unknown;

@@ -64,7 +64,7 @@ export interface CallInviteResult {
  */
 export type OrderChangeKind =
   | 'order' | 'status' | 'invoice' | 'quotation' | 'additional_cost' | 'cash'
-  | 'evidence' | 'arrival' | 'part' | 'warranty' | 'assignment';
+  | 'evidence' | 'arrival' | 'warranty' | 'assignment';
 
 /** An order changed on the server, after the write committed. */
 export interface OrderUpdatedEvent {

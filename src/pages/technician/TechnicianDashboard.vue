@@ -246,8 +246,9 @@ const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible
           </div>
           <div class="flex items-center gap-1.5 px-3 py-1.5 bg-ink-50 rounded-xl border border-ink-200/70 text-ink-700 font-medium">
             <Star :size="14" class="text-warning-500 fill-warning-500 shrink-0" />
-            <strong class="font-bold text-ink-900 font-num">{{ hasRating(profile.averageRating, profile.ratingCount) ? ratingLabel(profile.averageRating, profile.ratingCount) : 'Chưa có đánh giá' }}</strong>
-            <span v-if="profile.ratingCount" class="text-ink-400 text-xs">({{ profile.ratingCount }})</span>
+            <strong class="font-bold text-ink-900 font-num">{{ hasRating(profile.averageRating, profile.ratingCount, profile.initialRating) ? ratingLabel(profile.averageRating, profile.ratingCount, profile.initialRating) : 'Chưa có đánh giá' }}</strong>
+            <span v-if="profile.ratingCount || profile.initialRating === 5" class="text-ink-400 text-xs">({{ profile.ratingCount }} đánh giá)</span>
+            <span v-if="profile.initialRating === 5" class="text-xs text-ink-600">Thợ mới · Điểm khởi tạo</span>
           </div>
           <div class="flex items-center gap-1.5 px-3 py-1.5 bg-ink-50 rounded-xl border border-ink-200/70 text-ink-700 font-medium">
             <span>Tin cậy</span>

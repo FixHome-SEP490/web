@@ -46,16 +46,15 @@ export function createTechnicianFailedRepairPort(): FailedRepairPort {
         || (input.note !== undefined && (typeof input.note !== 'string' || input.note.length > 500))
         || input.photoEvidenceIds.length > 3 || new Set(input.photoEvidenceIds).size !== input.photoEvidenceIds.length
         || input.photoEvidenceIds.some(photo => typeof photo !== 'string' || !photo.trim())
-        || input.parts.length > 20 || new Set(input.parts.map(part => part.partRequestId)).size !== input.parts.length
-        || input.parts.some(part => !part.partRequestId.trim() || !['installed', 'returned'].includes(part.outcome))) {
-        throw new FailedRepairReportError('Chọn lý do, tối đa 3 ảnh và tình trạng của từng linh kiện.', false, false);
+      ) {
+        throw new FailedRepairReportError('Chọn lý do và tối đa 3 ảnh.', false, false);
       }
       const previous = pending.get(id);
       if (previous && JSON.stringify(previous) !== JSON.stringify(input)) {
         throw new FailedRepairReportError('Nội dung báo cáo đã khóa. Hãy kiểm tra kết quả trước khi thay đổi.', true, true);
       }
       if (confirmed.has(id)) return;
-      const body = previous ?? { ...input, photoEvidenceIds: [...input.photoEvidenceIds], parts: input.parts.map(part => ({ ...part })) };
+      const body = previous ?? { ...input, photoEvidenceIds: [...input.photoEvidenceIds] };
       pending.set(id, body);
       await send(id, body);
     },

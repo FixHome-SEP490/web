@@ -36,6 +36,7 @@ import {
   type TechnicianWarrantyStat,
 } from '../../api/warranty-claims.api';
 import { useAuthStore } from '../../stores/auth';
+import { getHttpStatus } from '../../api/client';
 import { formatDateTimeVN } from '../../utils/formatters';
 import {
   managerClaimDisplayMeta,
@@ -49,7 +50,9 @@ import { pageItems } from '../../utils/pagination';
 import { getServiceArtworkUrl } from '../../utils/service-presentation';
 
 const authStore = useAuthStore();
-const canDecide = computed(() => authStore.userRole === 'SERVICE_MANAGER');
+const canDecide = computed(() => authStore.userRole === 'SERVICE_MANAGER' && authStore.hasPermission('support:resolve'));
+const canReadConsole = computed(() => ['SERVICE_MANAGER', 'ADMIN'].includes(authStore.userRole ?? '') && authStore.hasPermission('support:read_all'));
+const sessionKey = computed(() => `${authStore.user?.id ?? ''}:${authStore.userRole ?? ''}:${authStore.token ?? ''}:${[...authStore.permissions].sort().join(',')}`);
 
 const tab = ref<'queue' | 'rates'>('queue');
 const claims = ref<StaffWarrantyClaim[]>([]);
@@ -72,6 +75,7 @@ function onArtworkError(id: string) {
 
 const modalClaim = ref<StaffWarrantyClaim | null>(null);
 const modalMode = ref<WarrantyDecisionMode | null>(null);
+watch(canDecide, (allowed) => { if (!allowed) { modalClaim.value = null; modalMode.value = null; } });
 
 const stats = ref<TechnicianWarrantyStat[]>([]);
 const statsLoading = ref(false);
@@ -197,8 +201,40 @@ watch([statsSearchQuery, windowDays, statsLimit], () => {
 });
 
 let latestRequest = 0;
+let activeController: AbortController | null = null;
+let statsController: AbortController | null = null;
+let statsGeneration = 0;
+let searchTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearSessionData(message = '') {
+  latestRequest++;
+  statsGeneration++;
+  activeController?.abort();
+  statsController?.abort();
+  activeController = null;
+  statsController = null;
+  claims.value = [];
+  total.value = 0;
+  stats.value = [];
+  statsError.value = message;
+  error.value = message;
+  modalClaim.value = null;
+  modalMode.value = null;
+  actionError.value = '';
+  notice.value = '';
+  loading.value = false;
+  statsLoading.value = false;
+}
 
 async function loadQueue(quiet = false) {
+  if (!canReadConsole.value || !authStore.token) {
+    clearSessionData('Bạn không có quyền xem yêu cầu bảo hành.');
+    return;
+  }
+  activeController?.abort();
+  const controller = new AbortController();
+  activeController = controller;
+  const token = authStore.token;
   const requestId = ++latestRequest;
   if (!quiet) loading.value = true;
   error.value = '';
@@ -209,29 +245,55 @@ async function loadQueue(quiet = false) {
       status: statusFilter.value || undefined,
       declineReview: reviewOnly.value ? 'pending' : undefined,
       technicianId: technicianFilter.value?.id,
-    });
+      search: searchQuery.value.trim().slice(0, 100) || undefined,
+    }, { accessToken: token, signal: controller.signal });
     if (requestId !== latestRequest) return;
     claims.value = result.data;
     total.value = result.meta.total;
   } catch (reason) {
     if (requestId !== latestRequest) return;
-    claims.value = [];
-    total.value = 0;
-    error.value = getSupportErrorMessage(reason, 'Không thể tải danh sách yêu cầu bảo hành. Vui lòng thử lại.');
+    if ([401, 403].includes(getHttpStatus(reason) ?? 0)) clearSessionData('Bạn không có quyền xem yêu cầu bảo hành.');
+    else {
+      claims.value = [];
+      total.value = 0;
+      error.value = getSupportErrorMessage(reason, 'Không thể tải danh sách yêu cầu bảo hành. Vui lòng thử lại.');
+      modalClaim.value = null;
+      modalMode.value = null;
+    }
   } finally {
     if (requestId === latestRequest) loading.value = false;
   }
 }
 
 async function loadStats() {
+  statsController?.abort();
+  const controller = new AbortController();
+  statsController = controller;
+  const generation = ++statsGeneration;
+  const token = authStore.token;
+  const session = sessionKey.value;
+  if (!canReadConsole.value || !token) {
+    stats.value = [];
+    statsLoading.value = false;
+    statsError.value = 'Bạn không có quyền xem thống kê bảo hành.';
+    return;
+  }
   statsLoading.value = true;
   statsError.value = '';
   try {
-    stats.value = await warrantyManagerApi.technicianStats(windowDays.value);
+    const rows = await warrantyManagerApi.technicianStats(windowDays.value, { accessToken: token, signal: controller.signal });
+    if (generation !== statsGeneration || session !== sessionKey.value || controller.signal.aborted) return;
+    stats.value = rows;
   } catch (reason) {
+    if (generation !== statsGeneration || session !== sessionKey.value || controller.signal.aborted) return;
+    if ([401, 403].includes(getHttpStatus(reason) ?? 0)) {
+      clearSessionData('Bạn không có quyền xem thống kê bảo hành.');
+      return;
+    }
+    stats.value = [];
     statsError.value = getSupportErrorMessage(reason, 'Không thể tải thống kê tỷ lệ bảo hành. Vui lòng thử lại.');
   } finally {
-    statsLoading.value = false;
+    if (generation === statsGeneration && session === sessionKey.value) statsLoading.value = false;
   }
 }
 
@@ -265,20 +327,7 @@ const resetQueueFilters = () => {
   reviewOnly.value = false;
 };
 
-const filteredClaims = computed(() => {
-  let list = claims.value;
-  const q = searchQuery.value.trim().toLowerCase();
-  if (q) {
-    list = list.filter((c) =>
-      c.order.code.toLowerCase().includes(q) ||
-      c.id.toLowerCase().includes(q) ||
-      c.order.customerName.toLowerCase().includes(q) ||
-      c.order.serviceName.toLowerCase().includes(q) ||
-      (c.technician?.fullName || '').toLowerCase().includes(q),
-    );
-  }
-  return list;
-});
+const filteredClaims = computed(() => claims.value);
 
 const pageFrom = computed(() => (total.value === 0 ? 0 : (page.value - 1) * limit + 1));
 const pageTo = computed(() => Math.min(page.value * limit, total.value));
@@ -314,7 +363,21 @@ watch([statusFilter, reviewOnly, technicianFilter], () => {
   if (page.value !== 1) page.value = 1;
   else void loadQueue();
 });
+watch(searchQuery, () => {
+  if (searchTimer) clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => {
+    if (page.value !== 1) page.value = 1;
+    else void loadQueue();
+  }, 300);
+});
 watch(page, () => void loadQueue());
+watch(sessionKey, () => {
+  clearSessionData();
+  if (canReadConsole.value && authStore.token) {
+    if (tab.value === 'rates') void loadStats();
+    else void loadQueue();
+  }
+}, { flush: 'pre' });
 watch(tab, (next) => {
   if (next === 'rates' && !stats.value.length && !statsLoading.value) void loadStats();
 });
@@ -326,11 +389,18 @@ onMounted(() => {
   }
 });
 onUnmounted(() => {
+  latestRequest++;
+  statsGeneration++;
+  activeController?.abort();
+  statsController?.abort();
+  modalClaim.value = null;
+  modalMode.value = null;
+  if (searchTimer) clearTimeout(searchTimer);
   if (typeof window !== 'undefined') {
     window.removeEventListener('click', onDocumentClick);
   }
 });
-useLiveOrderRefresh(['warranty', 'part'], () => { if (tab.value === 'queue') void loadQueue(true); });
+useLiveOrderRefresh(['warranty'], () => { if (tab.value === 'queue') void loadQueue(true); });
 </script>
 
 <template>
@@ -444,7 +514,7 @@ useLiveOrderRefresh(['warranty', 'part'], () => { if (tab.value === 'queue') voi
             <input
               v-model="searchQuery"
               type="search"
-              placeholder="Tìm trong trang này theo mã đơn, khách hàng, kỹ thuật viên..."
+              placeholder="Tìm theo mã đơn, khách hàng, kỹ thuật viên..."
               class="w-full rounded-xl border border-ink-200 bg-white py-2 pl-9 pr-3 text-sm text-ink-900 placeholder:text-ink-400 focus:border-brand-500 focus:outline-none focus:ring-1 focus:ring-brand-500 transition-colors"
             />
             <Search :size="15" class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-400" />
@@ -1143,6 +1213,7 @@ useLiveOrderRefresh(['warranty', 'part'], () => { if (tab.value === 'queue') voi
     <WarrantyDecisionModal
       :claim="modalClaim"
       :mode="modalMode"
+      :read-scope="{ accessToken: authStore.token, sessionKey, canRead: canReadConsole, active: canDecide && canReadConsole && !!modalClaim && !!modalMode }"
       @close="modalClaim = null; modalMode = null"
       @done="onDone"
     />

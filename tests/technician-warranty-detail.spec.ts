@@ -187,95 +187,11 @@ describe('technician warranty claim page', () => {
     expect(wrapper.find('[data-testid="warranty-claim-detail"]').exists()).toBe(true);
   });
 
-  it('shows the deadline for the faulty part and reports it back, then waits for the warehouse to count it in', async () => {
-    const received = { id: 'pr-1', status: 'received', faultyReturnDueAt: '2099-01-01T00:00:00.000Z', faultyReturnedAt: null, faultyReturnChargedAt: null, faultyInspectionResult: null, chargeTechnician: false };
-    const wrapper = await mountPage(claim({ status: 'in_progress', partRequest: received }));
-    expect(wrapper.get('[data-testid="faulty-part-return"]').text()).toContain('Hạn nộp');
-
-    apiClientMock.post.mockResolvedValueOnce({ data: { data: { id: 'pr-1' } } });
-    apiClientMock.get.mockResolvedValueOnce({ data: { data: claim({ status: 'in_progress', partRequest: { ...received, faultyReturnedAt: '2026-11-05T08:00:00.000Z' } }) } });
-    await button(wrapper, 'Đã nộp linh kiện hỏng')!.trigger('click');
-    await wrapper.get('#faulty-return-note').setValue(' Đã giao thủ kho ');
-    await wrapper.get('[data-testid="faulty-return-form"]').trigger('submit');
-    await flushPromises();
-
-    expect(apiClientMock.post).toHaveBeenCalledWith('/part-requests/pr-1/faulty-return', { note: 'Đã giao thủ kho' });
-    expect(wrapper.get('[data-testid="faulty-part-return"]').text()).toContain('Chờ kho xác nhận đã nhận');
-    expect(button(wrapper, 'Đã nộp linh kiện hỏng')).toBeUndefined();
-  });
-
   it('owes no faulty part for a replacement that was returned unused', async () => {
     const items = [{ id: 'i1', name: 'Van', quantity: 1, usageStatus: 'returned', faultyStatus: null, faultyReceivedQty: 0 }];
     const part = { id: 'pr-1', status: 'received', faultyReturnDueAt: '2099-01-01T00:00:00.000Z', faultyReturnedAt: null, faultyReturnChargedAt: null, faultyInspectionResult: null, chargeTechnician: false, items };
     const wrapper = await mountPage(claim({ status: 'in_progress', partRequest: part }));
     expect(wrapper.find('[data-testid="faulty-part-return"]').exists()).toBe(false);
-  });
-
-  it('warns that the new part was charged when the faulty part is overdue, and shows nothing before the part is received', async () => {
-    const overdue = { id: 'pr-1', status: 'received', faultyReturnDueAt: '2026-11-01T00:00:00.000Z', faultyReturnedAt: null, faultyReturnChargedAt: '2026-11-02T00:00:00.000Z', faultyInspectionResult: null, chargeTechnician: false };
-    const wrapper = await mountPage(claim({ status: 'in_progress', partRequest: overdue }));
-    expect(wrapper.get('[data-testid="faulty-part-return"]').text()).toContain('đã bị trừ vào ví');
-
-    const waiting = await mountPage(claim({ status: 'in_progress', partRequest: { ...overdue, status: 'ready', faultyReturnDueAt: null } }));
-    expect(waiting.find('[data-testid="faulty-part-return"]').exists()).toBe(false);
-  });
-
-  it('receives the replacement part with the handover code on this page', async () => {
-    const part = (status: string) => ({ id: 'pr-1', status, faultyReturnDueAt: null, faultyReturnedAt: null, faultyReturnChargedAt: null, faultyInspectionResult: null, chargeTechnician: false, items: [{ id: 'i1', name: 'Van', quantity: 1, usageStatus: 'pending' }] });
-    let received = false;
-    apiClientMock.get.mockImplementation(async (url: string) => {
-      if (url === '/warranty-claims/claim-1') return { data: { data: claim({ status: 'in_progress', partRequest: part(received ? 'received' : 'ready') }) } };
-      if (url === '/service-orders/order-1/part-requests') return { data: { data: [{ id: 'pr-1', status: 'ready', fulfillmentMethod: 'pickup', items: [] }] } };
-      if (url === '/part-requests/pr-1/warehouse-allocation') return { data: { data: { mode: 'warehouse', status: 'handed_over' } } };
-      throw new Error(url);
-    });
-    apiClientMock.post.mockImplementationOnce(async () => { received = true; return { data: { data: {} } }; });
-    const wrapper = mount(TechnicianWarrantyDetailPage, { global: { stubs: routerStub } });
-    await flushPromises();
-    expect(wrapper.find('[data-testid="warranty-part-pickup-link"]').exists()).toBe(false);
-    await wrapper.get('[data-testid="warranty-part-code"]').setValue(' CODE-123 ');
-    await wrapper.get('[data-testid="warranty-part-receive"]').trigger('submit');
-    await flushPromises();
-    expect(apiClientMock.post).toHaveBeenCalledWith('/part-requests/pr-1/receive', { qrToken: 'CODE-123' });
-    expect(wrapper.find('[data-testid="warranty-part-pickup"]').exists()).toBe(false);
-    expect(wrapper.get('[data-testid="replacement-part"]').text()).toContain('Đã lắp');
-    apiClientMock.get.mockReset();
-  });
-
-  it('reveals the handover code input without remounting when the part becomes handed over', async () => {
-    let stage: 'requested' | 'handed_over' = 'requested';
-    const part = (status: string) => ({ id: 'pr-1', status, faultyReturnDueAt: null, faultyReturnedAt: null, faultyReturnChargedAt: null, faultyInspectionResult: null, chargeTechnician: false });
-    apiClientMock.get.mockImplementation(async (url: string) => {
-      if (url === '/warranty-claims/claim-1') return { data: { data: claim({ status: 'in_progress', partRequest: part(stage === 'requested' ? 'requested' : 'ready') }) } };
-      if (url === '/service-orders/order-1/part-requests') return { data: { data: [{ id: 'pr-1', status: stage === 'requested' ? 'requested' : 'ready', fulfillmentMethod: 'pickup', items: [] }] } };
-      if (url === '/part-requests/pr-1/warehouse-allocation') return { data: { data: { mode: 'warehouse', status: stage === 'requested' ? 'ready' : 'handed_over' } } };
-      throw new Error(url);
-    });
-    const wrapper = mount(TechnicianWarrantyDetailPage, { global: { stubs: routerStub } });
-    await flushPromises();
-    expect(wrapper.find('[data-testid="warranty-part-code"]').exists()).toBe(false);
-    expect(wrapper.find('[data-testid="warranty-part-pickup-link"]').exists()).toBe(true);
-
-    stage = 'handed_over';
-    liveMock.onOrder!();
-    await flushPromises();
-    expect(wrapper.find('[data-testid="warranty-part-code"]').exists()).toBe(true);
-    expect(wrapper.find('[data-testid="warranty-part-pickup-link"]').exists()).toBe(false);
-    apiClientMock.get.mockReset();
-  });
-
-  it('links straight to the order parts section while the replacement part is still to collect', async () => {
-    const ready = { id: 'pr-1', status: 'ready', faultyReturnDueAt: null, faultyReturnedAt: null, faultyReturnChargedAt: null, faultyInspectionResult: null, chargeTechnician: false };
-    const wrapper = await mountPage(claim({ status: 'in_progress', partRequest: ready }));
-    const card = wrapper.get('[data-testid="warranty-part-pickup"]');
-    expect(card.text()).toContain('Linh kiện bảo hành');
-    // The handover state cannot be read here, so the card falls back to the order's parts section.
-    expect(card.find('[data-testid="warranty-part-pickup-link"]').exists()).toBe(true);
-
-    const received = await mountPage(claim({ status: 'in_progress', partRequest: { ...ready, status: 'received' } }));
-    expect(received.find('[data-testid="warranty-part-pickup"]').exists()).toBe(false);
-    const none = await mountPage(claim({ status: 'in_progress', partRequest: null }));
-    expect(none.find('[data-testid="warranty-part-pickup"]').exists()).toBe(false);
   });
 
   it('accepts the claim from the page and stays on it with the new state', async () => {
@@ -333,33 +249,7 @@ describe('technician warranty claim page', () => {
   });
 });
 
-describe('replacement part and live updates on the technician warranty page', () => {
-  const part = (status: string, usage: string[]) => ({
-    id: 'pr-1', status, faultyReturnDueAt: null, faultyReturnedAt: null, faultyReturnChargedAt: null, faultyInspectionResult: null, chargeTechnician: false,
-    items: usage.map((usageStatus, i) => ({ id: `it-${i}`, name: 'Van xả', quantity: 1, usageStatus })),
-  });
-
-  it('keeps "Báo đã bảo hành xong" off until the replacement part is declared fitted', async () => {
-    const wrapper = await mountPage(claim({ status: 'in_progress', partRequest: part('received', ['pending']) as never }));
-    expect(button(wrapper, 'Báo đã bảo hành xong')!.attributes('disabled')).toBeDefined();
-    expect(wrapper.find('[data-testid="complete-blocked-by-parts"]').exists()).toBe(true);
-
-    apiClientMock.patch.mockResolvedValueOnce({ data: { data: { id: 'it-0', usageStatus: 'used' } } });
-    apiClientMock.get.mockResolvedValueOnce({ data: { data: claim({ status: 'in_progress', partRequest: part('received', ['used']) as never }) } });
-    await button(wrapper, 'Đã lắp')!.trigger('click');
-    await flushPromises();
-
-    expect(apiClientMock.patch).toHaveBeenCalledWith('/part-requests/pr-1/items/it-0/usage', { usageStatus: 'used' });
-    expect(button(wrapper, 'Báo đã bảo hành xong')!.attributes('disabled')).toBeUndefined();
-    expect(wrapper.find('[data-testid="complete-blocked-by-parts"]').exists()).toBe(false);
-  });
-
-  it('sends the technician to the order to receive a replacement part that is not in hand yet, and keeps completion off', async () => {
-    const wrapper = await mountPage(claim({ status: 'in_progress', partRequest: part('ready', ['pending']) as never }));
-    expect(wrapper.find('[data-testid="warranty-part-pickup"]').exists()).toBe(true);
-    expect(button(wrapper, 'Báo đã bảo hành xong')!.attributes('disabled')).toBeDefined();
-    expect(wrapper.find('[data-testid="replacement-part"]').exists()).toBe(false);
-  });
+describe('live updates on the technician warranty page', () => {
 
   it('has no part gate when the claim has no replacement part', async () => {
     const wrapper = await mountPage(claim({ status: 'in_progress' }));

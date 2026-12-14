@@ -39,7 +39,7 @@ describe('auth session and Admin navigation', () => {
   });
 
   it('inherits authentication metadata on Admin child routes', () => {
-    const route = router.resolve('/console/admin/parts');
+    const route = router.resolve('/console/admin/config');
 
     expect(route.meta.requiresAuth).toBe(true);
     expect(route.meta.roles).toEqual(['ADMIN']);
@@ -52,8 +52,8 @@ describe('auth session and Admin navigation', () => {
     await router.push('/console');
     expect(router.currentRoute.value.path).toBe('/console');
 
-    await router.push('/console/admin/parts');
-    expect(router.currentRoute.value.path).toBe('/console/admin/parts');
+    await router.push('/console/admin/config');
+    expect(router.currentRoute.value.path).toBe('/console/admin/config');
 
     await router.push('/console/admin/users');
     expect(router.currentRoute.value.path).toBe('/console/admin/users');

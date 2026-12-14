@@ -8,7 +8,9 @@ vi.mock('../src/api/client', async (original) => ({
   default: apiClientMock,
 }));
 const ordersMock = vi.hoisted(() => ({ getEvidence: vi.fn() }));
+const liveRead = vi.hoisted(() => ({ refresh: null as null | (() => unknown) }));
 vi.mock('../src/api/orders.api', async (original) => ({ ...(await original<typeof import('../src/api/orders.api')>()), ordersApi: ordersMock }));
+vi.mock('../src/composables/useLiveOrderRefresh', () => ({ useLiveOrderRefresh: (_kinds: unknown, refresh: () => unknown) => { liveRead.refresh = refresh; } }));
 vi.mock('../src/api/parts-catalog.api', () => ({ partsCatalogApi: { getCatalog: vi.fn().mockResolvedValue({ data: [] }) } }));
 vi.mock('vue-router', async (original) => ({
   ...(await original<typeof import('vue-router')>()),
@@ -57,9 +59,9 @@ const claim = (overrides: Record<string, unknown> = {}, detail: Record<string, u
 const routerStub = { 'router-link': { props: ['to'], template: '<a :href="typeof to === \'string\' ? to : \'\'"><slot /></a>' } };
 const stubs = { ...routerStub, FhMoney: { props: ['amount'], template: '<span data-money>{{ amount }}</span>' } };
 
-const mountPage = async (data: WarrantyClaimDetail | Error, role = 'service_manager') => {
+const mountPage = async (data: WarrantyClaimDetail | Error, role = 'service_manager', permissions = ['support:read_all', 'support:resolve', 'order:read_related']) => {
   setActivePinia(createPinia());
-  useAuthStore().setAuth('token', { id: 'u1', fullName: 'Quản lý', email: 'sm@test.vn', role } as never);
+  useAuthStore().setAuth('token', { id: 'u1', fullName: 'Quản lý', email: 'sm@test.vn', role, permissions } as never);
   if (data instanceof Error) apiClientMock.get.mockRejectedValueOnce(data);
   else apiClientMock.get.mockResolvedValueOnce({ data: { data } });
   const wrapper = mount(ConsoleWarrantyDetailPage, { global: { stubs } });
@@ -70,6 +72,7 @@ const button = (wrapper: ReturnType<typeof mount>, label: string) => wrapper.fin
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.stubGlobal('localStorage', { getItem: vi.fn(() => null), setItem: vi.fn(), removeItem: vi.fn() });
   ordersMock.getEvidence.mockResolvedValue([{ id: 'e1', type: 'before', mediaUrl: 'https://cdn.test/before.jpg' }, { id: 'e2', type: 'additional', mediaUrl: 'https://cdn.test/x.jpg' }]);
 });
 
@@ -78,7 +81,11 @@ describe('service manager warranty claim page', () => {
     const wrapper = await mountPage(claim());
 
     expect(wrapper.find('[data-testid="warranty-detail-missing"]').exists()).toBe(false);
-    expect(apiClientMock.get).toHaveBeenCalledWith('/service-manager/warranty-claims/claim-1');
+    expect(apiClientMock.get).toHaveBeenCalledWith('/service-manager/warranty-claims/claim-1', expect.objectContaining({
+      headers: expect.objectContaining({ Authorization: 'Bearer token' }),
+      signal: expect.any(AbortSignal),
+      staffKycScoped: true,
+    }));
     const text = wrapper.text();
     for (const expected of ['Board X', '#SO-1', 'Máy giặt lại không vắt được', '0911222333', '12 Lê Lợi, Quận 1', 'Thợ Hai',
       'Thợ Một', 'Đã thanh toán', '90 ngày', 'Công thay bo mạch', 'Bo mạch cháy ở chân cắm', 'Được bảo hành: lỗi do linh kiện']) {
@@ -123,16 +130,6 @@ describe('service manager warranty claim page', () => {
     expect(button(wrapper, 'Xét không phản hồi')).toBeTruthy();
   });
 
-  it('shows the warranty part with the faulty-part inspection and who pays', async () => {
-    const wrapper = await mountPage(claim({}, {
-      partRequest: { id: 'pr-1', status: 'requested', chargeTechnician: true, faultyInspectionResult: 'installation', faultyInspectionNote: 'Đấu sai cực dây nguồn', faultyInspectionEvidence: ['https://cdn.test/f.jpg'], faultyInspectedAt: '2026-11-02T01:00:00.000Z', items: [{ id: 'i1', name: 'Board X', quantity: 1, unitPrice: 700000, usageStatus: 'pending' }] },
-    }));
-    const text = wrapper.text();
-    expect(text).toContain('Do lắp đặt, kỹ thuật viên trả tiền');
-    expect(text).toContain('Kỹ thuật viên');
-    expect(text).toContain('Đấu sai cực dây nguồn');
-  });
-
   it('offers the next decision for the state of the claim, to a service manager only', async () => {
     const approve = await mountPage(claim({ status: 'inspected' }));
     expect(button(approve, 'Duyệt kết luận')).toBeTruthy();
@@ -164,7 +161,11 @@ describe('service manager warranty claim page', () => {
     await wrapper.findAll('[role="dialog"] button').at(-1)!.trigger('click');
     await flushPromises();
 
-    expect(apiClientMock.post).toHaveBeenCalledWith('/service-manager/warranty-claims/claim-1/approve', {});
+    expect(apiClientMock.post).toHaveBeenCalledWith('/service-manager/warranty-claims/claim-1/approve', {}, expect.objectContaining({
+      headers: expect.objectContaining({ Authorization: 'Bearer token' }),
+      signal: expect.any(AbortSignal),
+      staffKycScoped: true,
+    }));
     expect(apiClientMock.get).toHaveBeenCalledTimes(2);
     expect(wrapper.text()).toContain('Đã ghi nhận quyết định');
   });
@@ -214,6 +215,21 @@ describe('service manager warranty claim page', () => {
     expect(none.get('[data-testid="warranty-claimed-part"]').text()).toContain('Chưa xác định');
   });
 
+  it('renders saved original part and inspection observations without turning suggestions into decisions', async () => {
+    const wrapper = await mountPage(claim({
+      originalPartRecords: [{ id: 'part-1', name: 'Bơm nước', brandModel: 'PX-2', quantity: 1, status: 'installed', serial: 'SN-OLD', noSerial: false }],
+      partChecks: [{ declarationId: 'part-1', sealStatus: 'broken', observedSerial: 'SN-NEW', serialMatches: false, photoRef: 'legacy-private-url' }],
+      partSuggestion: { result: 'not_covered', reasonCode: 'third_party_repair' },
+    }));
+    const observations = wrapper.get('[data-testid="warranty-part-observations"]');
+    expect(observations.text()).toContain('SN-OLD');
+    expect(observations.text()).toContain('SN-NEW');
+    expect(observations.text()).toContain('Bị rách');
+    expect(observations.text()).toContain('Không khớp');
+    expect(observations.text()).toContain('đây không phải kết luận trách nhiệm');
+    expect(wrapper.find('img[src="legacy-private-url"]').exists()).toBe(false);
+  });
+
   it('lists every warranty line of the order with its standing, marks the faulty ones, and merges the two cards', async () => {
     const FUTURE = new Date(Date.now() + 90 * 86_400_000).toISOString();
     const base = claim();
@@ -240,6 +256,30 @@ describe('service manager warranty claim page', () => {
     // A 5xx never shows the server wording (PO 22/11/2026).
     expect(wrapper.text()).not.toContain('Lỗi máy chủ.');
     expect(wrapper.text()).toContain('Không thể tải yêu cầu bảo hành');
+  });
+
+  it('clears the current detail when a quiet scoped refresh is denied', async () => {
+    const wrapper = await mountPage(claim());
+    apiClientMock.get.mockRejectedValueOnce({ response: { status: 403 } });
+    await liveRead.refresh?.();
+    await flushPromises();
+    expect(wrapper.text()).not.toContain('SO-1');
+    expect(wrapper.text()).toContain('Bạn không có quyền xem yêu cầu bảo hành');
+  });
+
+  it('keeps the support claim when only original order photos are forbidden', async () => {
+    ordersMock.getEvidence.mockRejectedValueOnce({ response: { status: 403 } });
+    const wrapper = await mountPage(claim());
+    await flushPromises();
+    expect(wrapper.text()).toContain('SO-1');
+    expect(wrapper.text()).toContain('Máy giặt lại không vắt được');
+  });
+
+  it('does not request order photos when the reader has no order-related permission', async () => {
+    const wrapper = await mountPage(claim(), 'service_manager', ['support:read_all', 'support:resolve']);
+    await flushPromises();
+    expect(ordersMock.getEvidence).not.toHaveBeenCalled();
+    expect(wrapper.text()).toContain('SO-1');
   });
 
   it('loads and renders manager field proof card when visit.proof.proofRequired is true', async () => {
@@ -269,7 +309,7 @@ describe('service manager warranty claim page', () => {
       return { data: { data: [] } };
     });
     setActivePinia(createPinia());
-    useAuthStore().setAuth('token', { id: 'u1', fullName: 'Quản lý', email: 'sm@test.vn', role: 'service_manager' } as never);
+    useAuthStore().setAuth('token', { id: 'u1', fullName: 'Quản lý', email: 'sm@test.vn', role: 'service_manager', permissions: ['support:read_all', 'support:resolve', 'order:read_related'] } as never);
     const wrapper = mount(ConsoleWarrantyDetailPage, { global: { stubs } });
     await flushPromises();
     const card = wrapper.get('[data-testid="warranty-proof-card"]');

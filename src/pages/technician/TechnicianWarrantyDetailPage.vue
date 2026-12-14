@@ -8,12 +8,9 @@ import TechnicianWarrantyActionModal, {
 } from '../../components/technician/TechnicianWarrantyActionModal.vue';
 import TechnicianJobStepper, { type JobStepperStep } from '../../components/technician/TechnicianJobStepper.vue';
 import CameraCapture from '../../components/technician/CameraCapture.vue';
-import FaultyReturnCard from '../../components/technician/FaultyReturnCard.vue';
-import WarrantyPartReceive from '../../components/technician/WarrantyPartReceive.vue';
 import WarrantyContactActions from '../../components/technician/WarrantyContactActions.vue';
 import { warrantyClaimsApi, type StaffWarrantyClaim, type WarrantyEvidenceItem, type WarrantyFaceChallenge } from '../../api/warranty-claims.api';
 import { ordersApi, coverageKindLabel, describeCoverage, type WarrantyCoverageRecord } from '../../api/orders.api';
-import { partRequestsApi } from '../../api/part-requests.api';
 import { getHttpStatus } from '../../api/client';
 import { getSupportErrorMessage } from '../console/support-cases.utils';
 import { useCacheUpdates } from '../../composables/useCachedQuery';
@@ -28,7 +25,6 @@ import { getServiceArtworkUrl } from '../../utils/service-presentation';
 import { chosenSessionLabel } from '../../utils/warranty-schedule';
 import WarrantyNextStep from '../../components/WarrantyNextStep.vue';
 import {
-  claimPartsPending,
   claimToneToPillStatus,
   coverageStanding,
   technicianClaimDisplayMeta,
@@ -142,24 +138,6 @@ const nextStep = computed(() => {
   if (beforePhotoMissing.value) return step('Chụp ảnh hiện trường trước kiểm tra', 'Chụp ít nhất 1 ảnh tình trạng thiết bị trước khi kiểm tra để mở khóa bước gửi kết luận.');
   return step('Gửi kết luận kiểm tra', 'Đã đủ bằng chứng tại hiện trường. Mô tả kết quả kiểm tra rồi gửi cho quản lý duyệt.');
 });
-// The replacement is in hand; the faulty part is due back at the warehouse.
-const part = computed(() => {
-  const request = claim.value?.partRequest;
-  return request && ['received', 'completed'].includes(String(request.status).toLowerCase()) ? request : null;
-});
-// The replacement is not in hand yet: the technician receives it on the order's parts section.
-const partToCollect = computed(() => {
-  const status = String(claim.value?.partRequest?.status ?? '').toLowerCase();
-  if (status === 'requested') return 'Kho đang chuẩn bị linh kiện thay thế.';
-  if (status === 'ready') return 'Linh kiện thay thế đã sẵn sàng. Nhập mã bàn giao để nhận.';
-  if (status === 'delivering') return 'Linh kiện thay thế đang được giao tới bạn. Nhập mã bàn giao khi nhận được.';
-  return '';
-});
-
-// The free replacement part: received with the code, then declared fitted or returned before the warranty can be reported done.
-// The faulty part may still be handed in afterwards.
-const partsPending = computed(() => !!claim.value && claimPartsPending(claim.value));
-
 const hasMobilePrimaryAction = computed(() => {
   const c = claim.value;
   if (!c) return false;
@@ -188,33 +166,6 @@ async function loadEvidences() {
 async function reloadClaim() {
   claim.value = await warrantyClaimsApi.get(claimId.value);
   await loadEvidences();
-}
-async function onPartReceived() {
-  notice.value = { type: 'success', text: 'Đã xác nhận nhận linh kiện thay thế. Hãy khai đã lắp hoặc trả lại khi xong.' };
-  try {
-    await reloadClaim();
-  } catch {
-    /* the next event, reconnect or poll reads again */
-  }
-}
-async function markUsage(itemId: string, usageStatus: 'used' | 'returned') {
-  if (!part.value || busy.value) return;
-  busy.value = true;
-  notice.value = null;
-  try {
-    await partRequestsApi.updateItemUsage(part.value.id, itemId, { usageStatus });
-    await reloadClaim();
-    if (usageStatus === 'used') notice.value = { type: 'success', text: 'Đã ghi nhận lắp linh kiện. Nhớ nộp linh kiện hỏng về kho trước hạn nộp ở bên dưới.' };
-  } catch (reason) {
-    notice.value = { type: 'error', text: getSupportErrorMessage(reason, 'Không ghi nhận được. Vui lòng thử lại.') };
-  } finally {
-    busy.value = false;
-  }
-}
-
-async function onFaultyReturned() {
-  notice.value = { type: 'success', text: 'Đã ghi nhận bạn nộp linh kiện hỏng về kho.' };
-  try { await reloadClaim(); } catch { /* the next event, reconnect or poll reads again */ }
 }
 const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2';
 
@@ -760,10 +711,9 @@ onBeforeUnmount(() => {
                 </template>
               </div>
               <template v-else-if="claim.status === 'in_progress'">
-                <p v-if="partsPending" class="rounded-xl bg-warning-50 border border-warning-200 px-3.5 py-2.5 text-warning-800" data-testid="complete-blocked-by-parts">Hãy nhận linh kiện thay thế và khai đã lắp hoặc trả lại trước khi báo bảo hành xong.</p>
                 <p v-if="proofRequired && afterPhotoMissing" class="rounded-xl bg-warning-50 border border-warning-200 px-3.5 py-2.5 text-warning-800">Chụp ít nhất 1 ảnh sau bảo hành bằng camera trước khi hoàn tất.</p>
                 <FhButton v-if="proofRequired && afterPhotoMissing" variant="primary" size="md" block class="hidden sm:inline-flex" :disabled="busy" @click="openEvidenceCamera('after')"><Camera :size="16" aria-hidden="true" /> Chụp ảnh sau bảo hành</FhButton>
-                <FhButton :variant="proofRequired && afterPhotoMissing ? 'secondary' : 'primary'" size="md" block class="hidden sm:inline-flex" :disabled="partsPending || (proofRequired && afterPhotoMissing)" @click="modalMode = 'complete'"><CircleCheck :size="16" aria-hidden="true" /> Báo đã bảo hành xong</FhButton>
+                <FhButton :variant="proofRequired && afterPhotoMissing ? 'secondary' : 'primary'" size="md" block class="hidden sm:inline-flex" :disabled="proofRequired && afterPhotoMissing" @click="modalMode = 'complete'"><CircleCheck :size="16" aria-hidden="true" /> Báo đã bảo hành xong</FhButton>
               </template>
               <p v-else-if="claim.status === 'inspected'" class="rounded-xl bg-ink-50 px-3.5 py-2.5 text-ink-700">Chờ quản lý duyệt kết luận</p>
               <p v-else class="rounded-xl bg-ink-50 px-3.5 py-2.5 text-ink-700">Chờ khách phản hồi</p>
@@ -775,42 +725,6 @@ onBeforeUnmount(() => {
             </div>
           </section>
 
-          <!-- Warranty replacement part still to collect: go straight to where it is received -->
-          <section
-            v-if="partToCollect && claim.order?.id"
-            class="rounded-2xl border border-ink-200/80 bg-white p-5 shadow-(--shadow-e1) space-y-3"
-            data-testid="warranty-part-pickup"
-          >
-            <h2 class="text-base font-semibold text-ink-900">Linh kiện bảo hành</h2>
-            <p class="text-sm text-ink-700 leading-relaxed">{{ partToCollect }}</p>
-            <WarrantyPartReceive
-              :order-id="claim.order.id"
-              :request-id="claim.partRequest!.id"
-              :request-status="claim.partRequest?.status"
-              @received="onPartReceived"
-            />
-          </section>
-
-          <!-- Replacement part in hand: declare it fitted or returned -->
-          <section
-            v-if="part?.items?.length"
-            class="bg-white rounded-2xl border border-ink-200/80 p-5 shadow-(--shadow-e1) space-y-3"
-            data-testid="replacement-part"
-          >
-            <h2 class="text-base font-semibold text-ink-900">Linh kiện thay thế</h2>
-            <ul class="divide-y divide-ink-100 rounded-xl border border-ink-200/80">
-              <li v-for="item in part.items" :key="item.id" class="flex flex-wrap items-center justify-between gap-2 p-3" :data-testid="`replacement-item-${item.id}`">
-                <span class="min-w-0 break-words font-medium text-ink-900">{{ item.name }} <span class="font-num text-ink-600">× {{ item.quantity }}</span></span>
-                <span v-if="item.usageStatus === 'pending'" class="flex gap-2">
-                  <FhButton variant="primary" size="sm" :disabled="busy" @click="markUsage(item.id, 'used')">Đã lắp</FhButton>
-                  <FhButton variant="secondary" size="sm" :disabled="busy" @click="markUsage(item.id, 'returned')">Trả lại</FhButton>
-                </span>
-                <span v-else class="text-sm text-ink-600">{{ item.usageStatus === 'used' ? 'Đã lắp' : 'Đã trả lại' }}</span>
-              </li>
-            </ul>
-          </section>
-
-          <FaultyReturnCard v-if="part" :request="part" @returned="onFaultyReturned" />
         </aside>
       </div>
     </article>
@@ -854,7 +768,7 @@ onBeforeUnmount(() => {
         <FhButton v-if="proofRequired && afterPhotoMissing" variant="primary" size="lg" block :disabled="busy" @click="openEvidenceCamera('after')">
           <Camera :size="16" aria-hidden="true" /> Chụp ảnh sau bảo hành
         </FhButton>
-        <FhButton v-else variant="primary" size="lg" block :disabled="partsPending" @click="modalMode = 'complete'">
+        <FhButton v-else variant="primary" size="lg" block @click="modalMode = 'complete'">
           <CircleCheck :size="16" aria-hidden="true" /> Báo đã bảo hành xong
         </FhButton>
       </template>

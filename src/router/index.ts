@@ -283,12 +283,6 @@ const routes: RouteRecordRaw[] = [
         meta: { title: 'Chi tiết bảo hành' },
       },
       {
-        path: 'part-returns',
-        name: 'tech-part-returns',
-        component: () => import('../pages/technician/TechnicianPartReturnsPage.vue'),
-        meta: { roles: ['TECHNICIAN'], title: 'Linh kiện cần trả' },
-      },
-      {
         path: 'earnings',
         name: 'tech-earnings',
         component: () => import('../pages/technician/TechnicianEarningsPage.vue'),
@@ -334,46 +328,17 @@ const routes: RouteRecordRaw[] = [
         meta: { title: 'Đơn sửa chữa', roles: ['SERVICE_MANAGER', 'ADMIN'] },
       },
       {
+        // R4-41: read-only matching queue, unit detail and candidate diagnostics.
+        path: 'matching',
+        name: 'console-matching',
+        component: () => import('../pages/console/ConsoleMatchingQueuePage.vue'),
+        meta: { title: 'Hàng đợi điều phối', roles: ['SERVICE_MANAGER', 'ADMIN'], permission: 'booking:read_all' },
+      },
+      {
         path: 'orders/:id',
         name: 'console-order-detail',
         component: () => import('../pages/console/ConsoleOrderDetailPage.vue'),
         meta: { title: 'Chi tiết đơn sửa chữa', roles: ['SERVICE_MANAGER', 'ADMIN'] },
-      },
-      {
-        path: 'part-returns',
-        name: 'console-part-returns',
-        component: () => import('../pages/console/ConsolePartReturnsPage.vue'),
-        meta: { title: 'Hoàn trả linh kiện', roles: ['SERVICE_MANAGER'] },
-      },
-      {
-        path: 'part-returns/:orderId',
-        name: 'console-part-return-detail',
-        component: () => import('../pages/console/ConsolePartReturnDetailPage.vue'),
-        meta: { title: 'Chi tiết hoàn trả linh kiện', roles: ['SERVICE_MANAGER'] },
-      },
-      {
-        path: 'part-returns/warranty/:requestId',
-        name: 'console-part-return-warranty-detail',
-        component: () => import('../pages/console/ConsoleFaultyPartDetailPage.vue'),
-        meta: { title: 'Chi tiết linh kiện hỏng bảo hành', roles: ['SERVICE_MANAGER'] },
-      },
-      {
-        path: 'admin/part-returns',
-        name: 'console-admin-part-returns',
-        component: () => import('../pages/console/admin/AdminPartReturnsPage.vue'),
-        meta: { title: 'Lịch sử hoàn trả linh kiện', roles: ['ADMIN'] },
-      },
-      {
-        path: 'part-requests',
-        name: 'console-part-requests',
-        component: () => import('../pages/console/ConsolePartRequestsPage.vue'),
-        meta: { title: 'Yêu cầu linh kiện', roles: ['SERVICE_MANAGER', 'ADMIN'] },
-      },
-      {
-        path: 'warehouses',
-        name: 'console-warehouses',
-        component: () => import('../pages/console/ConsoleWarehousesPage.vue'),
-        meta: { title: 'Kho linh kiện', roles: ['SERVICE_MANAGER', 'ADMIN'] },
       },
       {
         path: 'wallets',
@@ -388,6 +353,20 @@ const routes: RouteRecordRaw[] = [
         // KYC decisions are the Service Manager's (PO 25/11/2026): technicians, and customers before
         // their first withdrawal (PO 14/10/2026). Admin opens the page to read only.
         meta: { title: 'Duyệt xác minh danh tính', roles: ['SERVICE_MANAGER', 'ADMIN'] },
+      },
+      {
+        // R3: read-only operational directories for the Service Manager. The server masks
+        // contact details and omits identity documents, addresses, wallets and totals.
+        path: 'directory/technicians',
+        name: 'console-directory-technicians',
+        component: () => import('../pages/console/SmTechnicianDirectoryPage.vue'),
+        meta: { title: 'Tra cứu thợ', roles: ['SERVICE_MANAGER', 'ADMIN'], permission: 'user:read_all' },
+      },
+      {
+        path: 'directory/customers',
+        name: 'console-directory-customers',
+        component: () => import('../pages/console/SmCustomerDirectoryPage.vue'),
+        meta: { title: 'Tra cứu khách', roles: ['SERVICE_MANAGER', 'ADMIN'], permission: 'user:read_all' },
       },
       {
         path: 'cancellations',
@@ -538,12 +517,6 @@ const routes: RouteRecordRaw[] = [
         name: 'admin-config',
         component: () => import('../pages/console/admin/AdminConfigPage.vue'),
         meta: { title: 'Cấu hình hệ thống', roles: ['ADMIN'] },
-      },
-      {
-        path: 'admin/parts',
-        name: 'admin-parts',
-        component: () => import('../pages/console/admin/AdminPartsPage.vue'),
-        meta: { title: 'Danh mục linh kiện', roles: ['ADMIN'] },
       },
       {
         path: 'admin/platform-dues',

@@ -87,14 +87,6 @@ it('uploads private ADDITIONAL evidence and sends only its UUID, never a URL', a
   expect(post.mock.calls[1]![1].photoEvidenceIds).toEqual([evidenceId]);
   expect(post.mock.calls[1]![1]).not.toHaveProperty('evidenceRefs');
 });
-it('prompts actual part declaration with manual physical acceptance and handles unknown ledger honestly', async () => {
-  const w = mount(CannotContinueDialog, { props: { ...props(), parts: [{ id: 'part-1', label: 'Bo mạch × 1' }], partsKnown: false }, global: { stubs: { Teleport: true } } });
-  expect(w.text()).toContain('Bo mạch');
-  expect(w.text()).toContain('kiểm đếm');
-  expect(w.text()).toContain('Chưa kiểm tra đủ');
-  await w.get('[data-testid="cannot-continue-parts"]').trigger('click');
-  expect(w.emitted('parts')).toHaveLength(1); expect(post).not.toHaveBeenCalled();
-});
 it('cannot submit without an eligible checked-in job; forbidden response does not report success', async () => {
   const w = mount(CannotContinueDialog, { props: { ...props(), allowed: false }, global: { stubs: { Teleport: true } } }); await ready(w);
   expect(w.get('[data-testid="cannot-continue-submit"]').attributes('disabled')).toBeDefined(); expect(post).not.toHaveBeenCalled();

@@ -479,9 +479,9 @@ const selectedTechs = computed(() => {
                 <!-- Rating & Distance line -->
                 <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-ink-600 mt-0.5">
                   <span class="flex items-center gap-1 whitespace-nowrap font-num font-medium text-ink-900">
-                    <template v-if="hasRating(tech.averageRating, tech.ratingCount)">
+                    <template v-if="hasRating(tech.averageRating, tech.ratingCount, tech.initialRating)">
                       <Star :size="12" class="text-warning-500 fill-warning-400 shrink-0" />
-                      <span class="font-bold">{{ ratingLabel(tech.averageRating, tech.ratingCount) }}</span>
+                      <span class="font-bold">{{ ratingLabel(tech.averageRating, tech.ratingCount, tech.initialRating) }}</span>
                       <span class="text-ink-400 font-normal">({{ tech.ratingCount }})</span>
                     </template>
                     <template v-else>
@@ -489,6 +489,7 @@ const selectedTechs = computed(() => {
                     </template>
                   </span>
 
+                  <span v-if="tech.initialRating === 5" class="text-xs text-ink-600">Thợ mới · Điểm khởi tạo</span>
                   <template v-if="tech.distanceKm != null">
                     <span class="text-ink-300" aria-hidden="true">·</span>
                     <span class="flex items-center gap-1 whitespace-nowrap font-num text-ink-600">

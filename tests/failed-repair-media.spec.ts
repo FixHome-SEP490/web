@@ -40,7 +40,7 @@ describe('failed repair uses existing authenticated order evidence media', () =>
     vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
     post.mockImplementation(async () => ({ data: { data: { id: `evidence-${post.mock.calls.length}`, mediaUrl: 'https://example.invalid/private?signature=fixture' } } }));
     const report = vi.fn().mockResolvedValue(undefined);
-    const w = mount(FailedRepairDialog, { props: { orderId: 'order-B', parts: [], partsReady: true }, global: {
+    const w = mount(FailedRepairDialog, { props: { orderId: 'order-B' }, global: {
       provide: { [failedRepairKey as symbol]: { ...blockedFailedRepair, available: true, evidenceAvailable: true, uploadEvidence: uploadFailedRepairEvidence, report } },
       stubs: { Teleport: true },
     } });
@@ -51,7 +51,7 @@ describe('failed repair uses existing authenticated order evidence media', () =>
     await w.get('input[value="no_part"]').setValue(true);
     await w.get('[data-testid="repair-failed-confirm"]').trigger('click');
     await flushPromises();
-    expect(report).toHaveBeenCalledWith('order-B', { reason: 'no_part', photoEvidenceIds: ['evidence-1', 'evidence-2', 'evidence-3'], parts: [] });
+    expect(report).toHaveBeenCalledWith('order-B', { reason: 'no_part', photoEvidenceIds: ['evidence-1', 'evidence-2', 'evidence-3'] });
     expect(w.html()).not.toContain('signature');
     expect(JSON.stringify(report.mock.calls)).not.toContain('signature');
     expect(w.findAll('img').every(img => img.attributes('src') === 'blob:local-preview')).toBe(true);

@@ -1,12 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
+import { createPinia, setActivePinia } from 'pinia';
+import { useAuthStore } from '../src/stores/auth';
+import { UserRole } from '../src/types/auth.types';
 
 // W-13 (PO 12/11/2026): a Service Manager cancels an order before repair starts, with a reason;
 // an order under repair or finished offers no cancel. The server keeps the final say.
 const mocks = vi.hoisted(() => ({
   getConsoleOrderContext: vi.fn(),
   cancelOrder: vi.fn(),
-  authStore: { userRole: 'SERVICE_MANAGER' as string, hasPermission: () => true },
   route: { params: { id: 'order-1' } },
 }));
 vi.mock('../src/api/console-order-context.api', () => ({
@@ -14,7 +16,6 @@ vi.mock('../src/api/console-order-context.api', () => ({
 }));
 vi.mock('../src/api/orders.api', () => ({ ordersApi: { cancelOrder: mocks.cancelOrder } }));
 vi.mock('../src/api/bookings.api', () => ({ bookingsApi: { getBooking: vi.fn() }, isFullBookingWithMedia: () => false }));
-vi.mock('../src/stores/auth', () => ({ useAuthStore: () => mocks.authStore }));
 vi.mock('vue-router', () => ({ useRoute: () => mocks.route, useRouter: () => ({ push: vi.fn() }) }));
 import ConsoleOrderDetailPage from '../src/pages/console/ConsoleOrderDetailPage.vue';
 
@@ -42,7 +43,11 @@ const mountPage = async () => {
 describe('Service Manager cancels an order', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.authStore.userRole = 'SERVICE_MANAGER';
+    setActivePinia(createPinia());
+    useAuthStore().setAuth('staff-test-token', {
+      id: 'staff-test-user', fullName: 'Staff Test', email: 'staff@example.test', role: UserRole.SERVICE_MANAGER, status: 'active',
+      permissions: ['order:read_related', 'compensation:decide'],
+    });
     mocks.getConsoleOrderContext.mockResolvedValue(order('accepted'));
   });
 
@@ -98,7 +103,9 @@ describe('Service Manager cancels an order', () => {
   });
 
   it('offers no cancel to the admin on this page', async () => {
-    mocks.authStore.userRole = 'ADMIN';
+    useAuthStore().setAuth('staff-test-token', {
+      id: 'staff-test-user', fullName: 'Staff Test', email: 'staff@example.test', role: UserRole.ADMIN, status: 'active',
+    });
     const wrapper = await mountPage();
     expect(wrapper.find('[data-testid="order-cancel-open"]').exists()).toBe(false);
   });

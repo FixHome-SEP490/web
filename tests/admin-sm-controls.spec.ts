@@ -44,17 +44,6 @@ async function openSmDetail() {
 }
 
 describe('User detail actions (BUG 173, 175)', () => {
-  it('shows the warehouses a service manager runs and hands over another one', async () => {
-    const w = await openSmDetail();
-    expect(w.get('[data-testid="user-detail-warehouses"]').text()).toContain('Kho Thủ Đức');
-    api.update.mockResolvedValue(wh('w2', 'Kho Quận 7', 'sm-1'));
-    await w.get('[data-testid="user-detail-assign-select"]').setValue('w2');
-    await w.get('[data-testid="user-detail-assign"]').trigger('click');
-    await flushPromises();
-    expect(api.update).toHaveBeenCalledWith('w2', { responsibleUserId: 'sm-1' });
-    expect(w.get('[data-testid="user-detail-warehouses"]').text()).toContain('Kho Quận 7');
-  });
-
   it('sends a notice to this one account', async () => {
     api.notifyUser.mockResolvedValue(undefined);
     const w = await openSmDetail();
@@ -189,6 +178,12 @@ describe("Permissions of one service manager account (BUG 261)", () => {
     expect(narrowed).not.toContain("/console/warranty");
     expect(narrowed).toContain("/console/reputation");
     expect(narrowed).toContain("/console/orders");
-    expect(paths()).toEqual(all);
+    expect(paths()).toEqual(expect.arrayContaining(all));
+    expect(all).not.toContain("/console/directory/technicians");
+    expect(all).not.toContain("/console/directory/customers");
+    expect(paths(["user:read_all"])).toEqual(expect.arrayContaining([
+      "/console/directory/technicians",
+      "/console/directory/customers",
+    ]));
   });
 });

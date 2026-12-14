@@ -2,8 +2,6 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { enableAutoUnmount, mount } from '@vue/test-utils';
 import BookingSummary from '../src/components/booking/BookingSummary.vue';
 import VisitOrderDetailsPanel from '../src/components/customer/VisitOrderDetails.vue';
-import TechnicianVisitDeviceNavigator from '../src/components/technician/TechnicianVisitDeviceNavigator.vue';
-import type { VisitCheckout } from '../src/api/visit-groups.api';
 import type { VisitOrderDetails } from '../src/composables/useVisitOrderDetails';
 
 enableAutoUnmount(afterEach);
@@ -27,29 +25,6 @@ function details(): VisitOrderDetails {
 }
 
 describe('T1 summary and child detail accessibility', () => {
-  it('moves the selected marker with props while preserving each child status and parts target', async () => {
-    const devices: VisitCheckout['devices'] = [1, 2, 3].map(sequence => ({
-      sequence, serviceOrderId: `o${sequence}`, bookingId: `b${sequence}`,
-      serviceName: 'Máy giặt cửa trước', deviceLabel: `Phòng ${sequence}`, orderCode: `SO-${sequence}`,
-      state: 'open', invoiceId: null, amount: 0, paid: false,
-    }));
-    const wrapper = mount(TechnicianVisitDeviceNavigator, { props: {
-      devices, activeOrderId: 'o1', pendingReadyPartRequest: { orderId: 'o3', sequence: 3 },
-      statusByOrderId: { o2: { label: 'Chờ khách duyệt báo giá', tone: 'attention', outcome: false, custodyLabel: null } },
-    }, global: { stubs: { RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' } } } });
-    expect(wrapper.get('[aria-current="page"]').attributes('data-testid')).toBe('tech-visit-device-1');
-    await wrapper.setProps({ activeOrderId: 'o2' });
-    expect(wrapper.findAll('[aria-current="page"]')).toHaveLength(1);
-    const current = wrapper.get('[aria-current="page"]');
-    expect(current.attributes('data-testid')).toBe('tech-visit-device-2');
-    expect(current.text()).toContain('Chờ khách duyệt báo giá');
-    expect(current.find('.sr-only').exists()).toBe(false);
-    expect(current.text()).toContain('Đang xem');
-    expect(wrapper.get('[data-testid="tech-visit-device-1"]').attributes('href')).toBe('/tech/jobs/o1');
-    await wrapper.get('[data-testid="tech-visit-ready-parts-action"]').trigger('click');
-    expect(wrapper.emitted('openParts')).toEqual([['o3']]);
-  });
-
   it('qualifies firm labor on the phone bar and preserves the saved third-machine count', async () => {
     const wrapper = mount(BookingSummary, { props: {
       ctaLabel: 'Tiếp tục với 3 thiết bị', price: { kind: 'firm', amount: 597000 },

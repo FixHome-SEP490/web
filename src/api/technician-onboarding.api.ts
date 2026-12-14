@@ -62,10 +62,10 @@ export const technicianOnboardingApi = {
   /**
    * Bước 5: Nộp toàn bộ hồ sơ xác thực để Quản trị viên xét duyệt
    */
-  async submit(): Promise<OnboardingStatusResponse> {
+  async submit(payload: { declarationAccepted: boolean; declarationVersion: string }): Promise<OnboardingStatusResponse> {
     const res = await apiClient.post<ApiResponse<OnboardingStatusResponse> | OnboardingStatusResponse>(
       '/technicians/onboarding/submit',
-      {},
+      payload,
     );
     return unwrap(res);
   },

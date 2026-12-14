@@ -3,7 +3,7 @@ const { post, get } = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn() }));
 vi.mock('../src/api/client', () => ({ default: { post, get }, getHttpStatus: (e: { response?: { status?: number } }) => e?.response?.status }));
 import { createTechnicianFailedRepairPort } from '../src/api/technician-failed-repair.api';
 
-const input = () => ({ reason: 'no_part' as const, photoEvidenceIds: ['photo-B'], parts: [{ partRequestId: 'part-B', outcome: 'returned' as const }] });
+const input = () => ({ reason: 'no_part' as const, photoEvidenceIds: ['photo-B'] });
 const receipt = () => ({ data: { data: { id: 'order-B', status: 'cancelled', laborTotal: 0, partsTotal: 0, grandTotal: 0 } } });
 describe('technician failed repair concrete adapter', () => {
   beforeEach(() => { post.mockReset(); get.mockReset(); });
@@ -27,12 +27,12 @@ describe('technician failed repair concrete adapter', () => {
     const api = createTechnicianFailedRepairPort();
     const body = input();
     await expect(api.report('order-B', body)).rejects.toMatchObject({ uncertain: true });
-    body.parts[0]!.outcome = 'installed' as 'returned';
+    body.reason = 'beyond_repair' as 'no_part';
     await expect(api.report('order-B', body)).rejects.toThrow();
     await expect(api.reconcileReport!('order-B')).resolves.toBeUndefined();
     expect(get).toHaveBeenCalledWith('/service-orders/order-B');
     expect(post.mock.calls[1]).toEqual(post.mock.calls[0]);
-    expect(post.mock.calls[1]![1].parts[0].outcome).toBe('returned');
+    expect(post.mock.calls[1]![1].reason).toBe('no_part');
   });
   it.each([
     { id: 'order-C', status: 'cancelled', laborTotal: 0, partsTotal: 0, grandTotal: 0 },

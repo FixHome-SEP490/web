@@ -1,38 +1,15 @@
 // tests/notifications.spec.ts
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { setActivePinia, createPinia } from 'pinia';
-import { customerNotificationPath, getNotificationCategory, resolveCustomerNotificationPath, resolvePartRequestServiceOrderId, type NotificationItem } from '../src/api/notifications.api';
+import { customerNotificationPath, getNotificationCategory, resolveCustomerNotificationPath, type NotificationItem } from '../src/api/notifications.api';
 import { useNotificationsStore } from '../src/stores/notifications.store';
 import apiClient from '../src/api/client';
 import { flushPromises, mount } from '@vue/test-utils';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import NotificationBellDropdown from '../src/components/notifications/NotificationBellDropdown.vue';
 import NotificationSemanticIcon from '../src/components/notifications/NotificationSemanticIcon.vue';
-import { useAuthStore } from '../src/stores/auth';
 
 describe('Notification bell accessibility', () => {
-  it('opens the manager returns queue for PART_RETURN_DECLARED, never the part request as an order', async () => {
-    vi.restoreAllMocks();
-    const pinia = createPinia(); setActivePinia(pinia);
-    const auth = useAuthStore();
-    vi.spyOn(auth, 'userRole', 'get').mockReturnValue('SERVICE_MANAGER');
-    const store = useNotificationsStore();
-    vi.spyOn(store, 'startPolling').mockImplementation(() => undefined);
-    vi.spyOn(store, 'fetchNotifications').mockResolvedValue(undefined);
-    const item: NotificationItem = { id: 'return-1', userId: 'sm-1', type: 'PART_RETURN_DECLARED', title: 'Linh kiện chờ nhận hoàn trả', message: 'Kỹ thuật viên đã khai trả 1 linh kiện', isRead: true, createdAt: '2026-10-23T10:00:00Z', referenceId: 'part-request-1', referenceType: 'PART_REQUEST' };
-    store.notifications = [item]; store.unreadCount = 0;
-    const router = createRouter({ history: createMemoryHistory(), routes: ['/', '/console/part-returns', '/console/part-requests'].map(path => ({ path, component: { template: '<div />' } })) });
-    await router.push('/'); await router.isReady();
-    const w = mount(NotificationBellDropdown, { global: { plugins: [pinia, router] } });
-    try {
-      await w.get('#fixhome-global-bell-btn').trigger('click'); await flushPromises();
-      await w.findAll('#fixhome-notifications-panel button').find(button => button.text().includes(item.title))!.trigger('click');
-      await flushPromises();
-      expect(router.currentRoute.value.path).toBe('/console/part-returns');
-      expect(getNotificationCategory(item).eventLabel).toBe('Chờ nhận hoàn trả');
-    } finally { w.unmount(); vi.restoreAllMocks(); }
-  });
-
   it('exposes notification buttons and restores bell focus when dismissed with Escape', async () => {
     vi.restoreAllMocks();
     const pinia = createPinia();
@@ -53,7 +30,7 @@ describe('Notification bell accessibility', () => {
       const panel = wrapper.get('#fixhome-notifications-panel');
       expect(panel.attributes('role')).toBe('region');
       const item = panel.findAll('button').find((button) => button.text().includes('Máy 2 có linh kiện'))!;
-      expect(item.text()).toContain('Xem máy và linh kiện');
+      expect(item.text()).toContain('Xem chi tiết');
       await item.trigger('keydown', { key: 'Escape' });
       expect(bell.attributes('aria-expanded')).toBe('false');
       expect(document.activeElement).toBe(bell.element);
@@ -221,26 +198,6 @@ describe('Departure warning and matching exhausted notifications', () => {
     expect(customerNotificationPath({ ...item, type: 'OTHER_GROUP_EVENT', referenceId: 'visit-1' })).toBe('/app/visits/visit-1');
   });
 
-  it('resolves PART_REQUEST_READY to its customer-owned service order instead of treating the part request as an order', async () => {
-    const item: NotificationItem = {
-      ...base,
-      id: 'n-part-ready',
-      type: 'PART_REQUEST_READY',
-      referenceId: 'part-request-7',
-      referenceType: 'part_request',
-    };
-    vi.spyOn(apiClient, 'get').mockResolvedValue({ data: { data: { id: 'part-request-7', serviceOrderId: 'service-order-3' } } } as never);
-
-    expect(customerNotificationPath(item)).toBeNull();
-    expect(customerNotificationPath({ ...item, referenceType: null })).toBeNull();
-    await expect(resolvePartRequestServiceOrderId(item)).resolves.toBe('service-order-3');
-    await expect(resolveCustomerNotificationPath(item)).resolves.toBe('/app/orders/service-order-3');
-    await expect(resolveCustomerNotificationPath({ ...item, referenceType: null })).resolves.toBe('/app/orders/service-order-3');
-    expect(apiClient.get).toHaveBeenCalledWith('/part-requests/part-request-7');
-
-    vi.mocked(apiClient.get).mockRejectedValueOnce(new Error('Forbidden'));
-    await expect(resolvePartRequestServiceOrderId(item)).resolves.toBeNull();
-  });
 });
 
 describe('NotificationSemanticIcon', () => {
@@ -269,13 +226,6 @@ describe('NotificationSemanticIcon', () => {
     expect(rejected.classes()).toContain('bg-danger-50');
     expect(rejected.html()).toContain('bg-danger-600');
     rejected.unmount();
-
-    const pendingReturn = mount(NotificationSemanticIcon, {
-      props: { item: { ...base, type: 'PART_RETURN_DECLARED', title: 'Chờ nhận hoàn trả' } },
-    });
-    expect(pendingReturn.classes()).toContain('bg-warning-50');
-    expect(pendingReturn.html()).toContain('bg-warning-600');
-    pendingReturn.unmount();
 
     const readDimmed = mount(NotificationSemanticIcon, {
       props: { item: { ...base, isRead: true }, dimWhenRead: true },

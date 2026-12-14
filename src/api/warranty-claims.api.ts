@@ -1,8 +1,7 @@
-import apiClient, { getHttpStatus } from './client';
+import apiClient, { getHttpStatus, staffKycRequestConfig, type StaffKycRequestScope } from './client';
 import { readPage, type PageResult } from './paging';
 import type { PaginationMeta } from '../types';
 import type { WarrantyClaimView } from './orders.api';
-import type { FaultyPartStatus } from './part-requests.api';
 import type {
   ClaimOutcome,
   DeclineReason,
@@ -86,17 +85,6 @@ export interface StaffWarrantyClaim extends WarrantyClaimView {
   /** The lines the technician found faulty at the inspection (empty until then). */
   coveredCoverages?: { id: string; itemDescription: string; expiresAt: string }[];
   visit: WarrantyVisitView | null;
-  /** The free warranty part and the return of the faulty one. */
-  partRequest?: {
-    id: string;
-    status: string;
-    faultyReturnDueAt: string | null;
-    faultyReturnedAt: string | null;
-    faultyReturnChargedAt: string | null;
-    faultyInspectionResult: 'manufacturer' | 'installation' | 'undetermined' | null;
-    chargeTechnician: boolean;
-    items?: { id: string; name: string; quantity: number; usageStatus: string; faultyStatus?: FaultyPartStatus | null; faultyReceivedQty?: number }[];
-  } | null;
   /** A decline or missed response waiting for a manager, or the verdict. */
   declineReview?: DeclineReview | null;
   declineReasonCode?: string | null;
@@ -106,6 +94,12 @@ export interface StaffWarrantyClaim extends WarrantyClaimView {
   noShowFlaggedAt?: string | null;
   /** A workmanship fault without parts, approved by the system instead of a manager. */
   autoApproved?: boolean;
+  originalPartRecords?: {
+    id: string; name: string; brandModel: string | null; quantity: number; status: string;
+    serial: string | null; noSerial: boolean;
+  }[];
+  partChecks?: { declarationId: string; sealStatus: 'intact' | 'broken' | 'missing'; observedSerial: string | null; serialMatches: boolean | null; photoRef: string }[] | null;
+  partSuggestion?: { result: 'not_covered'; reasonCode: 'third_party_repair' } | null;
 }
 
 type Person = { id: string; fullName: string } | null;
@@ -152,24 +146,6 @@ export interface WarrantyClaimDetail extends StaffWarrantyClaim {
     };
     coverage: { id: string; startsAt: string; expiresAt: string; warrantyDays: number; status: string } | null;
     visits: (WarrantyVisitView & { technician: Person })[];
-    partRequest: {
-      id: string;
-      status: string;
-      chargeTechnician: boolean;
-      faultyInspectionResult: 'manufacturer' | 'installation' | 'undetermined' | null;
-      faultyInspectionNote: string | null;
-      faultyInspectionEvidence: string[] | null;
-      faultyInspectedAt: string | null;
-      faultyReturnDueAt?: string | null;
-      faultyReturnedAt?: string | null;
-      faultyReturnNote?: string | null;
-      faultyReturnEvidence?: string[] | null;
-      faultyReturnChargedAt?: string | null;
-      items: {
-        id: string; name: string; quantity: number; unitPrice: number; usageStatus: string;
-        faultyStatus: FaultyPartStatus | null; faultyReceivedQty: number; faultyResultNote: string | null; faultyResultEvidence: string[] | null;
-      }[];
-    } | null;
     otherClaims: { id: string; status: string; submittedAt: string; itemDescription: string }[];
   };
 }
@@ -181,7 +157,6 @@ export function emptyClaimDetail(): WarrantyClaimDetail['detail'] {
     originalJob: { completedAt: null, paymentStatus: 'unpaid', laborTotal: 0, partsTotal: 0, grandTotal: 0, laborWarrantyDays: null, technicians: [], lines: [] },
     coverage: null,
     visits: [],
-    partRequest: null,
     otherClaims: [],
   };
 }
@@ -349,6 +324,7 @@ export interface WarrantyQueueQuery {
   technicianId?: string;
   /** Only claims whose decline or missed response a manager still has to judge. */
   declineReview?: 'pending';
+  search?: string;
 }
 
 export interface TechnicianWarrantyStat {
@@ -371,33 +347,39 @@ export interface TechnicianWarrantyStat {
 
 const MANAGER_BASE = '/service-manager/warranty-claims';
 
-async function managerPost(claimId: string, action: string, body: object): Promise<StaffWarrantyClaim> {
+async function managerPost(claimId: string, action: string, body: object, scope?: StaffKycRequestScope): Promise<StaffWarrantyClaim> {
   const res = await apiClient.post<{ data: StaffWarrantyClaim }>(
     `${MANAGER_BASE}/${encodeURIComponent(claimId)}/${action}`,
     body,
+    scope ? staffKycRequestConfig(scope) : undefined,
   );
   return res.data.data;
 }
 
 export const warrantyManagerApi = {
-  async listQueue(query: WarrantyQueueQuery = {}): Promise<{ data: StaffWarrantyClaim[]; meta: PaginationMeta }> {
+  async listQueue(query: WarrantyQueueQuery = {}, scope?: StaffKycRequestScope): Promise<{ data: StaffWarrantyClaim[]; meta: PaginationMeta }> {
     const params: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(query)) {
       if (value !== undefined && value !== '' && value !== false) params[key] = value;
     }
-    const res = await apiClient.get<{ data: StaffWarrantyClaim[]; meta: PaginationMeta }>(MANAGER_BASE, { params });
+    if (typeof params.search === 'string') params.search = params.search.trim().slice(0, 100) || undefined;
+    const config = { params };
+    const res = await apiClient.get<{ data: StaffWarrantyClaim[]; meta: PaginationMeta }>(MANAGER_BASE, scope ? staffKycRequestConfig(scope, config) : config);
     return { data: res.data.data, meta: res.data.meta };
   },
 
-  async technicianStats(windowDays = 90): Promise<TechnicianWarrantyStat[]> {
+  async technicianStats(windowDays = 90, scope?: StaffKycRequestScope): Promise<TechnicianWarrantyStat[]> {
+    const config = { params: { windowDays } };
     const res = await apiClient.get<{ data: TechnicianWarrantyStat[] }>(`${MANAGER_BASE}/stats/technicians`, {
-      params: { windowDays },
+      ...config,
+      ...(scope ? staffKycRequestConfig(scope) : {}),
     });
     return res.data.data;
   },
 
-  async getDetail(claimId: string): Promise<WarrantyClaimDetail> {
-    const res = await apiClient.get<{ data: StaffWarrantyClaim & Partial<WarrantyClaimDetail> }>(`${MANAGER_BASE}/${encodeURIComponent(claimId)}`);
+  async getDetail(claimId: string, scope?: StaffKycRequestScope): Promise<WarrantyClaimDetail> {
+    const config = scope ? staffKycRequestConfig(scope) : undefined;
+    const res = await apiClient.get<{ data: StaffWarrantyClaim & Partial<WarrantyClaimDetail> }>(`${MANAGER_BASE}/${encodeURIComponent(claimId)}`, config);
     const data = res.data.data;
     // A backend without the detail block still answers with the claim itself: show that, not a blank page.
     return { ...data, detail: data.detail ?? emptyClaimDetail(), detailLoaded: !!data.detail };
@@ -410,22 +392,23 @@ export const warrantyManagerApi = {
       reasonCode?: NotCoveredReason;
       customerNote?: string;
       overrideReason?: string;
-      replacementParts?: ReplacementPart[];
     },
-  ) => managerPost(claimId, 'approve', payload),
+    scope?: StaffKycRequestScope,
+  ) => managerPost(claimId, 'approve', payload, scope),
 
-  reject: (claimId: string, payload: { reasonCode: NotCoveredReason; customerNote: string }) =>
-    managerPost(claimId, 'reject', payload),
+  reject: (claimId: string, payload: { reasonCode: NotCoveredReason; customerNote: string }, scope?: StaffKycRequestScope) =>
+    managerPost(claimId, 'reject', payload, scope),
 
-  close: (claimId: string, payload: { outcome: 'resolved' | 'rejected' | 'unfixed'; note?: string; refundAmount?: number }) =>
-    managerPost(claimId, 'close', payload),
+  close: (claimId: string, payload: { outcome: 'resolved' | 'rejected' | 'unfixed'; note?: string; refundAmount?: number }, scope?: StaffKycRequestScope) =>
+    managerPost(claimId, 'close', payload, scope),
 
-  reviewDecline: (claimId: string, payload: { valid: boolean; note: string }) =>
-    managerPost(claimId, 'review-decline', payload),
+  reviewDecline: (claimId: string, payload: { valid: boolean; note: string }, scope?: StaffKycRequestScope) =>
+    managerPost(claimId, 'review-decline', payload, scope),
 
-  async listEvidence(claimId: string): Promise<WarrantyEvidenceItem[]> {
+  async listEvidence(claimId: string, scope?: StaffKycRequestScope): Promise<WarrantyEvidenceItem[]> {
     const res = await apiClient.get<{ data: WarrantyEvidenceItem[] }>(
       `${MANAGER_BASE}/${encodeURIComponent(claimId)}/evidence`,
+      scope ? staffKycRequestConfig(scope) : undefined,
     );
     return Array.isArray(res.data?.data) ? res.data.data : [];
   },
