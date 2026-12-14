@@ -25,6 +25,7 @@ import {
   supportExecutionLabel,
 } from './support-cases.utils';
 import { useRoute, useRouter } from 'vue-router';
+import { useQueryChoice } from '../../composables/useQueryState';
 import { useAuthStore } from '../../stores/auth';
 import { getHttpStatus } from '../../api/client';
 import { userFacingError } from '../../utils/user-facing-error';
@@ -33,6 +34,13 @@ const router = useRouter();
 const route = useRoute();
 const auth = useAuthStore();
 const isAdmin = computed(() => auth.userRole === 'ADMIN');
+const scope = useQueryChoice('scope', ['all', 'mine', 'unassigned', 'overdue'] as const, 'all');
+const allScopes = { all: 'Tất cả', mine: 'Tôi phụ trách', unassigned: 'Chưa có người nhận', overdue: 'Quá hạn' } as const;
+// Admin only reads the queue and is never the assigned manager, so "mine" would always be empty.
+const scopes = computed(() => isAdmin.value
+  ? { all: allScopes.all, unassigned: allScopes.unassigned, overdue: allScopes.overdue }
+  : allScopes);
+const ownScope = computed(() => scope.value === 'mine' && !isAdmin.value);
 const columns: ConsoleColumn[] = [
   { key: 'type', label: 'Loại' },
   { key: 'status', label: 'Trạng thái' },
@@ -105,6 +113,9 @@ async function loadCases() {
       caseType,
       stopOrReplace: isStopOrReplace ? true : undefined,
       status: statusFilter.value || undefined,
+      assignedManagerId: ownScope.value ? auth.user?.id : undefined,
+      unassigned: scope.value === 'unassigned' || undefined,
+      overdue: scope.value === 'overdue' || undefined,
       serviceOrderId: serviceOrderIdFilter.value || undefined,
       search: searchQuery.value.trim() || undefined,
       sort: 'priority',
@@ -136,10 +147,11 @@ function applySearch() {
 }
 
 const hasFilters = computed(
-  () => !!(searchQuery.value.trim() || caseTypeFilter.value || statusFilter.value || serviceOrderIdFilter.value),
+  () => scope.value !== 'all' || !!(searchQuery.value.trim() || caseTypeFilter.value || statusFilter.value || serviceOrderIdFilter.value),
 );
 
 function resetFilters() {
+  scope.value = 'all';
   searchQuery.value = '';
   caseTypeFilter.value = '';
   statusFilter.value = '';
@@ -160,7 +172,7 @@ onMounted(() => {
   void loadCases();
 });
 
-watch([caseTypeFilter, statusFilter], () => {
+watch([caseTypeFilter, statusFilter, scope, () => auth.user?.id], () => {
   if (page.value !== 1) {
     page.value = 1;
   } else {
@@ -185,9 +197,18 @@ watch(page, (nextPage, previousPage) => {
     <p v-if="isAdmin" class="animate-slide-up text-sm text-ink-600" role="status">Chỉ xem. Quản lý dịch vụ thực hiện các thao tác xử lý.</p>
     <p v-if="serviceOrderIdFilter" class="animate-slide-up text-sm text-ink-600" role="status">Đang xem yêu cầu hỗ trợ của một đơn. <router-link :to="`/console/orders/${encodeURIComponent(serviceOrderIdFilter)}`" class="font-medium text-brand-700 underline">Xem đơn sửa chữa</router-link> · <router-link to="/console/support" class="font-medium text-brand-700 underline">Xem tất cả yêu cầu</router-link></p>
 
+    <div class="flex flex-wrap gap-1.5" role="group" aria-label="Phân công và thời hạn">
+      <button
+        v-for="(label, key) in scopes" :key="key" type="button"
+        :data-testid="`support-scope-${key}`" :aria-pressed="scope === key"
+        :class="scope === key ? 'border-brand-200 bg-brand-50 text-brand-800' : 'border-ink-200 bg-white text-ink-700 hover:bg-ink-50'"
+        class="min-h-11 cursor-pointer rounded-full border px-3 text-sm font-medium focus-visible:ring-2 focus-visible:ring-brand-500"
+        @click="scope = key"
+      >{{ label }}</button>
+    </div>
     <form class="animate-slide-up-delay-1 flex flex-wrap items-center gap-2.5 rounded-[var(--radius-md)] border border-ink-200 bg-white p-3 shadow-(--shadow-e1)" role="search" @submit.prevent="applySearch">
       <ConsoleSearch v-model="searchQuery" placeholder="Tìm theo lý do, mã yêu cầu" label="Tìm yêu cầu hỗ trợ" />
-      <select v-model="caseTypeFilter" :class="consoleField" aria-label="Loại yêu cầu">
+      <select class="max-w-full" v-model="caseTypeFilter" :class="consoleField" aria-label="Loại yêu cầu">
         <option value="">Tất cả loại</option>
         <option :value="STOP_OR_REPLACE_FILTER">Dừng sửa / Đổi thợ (Khách &amp; Thợ)</option>
         <option v-for="caseType in caseTypes" :key="caseType" :value="caseType">
@@ -231,13 +252,23 @@ watch(page, (nextPage, previousPage) => {
           >
             {{ displayCaseTypeLabel(row) }}
           </button>
+          <span class="mt-1 block text-xs text-ink-600">{{ !row.assignedManagerId ? 'Chưa có người nhận' : row.assignedManagerId === auth.user?.id ? 'Tôi phụ trách' : 'Đã phân công' }}</span>
+          <span class="mt-1 line-clamp-2 text-xs text-ink-700 [overflow-wrap:anywhere] lg:hidden">{{ row.reason }}</span>
+          <!-- The order column is hidden below xl; keep the order link reachable on phones and tablets. -->
+          <router-link
+            v-if="row.serviceOrderId"
+            :to="`/console/orders/${encodeURIComponent(row.serviceOrderId)}`"
+            data-testid="support-row-order-compact"
+            class="mt-1 inline-flex min-h-11 items-center text-xs font-medium text-brand-700 hover:underline focus-visible:ring-2 focus-visible:ring-brand-500 xl:hidden"
+          >Xem đơn</router-link>
         </template>
         <template #cell-status="{ row }">
           <div class="flex flex-wrap items-center gap-1.5">
             <FhStatusPill :status="row.status" :label="supportCaseStatusLabels[row.status]" />
-            <span v-if="row.isUrgent && (row.status === 'open' || row.status === 'in_review')" class="whitespace-nowrap rounded-full border border-danger-200 bg-danger-50 px-2 py-0.5 text-xs font-medium text-danger-700">Cần xử lý ngay</span>
-            <span v-if="isResponseOverdue(row.status, row.respondBy)" class="whitespace-nowrap rounded-full border border-warning-200 bg-warning-50 px-2 py-0.5 text-xs font-medium text-warning-800">Quá hạn phản hồi</span>
-            <span v-if="row.holdCompletion" class="whitespace-nowrap rounded-full bg-info-50 px-2 py-0.5 text-xs font-medium text-info-600">Đang giữ đơn</span>
+            <span v-if="row.isUrgent && (row.status === 'open' || row.status === 'in_review')" class="rounded-full border border-danger-200 bg-danger-50 px-2 py-0.5 text-xs font-medium text-danger-700">Cần xử lý ngay</span>
+            <span v-if="isResponseOverdue(row.status, row.respondBy)" class="rounded-full border border-warning-200 bg-warning-50 px-2 py-0.5 text-xs font-medium text-warning-800">Quá hạn phản hồi</span>
+            <span v-if="row.holdCompletion" class="rounded-full bg-info-50 px-2 py-0.5 text-xs font-medium text-info-600">Đang giữ đơn</span>
+            <span v-if="row.respondBy && (row.status === 'open' || row.status === 'in_review')" class="basis-full text-xs font-num text-ink-600">Hạn: {{ formatSupportDate(row.respondBy) }}</span>
             <span v-if="row.resolutionCode || row.resolutionExecutionKind" class="text-xs text-ink-600">{{ supportExecutionLabel(row) }}</span>
           </div>
         </template>

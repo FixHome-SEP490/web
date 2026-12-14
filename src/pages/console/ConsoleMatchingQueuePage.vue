@@ -3,7 +3,7 @@
 // diagnostics (R4-41). Every request pins the captured staff token + signal,
 // drops stale state on principal/focus/tab-hide, withholds unpermitted order or
 // support links, and never displays raw PII, free-form notes or manual assign.
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { X } from 'lucide-vue-next';
 import ConsoleLoadError from '../../components/console/ConsoleLoadError.vue';
 import ConsolePageHeader from '../../components/console/ConsolePageHeader.vue';
@@ -250,6 +250,11 @@ const search = useQueryState<string>(
 const page = useQueryPage('page');
 const pageSize = 20;
 
+// A confirmed rebooking may be outside the current queue page. Resolve its canonical unit
+// through the scoped detail endpoint, never by selecting the first matching search result.
+const linkedUnit = useQueryState<string>('unitId',
+  value => value && /^[a-zA-Z0-9_-]{1,96}$/.test(value) ? value : '',
+  value => value || undefined);
 const rows = ref<MatchingQueueRow[]>([]);
 const total = ref<number | null>(null);
 const state = ref<LoadState>('idle');
@@ -666,10 +671,17 @@ async function loadDiagnostics(unitId: string, signature: string, accessToken: s
   }
 }
 
-async function openDetail(row: MatchingQueueRow) {
+function selectRow(row: MatchingQueueRow) {
+  linkedUnit.value = '';
+  void openDetail(row);
+}
+
+async function openDetail(row: MatchingQueueRow | string) {
+  const viaLink = typeof row === 'string';
+  const unitId = viaLink ? row : row.unitId;
   const accessToken = auth.token ?? '';
   if (!canRead.value || !accessToken) return;
-  if (selected.value && selected.value.unitId !== row.unitId) clearInviteState();
+  if (selected.value && selected.value.unitId !== unitId) clearInviteState();
   const run = ++detailGeneration;
   detailController?.abort();
   diagnosticsGeneration += 1;
@@ -680,8 +692,8 @@ async function openDetail(row: MatchingQueueRow) {
   detailController = controller;
   const signature = principal.value;
 
-  drawerOpen.value = true;
-  selected.value = row;
+  drawerOpen.value = !viaLink;
+  selected.value = viaLink ? null : row;
   detail.value = null;
   detailError.value = '';
   detailLoading.value = true;
@@ -689,21 +701,28 @@ async function openDetail(row: MatchingQueueRow) {
   diagnosticsError.value = '';
   diagnosticsLoading.value = true;
 
-  const diagnosticsPromise = loadDiagnostics(row.unitId, signature, accessToken);
+  let diagnosticsPromise = viaLink ? undefined : loadDiagnostics(unitId, signature, accessToken);
   try {
-    const fresh = await smMatchingApi.getUnitDetail(row.unitId, {
+    const fresh = await smMatchingApi.getUnitDetail(unitId, {
       accessToken,
       signal: controller.signal,
     });
     if (
       run !== detailGeneration ||
       signature !== principal.value ||
-      selected.value?.unitId !== row.unitId ||
+      (viaLink ? linkedUnit.value !== unitId : selected.value?.unitId !== unitId) ||
       controller.signal.aborted
     ) {
       return;
     }
+    if (viaLink && fresh.unitId !== unitId) throw new Error('Unexpected matching target');
+    if (viaLink) {
+      selected.value = fresh;
+      drawerOpen.value = true;
+      diagnosticsPromise = loadDiagnostics(unitId, signature, accessToken);
+    }
     detail.value = fresh;
+    if (viaLink) void nextTick(() => document.getElementById('sm-matching-unit-title')?.focus());
   } catch (reason) {
     if (run !== detailGeneration || signature !== principal.value || controller.signal.aborted) return;
     detail.value = null;
@@ -721,6 +740,7 @@ async function openDetail(row: MatchingQueueRow) {
 }
 
 function closeDrawer() {
+  linkedUnit.value = '';
   clearDrawerState();
 }
 
@@ -746,7 +766,8 @@ async function revalidate() {
   if (revalidating) return;
   revalidating = true;
   try {
-    const openUnitId = drawerOpen.value ? selected.value?.unitId ?? null : null;
+    const openUnitId = linkedUnit.value || (drawerOpen.value ? selected.value?.unitId ?? null : null);
+    const linkedAtStart = linkedUnit.value;
     clearVisibleData();
     if (!canRead.value || !(auth.token ?? '')) {
       clearAll();
@@ -754,9 +775,10 @@ async function revalidate() {
       return;
     }
     const listRun = await loadList();
-    if (openUnitId && listRun === listGeneration && !drawerOpen.value) {
+    if (openUnitId && listRun === listGeneration && linkedAtStart === linkedUnit.value && !drawerOpen.value) {
       const freshRow = rows.value.find((row) => row.unitId === openUnitId);
-      if (freshRow) await openDetail(freshRow);
+      if (linkedAtStart) await openDetail(openUnitId);
+      else if (freshRow) await openDetail(freshRow);
     }
   } finally {
     revalidating = false;
@@ -776,14 +798,23 @@ function onVisibilityChange() {
   void revalidate();
 }
 
+watch(linkedUnit, unit => {
+  clearDrawerState();
+  if (unit && canRead.value && state.value !== 'denied') void openDetail(unit);
+}, { flush: 'sync' });
+
 onMounted(() => {
-  if (canRead.value) void loadList();
+  if (canRead.value) {
+    void loadList();
+    if (linkedUnit.value) void openDetail(linkedUnit.value);
+  }
   else state.value = 'denied';
   if (typeof window !== 'undefined') window.addEventListener('focus', onWindowFocus);
   if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibilityChange);
 });
 
 watch(principal, () => {
+  linkedUnit.value = '';
   clearAll();
   if (canRead.value) void loadList();
   else state.value = 'denied';
@@ -833,6 +864,14 @@ onBeforeUnmount(() => {
       Mỗi hàng là một đơn vị điều phối: yêu cầu đơn lẻ hoặc 1 nhóm nhiều thiết bị gộp chung lượt. Số đếm trên Tổng quan tính theo từng yêu cầu đặt lịch riêng lẻ, nên tổng hai nơi có thể khác nhau. SM có thể gửi lời mời cho kỹ thuật viên đủ điều kiện khi máy chủ cho phép; đây không phải thao tác gán đơn và đơn dịch vụ chỉ được tạo khi kỹ thuật viên nhận việc.
     </p>
 
+    <div v-if="linkedUnit && !drawerOpen && state !== 'denied'" class="rounded-[var(--radius-md)] border border-ink-200 bg-white p-4 text-sm">
+      <div v-if="detailError" role="alert" data-testid="matching-target-error">
+        Chưa mở được lịch hẹn liên kết. Kiểm tra lại lịch trước khi gửi lời mời.
+        <button type="button" class="ml-2 min-h-11 cursor-pointer font-medium text-brand-700 hover:underline" @click="openDetail(linkedUnit)">Thử lại</button>
+      </div>
+      <p v-else-if="detailLoading" role="status">Đang mở lịch hẹn liên kết…</p>
+      <button v-else type="button" class="min-h-11 cursor-pointer font-medium text-brand-700 hover:underline" @click="openDetail(linkedUnit)">Mở lại lịch hẹn liên kết</button>
+    </div>
     <div class="animate-slide-up-delay-1 flex flex-wrap items-center gap-2.5 rounded-[var(--radius-md)] border border-ink-200/90 bg-white p-3 shadow-(--shadow-e1)">
       <ConsoleSearch
         v-model="search"
@@ -899,7 +938,7 @@ onBeforeUnmount(() => {
             <button
               type="button"
               class="block max-w-full cursor-pointer truncate text-left font-num font-semibold text-brand-700 transition-colors hover:text-brand-800 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
-              @click="openDetail(row)"
+              @click="selectRow(row)"
             >
               {{ row.unitCode }}
             </button>
@@ -1025,7 +1064,7 @@ onBeforeUnmount(() => {
           <section class="fh-drawer-panel flex h-full w-full max-w-2xl flex-col overflow-y-auto overscroll-contain border-l border-ink-200 bg-white shadow-(--shadow-e3)">
             <header class="sticky top-0 z-10 flex items-start justify-between gap-3 border-b border-ink-200/80 bg-ink-25/95 px-6 py-4 backdrop-blur">
               <div class="min-w-0">
-                <h2 id="sm-matching-unit-title" class="truncate font-num text-lg font-semibold text-ink-900">
+                <h2 id="sm-matching-unit-title" tabindex="-1" class="truncate font-num text-lg font-semibold text-ink-900">
                   {{ selected.unitCode }}
                 </h2>
                 <p class="mt-0.5 text-xs text-ink-500">

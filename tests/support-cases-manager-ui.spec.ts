@@ -138,6 +138,217 @@ describe('SupportDetailPage for a complaint', () => {
     return inBody ? new DOMWrapper(inBody) : undefined;
   };
 
+  const workbench = (changes: Record<string, unknown> = {}) => ({
+    caseId: 'case-1', workflowVersion: 4, assignedManagerId: 'sm-1', ownerName: 'Quản lý A',
+    customerName: 'Khách Minh', technicianName: 'Kỹ thuật viên Bình', evidenceCount: 1,
+    serviceName: 'Sửa máy lạnh', scheduledAt: '2026-12-15T03:00:00Z',
+    etaSeconds: 540, etaUpdatedAt: '2026-12-15T02:51:00Z',
+    verifiedStop: true, stopState: 'STOPPED', nextAction: 'ESCALATE', canEscalate: true,
+    reason: 'Đã ghi nhận dừng sửa tại chỗ.',
+    rebook: { state: 'NOT_APPLICABLE', bookingId: null, visitGroupId: null, status: null },
+    ...changes,
+  });
+  const incident = (changes: Record<string, unknown> = {}) => baseCase({
+    caseType: 'technician_replacement', reasonClass: 'technician_skill_gap', reasonCode: 'skill_gap', responsibility: 'inconclusive', status: 'in_review',
+    assignedManagerId: 'sm-1', workflowVersion: 4, holdCompletion: true, evidenceRefs: ['evidence-1'],
+    ...changes,
+  });
+  const allowRead = () => useAuthStore().user!.permissions!.push('booking:read_all', 'order:read_related', 'user:read_all');
+
+  it('shows verified scope, actor, evidence and only versioned escalation after a recorded stop', async () => {
+    allowRead();
+    apiClientMock.get.mockImplementation(async () => envelope(workbench()));
+    const wrapper = await mountPage(incident());
+    expect(apiClientMock.get).toHaveBeenCalledWith('/support/cases/case-1/workbench');
+    for (const label of ['Khách Minh', 'Kỹ thuật viên Bình', 'Quản lý A', 'Sửa máy lạnh', 'Lịch sử xử lý']) {
+      expect(wrapper.text()).toContain(label);
+    }
+    expect(wrapper.find('[data-testid="replacement-panel"]').exists()).toBe(false);
+    expect(wrapper.find('select').exists()).toBe(false);
+    expect(wrapper.find('a[href="/console/orders/order-1"]').exists()).toBe(true);
+    const form = wrapper.get('[data-testid="escalate-incident"]');
+    const reason = 'Chuyển quản trị viên kiểm tra biên nhận.';
+    await form.get('textarea').setValue(reason);
+    await form.trigger('submit');
+    apiClientMock.post.mockRejectedValueOnce({ response: { status: 409 } });
+    wrapper.getComponent(FhConfirmDialog).vm.$emit('confirm');
+    await flushPromises();
+    expect(apiClientMock.post).toHaveBeenCalledWith('/support/cases/case-1/resolve', {
+      finalStatus: 'resolved', resolutionCode: 'escalate_admin', expectedVersion: 4, reason, commandId: expect.any(String),
+    });
+    expect(wrapper.text()).toContain('Tải lại hồ sơ');
+    await form.trigger('submit');
+    expect(apiClientMock.post).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([{ workflowVersion: 3 }, { caseId: 'case-2' }, { assignedManagerId: 'other' }, { verifiedStop: false }])(
+    'fails closed for stale workbench %j while keeping the original request', async (changes) => {
+      allowRead();
+      apiClientMock.get.mockImplementation(async () => envelope(workbench(changes)));
+      const wrapper = await mountPage(incident());
+      expect(wrapper.text()).toContain('Thợ làm vỡ gạch');
+      expect(wrapper.text()).not.toContain('Khách Minh');
+      expect(wrapper.find('[data-testid="workbench-retry"]').exists()).toBe(true);
+      expect(wrapper.find('[data-testid="escalate-incident"]').exists()).toBe(false);
+      expect(apiClientMock.post).not.toHaveBeenCalled();
+    },
+  );
+
+  it('conceals identities, controls and advisory ETA when no order permissions or another owner', async () => {
+    apiClientMock.get.mockImplementation(async () => envelope(workbench({ assignedManagerId: 'sm-2', nextAction: 'READ_ONLY' })));
+    const wrapper = await mountPage(incident({ assignedManagerId: 'sm-2' }));
+    expect(wrapper.text()).not.toMatch(/Khách Minh|Kỹ thuật viên Bình|Quản lý A|9 phút/);
+    expect(wrapper.text()).toContain('Chỉ xem');
+    expect(wrapper.find('form').exists()).toBe(false);
+    expect(wrapper.find('a[href="/console/orders/order-1"]').exists()).toBe(false);
+    expect(apiClientMock.post).not.toHaveBeenCalled();
+  });
+
+  it('discards the previous case workbench after navigation', async () => {
+    allowRead();
+    let finish!: (data: unknown) => void;
+    apiClientMock.get.mockImplementation(async path => {
+      if (path === '/support/cases/case-1/workbench') return new Promise(resolve => { finish = resolve; });
+      if (path === '/support/cases/case-2') return envelope(baseCase({ id: 'case-2', reason: 'Yêu cầu thứ hai' }));
+      return envelope(null);
+    });
+    const wrapper = await mountPage(incident());
+    await wrapper.getComponent(SupportDetailPage).vm.$router.push('/console/support/case-2');
+    await flushPromises();
+    finish(envelope(workbench()));
+    await flushPromises();
+    expect(wrapper.text()).toContain('Yêu cầu thứ hai');
+    expect(wrapper.text()).not.toContain('Khách Minh');
+  });
+
+  it.each([
+    ['CONFIRMED', 'booking-2', 'group-1', 'submitted', true, 'group-1'],
+    ['CONFIRMED', 'booking-2', null, 'matching', true, 'booking-2'],
+    ['CONFIRMED', 'booking-2', null, 'matched', true, null],
+    ['CONFIRMED', 'booking-2', null, 'matching', false, null],
+    ['CONFIRMED', 'booking-1', null, 'matching', true, null],
+    ['AWAITING_CUSTOMER', null, null, null, true, null],
+    ['UNAVAILABLE', null, null, null, true, null],
+  ] as const)('routes to the verified rebooking only: %s %s %s %s access=%s', async (state, bookingId, visitGroupId, status, access, unit) => {
+    if (access) allowRead();
+    apiClientMock.get.mockImplementation(async () => envelope(workbench({
+      nextAction: 'TRACK_REBOOK', canEscalate: false, rebook: { state, bookingId, visitGroupId, status },
+    })));
+    const wrapper = await mountPage(incident({ status: 'resolved', resolutionCode: 'interrupted_for_rebook' }));
+    const link = wrapper.find('a[href^="/console/matching"]');
+    expect(link.exists()).toBe(!!unit);
+    if (unit) expect(link.attributes('href')).toBe('/console/matching?unitId=' + unit);
+    if (state === 'AWAITING_CUSTOMER') expect(wrapper.text()).toContain('Chờ khách xác nhận');
+    expect(apiClientMock.post).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['matched', 'so-new', true, true], ['matched', 'order-1', true, false],
+    ['matched', null, true, false], ['matched', 'so-new', false, false], ['cancelled', 'so-new', true, false],
+  ] as const)('links only a new matched child order when the server gives an authorized target %s / %s / %s', async (status, id, permitted, show) => {
+    if (permitted) allowRead();
+    apiClientMock.get.mockImplementation(async () => envelope(workbench({
+      nextAction: 'TRACK_REBOOK', canEscalate: false,
+      rebook: { state: 'CONFIRMED', bookingId: 'new-bk', visitGroupId: 'new-group', status, targetServiceOrderId: id },
+    })));
+    const wrapper = await mountPage(incident({ status: 'resolved', resolutionCode: 'interrupted_for_rebook' }));
+    expect(wrapper.find('[data-testid="rebook-new-order"]').exists()).toBe(show);
+    if (show) expect(wrapper.get('[data-testid="rebook-new-order"]').attributes('href')).toBe('/console/orders/so-new');
+    expect(wrapper.find('a[href^="/console/matching"]').exists()).toBe(false);
+    expect(apiClientMock.post).not.toHaveBeenCalled();
+  });
+
+  it('shows arrival advice from the server, never a decision control on a system delay', async () => {
+    allowRead();
+    apiClientMock.get.mockImplementation(async () => envelope(workbench({
+      nextAction: 'CONTACT_CUSTOMER', reason: 'Xác nhận lựa chọn của khách.', canEscalate: false,
+      stopState: 'NONE', verifiedStop: false,
+    })));
+    const wrapper = await mountPage(baseCase({ caseType: 'technician_delay', assignedManagerId: 'sm-1',
+      workflowVersion: 4, serviceOrder: {
+        id: 'order-1', code: 'SO-1', status: 'en_route', paymentStatus: 'unpaid', laborTotal: 0, partsTotal: 0, grandTotal: 0,
+      } }));
+    expect(wrapper.text()).toContain('Xác nhận lựa chọn của khách.');
+    expect(wrapper.text()).toContain('9 phút');
+    expect(wrapper.find('form').exists()).toBe(false);
+    expect(apiClientMock.post).not.toHaveBeenCalled();
+  });
+
+  it('keeps the assigned manager responsibility review independent of an administrative referral', async () => {
+    allowRead();
+    apiClientMock.get.mockImplementation(async () => envelope(workbench({
+      nextAction: 'ADMIN_REVIEW', canEscalate: false, reason: 'Hồ sơ đang được quản trị viên xem xét.',
+    })));
+    const wrapper = await mountPage(incident({ responsibility: 'pending_sm_review', resolutionCode: 'escalate_admin',
+      resolutionExecutionKind: 'ESCALATED_ADMIN', needsManualAction: true, nextActor: 'admin' }));
+    expect(wrapper.find('[data-testid="responsibility-form"]').exists()).toBe(true);
+    expect(wrapper.text()).toContain('Trách nhiệm kỹ thuật viên vẫn cần đánh giá riêng');
+    expect(wrapper.find('[data-testid="escalate-incident"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="replacement-panel"]').exists()).toBe(false);
+    expect(apiClientMock.post).not.toHaveBeenCalled();
+  });
+
+  it('distinguishes claiming a case from requesting an interruption decision', async () => {
+    allowRead();
+    apiClientMock.get.mockImplementation(async path => path.endsWith('/workbench') ? envelope(workbench({
+      assignedManagerId: null, nextAction: 'CLAIM', canEscalate: false, stopState: 'NONE', verifiedStop: false,
+      reason: 'Nhận xử lý để phụ trách hồ sơ.',
+    })) : envelope(null));
+    const wrapper = await mountPage(incident({ status: 'open', assignedManagerId: null }));
+    expect(wrapper.text()).toContain('Nhận xử lý để phụ trách hồ sơ.');
+    expect(wrapper.find('[data-testid="replacement-panel"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="escalate-incident"]').exists()).toBe(false);
+    expect(button(wrapper, 'Nhận xử lý yêu cầu này')).toBeDefined();
+    expect(apiClientMock.post).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['customer-1', 'Khách hàng'], ['tech-1', 'Kỹ thuật viên'], [null, 'Hệ thống'], ['staff-9', 'Nhân viên vận hành'],
+  ] as const)('shows who opened the case (%s) from ids already in the payload', async (createdByUserId, label) => {
+    apiClientMock.get.mockImplementation(async () => envelope(null));
+    const wrapper = await mountPage(baseCase({ createdByUserId }));
+    expect(wrapper.get('[data-testid="case-opener"]').text()).toContain(label);
+    expect(apiClientMock.get).not.toHaveBeenCalledWith(expect.stringMatching(/^\/users/u), expect.anything());
+  });
+
+  it('re-reads rebook progress until the technician accepts, then links the new service order', async () => {
+    allowRead();
+    const progress = (status: string, targetServiceOrderId: string | null) => envelope(workbench({
+      nextAction: 'TRACK_REBOOK', canEscalate: false,
+      rebook: { state: 'CONFIRMED', bookingId: 'new-bk', visitGroupId: null, status, targetServiceOrderId },
+    }));
+    apiClientMock.get.mockImplementation(async () => progress('matching', null));
+    const wrapper = await mountPage(incident({ status: 'resolved', resolutionCode: 'interrupted_for_rebook' }));
+    expect(wrapper.get('a[href^="/console/matching"]').attributes('href')).toBe('/console/matching?unitId=new-bk');
+    expect(wrapper.find('[data-testid="rebook-new-order"]').exists()).toBe(false);
+
+    // Technician accepts the invitation elsewhere; returning to the tab refreshes the read-only progress.
+    apiClientMock.get.mockImplementation(async () => progress('matched', 'so-new'));
+    window.dispatchEvent(new Event('focus'));
+    await flushPromises();
+    expect(wrapper.get('[data-testid="rebook-new-order"]').attributes('href')).toBe('/console/orders/so-new');
+    expect(wrapper.text()).toContain('Xem đơn sửa chữa mới');
+    expect(wrapper.find('a[href^="/console/matching"]').exists()).toBe(false);
+
+    // The explicit control re-reads too, and a failed read fails closed rather than keeping stale links.
+    apiClientMock.get.mockRejectedValueOnce(new Error('offline'));
+    await wrapper.get('[data-testid="rebook-refresh"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[data-testid="rebook-new-order"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="workbench-retry"]').exists()).toBe(true);
+    expect(apiClientMock.post).not.toHaveBeenCalled();
+  });
+
+  it('does not poll a case that is not tracking a rebook', async () => {
+    allowRead();
+    apiClientMock.get.mockImplementation(async () => envelope(workbench()));
+    await mountPage(incident());
+    const calls = apiClientMock.get.mock.calls.length;
+    window.dispatchEvent(new Event('focus'));
+    await flushPromises();
+    expect(apiClientMock.get.mock.calls.length).toBe(calls);
+  });
+
   it('keeps system technician_delay read-only even for a manager with resolve permission', async () => {
     const wrapper = await mountPage(baseCase({ caseType: 'technician_delay' }));
     expect(wrapper.text()).toContain('Kỹ thuật viên đến trễ');
@@ -162,7 +373,7 @@ describe('SupportDetailPage for a complaint', () => {
         expect(wrapper.text()).toContain('Chỉ xem');
         expect(wrapper.find('a[href="https://example.test/evidence.jpg"]').exists()).toBe(true);
         expect(wrapper.findAll('form, textarea, input, select')).toHaveLength(0);
-        for (const label of ['Nhận xử lý case này', 'Giữ đơn không tự hoàn tất', 'Kiểm tra lại hoàn tất đơn', 'Xem đối soát tiền mặt']) {
+        for (const label of ['Nhận xử lý yêu cầu này', 'Giữ đơn không tự hoàn tất', 'Kiểm tra lại hoàn tất đơn', 'Xem đối soát tiền mặt']) {
           expect(button(wrapper, label)).toBeUndefined();
         }
         expect(wrapper.find('[data-testid="replacement-panel"]').exists()).toBe(false);
@@ -194,7 +405,7 @@ describe('SupportDetailPage for a complaint', () => {
     try {
       expect(wrapper.text()).toContain('Thợ làm vỡ gạch');
       expect(wrapper.find('form').exists()).toBe(false);
-      expect(button(wrapper, 'Nhận xử lý case này')).toBeUndefined();
+      expect(button(wrapper, 'Nhận xử lý yêu cầu này')).toBeUndefined();
       expect(button(wrapper, 'Giữ đơn không tự hoàn tất')).toBeUndefined();
       expect(apiClientMock.post).not.toHaveBeenCalled();
     } finally { wrapper.unmount(); }
@@ -265,7 +476,7 @@ describe('SupportDetailPage for a complaint', () => {
     const wrapper = await mountPage();
     let resolveClaim!: (value: unknown) => void;
     apiClientMock.post.mockImplementationOnce(() => new Promise(resolve => { resolveClaim = resolve; }));
-    await button(wrapper, 'Nhận xử lý case này')!.trigger('click');
+    await button(wrapper, 'Nhận xử lý yêu cầu này')!.trigger('click');
     apiClientMock.get.mockResolvedValueOnce(envelope(baseCase({ id: 'case-2', reason: 'Hồ sơ đang xem' })));
     await wrapper.getComponent(SupportDetailPage).vm.$router.push('/console/support/case-2');
     await flushPromises();
@@ -274,7 +485,7 @@ describe('SupportDetailPage for a complaint', () => {
     try {
       expect(wrapper.text()).toContain('Hồ sơ đang xem');
       expect(wrapper.text()).not.toContain('Hồ sơ đã rời đi');
-      expect(wrapper.text()).not.toContain('Bạn đã nhận xử lý case này.');
+      expect(wrapper.text()).not.toContain('Bạn đã nhận xử lý yêu cầu này.');
     } finally { wrapper.unmount(); }
   });
 
@@ -283,7 +494,7 @@ describe('SupportDetailPage for a complaint', () => {
     const text = wrapper.text();
     expect(text).toContain('Cần xử lý ngay');
     expect(text).toContain('Quá hạn phản hồi');
-    expect(text).toContain('Nhận xử lý case này');
+    expect(text).toContain('Nhận xử lý yêu cầu này');
     await wrapper.get('button[aria-haspopup="menu"]').trigger('click');
     expect(document.body.textContent).toContain('Giữ đơn không tự hoàn tất');
     wrapper.unmount();
@@ -292,11 +503,11 @@ describe('SupportDetailPage for a complaint', () => {
   it('takes the case and toggles the hold through the Backend', async () => {
     const wrapper = await mountPage();
     apiClientMock.post.mockResolvedValueOnce(envelope(baseCase({ status: 'in_review', assignedManagerId: 'sm-1' })));
-    await button(wrapper, 'Nhận xử lý case này')!.trigger('click');
+    await button(wrapper, 'Nhận xử lý yêu cầu này')!.trigger('click');
     await flushPromises();
     expect(apiClientMock.post).toHaveBeenCalledWith('/support/cases/case-1/review');
-    expect(wrapper.text()).toContain('Bạn đã nhận xử lý case này');
-    expect(button(wrapper, 'Nhận xử lý case này')).toBeUndefined();
+    expect(wrapper.text()).toContain('Bạn đã nhận xử lý yêu cầu này');
+    expect(button(wrapper, 'Nhận xử lý yêu cầu này')).toBeUndefined();
 
     await wrapper.get('button[aria-haspopup="menu"]').trigger('click');
     apiClientMock.post.mockResolvedValueOnce(envelope(baseCase({ status: 'in_review', holdCompletion: true })));
@@ -427,7 +638,7 @@ describe('SupportDetailPage for a complaint', () => {
       if (path === '/support/cases/case-1/replacement-options') return envelope({
         caseId: 'case-1', caseStatus: 'open', caseVersion: 1, serviceOrderId: 'order-1', visitGroupId: null,
         requestIntent: null,
-        flags: { approvedQuote: false, invoice: false, payment: false, voucher: false, parts: false, incompleteSiblings: false },
+        flags: { approvedQuote: false, openQuote: false, invoice: false, payment: false, voucher: false, incompleteSiblings: false, assignmentChanged: false, conflictingCase: false },
         actions: {
           DIRECT_REASSIGN_SOLO: { allowed: false, reasons: ['ASSIGNMENT_CHANGED'] },
           CLOSE_FOR_REBOOK: { allowed: true, reasons: [] },
@@ -584,7 +795,7 @@ describe('SupportDetailPage for a complaint', () => {
           serviceOrderId: 'order-1',
           visitGroupId: null,
           requestIntent: 'stop_or_replace',
-          flags: { approvedQuote: true, invoice: false, payment: false, voucher: false, parts: false, incompleteSiblings: false },
+          flags: { approvedQuote: true, openQuote: false, invoice: false, payment: false, voucher: false, incompleteSiblings: false, assignmentChanged: false, conflictingCase: false },
           actions: {
             DIRECT_REASSIGN_SOLO: { allowed: false, reasons: ['APPROVED_QUOTE'] },
             CLOSE_FOR_REBOOK: { allowed: true, reasons: [] },
@@ -636,6 +847,40 @@ describe('SupportDetailPage for a complaint', () => {
 });
 
 describe('SupportQueuePage', () => {
+  it('queries mine, unassigned and overdue on the server, not just this page', async () => {
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/console/support', component: SupportQueuePage }] });
+    apiClientMock.get.mockResolvedValue(envelope([], { page: 1, limit: 10, total: 0, totalPages: 0 }));
+    await router.push('/console/support?stopOrReplace=1');
+    const wrapper = mount(SupportQueuePage, { global: { plugins: [router] } });
+    await flushPromises();
+    for (const [scope, params] of [['mine', { assignedManagerId: 'sm-1' }], ['unassigned', { unassigned: true }], ['overdue', { overdue: true }]] as const) {
+      await wrapper.get('[data-testid="support-scope-' + scope + '"]').trigger('click');
+      await flushPromises();
+      expect(apiClientMock.get).toHaveBeenLastCalledWith('/support/cases', { params: {
+        page: 1, limit: 10, stopOrReplace: true, sort: 'priority', ...params,
+      } });
+    }
+    wrapper.unmount();
+  });
+
+  it('keeps the order link reachable below xl and hides the "mine" scope from a read-only admin', async () => {
+    useAuthStore().setAuth('test-token', { id: 'admin-1', fullName: 'Fixture', email: 'admin@example.test', status: 'ACTIVE', role: UserRole.ADMIN, permissions: ['support:read_all'] });
+    const router = createRouter({ history: createMemoryHistory(), routes: [
+      { path: '/console/support', component: SupportQueuePage },
+      { path: '/console/orders/:id', component: { template: '<div />' } },
+    ] });
+    apiClientMock.get.mockResolvedValue(envelope([baseCase()], { page: 1, limit: 10, total: 1, totalPages: 1 }));
+    await router.push('/console/support?scope=mine');
+    const wrapper = mount(SupportQueuePage, { global: { plugins: [router] } });
+    await flushPromises();
+    expect(wrapper.find('[data-testid="support-scope-mine"]').exists()).toBe(false);
+    expect(apiClientMock.get).toHaveBeenLastCalledWith('/support/cases', { params: expect.not.objectContaining({ assignedManagerId: expect.anything() }) });
+    const compact = wrapper.get('[data-testid="support-row-order-compact"]');
+    expect(compact.attributes('href')).toBe('/console/orders/order-1');
+    expect(compact.classes()).toContain('xl:hidden');
+    wrapper.unmount();
+  });
+
   it.each(['ADMIN', 'SERVICE_MANAGER'])('%s can filter delay cases for one order and keeps that scope on reload', async role => {
     useAuthStore().setAuth('test-token', { id: 'staff', fullName: 'Fixture', email: 'staff@example.test', status: 'ACTIVE', role: role as UserRole, permissions: ['support:read_all'] });
     const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/console/support', component: SupportQueuePage }] });

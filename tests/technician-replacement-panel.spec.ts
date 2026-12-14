@@ -20,7 +20,7 @@ const candidates = [
 const options = (overrides: Record<string, unknown> = {}) => ({
   caseId: 'case-1', caseStatus: 'open', caseVersion: 2, serviceOrderId: 'order-1', visitGroupId: null,
   requestIntent: 'stop_or_replace',
-  flags: { approvedQuote: false, invoice: false, payment: false, voucher: false, parts: false, incompleteSiblings: false },
+  flags: { approvedQuote: false, openQuote: false, invoice: false, payment: false, voucher: false, incompleteSiblings: false, assignmentChanged: false, conflictingCase: false },
   actions: {
     DIRECT_REASSIGN_SOLO: { allowed: true, reasons: [] },
     CLOSE_FOR_REBOOK: { allowed: true, reasons: [] },
@@ -53,6 +53,7 @@ describe('Replacement panel for the Service Manager', () => {
     expect(wrapper.find('[data-testid^="replacement-candidate-"]').exists()).toBe(false);
     expect(wrapper.text()).not.toContain('Đổi thợ');
     expect(wrapper.text()).toContain('Hóa đơn: Không');
+    expect(wrapper.text()).not.toMatch(/linh kiện/iu);
     wrapper.unmount();
   });
 
@@ -84,19 +85,46 @@ describe('Replacement panel for the Service Manager', () => {
     wrapper.unmount();
   });
 
+  it('closes the modal on conflict and does not resend a pending command on refreshed conditions', async () => {
+    resolveInterruption.mockRejectedValueOnce({ response: { status: 409 } });
+    const wrapper = await mountPanel();
+    await wrapper.get('[data-testid="replacement-reason"]').setValue('Cần đặt lịch khác cho khách hàng');
+    await wrapper.get('[data-testid="replacement-action-CLOSE_FOR_REBOOK"]').trigger('click');
+    await wrapper.get('[data-testid="replacement-confirm"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[data-testid="replacement-confirm-dialog"]').exists()).toBe(false);
+    await wrapper.get('[data-testid="replacement-command-refresh"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[data-testid="replacement-command-retry"]').exists()).toBe(false);
+    expect(resolveInterruption).toHaveBeenCalledTimes(1);
+    wrapper.unmount();
+  });
+
+  it('shows both blocked reasons and does not solicit a reason when neither decision is available', async () => {
+    replacementOptions.mockResolvedValueOnce(options({
+      actions: { ...options().actions, CLOSE_FOR_REBOOK: { allowed: false, reasons: ['OPEN_QUOTE'] },
+        REJECT_REQUEST: { allowed: false, reasons: ['ASSIGNMENT_CHANGED'] } },
+    }));
+    const wrapper = await mountPanel();
+    expect(wrapper.text()).toContain('Kỹ thuật viên đang phụ trách đã thay đổi');
+    expect(wrapper.find('textarea').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
   it('shows server preflight blockers', async () => {
     replacementOptions.mockResolvedValueOnce(options({
-      flags: { approvedQuote: true, invoice: true, payment: false, voucher: false, parts: true, incompleteSiblings: true },
+      flags: { ...options().flags, openQuote: true, invoice: true, incompleteSiblings: true },
       actions: {
-        DIRECT_REASSIGN_SOLO: { allowed: false, reasons: ['VISIT_GROUP_CHILD', 'APPROVED_QUOTE', 'INVOICE_EXISTS', 'PARTS_CUSTODY_REVIEW'] },
-        CLOSE_FOR_REBOOK: { allowed: false, reasons: ['INVOICE_EXISTS', 'PARTS_CUSTODY_REVIEW'] },
+        DIRECT_REASSIGN_SOLO: { allowed: false, reasons: ['VISIT_GROUP_CHILD', 'INVOICE_EXISTS'] },
+        CLOSE_FOR_REBOOK: { allowed: false, reasons: ['INVOICE_EXISTS', 'OPEN_QUOTE'] },
         REJECT_REQUEST: { allowed: true, reasons: [] },
       },
     }));
     const wrapper = await mountPanel();
     expect(wrapper.find('[data-testid="replacement-action-DIRECT_REASSIGN_SOLO"]').exists()).toBe(false);
     expect(wrapper.text()).toContain('Đã có hóa đơn');
-    expect(wrapper.text()).toContain('Linh kiện còn nghĩa vụ');
+    expect(wrapper.text()).toContain('Còn báo giá đang soạn');
+    expect(wrapper.find('[data-testid="replacement-action-CLOSE_FOR_REBOOK"]').exists()).toBe(false);
     expect(getCandidates).not.toHaveBeenCalled();
     wrapper.unmount();
   });

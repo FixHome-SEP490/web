@@ -644,6 +644,54 @@ describe('ConsoleMatchingQueuePage behavior', () => {
     mounted.splice(0).forEach((w) => w.unmount());
   });
 
+  it('opens a linked confirmed unit outside the current page without auto-inviting', async () => {
+    listQueue.mockResolvedValueOnce(pageOf([standaloneRow]));
+    const { wrapper, router } = await mountPage('/console/matching?unitId=vg1');
+    await flushPromises();
+    expect(getUnitDetail).toHaveBeenCalledWith('vg1', expect.anything());
+    expect(wrapper.find('[data-testid="matching-readonly-notice"]').exists()).toBe(true);
+    expect(getCandidateDiagnostics).toHaveBeenCalledWith('vg1', expect.anything());
+    expect(sendInvitation).not.toHaveBeenCalled();
+    await wrapper.get('button[aria-label="Đóng"]').trigger('click');
+    await flushPromises();
+    expect(router!.currentRoute.value.query.unitId).toBeUndefined();
+  });
+
+  it('rejects a mismatched target and ignores a superseded deep link', async () => {
+    const first = deferred<typeof groupDetail>();
+    getUnitDetail.mockImplementationOnce(() => first.promise);
+    const { wrapper, router } = await mountPage('/console/matching?unitId=vg1');
+    await flushPromises();
+    await router!.push('/console/matching?unitId=second');
+    await flushPromises();
+    first.resolve(groupDetail);
+    await flushPromises();
+    expect(wrapper.find('[data-testid="matching-readonly-notice"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="matching-target-error"]').exists()).toBe(true);
+    expect(getCandidateDiagnostics).not.toHaveBeenCalled();
+    expect(sendInvitation).not.toHaveBeenCalled();
+  });
+
+  it('preserves an off-page link across focus without letting a stale refresh displace a newer link', async () => {
+    const { wrapper, router } = await mountPage('/console/matching?unitId=vg1');
+    await flushPromises();
+    const oldPage = deferred<ReturnType<typeof pageOf>>();
+    listQueue.mockImplementationOnce(() => oldPage.promise);
+    window.dispatchEvent(new Event('focus'));
+    await flushPromises();
+    const other = deferred<typeof groupDetail>();
+    getUnitDetail.mockImplementationOnce(() => other.promise);
+    await router!.push('/console/matching?unitId=second');
+    await flushPromises();
+    oldPage.resolve(pageOf([visitGroupRow]));
+    await flushPromises();
+    other.resolve({ ...groupDetail, unitId: 'second', unitCode: 'NEW-SECOND' });
+    await flushPromises();
+    expect(wrapper.get('[data-testid="matching-drawer"]').text()).toContain('NEW-SECOND');
+    expect(getUnitDetail.mock.calls.map(call => call[0])).toEqual(['vg1', 'second']);
+    expect(sendInvitation).not.toHaveBeenCalled();
+  });
+
   it('defaults to bucket=waiting, syncs URL filters/search/sort/page and displays one row per VisitGroup', async () => {
     const { wrapper, router } = await mountPage('/console/matching?bucket=waiting');
     await flushPromises();
