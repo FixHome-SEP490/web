@@ -659,9 +659,9 @@ const handleRejectQuotation = () => {
   rejectInspectionAck.value = false;
   // The fee this booking agreed to, when the booking payload carries its frozen terms.
   const terms = (bookingDetails.value as { inspectionFeeTerms?: { enabled?: unknown; amountVnd?: unknown } } | null)?.inspectionFeeTerms;
-  if (terms?.enabled === true && typeof terms.amountVnd === 'number' && Number.isSafeInteger(terms.amountVnd) && terms.amountVnd > 0) {
-    rejectInspectionAmount.value = terms.amountVnd;
-  }
+  // No terms on this booking: no acknowledgement unless the server asks for it (422).
+  rejectInspectionAmount.value = terms?.enabled === true && typeof terms.amountVnd === 'number'
+    && Number.isSafeInteger(terms.amountVnd) && terms.amountVnd > 0 ? terms.amountVnd : null;
   rejectQuoteOpen.value = true;
 };
 

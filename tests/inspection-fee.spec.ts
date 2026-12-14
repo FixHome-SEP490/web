@@ -53,12 +53,18 @@ describe('booking consent gating', () => {
     expect(deviceMayNeedInspection('inspection_required', 'AC-01-01')).toBe(false);
   });
 
-  it('shows the block when the policy is on or the server asked, and only with an inspected device', () => {
+  it('shows the block when the policy is on for an inspected device, or whenever the server asked', () => {
     expect(showsInspectionConsent(policy, true)).toBe(true);
     expect(showsInspectionConsent(policy, false)).toBe(false);
     expect(showsInspectionConsent({ ...policy, enabled: false }, true)).toBe(false);
+    // Unknown or unreadable policy: nothing shown, nothing blocked; the server decides.
     expect(showsInspectionConsent(null, true)).toBe(false);
     expect(showsInspectionConsent(null, true, true)).toBe(true);
+    // The server asked even though the device guess said "firm price": no 422 loop without a tick box.
+    expect(showsInspectionConsent(policy, false, true)).toBe(true);
+    expect(showsInspectionConsent(null, false, true)).toBe(true);
+    // A fresh read after the request says the fee is off.
+    expect(showsInspectionConsent({ ...policy, enabled: false }, false, true)).toBe(false);
   });
 
   it('sends the consent only when shown, ticked and on', () => {

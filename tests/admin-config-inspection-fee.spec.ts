@@ -37,7 +37,7 @@ describe('admin inspection fee settings', () => {
   it('lists both keys with Vietnamese labels, Bật/Tắt and the help line', async () => {
     const w = await mountPage();
     expect(w.text()).toContain('Phí kiểm tra – Bật/Tắt');
-    expect(w.text()).toContain('Phí kiểm tra (₫/lượt)');
+    expect(w.text()).toContain('Phí kiểm tra (VNĐ/lượt)');
     expect(w.text()).toContain('Tắt');
     expect(w.text()).toContain('Chỉ áp dụng cho lượt đặt mới; lượt đã đặt giữ mức đã đồng ý.');
   });

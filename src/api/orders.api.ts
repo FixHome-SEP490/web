@@ -34,6 +34,8 @@ export interface HistoricalOrderItem {
   cancelledBy?: 'customer' | 'system' | 'technician' | 'service_manager' | 'admin' | null;
   cancelReason?: string | null;
   serviceName?: string | null;
+  /** Only for the technician who quoted a visit whose inspection fee is due: where to collect it. */
+  inspectionVisitGroupId?: string;
 }
 
 export type TechnicianOrderItem = ServiceOrderItem | HistoricalOrderItem;
@@ -464,6 +466,11 @@ function normalizeOrder(order: ServiceOrderItem): ServiceOrderItem {
   };
 }
 
+const HISTORY_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+/** Only for the quoting technician of a visit whose inspection fee is due; never the plain visitGroupId. */
+const inspectionVisitGroup = (value: unknown): { inspectionVisitGroupId: string } | Record<string, never> =>
+  typeof value === 'string' && HISTORY_UUID.test(value) ? { inspectionVisitGroupId: value } : {};
+
 function normalizeTechnicianOrder(order: TechnicianOrderItem): TechnicianOrderItem {
   if (isHistoricalOrder(order)) {
     // Fail closed: return only the history allowlist, even if an API adds fields unexpectedly.
@@ -474,6 +481,7 @@ function normalizeTechnicianOrder(order: TechnicianOrderItem): TechnicianOrderIt
       cancelledAt: order.cancelledAt ?? null, historical: true,
       ...(order.workStopped === true && order.operationalDisposition === 'STOPPED'
         ? { workStopped: true, operationalDisposition: 'STOPPED' as const } : {}),
+      ...inspectionVisitGroup((order as { inspectionVisitGroupId?: unknown }).inspectionVisitGroupId),
     };
   }
   return normalizeOrder(order);
@@ -499,6 +507,7 @@ function readWithdrawnOrder(value: unknown): HistoricalOrderItem {
     ...(typeof row.serviceName === 'string' && row.serviceName ? { serviceName: row.serviceName.slice(0, 200) } : {}),
     ...(row.workStopped === true && row.operationalDisposition === 'STOPPED'
       ? { workStopped: true, operationalDisposition: 'STOPPED' as const } : {}),
+    ...inspectionVisitGroup(row.inspectionVisitGroupId),
   };
 }
 function normalizeAdditionalCost(rec: AdditionalCostRecord): AdditionalCostRecord {

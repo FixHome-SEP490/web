@@ -70,9 +70,14 @@ export function deviceMayNeedInspection(pricingMode: string | null | undefined, 
   return String(pricingMode ?? '').trim().toLowerCase() !== 'fixed_price';
 }
 
-/** The consent block is shown when the policy is on (or the server asked) and a device may be inspected. */
+/**
+ * The consent block is shown when the policy is on and a device may be inspected,
+ * or whenever the server asked for consent (422/409), whatever the device guess says,
+ * unless the policy read since then says the fee is off.
+ */
 export function showsInspectionConsent(policy: InspectionFeePolicy | null, anyInspectionDevice: boolean, serverAsked = false): boolean {
-  return anyInspectionDevice && (serverAsked || policy?.enabled === true);
+  if (serverAsked) return policy?.enabled !== false;
+  return anyInspectionDevice && policy?.enabled === true;
 }
 
 /** The consent object sent with POST /bookings or /visit-groups, or nothing. */

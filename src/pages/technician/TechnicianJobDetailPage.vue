@@ -294,11 +294,18 @@ const inspectionVisitDue = computed(() => {
 const inspectionCollectAmount = computed(() => inspectionVisitDue.value?.total
   ?? (inspectionCollect.value && inspectionCollect.value.orderId === (historicalJob.value?.id ?? job.value?.id) ? inspectionCollect.value.grandTotal : null));
 const inspectionCollectShownState = computed(() => inspectionVisitDue.value?.pendingCash ? 'declared' as const : inspectionCollectState.value);
+/** Cash-first (server flag) for the fee's scope, read with the fee; null when the server did not say. */
+const inspectionCashFirst = ref<boolean | null>(null);
+/** With cash-first on the technician cannot declare cash (Backend 409): the customer pays through the FixHome invoice. */
+const inspectionCollectCashFirst = computed(() => historicalJob.value
+  ? inspectionCashFirst.value === true
+  : cashIntentCapability.value?.cashFirstEnabled === true);
 
 function resetInspectionCollect() {
   ++inspectionCollectRead;
   inspectionCollect.value = null;
   inspectionVisitCheckout.value = null;
+  inspectionCashFirst.value = null;
   inspectionCollectState.value = 'idle';
   inspectionCollectError.value = '';
   inspectionCollectLoading.value = false;
@@ -317,6 +324,7 @@ async function loadInspectionCollection(orderId: string, groupId: string | null)
       const checkout = await visitGroupsApi.checkout(groupId);
       if (read !== inspectionCollectRead) return;
       inspectionVisitCheckout.value = checkout?.visitGroupId === groupId ? { orderId, checkout } : null;
+      if (inspectionVisitCheckout.value) await readInspectionCashFirst('VISIT_GROUP', groupId, read);
       return;
     }
     const invoice = await ordersApi.getInvoice(orderId);
@@ -326,6 +334,7 @@ async function loadInspectionCollection(orderId: string, groupId: string | null)
     if (inspectionCollect.value) {
       const settlement = await ordersApi.getCashSettlement(orderId).catch(() => null);
       if (read === inspectionCollectRead && settlement?.status === 'pending_confirmation') inspectionCollectState.value = 'declared';
+      await readInspectionCashFirst('SOLO', orderId, read);
     }
   } catch (error) {
     if (read !== inspectionCollectRead) return;
@@ -337,13 +346,19 @@ async function loadInspectionCollection(orderId: string, groupId: string | null)
   }
 }
 
+/** The same cash-first signal the job page uses; an unreadable flag is never guessed. */
+async function readInspectionCashFirst(scopeKind: CashIntentScopeKind, scopeId: string, read: number) {
+  const capability = await cashIntentsApi.get(scopeKind, scopeId).catch(() => null);
+  if (read === inspectionCollectRead) inspectionCashFirst.value = capability ? capability.cashFirstEnabled : null;
+}
+
 function retryInspectionCollection() {
   const target = inspectionCollectTarget;
   if (target && target.orderId === historicalJob.value?.id) void loadInspectionCollection(target.orderId, target.groupId);
 }
 
 async function declareInspectionCash() {
-  if (inspectionCollectShownState.value !== 'idle') return;
+  if (inspectionCollectShownState.value !== 'idle' || inspectionCollectCashFirst.value) return;
   const visit = inspectionVisitDue.value;
   const orderId = historicalJob.value?.id ?? job.value?.id;
   const amount = inspectionCollectAmount.value;
@@ -356,6 +371,15 @@ async function declareInspectionCash() {
     inspectionCollectState.value = 'declared';
   } catch (error) {
     inspectionCollectState.value = 'idle';
+    // A single cancelled order: the former holder cannot read the cash-first flag (403), so a 409 is the signal.
+    // Read the fee again; still due means cash cannot be declared here and the customer pays through the invoice.
+    if (!visit && getHttpStatus(error) === 409 && historicalJob.value?.id === orderId) {
+      await loadInspectionCollection(orderId, null);
+      if (inspectionCollectShownState.value === 'idle' && inspectionCollect.value) {
+        inspectionCashFirst.value = true;
+        return;
+      }
+    }
     inspectionCollectError.value = userFacingError(error, 'Chưa báo nhận tiền mặt được. Vui lòng thử lại.');
   }
 }
@@ -1250,9 +1274,11 @@ const jobQuery = useCachedQuery({
 function applyJobBundle(bundle: TechnicianJobBundle) {
   if (bundle.historical) {
     if (bundle.historical.id !== jobIdRef.value) return;
-    // The summary carries no visit id: keep the group known from the live order of this same id.
-    const rememberedGroup = job.value?.id === bundle.historical.id ? job.value.visitGroupId ?? null
-      : inspectionCollectTarget?.orderId === bundle.historical.id ? inspectionCollectTarget.groupId : null;
+    // The summary names the visit only for the quoting technician of a visit fee that is due;
+    // otherwise keep the group known from the live order of this same id.
+    const rememberedGroup = bundle.historical.inspectionVisitGroupId
+      ?? (job.value?.id === bundle.historical.id ? job.value.visitGroupId ?? null
+        : inspectionCollectTarget?.orderId === bundle.historical.id ? inspectionCollectTarget.groupId : null);
     if (String(bundle.historical.status).toUpperCase() === 'CANCELLED' && !bundle.historical.workStopped) {
       void loadInspectionCollection(bundle.historical.id, rememberedGroup);
     }
@@ -2328,6 +2354,7 @@ const toggleMore = async () => {
         v-else-if="inspectionCollectAmount"
         :amount="inspectionCollectAmount"
         :state="inspectionCollectShownState"
+        :cash-first="inspectionCollectCashFirst"
         :error="inspectionCollectError"
         @declare="declareInspectionCash"
       />
@@ -2638,6 +2665,7 @@ const toggleMore = async () => {
           v-if="inspectionVisitDue"
           :amount="inspectionVisitDue.total"
           :state="inspectionCollectShownState"
+          :cash-first="inspectionCollectCashFirst"
           :error="inspectionCollectError"
           @declare="declareInspectionCash"
         />

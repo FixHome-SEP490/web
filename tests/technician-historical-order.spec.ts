@@ -86,6 +86,24 @@ it('requests guarded withdrawn history including grouped children and strips all
  expect(page.items[0]).toMatchObject({ id, historical: true, status: 'UNDER_REPAIR', workStopped: true });
  expect(JSON.stringify(page.items)).not.toMatch(/PRIVATE|bookingId|address|destination|Phone|visitGroupId/);
 });
+it('keeps only a well-formed inspectionVisitGroupId, never the plain visitGroupId', async () => {
+ const id = '11111111-1111-4111-8111-111111111111';
+ const group = '22222222-2222-4222-8222-222222222222';
+ mockGet.mockResolvedValue({ data: { data: [
+   { ...historical, id, status: 'cancelled', inspectionVisitGroupId: group, visitGroupId: 'PRIVATE' },
+   { ...historical, id, status: 'cancelled', inspectionVisitGroupId: '../not-a-uuid' },
+   { ...historical, id, status: 'cancelled', inspectionVisitGroupId: 42 },
+ ], meta: { total: 3 } } });
+ const page = await ordersApi.getTechnicianHistoryPage(1, 20);
+ expect(page.items[0]).toMatchObject({ id, inspectionVisitGroupId: group });
+ expect(page.items[1]).not.toHaveProperty('inspectionVisitGroupId');
+ expect(page.items[2]).not.toHaveProperty('inspectionVisitGroupId');
+ expect(JSON.stringify(page.items)).not.toMatch(/PRIVATE|"visitGroupId"/);
+ mockGet.mockResolvedValue({ data: { data: { ...historical, status: 'cancelled', inspectionVisitGroupId: group, visitGroupId: 'PRIVATE' } } });
+ const one = await ordersApi.getTechnicianOrder('synthetic-old-order');
+ expect(one).toMatchObject({ historical: true, inspectionVisitGroupId: group });
+ expect(one).not.toHaveProperty('visitGroupId');
+});
 it.each([{ ...historical, id: '../private' }, { ...historical, status: 'new_state' }, { ...historical, historical: false }])('rejects an unverified withdrawn history row %o', async row => {
  mockGet.mockResolvedValue({ data: { data: [row], meta: { total: 1 } } });
  await expect(ordersApi.getTechnicianHistoryPage(1, 20)).rejects.toThrow();

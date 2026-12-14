@@ -892,6 +892,7 @@ describe('customer visit page', () => {
     expect(orders.rejectQuotation).toHaveBeenNthCalledWith(1, 'q1', 'Khách từ chối báo giá', {});
     const dialog = w.get('[role="dialog"]');
     expect(dialog.text()).toContain('Phí kiểm tra tối đa 50.000 ₫ cho cả lượt');
+    expect(dialog.text()).toContain('thanh toán qua hóa đơn FixHome');
     expect(dialog.text()).not.toMatch(/trả .*kỹ thuật viên/i);
     expect(w.text()).not.toContain('Chưa gửi được lựa chọn');
     const confirm = rejectDialogButton(w, 'Từ chối báo giá');

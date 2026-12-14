@@ -83,7 +83,7 @@ const configDefinitions: ConfigDefinition[] = [
   { key: 'ai.rate_limit_per_user_per_hour', valueType: 'int', effectStatus: 'TO_WIRE', min: 1, max: 1000, description: 'Số lần hỏi AI tối đa của mỗi người trong một giờ.' },
   { key: 'payment.mode', valueType: 'enum', effectStatus: 'ACTIVE', enumValues: ['DEMO', 'LIVE'], description: 'Chế độ thanh toán.' },
   { key: 'inspection_fee.enabled', valueType: 'boolean', effectStatus: 'ACTIVE', enumValues: ['true', 'false'], description: 'Phí kiểm tra – Bật/Tắt', help: INSPECTION_FEE_HELP },
-  { key: 'inspection_fee.amount_vnd', valueType: 'int', effectStatus: 'ACTIVE', ...SERVER_LIMITS['inspection_fee.amount_vnd'], description: 'Phí kiểm tra (₫/lượt)', help: INSPECTION_FEE_HELP },
+  { key: 'inspection_fee.amount_vnd', valueType: 'int', effectStatus: 'ACTIVE', ...SERVER_LIMITS['inspection_fee.amount_vnd'], description: 'Phí kiểm tra (VNĐ/lượt)', help: INSPECTION_FEE_HELP },
 ];
 
 const columns: ConsoleColumn[] = [

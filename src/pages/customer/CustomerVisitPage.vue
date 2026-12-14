@@ -87,7 +87,7 @@ const child = useVisitOrderDetails(() => visitId.value, load, isStoppedOrder);
 const { details: orderDetails, fresh: childDetailsFresh, deciding: childDeciding, feedback: childFeedback, rejectPrompt: childRejectPrompt } = child;
 const childRejectConsequence = computed(() => 'Thiết bị này sẽ không được sửa.'
   + (childRejectPrompt.value?.amountVnd
-    ? ` Phí kiểm tra tối đa ${formatCurrencyVND(childRejectPrompt.value.amountVnd)} cho cả lượt, chỉ tính khi không thiết bị nào được sửa và không có thiết bị bị gián đoạn.`
+    ? ` Phí kiểm tra tối đa ${formatCurrencyVND(childRejectPrompt.value.amountVnd)} cho cả lượt, chỉ áp dụng khi không thiết bị nào được sửa và không có thiết bị bị gián đoạn, thanh toán qua hóa đơn FixHome.`
     : ''));
 const quotationChecks = ref<Record<string, string>>({});
 const approvingOrderId = ref<string | null>(null);

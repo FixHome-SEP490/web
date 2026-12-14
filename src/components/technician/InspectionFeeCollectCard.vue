@@ -8,6 +8,8 @@ defineProps<{
   amount: number;
   /** idle: can declare; sending: request in flight; declared: waiting for the customer. */
   state: 'idle' | 'sending' | 'declared';
+  /** Cash-first is on: the technician cannot declare cash, the customer pays the FixHome invoice. */
+  cashFirst?: boolean;
   error?: string;
 }>();
 const emit = defineEmits<{ (e: 'declare'): void }>();
@@ -21,8 +23,10 @@ const emit = defineEmits<{ (e: 'declare'): void }>();
     </div>
     <p class="text-ink-700">Khách từ chối báo giá.</p>
     <p v-if="state === 'declared'" role="status" class="font-medium text-success-700" data-testid="inspection-fee-declared">Đã báo nhận tiền mặt, chờ khách xác nhận</p>
+    <p v-else-if="cashFirst" class="text-ink-700" data-testid="inspection-fee-cash-first">Khách thanh toán qua hóa đơn FixHome.</p>
     <p v-if="error" role="alert" class="text-danger-700" data-testid="inspection-fee-collect-error">{{ error }}</p>
     <FhButton
+      v-if="!cashFirst"
       variant="primary"
       size="md"
       class="w-full sm:w-auto"

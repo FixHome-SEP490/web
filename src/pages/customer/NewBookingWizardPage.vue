@@ -589,10 +589,13 @@ const anyInspectionDevice = computed(() => {
   return [...current, ...saved].some(Boolean);
 });
 const showInspectionFee = computed(() => showsInspectionConsent(inspectionPolicy.value, anyInspectionDevice.value, inspectionServerAsked.value));
-/** Submit waits only when a fee could apply and the policy is unknown, or the shown fee is not agreed yet. */
+/**
+ * Submit waits only for a shown fee that is not agreed yet (or, after the server asked,
+ * for the policy to be read again). An unknown or unreadable policy never blocks: the
+ * request goes without consent and the server answers 422/409 when a fee applies.
+ */
 const inspectionBlocksSubmit = computed(() =>
-  (anyInspectionDevice.value && (inspectionPolicyLoading.value || inspectionPolicyFailed.value || (inspectionServerAsked.value && !inspectionPolicy.value)))
-  || (showInspectionFee.value && !inspectionConsentChecked.value));
+  showInspectionFee.value && (!inspectionPolicy.value || !inspectionConsentChecked.value));
 
 async function loadInspectionPolicy() {
   const read = ++inspectionPolicyRead;
@@ -617,7 +620,9 @@ function handleInspectionFeeError(error: unknown): boolean {
   if (!fee || fee.code === 'INSPECTION_FEE_ACK_REQUIRED') return false;
   inspectionServerAsked.value = true;
   inspectionConsentChecked.value = false;
-  inspectionNotice.value = 'Phí kiểm tra vừa thay đổi, vui lòng xem lại và xác nhận.';
+  inspectionNotice.value = fee.code === 'INSPECTION_FEE_POLICY_CHANGED'
+    ? 'Phí kiểm tra vừa thay đổi, vui lòng xem lại và xác nhận.'
+    : 'Vui lòng đọc và đồng ý phí kiểm tra trước khi gửi yêu cầu.';
   submitOutcomeUnknown.value = false;
   if (fee.policy) {
     ++inspectionPolicyRead;
@@ -625,6 +630,8 @@ function handleInspectionFeeError(error: unknown): boolean {
     inspectionPolicyFailed.value = false;
     inspectionPolicyLoading.value = false;
   } else {
+    // An older read (e.g. "off") must not hide the block the server just asked for.
+    inspectionPolicy.value = null;
     void loadInspectionPolicy();
   }
   toast.warning(inspectionNotice.value);
@@ -3896,7 +3903,7 @@ async function createAndFindTech() {
           </div>
         </section>
 
-        <section v-if="anyInspectionDevice && (showInspectionFee || inspectionPolicyLoading || inspectionPolicyFailed)" class="space-y-3 rounded-2xl border border-ink-200 bg-white px-5 py-4 text-sm sm:px-6" aria-labelledby="inspection-fee-title" data-testid="inspection-fee-consent">
+        <section v-if="showInspectionFee" class="space-y-3 rounded-2xl border border-ink-200 bg-white px-5 py-4 text-sm sm:px-6" aria-labelledby="inspection-fee-title" data-testid="inspection-fee-consent">
           <p v-if="inspectionPolicyLoading" role="status" class="text-ink-600" data-testid="inspection-fee-loading">Đang tải phí kiểm tra…</p>
           <div v-else-if="inspectionPolicyFailed" role="alert" class="flex flex-wrap items-center justify-between gap-3 text-danger-800" data-testid="inspection-fee-error">
             <p>Chưa tải được phí kiểm tra. Vui lòng thử lại.</p>
@@ -3908,7 +3915,7 @@ async function createAndFindTech() {
               <span class="font-semibold text-ink-900 font-num" data-testid="inspection-fee-amount"><FhMoney :amount="inspectionPolicy.amountVnd" /> / lượt</span>
             </div>
             <ul class="list-disc space-y-1 pl-5 text-xs leading-relaxed text-ink-600">
-              <li>Chỉ thu khi bạn từ chối báo giá sau khi Kỹ thuật viên đã đến kiểm tra.</li>
+              <li>Phí kiểm tra chỉ áp dụng khi bạn từ chối báo giá sau khi Kỹ thuật viên đã đến kiểm tra, và được thanh toán qua hóa đơn FixHome.</li>
               <li>Nếu bạn đồng ý sửa, phí nằm trong tiền công.</li>
               <li>Không áp dụng ưu đãi.</li>
             </ul>

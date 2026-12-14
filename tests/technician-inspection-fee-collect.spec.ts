@@ -80,4 +80,36 @@ describe('technician inspection fee collection', () => {
     await flushPromises();
     expect(w.find('[data-testid="inspection-fee-collect"]').exists()).toBe(true);
   });
+
+  it('offers no cash declaration when cash-first is on: the customer pays the FixHome invoice', async () => {
+    route(feeInvoice);
+    const single = mockGet.getMockImplementation()!;
+    mockGet.mockImplementation(async (path: string) => path === '/finance/cash-intents/SOLO/old-order'
+      ? { data: { success: true, data: null, meta: { cashFirstEnabled: true } } }
+      : single(path));
+    const w = await mountPage();
+    const card = w.get('[data-testid="inspection-fee-collect"]');
+    expect(card.text()).toContain('Khách thanh toán qua hóa đơn FixHome.');
+    expect(w.find('[data-testid="inspection-fee-declare"]').exists()).toBe(false);
+    expect(mockPost).not.toHaveBeenCalled();
+  });
+
+  it('collects a visit fee through the visit named by the history summary, never as a single order', async () => {
+    const groupId = '22222222-2222-4222-8222-222222222222';
+    mockGet.mockImplementation(async (path: string) => {
+      if (path === '/service-orders/old-order') return { data: { data: { ...historical, inspectionVisitGroupId: groupId } } };
+      if (path === `/visit-groups/${groupId}/checkout`) {
+        return { data: { data: { visitGroupId: groupId, devices: [], total: 50000, waiting: 0, ready: true, paid: false, pendingCash: null,
+          inspectionFee: { status: 'due', amountVnd: 50000, serviceOrderId: 'old-order', invoiceId: null } } } };
+      }
+      if (path === `/finance/cash-intents/VISIT_GROUP/${groupId}`) return { data: { success: true, data: null, meta: { cashFirstEnabled: false } } };
+      throw new Error('Unexpected endpoint ' + path);
+    });
+    mockPost.mockResolvedValue({ data: { data: {} } });
+    const w = await mountPage();
+    expect(mockGet.mock.calls.map(([path]) => path)).not.toContain('/service-orders/old-order/invoice');
+    await w.get('[data-testid="inspection-fee-declare"]').trigger('click');
+    await flushPromises();
+    expect(mockPost).toHaveBeenCalledWith(`/visit-groups/${groupId}/checkout/cash/declare`, { declaredAmount: 50000 });
+  });
 });
