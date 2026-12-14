@@ -1,6 +1,6 @@
 # Context repo web — FixHome
 
-> Cập nhật lần cuối: 2026-12-14 09:41 (UTC+7) · Người cập nhật (git): Nguyen Hoai Anh · Nhánh: fixhome-sm-r442-proactive-web
+> Cập nhật lần cuối: 2026-12-15 00:25 (UTC+7) · Người cập nhật (git): hoangtruong01 · Nhánh: feat/inspection-fee
 ## 0. Quy tắc cập nhật file này (bắt buộc)
 
 File này là nguồn ngữ cảnh chung của repo cho cả dev lẫn AI agent. Đọc trước khi làm bất kỳ việc gì trong repo. Bốn repo `ai-service`, `backend`, `web`, `mobile` dùng chung một bộ quy tắc này; test `tests/context-doc.spec.ts` kiểm tra định dạng mỗi lần chạy `npm test` và trong CI, sai quy tắc là CI đỏ.
@@ -533,7 +533,7 @@ Role trong web là enum viết hoa `UserRole`; `auth.store` đổi role viết t
 
 - F3 wallet-only source/UX change remains pending backend PR and Web CI verification; not yet available to DEV users.
 ## 8. Việc đang dở và rủi ro đã biết
-- Phí kiểm tra: đơn lẻ đã hủy của thợ không đọc được cờ cash-first (cash-intent SOLO trả 403 cho thợ không còn phân công) nên nút báo nhận tiền mặt vẫn hiện và Backend trả 409 khi cash-first bật; khi Backend tắt phí sau 422 Web chỉ ẩn khối đồng ý sau lần đọc policy mới. Kiểm thử Web, trình duyệt và Mobile: CHƯA KIỂM CHỨNG.
+- Phí kiểm tra: đơn lẻ đã hủy của thợ không đọc được cờ cash-first (cash-intent SOLO trả 403 cho thợ không còn phân công); khi báo nhận tiền mặt bị 409 mà phí vẫn còn nợ, thẻ chuyển sang câu "Khách thanh toán qua hóa đơn FixHome."; khi Backend tắt phí sau 422 Web chỉ ẩn khối đồng ý sau lần đọc policy mới. Kiểm thử Web, trình duyệt và Mobile: CHƯA KIỂM CHỨNG.
 
 - Đăng ký kỹ thuật viên: migration 1797000000000 chưa áp dụng; kiểm thử PostgreSQL thật, duyệt KYC thực tế và giao diện trên thiết bị: NOT VERIFIED. Backend/Web/Mobile cần phát hành đồng bộ hợp đồng declarationAccepted/declarationVersion.
 - Hai bảng hoàn trả và vi phạm bỏ kết quả request cũ, hiển thị `—` khi tải hoặc lỗi; kiểm thử trình duyệt CHƯA KIỂM CHỨNG.
@@ -596,6 +596,7 @@ Role trong web là enum viết hoa `UserRole`; `auth.store` đổi role viết t
 - Admin voucher DRAFT/PUBLISHED/PAUSED/ARCHIVED và Web tương ứng vẫn cần migration Backend mới, review RLS/quyền truy cập và kiểm thử thật. Không bỏ guard để mở tính năng. Vẫn chưa xác minh checkout voucher bằng tài khoản thật, ảnh riêng tư trên DEV hay E2E toàn VisitGroup.
 - Tích hợp Web T4b + T3c trên nhánh `foxonworld/fixhome-platform-first-web-integration-20261029` giữ cả luồng gián đoạn/đặt lại điền sẵn T4b và nhóm linh kiện lịch sử chỉ đọc T3c; conflict chỉ ở `docs/CONTEXT.md`. Focused và full gate đã chạy; chưa push, chưa release, signed-in E2E, Browser và Backend DEV CHƯA KIỂM CHỨNG. Chi tiết `docs/PLATFORM-FIRST-WEB-INTEGRATION-REVIEW.md`.
 ## 9. Nhật ký cập nhật context
+- 2026-12-15 00:25 (UTC+7) | hoangtruong01 | feat/inspection-fee | Ghi lại phí kiểm tra sau khi gộp dev: thẻ thợ chuyển sang thanh toán qua hóa đơn FixHome khi báo tiền mặt bị 409.
 - 2026-12-14 09:41 (UTC+7) | Nguyen Hoai Anh | fixhome-sm-r442-proactive-web | Báo hết hạn khi replay lời mời thủ công trả pending nhưng quá hạn, giữ thông báo đã gửi khi còn hạn.
 - 2026-12-14 01:27 (UTC+7) | Nguyen Hoai Anh | fixhome-sm-r442-proactive-web | Thêm lời mời kỹ thuật viên thủ công có cổng quyền/năng lực máy chủ, requestId ổn định và nhãn nguồn lời mời cho SM.
 - 2026-12-13 20:33 (UTC+7) | Nguyen Hoai Anh | fixhome-sm-partial-dev-web | Tách bản DEV dùng lịch hẹn legacy và tài liệu gốc, giữ các nghiệp vụ SM độc lập với hai migration KYC.
@@ -635,4 +636,3 @@ Role trong web là enum viết hoa `UserRole`; `auth.store` đổi role viết t
 - 2026-11-27 22:42 (UTC+7) | Lạc Vỹ | LacVy | Đồng bộ ConsoleStatCard trên Console Admin/SM (thêm active filter ở Đơn sửa chữa, Yêu cầu linh kiện, Hoàn trả linh kiện, Duyệt danh tính), thống nhất skeleton loading, thêm hiệu ứng đếm số và gộp 3 ConsoleStatCard sau conflict ở Bảo hành
 - 2026-11-27 22:23 (UTC+7) | Lạc Vỹ | LacVy | Sửa lớp z-index popover chọn ngày bị bảng đè ở Duyệt danh tính/Đơn sửa chữa, bỏ thanh lọc trùng ở Yêu cầu/Hoàn trả linh kiện, giữ tổng đếm allStatusTotalCount khi lọc và thêm skeleton bảng/drawer ở Duyệt hồ sơ
 - 2026-11-27 22:19 (UTC+7) | Lạc Vỹ | LacVy | Thêm bộ 12 ảnh 3D badge nền trong suốt (Wave 1) qua ConsoleTitleArtwork không viền ở đầu tiêu đề các trang Console Admin/SM (Chi hộ và rút tiền chưa tạo ảnh riêng do tạm hết quota model ảnh)
-- 2026-11-27 18:25 (UTC+7) | Hgnv11 | dev | Chi tiết bảo hành web: liệt kê mọi bảo hành của đơn, thẻ đề xuất 2 cột, stepper tiến trình.

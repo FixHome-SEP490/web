@@ -169,7 +169,8 @@ describe.each(['solo', 'visit'] as const)('%s quotation approval', kind => {
     const w = await open();
     const card = w.get('[data-testid="inspection-invoice"]');
     expect(card.text()).toContain('Hóa đơn phí kiểm tra');
-    expect(card.text()).toContain('50.000 ₫');
+    // FhMoney renders the number and the currency sign in separate elements: text() joins them without a space.
+    expect(card.text()).toMatch(/50\.000\s*₫/);
     expect(card.find('[data-testid="inspection-invoice-pay"]').exists()).toBe(payable);
     expect(card.find('[data-testid="inspection-invoice-paid"]').exists()).toBe(!payable);
     if (payable) expect(card.text()).toContain('Không áp dụng ưu đãi');
