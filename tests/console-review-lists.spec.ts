@@ -1,5 +1,8 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
+import { createPinia, setActivePinia } from 'pinia';
+import { useAuthStore } from '../src/stores/auth';
+import { UserRole } from '../src/types/auth.types';
 
 // The cancellation page is the Service Manager's. They must show
 // names, roles and order codes from the list itself: a Service Manager may not
@@ -15,6 +18,14 @@ import ConsoleCancellationsPage from '../src/pages/console/ConsoleCancellationsP
 const pageOf = <T>(rows: T[]) => ({ items: rows, total: rows.length, page: 1, pageSize: 20 });
 
 describe('Service Manager review lists', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    useAuthStore().setAuth('staff-test-token', {
+      id: 'staff-test-user', fullName: 'Staff Test', email: 'staff@example.test', role: UserRole.SERVICE_MANAGER, status: 'active',
+      permissions: ['compensation:decide'],
+    });
+  });
+
   it('shows who cancelled, their role in words and the order code, with no lookup per row', async () => {
     getCancellationsPage.mockResolvedValue(pageOf([{
       id: 'c1', serviceOrderId: 'order-1', actor: 'customer', actorUserId: 'd0000000-0000-0000-0000-000000000001',

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
+import { createPinia, setActivePinia } from 'pinia';
 
 // PO 09/10/2026: cancelling costs reputation points by itself, so the page no
 // longer asks the manager to confirm or waive a violation. It shows what each
@@ -11,6 +12,7 @@ const { getCancellationsPage, reviewCancellation } = vi.hoisted(() => ({
 vi.mock('../src/api/orders.api', () => ({ ordersApi: { getCancellationsPage, reviewCancellation } }));
 
 import ConsoleCancellationsPage from '../src/pages/console/ConsoleCancellationsPage.vue';
+import { useAuthStore } from '../src/stores/auth.store';
 
 const pageOf = <T>(rows: T[]) => ({ items: rows, total: rows.length, page: 1, pageSize: 20 });
 
@@ -41,6 +43,9 @@ describe('Cancellations cost points by themselves (console)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.stubGlobal('alert', vi.fn());
+    vi.stubGlobal('localStorage', { getItem: vi.fn(() => null), setItem: vi.fn(), removeItem: vi.fn() });
+    setActivePinia(createPinia());
+    useAuthStore().setAuth('token', { id: 'sm-1', fullName: 'Quản lý', email: 'sm@test.vn', role: 'SERVICE_MANAGER', permissions: ['compensation:decide'] } as never);
   });
 
   it('shows what each cancellation cost and offers no manual violation', async () => {
@@ -56,15 +61,23 @@ describe('Cancellations cost points by themselves (console)', () => {
     expect(wrapper.text()).not.toContain('Strike vi phạm');
   });
 
-  it('offers Boost only for a customer who cancelled after the technician checked in (BRX-034)', async () => {
+  it('offers Boost only when the server explicitly marks the cancellation eligible', async () => {
     getCancellationsPage.mockResolvedValue(pageOf([
-      cancellation({ id: 'after-arrival', stateAtCancel: 'under_repair' }),
-      cancellation({ id: 'before-arrival', stateAtCancel: 'en_route' }),
-      cancellation({ id: 'tech', actor: 'technician', stateAtCancel: 'under_repair' }),
-      cancellation({ id: 'staff', actor: 'service_manager', stateAtCancel: 'under_repair' }),
+      cancellation({ id: 'server-yes', stateAtCancel: 'en_route', boostEligible: true }),
+      cancellation({ id: 'server-no', stateAtCancel: 'under_repair', boostEligible: false }),
+      cancellation({ id: 'missing-flag', stateAtCancel: 'under_repair' }),
     ]));
     const wrapper = await mountPage();
     expect(wrapper.findAll('button').filter((b) => b.text() === 'Cấp Boost')).toHaveLength(1);
+  });
+
+  it('keeps the queue readable but hides and guards Boost without compensation:decide', async () => {
+    useAuthStore().user!.permissions = [];
+    getCancellationsPage.mockResolvedValue(pageOf([cancellation({ boostEligible: true })]));
+    const wrapper = await mountPage();
+    expect(wrapper.text()).toContain('FH-20261001-AAAA0001');
+    expect(wrapper.findAll('button').some((button) => button.text().includes('Cấp Boost'))).toBe(false);
+    expect(reviewCancellation).not.toHaveBeenCalled();
   });
 
   it('follows the server on Boost, including a manager cancellation at the customer request (PO 09/12/2026)', async () => {
@@ -90,7 +103,7 @@ describe('Cancellations cost points by themselves (console)', () => {
   });
 
   it('still grants a Priority Boost after a verified arrival, sending only that decision', async () => {
-    getCancellationsPage.mockResolvedValue(pageOf([cancellation({ stateAtCancel: 'under_repair' })]));
+    getCancellationsPage.mockResolvedValue(pageOf([cancellation({ stateAtCancel: 'under_repair', boostEligible: true })]));
     reviewCancellation.mockResolvedValue(cancellation({ reviewedByUserId: 'sm-1' }));
     const wrapper = await mountPage();
     await wrapper.findAll('button').find((b) => b.text().includes('Cấp Boost'))!.trigger('click');

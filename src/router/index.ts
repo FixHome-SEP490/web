@@ -328,6 +328,13 @@ const routes: RouteRecordRaw[] = [
         meta: { title: 'Đơn sửa chữa', roles: ['SERVICE_MANAGER', 'ADMIN'] },
       },
       {
+        // R4-41: read-only matching queue, unit detail and candidate diagnostics.
+        path: 'matching',
+        name: 'console-matching',
+        component: () => import('../pages/console/ConsoleMatchingQueuePage.vue'),
+        meta: { title: 'Hàng đợi điều phối', roles: ['SERVICE_MANAGER', 'ADMIN'], permission: 'booking:read_all' },
+      },
+      {
         path: 'orders/:id',
         name: 'console-order-detail',
         component: () => import('../pages/console/ConsoleOrderDetailPage.vue'),
@@ -346,6 +353,20 @@ const routes: RouteRecordRaw[] = [
         // KYC decisions are the Service Manager's (PO 25/11/2026): technicians, and customers before
         // their first withdrawal (PO 14/10/2026). Admin opens the page to read only.
         meta: { title: 'Duyệt xác minh danh tính', roles: ['SERVICE_MANAGER', 'ADMIN'] },
+      },
+      {
+        // R3: read-only operational directories for the Service Manager. The server masks
+        // contact details and omits identity documents, addresses, wallets and totals.
+        path: 'directory/technicians',
+        name: 'console-directory-technicians',
+        component: () => import('../pages/console/SmTechnicianDirectoryPage.vue'),
+        meta: { title: 'Tra cứu thợ', roles: ['SERVICE_MANAGER', 'ADMIN'], permission: 'user:read_all' },
+      },
+      {
+        path: 'directory/customers',
+        name: 'console-directory-customers',
+        component: () => import('../pages/console/SmCustomerDirectoryPage.vue'),
+        meta: { title: 'Tra cứu khách', roles: ['SERVICE_MANAGER', 'ADMIN'], permission: 'user:read_all' },
       },
       {
         path: 'cancellations',

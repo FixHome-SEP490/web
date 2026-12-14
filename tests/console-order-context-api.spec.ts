@@ -2,9 +2,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const apiClientMock = vi.hoisted(() => ({
   get: vi.fn(),
+  staffKycRequestConfig: vi.fn((scope: { accessToken: string; signal: AbortSignal }) => ({ headers: { Authorization: `Bearer ${scope.accessToken}` }, signal: scope.signal, staffKycScoped: true })),
 }));
 
-vi.mock('../src/api/client', () => ({ default: apiClientMock }));
+vi.mock('../src/api/client', () => ({ default: apiClientMock, staffKycRequestConfig: apiClientMock.staffKycRequestConfig }));
 
 import { consoleOrderContextApi } from '../src/api/console-order-context.api';
 
@@ -38,6 +39,31 @@ describe('consoleOrderContextApi', () => {
 
     expect(apiClientMock.get).toHaveBeenCalledWith('/service-orders/order-1');
     expect(result).toEqual(orderSample);
+  });
+
+  it('optionally scopes the same primary GET to the captured staff session', async () => {
+    const scope = { accessToken: 'staff-token', signal: new AbortController().signal };
+    apiClientMock.get.mockResolvedValueOnce(envelope(orderSample));
+    await consoleOrderContextApi.getConsoleOrderContext('order-1', scope);
+    expect(apiClientMock.staffKycRequestConfig).toHaveBeenCalledWith(scope);
+    expect(apiClientMock.get).toHaveBeenCalledWith('/service-orders/order-1', {
+      headers: { Authorization: 'Bearer staff-token' }, signal: scope.signal, staffKycScoped: true,
+    });
+  });
+
+  it('projects only the staff part-record amount and flags while preserving null and zero', async () => {
+    apiClientMock.get.mockResolvedValueOnce(envelope({
+      ...orderSample,
+      partRecord: { customerReportedPaidVnd: 0, flags: ['CUSTOMER_PAID_MISMATCH'], installedReferenceTotalVnd: 999999 },
+    }));
+    const zero = await consoleOrderContextApi.getConsoleOrderContext('order-1');
+    expect(zero.partRecord).toEqual({ customerReportedPaidVnd: 0, flags: ['CUSTOMER_PAID_MISMATCH'] });
+    expect(zero.grandTotal).toBe(orderSample.grandTotal);
+    expect(apiClientMock.get).toHaveBeenCalledTimes(1);
+
+    apiClientMock.get.mockResolvedValueOnce(envelope({ ...orderSample, partRecord: { customerReportedPaidVnd: null, flags: [] } }));
+    const missing = await consoleOrderContextApi.getConsoleOrderContext('order-1');
+    expect(missing.partRecord).toEqual({ customerReportedPaidVnd: null, flags: [] });
   });
 
   it('tolerates the currently observed double-nested detail envelope', async () => {

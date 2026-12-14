@@ -1,10 +1,69 @@
 // src/api/orders.api.ts
-import apiClient from './client';
+import apiClient, { staffKycRequestConfig } from './client';
+import * as clientModule from './client';
+import type { StaffKycRequestScope } from './client';
 import { filterParams, readPage, type ListFilter, type PageResult } from './paging';
 import type { WarrantyClaimStatus } from '../utils/warranty-claim';
 import type { BookingSlot, SessionOption } from '../utils/booking-session';
 import { readFailedWorkFinance } from './stopped-work-finance.api';
 import { isOrderWorkStopped } from '../utils/order-work-stopped';
+import { parseDayKey } from '../utils/vn-time';
+
+export type ConsoleOrderBoardDateField = 'createdAt' | 'scheduledAt';
+
+export type PartRecordFlag = 'PARTS_RATIO_HIGH' | 'RECEIPT_MARKUP_HIGH' | 'SERIAL_DUPLICATE' | 'CUSTOMER_PAID_MISMATCH';
+export interface ConsolePartRecordSummary {
+  customerReportedPaidVnd: number | null | undefined;
+  flags: PartRecordFlag[] | undefined;
+}
+
+const PART_RECORD_FLAGS = new Set<PartRecordFlag>(['PARTS_RATIO_HIGH', 'RECEIPT_MARKUP_HIGH', 'SERIAL_DUPLICATE', 'CUSTOMER_PAID_MISMATCH']);
+
+/** Read only the named staff-facing fields from the existing service-order response. */
+export function readConsolePartRecordSummary(value: unknown): ConsolePartRecordSummary | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const partRecord = (value as { partRecord?: unknown }).partRecord;
+  if (!partRecord || typeof partRecord !== 'object' || Array.isArray(partRecord)) return undefined;
+  const summary = partRecord as { customerReportedPaidVnd?: unknown; flags?: unknown };
+  const amount = summary.customerReportedPaidVnd;
+  const customerReportedPaidVnd = amount === null
+    ? null
+    : typeof amount === 'number' && Number.isFinite(amount) && amount >= 0 ? amount : undefined;
+  const flags = Array.isArray(summary.flags)
+    ? summary.flags.filter((flag): flag is PartRecordFlag => PART_RECORD_FLAGS.has(flag as PartRecordFlag))
+    : undefined;
+  return { customerReportedPaidVnd, flags };
+}
+
+export interface ConsoleOrderBoardFilter extends ListFilter {
+  serviceId?: string | null;
+  dateField?: ConsoleOrderBoardDateField | null;
+  dateFrom?: string | null;
+  dateTo?: string | null;
+}
+
+const BOARD_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isValidBoardDayKey(key: string): boolean {
+  const parsed = parseDayKey(key);
+  if (!parsed) return false;
+  if (parsed.month < 1 || parsed.month > 12 || parsed.day < 1 || parsed.day > 31) return false;
+  const utc = new Date(Date.UTC(parsed.year, parsed.month - 1, parsed.day));
+  return utc.getUTCFullYear() === parsed.year && utc.getUTCMonth() === parsed.month - 1 && utc.getUTCDate() === parsed.day;
+}
+
+function buildBoardRequestConfig(scope: StaffKycRequestScope, params: Record<string, string | number>) {
+  const helper = (clientModule as { staffKycRequestConfig?: typeof import('./client').staffKycRequestConfig }).staffKycRequestConfig;
+  if (typeof helper === 'function') {
+    return helper(scope, { params });
+  }
+  return {
+    params,
+    headers: { Authorization: `Bearer ${scope.accessToken}` },
+    signal: scope.signal,
+    staffKycScoped: true as const,
+  };
+}
 
 export type CanonicalOrderStatus =
   | 'ACCEPTED'
@@ -636,6 +695,61 @@ export const ordersApi = {
     return readPage(res.data, { page, pageSize }, normalizeOrder);
   },
 
+  /** R5-51 opt-in staff board read: server-filtered by service/ICT dates, session-pinned and abortable. */
+  async getConsoleOrdersBoardPage(
+    page: number,
+    pageSize: number,
+    filter: ConsoleOrderBoardFilter = {},
+    scope?: StaffKycRequestScope,
+  ): Promise<PageResult<ServiceOrderItem>> {
+    const params: Record<string, string | number> = {
+      page,
+      pageSize,
+      ...filterParams(filter),
+    };
+    const serviceId = filter.serviceId?.trim();
+    if (serviceId) {
+      if (!BOARD_UUID_RE.test(serviceId)) {
+        throw new Error('Dịch vụ được chọn không hợp lệ.');
+      }
+      params.serviceId = serviceId;
+    }
+    const dateFrom = filter.dateFrom?.trim();
+    if (dateFrom) {
+      if (!isValidBoardDayKey(dateFrom)) {
+        throw new Error('Từ ngày không hợp lệ.');
+      }
+      params.dateFrom = dateFrom;
+    }
+    const dateTo = filter.dateTo?.trim();
+    if (dateTo) {
+      if (!isValidBoardDayKey(dateTo)) {
+        throw new Error('Đến ngày không hợp lệ.');
+      }
+      params.dateTo = dateTo;
+    }
+    if (dateFrom && dateTo && dateFrom > dateTo) {
+      throw new Error('Từ ngày không được lớn hơn đến ngày.');
+    }
+    if (filter.dateField !== undefined && filter.dateField !== null) {
+      if (filter.dateField !== 'createdAt' && filter.dateField !== 'scheduledAt') {
+        throw new Error('Mốc thời gian lọc không hợp lệ.');
+      }
+      if (filter.dateField === 'scheduledAt' || dateFrom || dateTo) {
+        params.dateField = filter.dateField;
+      }
+    }
+    if (scope !== undefined) {
+      if (!scope.accessToken) {
+        throw new Error('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
+      }
+      const res = await apiClient.get<unknown>('/service-orders/board', buildBoardRequestConfig(scope, params));
+      return readPage(res.data, { page, pageSize }, normalizeOrder);
+    }
+    const res = await apiClient.get<unknown>('/service-orders/board', { params });
+    return readPage(res.data, { page, pageSize }, normalizeOrder);
+  },
+
   async getOrder(id: string): Promise<ServiceOrderItem> { const res = await apiClient.get<{data: ServiceOrderItem}>(`/service-orders/${id}`); return normalizeOrder(res.data.data); },
 
   async trackOrder(orderCode: string, phone: string): Promise<PublicTrackResult> {
@@ -686,8 +800,9 @@ export const ordersApi = {
     return (res.data?.data || res.data || {}) as Record<string, unknown>;
   },
 
-  async getEvidence(orderId: string): Promise<OrderEvidenceRecord[]> {
-    const res = await apiClient.get<ApiResponse<OrderEvidenceRecord[]>>(`/service-orders/${orderId}/evidence`);
+  async getEvidence(orderId: string, scope?: StaffKycRequestScope): Promise<OrderEvidenceRecord[]> {
+    const config = scope ? staffKycRequestConfig(scope) : undefined;
+    const res = await apiClient.get<ApiResponse<OrderEvidenceRecord[]>>(`/service-orders/${orderId}/evidence`, config);
     const rows = (res.data?.data || res.data || []) as OrderEvidenceRecord[];
     if (!Array.isArray(rows)) return [];
     // Types come back lower case; anything unknown is left out rather than shown under a wrong label.

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed } from 'vue';
 import {
   X,
   CheckCircle2,
@@ -7,17 +7,13 @@ import {
   Clock,
   User,
   IdCard,
-  CreditCard,
   ScanFace,
   Loader2,
-  Image as ImageIcon,
-  Video,
   Calendar,
-  Maximize2,
 } from 'lucide-vue-next';
-import type { TechnicianVerification, VerificationDocument } from '../../api/admin-verifications.api';
-import { adminVerificationsApi } from '../../api/admin-verifications.api';
+import type { TechnicianVerification } from '../../api/admin-verifications.api';
 import { useCanDecideReview } from '../../composables/useCanDecideReview';
+import StaffSupplementalEvidencePanel from './StaffSupplementalEvidencePanel.vue';
 
 const canDecide = useCanDecideReview();
 
@@ -31,23 +27,11 @@ const emit = defineEmits<{
   (e: 'update:open', value: boolean): void;
   (e: 'approve', verification: TechnicianVerification): void;
   (e: 'reject', verification: TechnicianVerification): void;
-  (e: 'preview', title: string, url: string): void;
 }>();
 
 const close = () => {
   emit('update:open', false);
 };
-
-// Map document types to human readable formats and categorize them
-const documents = computed(() => {
-  if (!props.verification?.documents) return [];
-  return props.verification.documents;
-});
-
-const frontIdDoc = computed(() => documents.value.find((d) => d.documentType.toLowerCase() === 'citizen_id_front'));
-const backIdDoc = computed(() => documents.value.find((d) => d.documentType.toLowerCase() === 'citizen_id_back'));
-const facePhotoDoc = computed(() => documents.value.find((d) => d.documentType.toLowerCase() === 'face_photo'));
-const faceVideoDoc = computed(() => documents.value.find((d) => d.documentType.toLowerCase() === 'face_video'));
 
 const technician = computed(() => props.verification?.technician);
 
@@ -69,36 +53,6 @@ const profileInfo = computed(() => {
   };
 });
 
-const documentUrls = ref<Record<string, string>>({});
-const isLoadingUrls = ref(false);
-
-const getDocUrl = (doc?: VerificationDocument | null) => {
-  if (!doc) return '';
-  if (doc.id && documentUrls.value[doc.id]) return documentUrls.value[doc.id];
-  return doc.fileUrl || '';
-};
-
-watch(() => props.open, async (isOpen) => {
-  if (isOpen && props.verification) {
-    isLoadingUrls.value = true;
-    documentUrls.value = {};
-    const promises = props.verification.documents.map(async (doc) => {
-      if (doc.id) {
-        try {
-          const url = await adminVerificationsApi.getDocumentAccess(props.verification!.id, doc.id);
-          documentUrls.value[doc.id] = url;
-        } catch (e) {
-          console.error(e);
-        }
-      }
-    });
-    await Promise.all(promises);
-    isLoadingUrls.value = false;
-  } else {
-    documentUrls.value = {};
-  }
-});
-
 const handleApprove = () => {
   if (props.verification) {
     emit('approve', props.verification);
@@ -109,10 +63,6 @@ const handleReject = () => {
   if (props.verification) {
     emit('reject', props.verification);
   }
-};
-
-const handlePreview = (title: string, documentId: string) => {
-  emit('preview', title, documentId);
 };
 
 const formatDate = (value?: string | null) => {
@@ -273,140 +223,12 @@ const recordCode = computed(() => {
             </div>
           </section>
 
-          <!-- 2. Giấy tờ xác minh -->
-          <section class="space-y-3">
-            <h3 class="flex items-center gap-2 text-sm font-semibold text-ink-900">
-              <IdCard class="text-brand-600" :size="18" />
-              <span>Giấy tờ xác minh</span>
-            </h3>
-
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <!-- CCCD mặt trước -->
-              <div class="space-y-1.5">
-                <div class="flex items-center gap-1.5 text-xs font-medium text-ink-700">
-                  <CreditCard class="text-brand-600" :size="14" />
-                  <span>CCCD mặt trước</span>
-                </div>
-                <button
-                  type="button"
-                  class="group relative aspect-[4/3] w-full overflow-hidden rounded-xl border border-ink-200 bg-ink-100 transition-all hover:border-brand-400 hover:shadow-xs focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 cursor-pointer disabled:cursor-default"
-                  :disabled="!frontIdDoc?.id"
-                  title="Nhấn để xem lớn"
-                  @click="frontIdDoc?.id && handlePreview('CCCD mặt trước', frontIdDoc.id)"
-                >
-                  <template v-if="frontIdDoc?.id">
-                    <div v-if="isLoadingUrls" class="flex h-full w-full items-center justify-center">
-                      <Loader2 class="animate-spin text-brand-500" :size="20" />
-                    </div>
-                    <template v-else-if="getDocUrl(frontIdDoc)">
-                      <img
-                        :src="getDocUrl(frontIdDoc)"
-                        alt="CCCD mặt trước"
-                        class="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
-                      />
-                      <div class="absolute inset-0 bg-ink-950/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                        <Maximize2 class="text-white drop-shadow-sm" :size="20" />
-                      </div>
-                    </template>
-                    <div v-else class="flex h-full w-full flex-col items-center justify-center gap-1 text-ink-400">
-                      <ImageIcon :size="22" class="text-ink-300" />
-                      <span class="text-2xs font-medium text-brand-700">Xem chi tiết</span>
-                    </div>
-                  </template>
-                  <div v-else class="flex h-full w-full flex-col items-center justify-center gap-1 text-ink-400">
-                    <ImageIcon :size="22" class="text-ink-300" />
-                    <span class="text-2xs">Chưa tải lên</span>
-                  </div>
-                </button>
-              </div>
-
-              <!-- CCCD mặt sau -->
-              <div class="space-y-1.5">
-                <div class="flex items-center gap-1.5 text-xs font-medium text-ink-700">
-                  <CreditCard class="text-brand-600" :size="14" />
-                  <span>CCCD mặt sau</span>
-                </div>
-                <button
-                  type="button"
-                  class="group relative aspect-[4/3] w-full overflow-hidden rounded-xl border border-ink-200 bg-ink-100 transition-all hover:border-brand-400 hover:shadow-xs focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 cursor-pointer disabled:cursor-default"
-                  :disabled="!backIdDoc?.id"
-                  title="Nhấn để xem lớn"
-                  @click="backIdDoc?.id && handlePreview('CCCD mặt sau', backIdDoc.id)"
-                >
-                  <template v-if="backIdDoc?.id">
-                    <div v-if="isLoadingUrls" class="flex h-full w-full items-center justify-center">
-                      <Loader2 class="animate-spin text-brand-500" :size="20" />
-                    </div>
-                    <template v-else-if="getDocUrl(backIdDoc)">
-                      <img
-                        :src="getDocUrl(backIdDoc)"
-                        alt="CCCD mặt sau"
-                        class="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
-                      />
-                      <div class="absolute inset-0 bg-ink-950/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                        <Maximize2 class="text-white drop-shadow-sm" :size="20" />
-                      </div>
-                    </template>
-                    <div v-else class="flex h-full w-full flex-col items-center justify-center gap-1 text-ink-400">
-                      <ImageIcon :size="22" class="text-ink-300" />
-                      <span class="text-2xs font-medium text-brand-700">Xem chi tiết</span>
-                    </div>
-                  </template>
-                  <div v-else class="flex h-full w-full flex-col items-center justify-center gap-1 text-ink-400">
-                    <ImageIcon :size="22" class="text-ink-300" />
-                    <span class="text-2xs">Chưa tải lên</span>
-                  </div>
-                </button>
-              </div>
-
-              <!-- Khuôn mặt -->
-              <div class="space-y-1.5">
-                <div class="flex items-center gap-1.5 text-xs font-medium text-ink-700">
-                  <User class="text-brand-600" :size="14" />
-                  <span>Khuôn mặt</span>
-                </div>
-                <button
-                  type="button"
-                  class="group relative aspect-[4/3] w-full overflow-hidden rounded-xl border border-ink-200 bg-ink-100 transition-all hover:border-brand-400 hover:shadow-xs focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 cursor-pointer disabled:cursor-default"
-                  :disabled="!facePhotoDoc?.id && !faceVideoDoc?.id"
-                  title="Nhấn để xem lớn"
-                  @click="(facePhotoDoc?.id || faceVideoDoc?.id) && handlePreview('Xác minh khuôn mặt', (facePhotoDoc?.id || faceVideoDoc?.id) as string)"
-                >
-                  <template v-if="facePhotoDoc?.id || faceVideoDoc?.id">
-                    <div v-if="isLoadingUrls" class="flex h-full w-full items-center justify-center">
-                      <Loader2 class="animate-spin text-brand-500" :size="20" />
-                    </div>
-                    <template v-else-if="facePhotoDoc?.id && getDocUrl(facePhotoDoc)">
-                      <img
-                        :src="getDocUrl(facePhotoDoc)"
-                        alt="Xác minh khuôn mặt"
-                        class="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
-                      />
-                      <div class="absolute inset-0 bg-ink-950/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                        <Maximize2 class="text-white drop-shadow-sm" :size="20" />
-                      </div>
-                    </template>
-                    <template v-else-if="faceVideoDoc?.id && getDocUrl(faceVideoDoc)">
-                      <div class="relative flex h-full w-full items-center justify-center overflow-hidden bg-ink-950">
-                        <Video class="text-white opacity-80 absolute z-10" :size="24" />
-                        <video :src="getDocUrl(faceVideoDoc)" class="h-full w-full object-cover opacity-60"></video>
-                      </div>
-                    </template>
-                    <div v-else class="flex h-full w-full flex-col items-center justify-center gap-1 text-ink-400">
-                      <Video v-if="faceVideoDoc" class="text-brand-600" :size="22" />
-                      <ImageIcon v-else class="text-brand-600" :size="22" />
-                      <span class="text-2xs font-medium text-brand-700">Xem chi tiết</span>
-                    </div>
-                  </template>
-                  <div v-else class="flex h-full w-full flex-col items-center justify-center gap-1 text-ink-400">
-                    <ImageIcon :size="22" class="text-ink-300" />
-                    <span class="text-2xs">Chưa tải lên</span>
-                  </div>
-                </button>
-              </div>
-            </div>
-          </section>
-
+          <StaffSupplementalEvidencePanel
+            :verification-id="verification.id"
+            :verification-status="verification.status"
+            :can-upload="canDecide && (isPending(verification.status) || isVerified(verification.status))"
+            :existing-documents="verification.documents"
+          />
           <!-- 3. Khớp khuôn mặt -->
           <section class="space-y-3">
             <h3 class="flex items-center gap-2 text-sm font-semibold text-ink-900">
