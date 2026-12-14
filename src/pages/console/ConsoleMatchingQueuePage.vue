@@ -430,11 +430,22 @@ function onInviteReasonInput(value: string) {
 async function refreshAfterInvite() {
   const unitId = selected.value?.unitId;
   if (!unitId) return;
-  const fallbackRow = rows.value.find((row) => row.unitId === unitId) ?? selected.value;
-  await loadList();
-  if (!canRead.value) return;
-  const freshRow = rows.value.find((row) => row.unitId === unitId) ?? fallbackRow;
-  if (freshRow) await openDetail(freshRow);
+  const signature = principal.value;
+  const inviteRun = inviteGeneration;
+  const detailRun = detailGeneration;
+  const listRun = await loadList();
+  // A late list must not recreate a closed drawer or displace a newer selection.
+  if (
+    listRun !== listGeneration ||
+    inviteRun !== inviteGeneration ||
+    detailRun !== detailGeneration ||
+    signature !== principal.value ||
+    !canRead.value ||
+    !drawerOpen.value ||
+    selected.value?.unitId !== unitId
+  ) return;
+  // The invitation may move this still-selected unit out of the current bucket.
+  await openDetail(rows.value.find((row) => row.unitId === unitId) ?? selected.value);
 }
 
 async function submitInvite() {
@@ -487,10 +498,20 @@ async function submitInvite() {
     inviteOpen.value = false;
     inviteTarget.value = null;
     inviteReason.value = '';
-    inviteNotice.value =
-      sent.status === 'accepted'
-        ? `Kỹ thuật viên ${technicianName} đã nhận việc. Đơn sửa chữa đã được tạo.`
+    if (sent.status === 'accepted') {
+      inviteNotice.value = `Kỹ thuật viên ${technicianName} đã nhận việc. Đơn sửa chữa đã được tạo.`;
+    } else if (sent.status === 'pending') {
+      // An idempotent replay may return the original `pending` invitation even
+      // though its deadline has already elapsed. Never claim a fresh live invite
+      // was sent in that case; surface the truthful expired status instead.
+      const expMs = sent.expiresAt ? Date.parse(sent.expiresAt) : NaN;
+      const pendingDeadlineElapsed = Number.isFinite(expMs) && expMs <= Date.now();
+      inviteNotice.value = pendingDeadlineElapsed
+        ? `Lời mời tới ${technicianName}: ${INVITATION_STATUS_LABELS.expired}.`
         : `Đã gửi lời mời tới ${technicianName}. Đơn dịch vụ chỉ được tạo khi kỹ thuật viên bấm Nhận việc.`;
+    } else {
+      inviteNotice.value = `Lời mời tới ${technicianName}: ${INVITATION_STATUS_LABELS[sent.status]}.`;
+    }
     await refreshAfterInvite();
   } catch (reasonError) {
     if (run !== inviteGeneration || signature !== principal.value || controller.signal.aborted) return;
@@ -592,6 +613,7 @@ async function loadList() {
     rows.value = result.items;
     total.value = result.total;
     state.value = 'ready';
+    return run;
   } catch (reason) {
     if (run !== listGeneration || signature !== principal.value || controller.signal.aborted) return;
     rows.value = [];
@@ -731,8 +753,8 @@ async function revalidate() {
       state.value = 'denied';
       return;
     }
-    await loadList();
-    if (openUnitId && state.value === 'ready') {
+    const listRun = await loadList();
+    if (openUnitId && listRun === listGeneration && !drawerOpen.value) {
       const freshRow = rows.value.find((row) => row.unitId === openUnitId);
       if (freshRow) await openDetail(freshRow);
     }
@@ -1035,7 +1057,7 @@ onBeforeUnmount(() => {
               <p
                 v-if="inviteNotice"
                 role="status"
-                class="rounded-[var(--radius-sm)] border border-success-200 bg-success-50 px-3.5 py-2 text-xs text-success-800"
+                class="rounded-[var(--radius-sm)] border border-ink-200 bg-ink-50 px-3.5 py-2 text-xs text-ink-800"
                 data-testid="matching-invite-notice"
               >
                 {{ inviteNotice }}

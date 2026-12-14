@@ -635,7 +635,7 @@ describe('ConsoleMatchingQueuePage behavior', () => {
       groupId: 'ig-manual-1',
       unitId: 'vg1',
       status: 'pending',
-      expiresAt: '2026-12-12T02:00:00Z',
+      expiresAt: '2099-12-12T02:00:00Z',
       technicianId: 't2',
     });
   });
@@ -892,7 +892,7 @@ describe('ConsoleMatchingQueuePage behavior', () => {
       groupId: 'ig-manual-1',
       unitId: 'vg1',
       status: 'pending',
-      expiresAt: '2026-12-12T02:00:00Z',
+      expiresAt: '2099-12-12T02:00:00Z',
       technicianId: 't2',
     });
     await flushPromises();
@@ -955,6 +955,105 @@ describe('ConsoleMatchingQueuePage behavior', () => {
       'Kỹ thuật viên Lê Kỹ Thuật đã nhận việc. Đơn sửa chữa đã được tạo.',
     );
   });
+
+  async function submitGroupInvite() {
+    const { wrapper } = await mountPage();
+    await flushPromises();
+    await openGroupDetail(wrapper);
+    await wrapper.get('[data-testid="matching-invite-t2"]').trigger('click');
+    await wrapper.get('[data-testid="matching-invite-reason"]').setValue('Kỹ thuật viên phù hợp');
+    await wrapper.get('[data-testid="matching-invite-confirm"]').trigger('click');
+    await flushPromises();
+    return wrapper;
+  }
+
+  it.each([
+    ['declined', 'Đã từ chối'],
+    ['expired', 'Đã hết hạn'],
+    ['cancelled', 'Đã hủy'],
+    ['standby', 'Dự bị'],
+  ])('reports the returned %s status instead of claiming a new invitation was sent', async (status, label) => {
+    sendInvitation.mockResolvedValueOnce({
+      invitationId: 'inv-manual-1', groupId: null, unitId: 'vg1', status, expiresAt: null, technicianId: 't2',
+    });
+    const wrapper = await submitGroupInvite();
+    const notice = wrapper.get('[data-testid="matching-invite-notice"]').text();
+    expect(notice).toContain(label);
+    expect(notice).not.toContain('Đã gửi');
+    expect(notice).not.toContain('đã được tạo');
+  });
+
+  it('reports an elapsed pending replay as expired instead of claiming a new invitation was sent', async () => {
+    sendInvitation.mockResolvedValueOnce({
+      invitationId: 'inv-manual-replay',
+      groupId: 'ig-manual-1',
+      unitId: 'vg1',
+      status: 'pending',
+      expiresAt: '2000-01-01T00:00:00Z',
+      technicianId: 't2',
+    });
+    const wrapper = await submitGroupInvite();
+    const notice = wrapper.get('[data-testid="matching-invite-notice"]').text();
+    expect(notice).toContain('Đã hết hạn');
+    expect(notice).not.toContain('Đã gửi');
+    expect(notice).not.toContain('đã được tạo');
+    expect(listQueue).toHaveBeenCalledTimes(2);
+    expect(getUnitDetail).toHaveBeenCalledTimes(2);
+    expect(getCandidateDiagnostics).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the live pending notice when the replay deadline is still in the future', async () => {
+    sendInvitation.mockResolvedValueOnce({
+      invitationId: 'inv-manual-live',
+      groupId: 'ig-manual-1',
+      unitId: 'vg1',
+      status: 'pending',
+      expiresAt: '2099-01-01T00:00:00Z',
+      technicianId: 't2',
+    });
+    const wrapper = await submitGroupInvite();
+    const notice = wrapper.get('[data-testid="matching-invite-notice"]').text();
+    expect(notice).toContain('Đã gửi lời mời tới Lê Kỹ Thuật');
+    expect(notice).not.toContain('Đã hết hạn');
+  });
+
+  it.each(['close', 'principal', 'hide', 'unmount', 'supersede', 'switch', 'denied'])(
+    'does not reopen stale detail after a late invitation refresh (%s)',
+    async (action) => {
+      const late = deferred<ReturnType<typeof pageOf>>();
+      listQueue.mockResolvedValueOnce(pageOf([visitGroupRow])).mockImplementationOnce(() => late.promise);
+      if (action === 'denied') sendInvitation.mockRejectedValueOnce({ response: { status: 409 } });
+      const wrapper = await submitGroupInvite();
+      expect(listQueue).toHaveBeenCalledTimes(2);
+      if (action === 'close') await wrapper.get('[data-testid="matching-drawer"]').trigger('click');
+      if (action === 'principal') signIn('sm-new');
+      if (action === 'hide') {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+        document.dispatchEvent(new Event('visibilitychange'));
+        Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+      }
+      if (action === 'unmount') mounted.pop()!.unmount();
+      if (action === 'supersede' || action === 'switch') {
+        await wrapper.get('select[aria-label="Sắp xếp"]').setValue('created_desc');
+        await flushPromises();
+        expect(listQueue).toHaveBeenCalledTimes(3);
+        if (action === 'switch') await wrapper.get('[data-testid="matching-row-b1"] button').trigger('click');
+      }
+      await flushPromises();
+      if (action === 'denied') late.reject({ response: { status: 403 } });
+      else late.resolve(pageOf([visitGroupRow]));
+      await flushPromises();
+
+      expect(sendInvitation).toHaveBeenCalledTimes(1);
+      expect(getUnitDetail).toHaveBeenCalledTimes(action === 'switch' ? 2 : 1);
+      expect(getCandidateDiagnostics).toHaveBeenCalledTimes(action === 'switch' ? 2 : 1);
+      if (action === 'switch') expect(wrapper.get('#sm-matching-unit-title').text()).toBe('BK-11223344');
+      if (action === 'denied') expect(wrapper.find('[data-testid="matching-denied"]').exists()).toBe(true);
+      if (!['switch', 'supersede', 'unmount'].includes(action)) {
+        expect(wrapper.find('[data-testid="matching-drawer"]').exists()).toBe(false);
+      }
+    },
+  );
 
   it('warns about competing automatic invitations inside the confirmation dialog', async () => {
     getUnitDetail.mockResolvedValueOnce({
