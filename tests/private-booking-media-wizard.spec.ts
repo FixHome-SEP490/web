@@ -24,6 +24,8 @@ const {
   alert: vi.fn(),
 }));
 
+// Inspection fee is off here; its consent flow has its own spec.
+vi.mock('../src/api/inspection-fee.api', () => ({ inspectionFeeApi: { policy: async () => ({ enabled: false, amountVnd: 0, policyVersion: 'IF1-0' }) } }));
 // jsdom cannot decode pictures: the shrink step is mocked; by default it cannot read the file,
 // so the wizard falls back to sending a JPG/PNG/WebP under 10 MB as it is.
 vi.mock('../src/utils/image-for-ai', async (importOriginal) => ({

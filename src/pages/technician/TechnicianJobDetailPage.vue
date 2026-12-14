@@ -2,6 +2,8 @@
 import OrderWarrantyLinks from '../../components/common/OrderWarrantyLinks.vue';
 import { getServiceArtworkUrl } from '../../utils/service-presentation';
 import TechnicianPrivateNote from '../../components/technician/TechnicianPrivateNote.vue';
+import InspectionFeeCollectCard from '../../components/technician/InspectionFeeCollectCard.vue';
+import { cancelledInspectionInvoice, readVisitInspectionFee } from '../../utils/inspection-fee';
 import { canDepartNow, sessionLabel } from '../../utils/booking-session';
 import TechnicianJobStepper from '../../components/technician/TechnicianJobStepper.vue';
 import { VISIT_DEVICE_ARRIVED_LABEL } from '../../utils/visit-arrival';
@@ -267,6 +269,120 @@ const fixedPriceTotal = computed(() => {
   return unit * Math.max(1, Number(job.value?.quantity ?? 1));
 });
 const historicalJob = ref<HistoricalOrderItem | null>(null);
+
+// ── Inspection fee to collect after the customer refused this technician's quote ──
+// Backend allows the reads/declaration only to the quoting technician while unpaid; 403 means nothing to collect.
+const inspectionCollect = ref<{ orderId: string; grandTotal: number } | null>(null);
+/** A visit's fee: the group the order belonged to and its checkout, read for the order now shown. */
+const inspectionVisitCheckout = ref<{ orderId: string; checkout: VisitCheckout } | null>(null);
+const inspectionCollectState = ref<'idle' | 'sending' | 'declared'>('idle');
+const inspectionCollectError = ref('');
+const inspectionCollectLoading = ref(false);
+const inspectionCollectReadFailed = ref(false);
+let inspectionCollectRead = 0;
+/** The order and visit last read for the fee, so a retry or a live refresh keeps the visit. */
+let inspectionCollectTarget: { orderId: string; groupId: string | null } | null = null;
+/** The visit fee due now (active sibling order or remembered group), with the server total. */
+const inspectionVisitDue = computed(() => {
+  const read = historicalJob.value
+    ? (inspectionVisitCheckout.value?.orderId === historicalJob.value.id ? inspectionVisitCheckout.value.checkout : null)
+    : visitCheckout.value;
+  const total = billingAmount(read?.total);
+  if (!read || readVisitInspectionFee(read.inspectionFee)?.status !== 'due' || !total) return null;
+  return { groupId: read.visitGroupId, total, pendingCash: !!read.pendingCash };
+});
+const inspectionCollectAmount = computed(() => inspectionVisitDue.value?.total
+  ?? (inspectionCollect.value && inspectionCollect.value.orderId === (historicalJob.value?.id ?? job.value?.id) ? inspectionCollect.value.grandTotal : null));
+const inspectionCollectShownState = computed(() => inspectionVisitDue.value?.pendingCash ? 'declared' as const : inspectionCollectState.value);
+/** Cash-first (server flag) for the fee's scope, read with the fee; null when the server did not say. */
+const inspectionCashFirst = ref<boolean | null>(null);
+/** With cash-first on the technician cannot declare cash (Backend 409): the customer pays through the FixHome invoice. */
+const inspectionCollectCashFirst = computed(() => historicalJob.value
+  ? inspectionCashFirst.value === true
+  : cashIntentCapability.value?.cashFirstEnabled === true);
+
+function resetInspectionCollect() {
+  ++inspectionCollectRead;
+  inspectionCollect.value = null;
+  inspectionVisitCheckout.value = null;
+  inspectionCashFirst.value = null;
+  inspectionCollectState.value = 'idle';
+  inspectionCollectError.value = '';
+  inspectionCollectLoading.value = false;
+  inspectionCollectReadFailed.value = false;
+  inspectionCollectTarget = null;
+}
+
+/** A cancelled order the technician no longer holds: its unpaid INSPECTION invoice, or its visit's fee. */
+async function loadInspectionCollection(orderId: string, groupId: string | null) {
+  const read = ++inspectionCollectRead;
+  inspectionCollectTarget = { orderId, groupId };
+  inspectionCollectLoading.value = true;
+  inspectionCollectReadFailed.value = false;
+  try {
+    if (groupId) {
+      const checkout = await visitGroupsApi.checkout(groupId);
+      if (read !== inspectionCollectRead) return;
+      inspectionVisitCheckout.value = checkout?.visitGroupId === groupId ? { orderId, checkout } : null;
+      if (inspectionVisitCheckout.value) await readInspectionCashFirst('VISIT_GROUP', groupId, read);
+      return;
+    }
+    const invoice = await ordersApi.getInvoice(orderId);
+    if (read !== inspectionCollectRead) return;
+    const fee = cancelledInspectionInvoice('CANCELLED', invoice);
+    inspectionCollect.value = fee && !fee.paid ? { orderId, grandTotal: fee.grandTotal } : null;
+    if (inspectionCollect.value) {
+      const settlement = await ordersApi.getCashSettlement(orderId).catch(() => null);
+      if (read === inspectionCollectRead && settlement?.status === 'pending_confirmation') inspectionCollectState.value = 'declared';
+      await readInspectionCashFirst('SOLO', orderId, read);
+    }
+  } catch (error) {
+    if (read !== inspectionCollectRead) return;
+    // 403/404: not the quoting technician or nothing unpaid, so nothing is shown.
+    const status = getHttpStatus(error);
+    inspectionCollectReadFailed.value = status !== 403 && status !== 404;
+  } finally {
+    if (read === inspectionCollectRead) inspectionCollectLoading.value = false;
+  }
+}
+
+/** The same cash-first signal the job page uses; an unreadable flag is never guessed. */
+async function readInspectionCashFirst(scopeKind: CashIntentScopeKind, scopeId: string, read: number) {
+  const capability = await cashIntentsApi.get(scopeKind, scopeId).catch(() => null);
+  if (read === inspectionCollectRead) inspectionCashFirst.value = capability ? capability.cashFirstEnabled : null;
+}
+
+function retryInspectionCollection() {
+  const target = inspectionCollectTarget;
+  if (target && target.orderId === historicalJob.value?.id) void loadInspectionCollection(target.orderId, target.groupId);
+}
+
+async function declareInspectionCash() {
+  if (inspectionCollectShownState.value !== 'idle' || inspectionCollectCashFirst.value) return;
+  const visit = inspectionVisitDue.value;
+  const orderId = historicalJob.value?.id ?? job.value?.id;
+  const amount = inspectionCollectAmount.value;
+  if (!orderId || !amount) return;
+  inspectionCollectState.value = 'sending';
+  inspectionCollectError.value = '';
+  try {
+    if (visit) await visitGroupsApi.declareCash(visit.groupId, visit.total);
+    else await ordersApi.declareCashSettlement(orderId, { declaredAmount: amount });
+    inspectionCollectState.value = 'declared';
+  } catch (error) {
+    inspectionCollectState.value = 'idle';
+    // A single cancelled order: the former holder cannot read the cash-first flag (403), so a 409 is the signal.
+    // Read the fee again; still due means cash cannot be declared here and the customer pays through the invoice.
+    if (!visit && getHttpStatus(error) === 409 && historicalJob.value?.id === orderId) {
+      await loadInspectionCollection(orderId, null);
+      if (inspectionCollectShownState.value === 'idle' && inspectionCollect.value) {
+        inspectionCashFirst.value = true;
+        return;
+      }
+    }
+    inspectionCollectError.value = userFacingError(error, 'Chưa báo nhận tiền mặt được. Vui lòng thử lại.');
+  }
+}
 const actionMessage = ref<{ type: 'success' | 'error'; text: string } | null>(null);
 const notifySuccess = (text: string) => {
   actionMessage.value = { type: 'success', text };
@@ -1158,6 +1274,14 @@ const jobQuery = useCachedQuery({
 function applyJobBundle(bundle: TechnicianJobBundle) {
   if (bundle.historical) {
     if (bundle.historical.id !== jobIdRef.value) return;
+    // The summary names the visit only for the quoting technician of a visit fee that is due;
+    // otherwise keep the group known from the live order of this same id.
+    const rememberedGroup = bundle.historical.inspectionVisitGroupId
+      ?? (job.value?.id === bundle.historical.id ? job.value.visitGroupId ?? null
+        : inspectionCollectTarget?.orderId === bundle.historical.id ? inspectionCollectTarget.groupId : null);
+    if (String(bundle.historical.status).toUpperCase() === 'CANCELLED' && !bundle.historical.workStopped) {
+      void loadInspectionCollection(bundle.historical.id, rememberedGroup);
+    }
     if (visitCheckout.value) historicalSiblingLinks.value = visitCheckout.value.devices.flatMap(device => {
       const id = device.serviceOrderId;
       const sibling = id && visitCheckout.value ? authorizedVisitChildBundle(id, visitCheckout.value.visitGroupId)?.job : null;
@@ -1305,6 +1429,7 @@ watch(
     job.value = null;
     historicalJob.value = null;
     historicalSiblingLinks.value = [];
+    resetInspectionCollect();
     evidences.value = [];
     quotationItems.value = [];
     pendingEvidenceUpload.value = null;
@@ -2220,6 +2345,19 @@ const toggleMore = async () => {
       <p v-if="historicalCancelNote(historicalJob)" class="text-sm text-ink-700" data-testid="historical-cancel-note">{{ historicalCancelNote(historicalJob) }}<template v-if="historicalJob.status === 'CANCELLED' && historicalJob.cancelledAt"> · <span class="font-num whitespace-nowrap">{{ vnDateTimeString(historicalJob.cancelledAt) }}</span></template></p>
       <p v-if="historicalJob.workStopped" class="text-sm text-ink-600">Công việc đã dừng và phân công đã được nhả. Nghĩa vụ tiền cũ được đối soát riêng.</p>
       <p class="text-sm text-ink-600">Bạn không còn phụ trách đơn này nên không xem được thông tin của khách.</p>
+      <p v-if="inspectionCollectLoading" role="status" class="text-sm text-ink-600" data-testid="inspection-fee-collect-loading">Đang kiểm tra phí kiểm tra…</p>
+      <div v-else-if="inspectionCollectReadFailed" role="alert" class="flex flex-wrap items-center justify-between gap-2 text-sm text-danger-700" data-testid="inspection-fee-collect-read-error">
+        <span>Chưa kiểm tra được phí kiểm tra.</span>
+        <FhButton variant="secondary" size="sm" @click="retryInspectionCollection">Thử lại</FhButton>
+      </div>
+      <InspectionFeeCollectCard
+        v-else-if="inspectionCollectAmount"
+        :amount="inspectionCollectAmount"
+        :state="inspectionCollectShownState"
+        :cash-first="inspectionCollectCashFirst"
+        :error="inspectionCollectError"
+        @declare="declareInspectionCash"
+      />
       <nav class="flex flex-wrap gap-2" aria-label="Tiếp tục công việc">
         <FhButton v-for="sibling in historicalSiblingLinks" :key="sibling.id" size="md" :data-testid="`historical-sibling-${sibling.sequence}`" @click="router.push({ path: `/tech/jobs/${sibling.id}` })">Tiếp tục máy {{ sibling.sequence }}</FhButton>
         <FhButton variant="secondary" size="md" data-testid="historical-jobs" @click="router.push({ path: '/tech/jobs' })">Danh sách công việc</FhButton>
@@ -2501,10 +2639,16 @@ const toggleMore = async () => {
           <ul class="mt-3 divide-y divide-ink-200">
             <li v-for="row in technicianVisitInvoiceSummary.rows" :key="row.sequence" class="flex flex-wrap items-start justify-between gap-2 py-2" :data-testid="`technician-visit-invoice-row-${row.sequence}`">
               <div><p class="font-medium text-ink-800">Máy {{ row.sequence }} · {{ row.name }}</p><p class="text-xs text-ink-600">{{ row.state === 'failed' ? 'Không sửa được' : row.state === 'quote_declined' ? 'Không duyệt báo giá' : row.state === 'cancelled' ? 'Đã hủy' : row.paid ? 'Đã thanh toán' : 'Chưa thanh toán' }}</p></div>
-              <FhMoney v-if="row.amount !== null" :amount="row.amount" class="shrink-0 whitespace-nowrap" data-testid="technician-visit-invoice-amount" />
-              <span v-else class="text-ink-600" data-testid="technician-visit-invoice-unknown">Chưa xác định</span>
+              <template v-if="!row.stateOnly">
+                <FhMoney v-if="row.amount !== null" :amount="row.amount" class="shrink-0 whitespace-nowrap" data-testid="technician-visit-invoice-amount" />
+                <span v-else class="text-ink-600" data-testid="technician-visit-invoice-unknown">Chưa xác định</span>
+              </template>
             </li>
           </ul>
+          <p v-if="technicianVisitInvoiceSummary.inspectionLine" class="flex flex-wrap items-baseline justify-between gap-2 border-t border-ink-200 pt-2 text-ink-700" data-testid="technician-visit-inspection-fee">
+            <span>{{ technicianVisitInvoiceSummary.inspectionLine.text }}</span>
+            <FhMoney v-if="technicianVisitInvoiceSummary.inspectionLine.amount !== null" :amount="technicianVisitInvoiceSummary.inspectionLine.amount" class="whitespace-nowrap font-semibold" />
+          </p>
           <div class="mt-2 flex items-center justify-between gap-3 border-t border-ink-200 pt-3 font-semibold">
             <span>{{ technicianVisitInvoiceSummary.pending ? 'Tổng hóa đơn đã chốt' : 'Tổng hóa đơn gốc' }}</span>
             <FhMoney v-if="technicianVisitInvoiceSummary.confirmedGross !== null" :amount="technicianVisitInvoiceSummary.confirmedGross" emphasis data-testid="technician-visit-invoice-gross" />
@@ -2517,6 +2661,14 @@ const toggleMore = async () => {
           </div>
           <p v-if="technicianVisitInvoiceSummary.pending" class="mt-2 text-xs text-ink-600">Còn {{ technicianVisitInvoiceSummary.pending }} máy chưa có hóa đơn cuối cùng. Đây chưa phải tổng đầy đủ.</p>
         </section>
+        <InspectionFeeCollectCard
+          v-if="inspectionVisitDue"
+          :amount="inspectionVisitDue.total"
+          :state="inspectionCollectShownState"
+          :cash-first="inspectionCollectCashFirst"
+          :error="inspectionCollectError"
+          @declare="declareInspectionCash"
+        />
 
         <!-- Payment: how the customer pays, then the cash amount -->
         <div v-if="showPaymentChoice" class="mt-4 space-y-3" data-testid="payment-choice">
