@@ -19,6 +19,8 @@ const { createBooking, getCategories, getService, getAddresses, push, back, rout
   route: { query: {} as Record<string, string>, meta: {} as Record<string, unknown> },
 }));
 
+// Inspection fee is off here; its consent flow has its own spec.
+vi.mock('../src/api/inspection-fee.api', () => ({ inspectionFeeApi: { policy: async () => ({ enabled: false, amountVnd: 0, policyVersion: 'IF1-0' }) } }));
 vi.mock('../src/api/media.api', () => ({
   ALLOWED_MEDIA_MIME_TYPES: ['image/jpeg', 'image/png', 'image/webp'],
   MAX_MEDIA_SIZE_BYTES: 10 * 1024 * 1024,

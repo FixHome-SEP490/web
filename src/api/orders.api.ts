@@ -93,6 +93,8 @@ export interface HistoricalOrderItem {
   cancelledBy?: 'customer' | 'system' | 'technician' | 'service_manager' | 'admin' | null;
   cancelReason?: string | null;
   serviceName?: string | null;
+  /** Only for the technician who quoted a visit whose inspection fee is due: where to collect it. */
+  inspectionVisitGroupId?: string;
 }
 
 export type TechnicianOrderItem = ServiceOrderItem | HistoricalOrderItem;
@@ -523,6 +525,11 @@ function normalizeOrder(order: ServiceOrderItem): ServiceOrderItem {
   };
 }
 
+const HISTORY_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+/** Only for the quoting technician of a visit whose inspection fee is due; never the plain visitGroupId. */
+const inspectionVisitGroup = (value: unknown): { inspectionVisitGroupId: string } | Record<string, never> =>
+  typeof value === 'string' && HISTORY_UUID.test(value) ? { inspectionVisitGroupId: value } : {};
+
 function normalizeTechnicianOrder(order: TechnicianOrderItem): TechnicianOrderItem {
   if (isHistoricalOrder(order)) {
     // Fail closed: return only the history allowlist, even if an API adds fields unexpectedly.
@@ -533,6 +540,7 @@ function normalizeTechnicianOrder(order: TechnicianOrderItem): TechnicianOrderIt
       cancelledAt: order.cancelledAt ?? null, historical: true,
       ...(order.workStopped === true && order.operationalDisposition === 'STOPPED'
         ? { workStopped: true, operationalDisposition: 'STOPPED' as const } : {}),
+      ...inspectionVisitGroup((order as { inspectionVisitGroupId?: unknown }).inspectionVisitGroupId),
     };
   }
   return normalizeOrder(order);
@@ -558,6 +566,7 @@ function readWithdrawnOrder(value: unknown): HistoricalOrderItem {
     ...(typeof row.serviceName === 'string' && row.serviceName ? { serviceName: row.serviceName.slice(0, 200) } : {}),
     ...(row.workStopped === true && row.operationalDisposition === 'STOPPED'
       ? { workStopped: true, operationalDisposition: 'STOPPED' as const } : {}),
+    ...inspectionVisitGroup(row.inspectionVisitGroupId),
   };
 }
 function normalizeAdditionalCost(rec: AdditionalCostRecord): AdditionalCostRecord {
@@ -852,7 +861,13 @@ export const ordersApi = {
 
   async approveQuotation(quotationId: string): Promise<Record<string, unknown>> { const res = await apiClient.post<{data: Record<string,unknown>}>(`/quotations/${quotationId}/decision`, {action:'APPROVE'}); return res.data.data; },
 
-  async rejectQuotation(quotationId: string, reason?: string): Promise<Record<string, unknown>> { void reason; const res = await apiClient.post<{data: Record<string,unknown>}>(`/quotations/${quotationId}/decision`, {action:'REJECT'}); return res.data.data; },
+  async rejectQuotation(quotationId: string, reason?: string, options: { inspectionFeeAcknowledged?: boolean } = {}): Promise<Record<string, unknown>> {
+    void reason;
+    // The acknowledgement is sent only when the customer ticked it (booking agreed to the inspection fee).
+    const body = options.inspectionFeeAcknowledged ? { action: 'REJECT', inspectionFeeAcknowledged: true } : { action: 'REJECT' };
+    const res = await apiClient.post<{data: Record<string,unknown>}>(`/quotations/${quotationId}/decision`, body);
+    return res.data.data;
+  },
 
   // ── Chi phí phát sinh (Additional Cost) ──
 

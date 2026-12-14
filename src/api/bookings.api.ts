@@ -119,6 +119,8 @@ export interface CreateBookingDto {
    * confirmed it with FIXED_PRICE. The booking transaction re-validates it.
    */
   selectedVariantCode?: string;
+  /** The inspection fee policy version the customer agreed to (GET /inspection-fee/policy). */
+  inspectionFeeConsent?: { policyVersion: string };
 }
 
 export interface MatchingExtensionResult {

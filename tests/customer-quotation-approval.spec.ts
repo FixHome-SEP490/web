@@ -107,21 +107,88 @@ describe.each(['solo', 'visit'] as const)('%s quotation approval', kind => {
     expect(w.find(approveSelector).exists()).toBe(false);
   });
 
+  /** A button of the teleported quotation refusal dialog, by its label. */
+  const dialogButton = (label: string) => [...document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')]
+    .find(button => button.textContent?.trim() === label);
+
   it('asks before rejecting a solo quotation, which cancels the whole order', async () => {
     if (kind !== 'solo') return;
-    const confirm = vi.fn(() => false);
-    vi.stubGlobal('confirm', confirm);
     const w = await open();
     const reject = w.findAll('[data-testid="order-costs"] button').find(b => b.text().includes('Từ chối báo giá'))!;
     await reject.trigger('click');
     await flushPromises();
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('huỷ toàn bộ đơn'));
+    // Was window.confirm; the dialog states the same consequence before anything is sent.
+    expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain('Đơn sẽ được hủy, thiết bị không được sửa.');
     expect(http.post).not.toHaveBeenCalled();
-    confirm.mockReturnValue(true);
+    dialogButton('Quay lại')!.click();
+    await flushPromises();
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+    expect(http.post).not.toHaveBeenCalled();
     await reject.trigger('click');
     await flushPromises();
-    vi.unstubAllGlobals();
-    expect(http.post.mock.calls[0]?.[0]).toBe('/quotations/q-o1/decision');
+    dialogButton('Từ chối báo giá')!.click();
+    await flushPromises();
+    expect(http.post.mock.calls[0]).toEqual(['/quotations/q-o1/decision', { action: 'REJECT' }]);
+  });
+
+  it('shows the inspection fee acknowledgement after 422 INSPECTION_FEE_ACK_REQUIRED and sends it once ticked', async () => {
+    if (kind !== 'solo') return;
+    http.post
+      .mockRejectedValueOnce({ response: { status: 422, data: { error: { code: 'INSPECTION_FEE_ACK_REQUIRED', message: 'x', details: { amountVnd: 50000, policyVersion: 'IF1-50000' } } } } })
+      .mockResolvedValueOnce(envelope(quote('o1', 'rejected')));
+    const w = await open();
+    await w.findAll('[data-testid="order-costs"] button').find(b => b.text().includes('Từ chối báo giá'))!.trigger('click');
+    await flushPromises();
+    dialogButton('Từ chối báo giá')!.click();
+    await flushPromises();
+    const dialog = document.body.querySelector('[role="dialog"]')!;
+    expect(dialog.textContent).toContain('Phí kiểm tra 50.000 ₫ sẽ được thanh toán qua hóa đơn FixHome.');
+    expect(dialog.textContent).toContain('Tôi đồng ý thanh toán phí kiểm tra');
+    expect(dialogButton('Từ chối báo giá')!.disabled).toBe(true);
+    const ack = document.body.querySelector<HTMLInputElement>('[data-testid="reject-inspection-ack"]')!;
+    ack.checked = true;
+    ack.dispatchEvent(new Event('change'));
+    await flushPromises();
+    dialogButton('Từ chối báo giá')!.click();
+    await flushPromises();
+    expect(http.post.mock.calls[1]).toEqual(['/quotations/q-o1/decision', { action: 'REJECT', inspectionFeeAcknowledged: true }]);
+  });
+
+  it.each([
+    ['unpaid', true],
+    ['paid', false],
+  ] as const)('shows a cancelled order\'s %s INSPECTION invoice in its own card without vouchers', async (paymentStatus, payable) => {
+    if (kind !== 'solo') return;
+    states.o1 = { ...order('o1', 'rejected'), status: 'cancelled', visitGroupId: null, paymentStatus } as unknown as ReturnType<typeof order>;
+    http.get.mockImplementation(async (url: string) => {
+      if (url === '/service-orders/o1') return envelope(structuredClone(states.o1));
+      if (url === '/service-orders/o1/invoice') return envelope({ id: 'inv-fee', serviceOrderId: 'o1', kind: 'INSPECTION', laborTotal: 50000, partsTotal: 0, grandTotal: 50000, paymentStatus,
+        items: [{ id: 'line-1', type: 'labor', description: 'Phí kiểm tra', quantity: 1, unitPrice: 50000, lineTotal: 50000 }] });
+      return envelope([]);
+    });
+    const w = await open();
+    const card = w.get('[data-testid="inspection-invoice"]');
+    expect(card.text()).toContain('Hóa đơn phí kiểm tra');
+    // FhMoney renders the number and the currency sign in separate elements: text() joins them without a space.
+    expect(card.text()).toMatch(/50\.000\s*₫/);
+    expect(card.find('[data-testid="inspection-invoice-pay"]').exists()).toBe(payable);
+    expect(card.find('[data-testid="inspection-invoice-paid"]').exists()).toBe(!payable);
+    if (payable) expect(card.text()).toContain('Không áp dụng ưu đãi');
+    // Never warranty or review for a cancelled order.
+    expect(w.text()).not.toContain('Đánh giá kỹ thuật viên');
+  });
+
+  it('keeps a REPAIR invoice of a cancelled order hidden as before', async () => {
+    if (kind !== 'solo') return;
+    states.o1 = { ...order('o1', 'rejected'), status: 'cancelled', visitGroupId: null } as unknown as ReturnType<typeof order>;
+    http.get.mockImplementation(async (url: string) => {
+      if (url === '/service-orders/o1') return envelope(structuredClone(states.o1));
+      if (url === '/service-orders/o1/invoice') return envelope({ id: 'inv-1', serviceOrderId: 'o1', kind: 'REPAIR', laborTotal: 100000, partsTotal: 0, grandTotal: 100000, paymentStatus: 'unpaid', items: [] });
+      return envelope([]);
+    });
+    const w = await open();
+    expect(w.find('[data-testid="inspection-invoice"]').exists()).toBe(false);
+    expect(w.find('[data-testid="pay-after-completion"]').exists()).toBe(false);
   });
 
   it('says the technician has arrived once the check-in is verified without a pending quote, and Chờ duyệt báo giá when SENT', async () => {
