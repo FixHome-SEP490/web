@@ -339,6 +339,24 @@ describe('SupportDetailPage for a complaint', () => {
     expect(apiClientMock.post).not.toHaveBeenCalled();
   });
 
+  it('tells a new booking apart from an accepted service order and shows which order the case is about', async () => {
+    allowRead();
+    const rebook = (status: string, targetServiceOrderId: string | null) => envelope(workbench({
+      nextAction: 'TRACK_REBOOK', canEscalate: false,
+      rebook: { state: 'CONFIRMED', bookingId: 'new-bk', visitGroupId: null, status, targetServiceOrderId },
+    }));
+    const order = { id: 'order-1', code: 'SO-1', status: 'cancelled', paymentStatus: 'unpaid', laborTotal: 0, partsTotal: 0, grandTotal: 0 };
+    apiClientMock.get.mockImplementation(async () => rebook('matching', null));
+    const waiting = await mountPage(incident({ status: 'resolved', resolutionCode: 'interrupted_for_rebook', serviceOrder: order }));
+    expect(waiting.get('[data-testid="workbench-order-code"]').text()).toContain('SO-1');
+    expect(waiting.get('[data-testid="rebook-note"]').text()).toContain('Chưa có đơn sửa chữa mới');
+    expect(waiting.find('[data-testid="rebook-new-order"]').exists()).toBe(false);
+    apiClientMock.get.mockImplementation(async () => rebook('matched', 'so-new'));
+    const accepted = await mountPage(incident({ status: 'resolved', resolutionCode: 'interrupted_for_rebook', serviceOrder: order }));
+    expect(accepted.get('[data-testid="rebook-note"]').text()).toContain('đơn sửa chữa mới đã được tạo');
+    expect(accepted.get('[data-testid="rebook-new-order"]').attributes('href')).toBe('/console/orders/so-new');
+  });
+
   it('does not poll a case that is not tracking a rebook', async () => {
     allowRead();
     apiClientMock.get.mockImplementation(async () => envelope(workbench()));
@@ -860,6 +878,45 @@ describe('SupportQueuePage', () => {
         page: 1, limit: 10, stopOrReplace: true, sort: 'priority', ...params,
       } });
     }
+    wrapper.unmount();
+  });
+
+  it('reloads exactly once, with list and total, when only the search text is cleared on page 1', async () => {
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/console/support', component: SupportQueuePage }] });
+    const forSearch = (rows: unknown[]) => envelope(rows, { page: 1, limit: 10, total: rows.length, totalPages: 1 });
+    apiClientMock.get.mockImplementation(async (_path: string, config: { params: { search?: string } }) =>
+      config.params.search ? forSearch([baseCase({ id: 'case-found', reason: 'Kết quả tìm kiếm' })])
+        : forSearch([baseCase({ id: 'case-a', reason: 'Yêu cầu A' }), baseCase({ id: 'case-b', reason: 'Yêu cầu B' })]));
+    await router.push('/console/support');
+    const wrapper = mount(SupportQueuePage, { global: { plugins: [router] } });
+    await flushPromises();
+    await wrapper.get('input[type="search"], input').setValue('cửa');
+    await wrapper.get('form[role="search"]').trigger('submit');
+    await flushPromises();
+    expect(wrapper.text()).toContain('Kết quả tìm kiếm');
+
+    apiClientMock.get.mockClear();
+    const reset = wrapper.findAll('button').find(b => b.text().includes('Xoá lọc'));
+    expect(reset).toBeDefined();
+    await reset!.trigger('click');
+    await flushPromises();
+    expect(apiClientMock.get).toHaveBeenCalledTimes(1);
+    expect(wrapper.text()).toContain('Yêu cầu A');
+    expect(wrapper.text()).not.toContain('Kết quả tìm kiếm');
+    wrapper.unmount();
+  });
+
+  it('coalesces a reset that changes several filters and the page into one read', async () => {
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/console/support', component: SupportQueuePage }] });
+    apiClientMock.get.mockResolvedValue(envelope([baseCase()], { page: 2, limit: 10, total: 25, totalPages: 3 }));
+    await router.push('/console/support?scope=overdue&status=open');
+    const wrapper = mount(SupportQueuePage, { global: { plugins: [router] } });
+    await flushPromises();
+    apiClientMock.get.mockClear();
+    await wrapper.findAll('button').find(b => b.text().includes('Xoá lọc'))!.trigger('click');
+    await flushPromises();
+    expect(apiClientMock.get).toHaveBeenCalledTimes(1);
+    expect(apiClientMock.get).toHaveBeenLastCalledWith('/support/cases', { params: { page: 1, limit: 10, sort: 'priority' } });
     wrapper.unmount();
   });
 

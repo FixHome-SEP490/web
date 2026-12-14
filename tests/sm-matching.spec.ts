@@ -1065,6 +1065,101 @@ describe('ConsoleMatchingQueuePage behavior', () => {
     expect(notice).not.toContain('Đã hết hạn');
   });
 
+  describe('invitation draft across a tab switch', () => {
+    const setVisibility = (value: 'hidden' | 'visible') =>
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value });
+    const leaveTab = async () => {
+      setVisibility('hidden');
+      document.dispatchEvent(new Event('visibilitychange'));
+      await flushPromises();
+    };
+    const returnToTab = async () => {
+      setVisibility('visible');
+      window.dispatchEvent(new Event('focus'));
+      document.dispatchEvent(new Event('visibilitychange'));
+      await flushPromises();
+    };
+    const composeInvite = async (wrapper: ReturnType<typeof mount>) => {
+      await openGroupDetail(wrapper);
+      await wrapper.get('[data-testid="matching-invite-t2"]').trigger('click');
+      await wrapper.get('[data-testid="matching-invite-reason"]').setValue('Kỹ thuật viên gần khách và rảnh lịch');
+    };
+    afterEach(() => setVisibility('visible'));
+
+    it('keeps the chosen technician and reason, re-reads the server and never resends on its own', async () => {
+      const { wrapper } = await mountPage();
+      await flushPromises();
+      await composeInvite(wrapper);
+      const detailReads = getUnitDetail.mock.calls.length;
+
+      await leaveTab();
+      expect(wrapper.find('[data-testid="matching-drawer"]').exists()).toBe(false);
+      expect(wrapper.find('[data-testid="matching-invite-dialog"]').exists()).toBe(false);
+      await returnToTab();
+
+      expect(getUnitDetail.mock.calls.length).toBe(detailReads + 1);
+      const reason = wrapper.get('[data-testid="matching-invite-reason"]').element as HTMLTextAreaElement;
+      expect(reason.value).toBe('Kỹ thuật viên gần khách và rảnh lịch');
+      expect(wrapper.get('[data-testid="matching-invite-dialog"]').text()).toContain('Lê Kỹ Thuật');
+      expect(sendInvitation).not.toHaveBeenCalled();
+    });
+
+    it('after an unconfirmed send, reopens with a warning and a manual retry reuses the same requestId', async () => {
+      const pending = deferred<never>();
+      sendInvitation.mockImplementationOnce(() => pending.promise);
+      const { wrapper } = await mountPage();
+      await flushPromises();
+      await composeInvite(wrapper);
+      await wrapper.get('[data-testid="matching-invite-confirm"]').trigger('click');
+      await flushPromises();
+      const firstRequestId = sendInvitation.mock.calls[0][1].requestId;
+
+      await leaveTab();
+      await returnToTab();
+      expect(sendInvitation).toHaveBeenCalledTimes(1);
+      expect(wrapper.get('[data-testid="matching-invite-error"]').text()).toContain('Chưa xác nhận được lời mời');
+      expect(wrapper.get('[data-testid="matching-invite-confirm"]').attributes('disabled')).toBeUndefined();
+
+      sendInvitation.mockResolvedValueOnce({
+        invitationId: 'inv-1', groupId: null, unitId: 'vg1', status: 'pending',
+        expiresAt: '2099-12-12T02:00:00Z', technicianId: 't2',
+      });
+      await wrapper.get('[data-testid="matching-invite-confirm"]').trigger('click');
+      await flushPromises();
+      expect(sendInvitation).toHaveBeenCalledTimes(2);
+      expect(sendInvitation.mock.calls[1][1].requestId).toBe(firstRequestId);
+    });
+
+    it('does not reopen the draft when the server no longer allows inviting, or on another unit', async () => {
+      const { wrapper } = await mountPage();
+      await flushPromises();
+      await composeInvite(wrapper);
+      await leaveTab();
+      getUnitDetail.mockResolvedValueOnce({
+        ...groupDetail, dispatchCapability: { allowed: false, reasonCode: 'EXISTING_SERVICE_ORDER' },
+      });
+      await returnToTab();
+      expect(wrapper.find('[data-testid="matching-invite-dialog"]').exists()).toBe(false);
+      expect(wrapper.get('[data-testid="matching-invite-notice"]').text()).toContain('Bản nháp lời mời đã được bỏ');
+      expect(sendInvitation).not.toHaveBeenCalled();
+    });
+
+    it('never carries the draft to a different unit', async () => {
+      const { wrapper } = await mountPage();
+      await flushPromises();
+      await composeInvite(wrapper);
+      await leaveTab();
+      listQueue.mockResolvedValueOnce(pageOf([standaloneRow]));
+      await returnToTab();
+      expect(wrapper.find('[data-testid="matching-invite-dialog"]').exists()).toBe(false);
+
+      await wrapper.get('[data-testid="matching-row-b1"] button').trigger('click');
+      await flushPromises();
+      expect(wrapper.find('[data-testid="matching-invite-dialog"]').exists()).toBe(false);
+      expect(sendInvitation).not.toHaveBeenCalled();
+    });
+  });
+
   it.each(['close', 'principal', 'hide', 'unmount', 'supersede', 'switch', 'denied'])(
     'does not reopen stale detail after a late invitation refresh (%s)',
     async (action) => {

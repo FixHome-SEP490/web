@@ -403,6 +403,69 @@ function clearInviteState() {
   resetInviteRequestId();
 }
 
+// Tab hide / focus clears every visible row (privacy) but must not cost the SM the invitation they
+// were composing. Only ids, the trimmed-intent key and the reason are kept, bound to one unit and one
+// principal. Nothing is re-sent: after the fresh detail is read the dialog is reopened and the SM
+// decides. The original requestId is kept so a manual retry stays an idempotent replay.
+interface InviteStash {
+  unitId: string;
+  principal: string;
+  target: InviteTarget;
+  reason: string;
+  requestId: string;
+  intentKey: string;
+  unknownResult: boolean;
+}
+let inviteStash: InviteStash | null = null;
+
+function stashInvite() {
+  const target = inviteTarget.value;
+  // Never overwrite a saved draft with an already-cleared (empty) one.
+  if (!inviteOpen.value || !target) return;
+  inviteStash = {
+    unitId: target.unitId,
+    principal: principal.value,
+    target: { ...target },
+    reason: inviteReason.value,
+    requestId: inviteRequestId,
+    intentKey: inviteIntentKey,
+    unknownResult: inviteSubmitting.value,
+  };
+}
+
+function restoreInviteDraft() {
+  const stash = inviteStash;
+  inviteStash = null;
+  const fresh = detail.value;
+  if (!stash || !fresh || stash.principal !== principal.value || fresh.unitId !== stash.unitId) return;
+  const name = stash.target.technicianName;
+  if (!canSendInvite.value) {
+    inviteNotice.value = 'Máy chủ không còn cho phép mời kỹ thuật viên cho lịch này. Bản nháp lời mời đã được bỏ.';
+    return;
+  }
+  const stillListed = diagnostics.value?.candidates.some(
+    (candidate) => candidate.userId === stash.target.technicianId && isInvitableCandidate(candidate),
+  );
+  if (diagnostics.value && !stillListed) {
+    inviteNotice.value = `${name} không còn trong danh sách có thể mời. Bản nháp lời mời đã được bỏ.`;
+    return;
+  }
+  if (stash.unknownResult && fresh.invitations.some((invitation) => invitation.source === 'staff_manual'
+    && invitation.technician?.id === stash.target.technicianId
+    && ['pending', 'standby', 'accepted'].includes(invitation.status))) {
+    inviteNotice.value = `Lời mời tới ${name} đã được ghi nhận trên máy chủ. Không gửi lại.`;
+    return;
+  }
+  inviteTarget.value = stash.target;
+  inviteReason.value = stash.reason;
+  inviteRequestId = stash.requestId;
+  inviteIntentKey = stash.intentKey;
+  inviteError.value = stash.unknownResult
+    ? 'Chưa xác nhận được lời mời gửi trước đó. Đã tải lại trạng thái mới nhất; hãy kiểm tra lịch sử lời mời rồi gửi lại nếu cần, hệ thống sẽ không gửi trùng.'
+    : '';
+  inviteOpen.value = true;
+}
+
 function openInvite(candidate: MatchingDiagnosticCandidate) {
   if (!canSendInvite.value || !isInvitableCandidate(candidate) || inviteSubmitting.value) return;
   const unitId = detail.value?.unitId ?? selected.value?.unitId ?? '';
@@ -577,6 +640,7 @@ function clearVisibleData() {
 }
 
 function clearAll() {
+  inviteStash = null;
   clearVisibleData();
   if (page.value !== 1) {
     suppressPageWatch = true;
@@ -682,6 +746,7 @@ async function openDetail(row: MatchingQueueRow | string) {
   const accessToken = auth.token ?? '';
   if (!canRead.value || !accessToken) return;
   if (selected.value && selected.value.unitId !== unitId) clearInviteState();
+  if (inviteStash && inviteStash.unitId !== unitId) inviteStash = null;
   const run = ++detailGeneration;
   detailController?.abort();
   diagnosticsGeneration += 1;
@@ -737,10 +802,12 @@ async function openDetail(row: MatchingQueueRow | string) {
     if (detailController === controller) detailController = null;
   }
   await diagnosticsPromise;
+  if (run === detailGeneration && detail.value && selected.value?.unitId === unitId) restoreInviteDraft();
 }
 
 function closeDrawer() {
   linkedUnit.value = '';
+  inviteStash = null;
   clearDrawerState();
 }
 
@@ -766,7 +833,10 @@ async function revalidate() {
   if (revalidating) return;
   revalidating = true;
   try {
-    const openUnitId = linkedUnit.value || (drawerOpen.value ? selected.value?.unitId ?? null : null);
+    stashInvite();
+    // After a tab hide the drawer is already closed; an unfinished invitation still names its unit.
+    const draftUnitId = inviteStash?.unitId ?? null;
+    const openUnitId = linkedUnit.value || (drawerOpen.value ? selected.value?.unitId ?? null : null) || draftUnitId;
     const linkedAtStart = linkedUnit.value;
     clearVisibleData();
     if (!canRead.value || !(auth.token ?? '')) {
@@ -779,6 +849,7 @@ async function revalidate() {
       const freshRow = rows.value.find((row) => row.unitId === openUnitId);
       if (linkedAtStart) await openDetail(openUnitId);
       else if (freshRow) await openDetail(freshRow);
+      else if (inviteStash?.unitId === openUnitId) inviteStash = null; // unit left the queue: drop the draft
     }
   } finally {
     revalidating = false;
@@ -792,6 +863,7 @@ function onWindowFocus() {
 function onVisibilityChange() {
   if (typeof document === 'undefined') return;
   if (document.visibilityState === 'hidden') {
+    stashInvite();
     clearVisibleData();
     return;
   }
@@ -799,6 +871,7 @@ function onVisibilityChange() {
 }
 
 watch(linkedUnit, unit => {
+  if (!unit) inviteStash = null;
   clearDrawerState();
   if (unit && canRead.value && state.value !== 'denied') void openDetail(unit);
 }, { flush: 'sync' });
@@ -844,6 +917,7 @@ onBeforeUnmount(() => {
   if (typeof window !== 'undefined') window.removeEventListener('focus', onWindowFocus);
   if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibilityChange);
   abortReads();
+  inviteStash = null;
   clearInviteState();
 });
 </script>

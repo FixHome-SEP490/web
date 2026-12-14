@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { RotateCcw } from 'lucide-vue-next';
 import { FhButton, FhStatusPill } from '../../components';
 import ConsolePageHeader from '../../components/console/ConsolePageHeader.vue';
@@ -138,11 +138,23 @@ async function loadCases() {
   }
 }
 
+// Filter, page and search changes can land in the same tick (for example "Xoá lọc" clears the search
+// box, three filters and the page). Coalesce them so the queue and its total are read exactly once.
+let reloadQueued = false;
+function requestReload() {
+  if (reloadQueued) return;
+  reloadQueued = true;
+  void nextTick(() => {
+    reloadQueued = false;
+    void loadCases();
+  });
+}
+
 function applySearch() {
   if (page.value !== 1) {
     page.value = 1;
   } else {
-    void loadCases();
+    requestReload();
   }
 }
 
@@ -156,6 +168,8 @@ function resetFilters() {
   caseTypeFilter.value = '';
   statusFilter.value = '';
   page.value = 1;
+  // The search box is not a watched filter, so a search-only reset must reload by itself.
+  requestReload();
   if (serviceOrderIdFilter.value) {
     void router.push('/console/support');
   }
@@ -176,13 +190,13 @@ watch([caseTypeFilter, statusFilter, scope, () => auth.user?.id], () => {
   if (page.value !== 1) {
     page.value = 1;
   } else {
-    void loadCases();
+    requestReload();
   }
 });
 watch(serviceOrderIdFilter, applySearch);
 
 watch(page, (nextPage, previousPage) => {
-  if (nextPage !== previousPage) void loadCases();
+  if (nextPage !== previousPage) requestReload();
 });
 </script>
 

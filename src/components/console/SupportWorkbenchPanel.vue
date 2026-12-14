@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { ArrowRight, Calendar, Clock, RotateCw, User, Wrench } from 'lucide-vue-next';
+import { ArrowRight, Calendar, Clock, FileText, RotateCw, User, Wrench } from 'lucide-vue-next';
 import { useAuthStore } from '../../stores/auth';
 import type { SupportCaseDetail, SupportWorkbench } from '../../api/support-cases.api';
 import { bookingStatusLabel } from './console-labels';
@@ -39,6 +39,20 @@ const targetOrder = computed(() => {
     || next.status !== 'matched' || !next.targetServiceOrderId || next.targetServiceOrderId === props.row.serviceOrderId) return null;
   return `/console/orders/${encodeURIComponent(next.targetServiceOrderId)}`;
 });
+// A rebooking is a new booking until a technician accepts; only then does a service order exist.
+const rebookNote = computed(() => {
+  const next = props.workbench.rebook;
+  if (next.state !== 'CONFIRMED') return '';
+  if (next.status === 'matched') {
+    return targetOrder.value
+      ? 'Kỹ thuật viên đã nhận lịch hẹn mới và đơn sửa chữa mới đã được tạo.'
+      : 'Kỹ thuật viên đã nhận lịch hẹn mới.';
+  }
+  if (next.status === 'submitted' || next.status === 'matching') {
+    return 'Lịch hẹn mới đang chờ kỹ thuật viên. Chưa có đơn sửa chữa mới; đơn chỉ được tạo khi kỹ thuật viên nhận lời.';
+  }
+  return `Lịch hẹn mới: ${next.status ? bookingStatusLabel(next.status) : 'chưa rõ trạng thái'}.`;
+});
 const milestones = computed(() => [
   { label: 'Tạo yêu cầu', time: props.row.createdAt },
   { label: 'Kết luận trách nhiệm', time: props.row.responsibilityDecidedAt },
@@ -51,7 +65,7 @@ const milestones = computed(() => [
 
 <template>
   <section class="mt-4 space-y-3 [overflow-wrap:anywhere] border-t border-ink-100 pt-4 text-sm text-ink-700" aria-label="Tình hình xử lý">
-    <dl v-if="canReadOrder" class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+    <dl v-if="canReadOrder" class="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
       <div>
         <dt class="flex items-center gap-1.5 text-xs text-ink-600"><User :size="14" aria-hidden="true" />Khách hàng</dt>
         <dd class="mt-1 font-semibold text-ink-900">{{ workbench.customerName ?? 'Chưa có thông tin' }}</dd>
@@ -59,6 +73,10 @@ const milestones = computed(() => [
       <div>
         <dt class="flex items-center gap-1.5 text-xs text-ink-600"><Wrench :size="14" aria-hidden="true" />Kỹ thuật viên</dt>
         <dd class="mt-1 font-semibold text-ink-900">{{ workbench.technicianName ?? 'Chưa có thông tin' }}</dd>
+      </div>
+      <div v-if="row.serviceOrder?.code" data-testid="workbench-order-code">
+        <dt class="flex items-center gap-1.5 text-xs text-ink-600"><FileText :size="14" aria-hidden="true" />Đơn sửa chữa</dt>
+        <dd class="mt-1 font-num font-semibold text-ink-900">{{ row.serviceOrder.code }}</dd>
       </div>
       <div v-if="workbench.serviceName">
         <dt class="flex items-center gap-1.5 text-xs text-ink-600"><Calendar :size="14" aria-hidden="true" />Dịch vụ</dt>
@@ -79,15 +97,13 @@ const milestones = computed(() => [
         <p v-if="workbench.stopState !== 'NONE'" class="mt-1 font-medium">{{ stopLabels[workbench.stopState] }}. Không kết thúc đơn lần nữa.</p>
         <p v-if="workbench.rebook.state === 'AWAITING_CUSTOMER'" class="mt-1">Chờ khách xác nhận lịch và giá mới. Chưa gửi lời mời cho kỹ thuật viên.</p>
         <p v-else-if="workbench.rebook.state === 'UNAVAILABLE'" class="mt-1">Chưa xác minh được lịch mới. Không điều phối từ đơn cũ.</p>
-        <p v-else-if="workbench.rebook.state === 'CONFIRMED'" class="mt-1">
-          Lịch hẹn mới: {{ workbench.rebook.status ? bookingStatusLabel(workbench.rebook.status) : 'Chưa rõ trạng thái' }}.
-          <span v-if="target">Chỉ tạo đơn khi kỹ thuật viên nhận lời.</span>
-        </p>
+        <p v-else-if="rebookNote" class="mt-1" data-testid="rebook-note">{{ rebookNote }}</p>
       </div>
-      <router-link v-if="target" :to="target" class="inline-flex min-h-11 items-center gap-2 rounded-lg bg-brand-600 px-4 font-medium text-white hover:bg-brand-700 focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2">
+      <div v-if="target || targetOrder || tracksRebook" class="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+      <router-link v-if="target" :to="target" class="inline-flex min-h-11 w-full items-center justify-center gap-2 sm:w-auto rounded-lg bg-brand-600 px-4 font-medium text-white hover:bg-brand-700 focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2">
         Mở lịch hẹn mới <ArrowRight :size="16" aria-hidden="true" />
       </router-link>
-      <router-link v-else-if="targetOrder" :to="targetOrder" data-testid="rebook-new-order" class="inline-flex min-h-11 items-center gap-2 rounded-lg bg-brand-600 px-4 font-medium text-white hover:bg-brand-700 focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2">
+      <router-link v-else-if="targetOrder" :to="targetOrder" data-testid="rebook-new-order" class="inline-flex min-h-11 w-full items-center justify-center gap-2 sm:w-auto rounded-lg bg-brand-600 px-4 font-medium text-white hover:bg-brand-700 focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2">
         Xem đơn sửa chữa mới <ArrowRight :size="16" aria-hidden="true" />
       </router-link>
       <button v-if="tracksRebook" type="button" data-testid="rebook-refresh" :disabled="refreshing"
@@ -96,6 +112,7 @@ const milestones = computed(() => [
         <RotateCw :size="14" aria-hidden="true" :class="refreshing ? 'animate-spin motion-reduce:animate-none' : ''" />
         {{ refreshing ? 'Đang cập nhật…' : 'Cập nhật trạng thái' }}
       </button>
+      </div>
     </div>
     <div class="flex flex-wrap items-start gap-x-5 gap-y-1 text-sm font-medium text-brand-700">
       <router-link v-if="canReadOrder && row.serviceOrderId" class="inline-flex min-h-11 items-center hover:underline" :to="`/console/orders/${encodeURIComponent(row.serviceOrderId)}`">
