@@ -142,6 +142,8 @@ export interface MatchingInvitationTechnician {
   fullName: string;
 }
 
+export type MatchingInvitationSource = 'staff_manual' | 'customer_auto';
+
 export interface MatchingUnitInvitation {
   id: string;
   groupId: string | null;
@@ -151,7 +153,21 @@ export interface MatchingUnitInvitation {
   respondedAt: string | null;
   expiresAt: string | null;
   isExpiredAtRead: boolean | null;
+  /** Additive R4.42: true when only the technician can accept (SM manual invitation). */
+  manualAcceptOnly: boolean | null;
+  /** Additive R4.42: derived from `manualAcceptOnly`/`source`, null when the server did not say. */
+  source: MatchingInvitationSource | null;
   technician: MatchingInvitationTechnician | null;
+}
+
+/**
+ * Additive R4.42 server answer for whether this actor may send a manual
+ * invitation right now. Unknown reason codes are kept as text so the UI can fall
+ * back truthfully instead of hiding the control silently.
+ */
+export interface MatchingDispatchCapability {
+  allowed: boolean;
+  reasonCode: string | null;
 }
 
 export interface MatchingUnitDetail extends MatchingQueueRow {
@@ -160,6 +176,24 @@ export interface MatchingUnitDetail extends MatchingQueueRow {
   invitations: MatchingUnitInvitation[];
   linkedOrders: MatchingLinkedOrder[] | null;
   linkedSupportCases: MatchingLinkedSupportCase[] | null;
+  dispatchCapability: MatchingDispatchCapability | null;
+}
+
+/** Body of a manual invitation command. `requestId` is the client-generated invitation ID. */
+export interface SmSendInvitationInput {
+  technicianId: string;
+  reason: string;
+  requestId: string;
+}
+
+/** Minimized, whitelisted server answer for a sent or replayed manual invitation. */
+export interface SmSentInvitation {
+  invitationId: string;
+  groupId: string | null;
+  unitId: string;
+  status: MatchingInvitationStatus;
+  expiresAt: string | null;
+  technicianId: string;
 }
 
 export interface MatchingRejectionSummaryItem {
@@ -461,6 +495,16 @@ function mapInvitationTechnician(value: unknown): MatchingInvitationTechnician {
   };
 }
 
+function mapInvitationSource(value: Record<string, unknown>): MatchingInvitationSource | null {
+  // `manualAcceptOnly` is authoritative; `source` is only a fallback for servers
+  // that send one field but not the other. Both absent/unknown stays null.
+  const manualAcceptOnly = optionalBoolean(value.manualAcceptOnly);
+  const rawSource = optionalString(value.source);
+  if (manualAcceptOnly === true || rawSource === 'staff_manual') return 'staff_manual';
+  if (manualAcceptOnly === false || rawSource === 'customer_auto') return 'customer_auto';
+  return null;
+}
+
 function mapUnitInvitation(value: unknown): MatchingUnitInvitation {
   const inv = record(value, 'Backend returned an invalid unit invitation.');
   return {
@@ -472,7 +516,31 @@ function mapUnitInvitation(value: unknown): MatchingUnitInvitation {
     respondedAt: optionalString(inv.respondedAt),
     expiresAt: optionalString(inv.expiresAt),
     isExpiredAtRead: optionalBoolean(inv.isExpiredAtRead),
+    manualAcceptOnly: optionalBoolean(inv.manualAcceptOnly),
+    source: mapInvitationSource(inv),
     technician: inv.technician == null ? null : mapInvitationTechnician(inv.technician),
+  };
+}
+
+function mapDispatchCapability(value: unknown): MatchingDispatchCapability {
+  const capability = record(value, 'Backend returned an invalid dispatch capability.');
+  // Fail closed: only an explicit `allowed: true` enables the write control, and
+  // any non-empty reason code (known or future) is preserved without throwing.
+  return {
+    allowed: capability.allowed === true,
+    reasonCode: optionalString(capability.reasonCode),
+  };
+}
+
+function mapSentInvitation(value: unknown): SmSentInvitation {
+  const sent = record(value, 'Backend returned an invalid sent invitation.');
+  return {
+    invitationId: requiredString(sent.invitationId, 'Sent invitation without an invitationId.'),
+    groupId: optionalString(sent.groupId),
+    unitId: requiredString(sent.unitId, 'Sent invitation without a unitId.'),
+    status: oneOfLower(sent.status, INVITATION_STATUSES, 'Backend returned an unsupported sent invitation status.'),
+    expiresAt: optionalString(sent.expiresAt),
+    technicianId: requiredString(sent.technicianId, 'Sent invitation without a technicianId.'),
   };
 }
 
@@ -492,6 +560,7 @@ function mapUnitDetail(value: unknown): MatchingUnitDetail {
     linkedSupportCases: supportAllowed && Array.isArray(detail.linkedSupportCases)
       ? detail.linkedSupportCases.map(mapLinkedSupportCase).filter((item): item is MatchingLinkedSupportCase => item !== null)
       : null,
+    dispatchCapability: detail.dispatchCapability == null ? null : mapDispatchCapability(detail.dispatchCapability),
   };
 }
 
@@ -649,5 +718,33 @@ export const smMatchingApi = {
       staffKycRequestConfig(options),
     );
     return mapCandidateDiagnostics(entityBody(response.data));
+  },
+
+  /**
+   * Send one SM manual invitation. The staff-scoped config pins the captured
+   * token and AbortSignal, so a 401/403 is rejected locally instead of being
+   * refreshed and retried (a write must never be replayed across sessions).
+   */
+  async sendInvitation(
+    unitId: string,
+    input: SmSendInvitationInput,
+    options: SmMatchingReadOptions,
+  ): Promise<SmSentInvitation> {
+    const cleanId = unitId.trim();
+    if (!cleanId) invalid('Matching unit ID is required.');
+    const technicianId = input.technicianId.trim();
+    if (!technicianId) invalid('Technician ID is required.');
+    const requestId = input.requestId.trim();
+    if (!requestId) invalid('Request ID is required.');
+    const reason = input.reason.trim();
+    if (reason.length < 5 || reason.length > 500) {
+      invalid('Invitation reason must be between 5 and 500 characters.');
+    }
+    const response = await apiClient.post<unknown>(
+      `/service-manager/matching/units/${encodeURIComponent(cleanId)}/invitations`,
+      { technicianId, reason, requestId },
+      staffKycRequestConfig(options),
+    );
+    return mapSentInvitation(entityBody(response.data));
   },
 };

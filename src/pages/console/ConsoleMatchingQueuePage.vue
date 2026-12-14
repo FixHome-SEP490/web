@@ -10,6 +10,7 @@ import ConsolePageHeader from '../../components/console/ConsolePageHeader.vue';
 import ConsolePagination from '../../components/console/ConsolePagination.vue';
 import ConsoleSearch from '../../components/console/ConsoleSearch.vue';
 import ConsoleTable, { type ConsoleColumn } from '../../components/console/ConsoleTable.vue';
+import MatchingInviteDialog from '../../components/console/MatchingInviteDialog.vue';
 import { CONSOLE_LOAD_ERROR, consoleField } from '../../components/console/console-ui';
 import {
   bookingStatusLabel,
@@ -28,6 +29,7 @@ import {
   type MatchingBookingMode,
   type MatchingBookingStatus,
   type MatchingCandidateDiagnostics,
+  type MatchingDiagnosticCandidate,
   type MatchingDistanceBand,
   type MatchingInvitationStatus,
   type MatchingQueueBucket,
@@ -35,6 +37,7 @@ import {
   type MatchingQueueSort,
   type MatchingState,
   type MatchingUnitDetail,
+  type MatchingUnitInvitation,
   type MatchingUnitType,
 } from '../../api/sm-matching.api';
 import type { CandidateEmptyReason } from '../../api/bookings.api';
@@ -150,6 +153,24 @@ const REJECTION_CODE_LABELS: Record<string, string> = {
   LOW_RELIABILITY: 'Chưa đạt ngưỡng độ tin cậy',
 };
 
+// R4.42 server reasons for a blocked manual invitation. Unknown/future codes fall
+// back to the generic sentence instead of leaking a raw code into the UI.
+const DISPATCH_REASON_LABELS: Record<string, string> = {
+  INSUFFICIENT_PERMISSION: 'Bạn chưa có quyền gửi lời mời thủ công cho đơn vị này.',
+  UNIT_GROUP_UNSUPPORTED: 'Đơn vị nhóm nhiều thiết bị hiện chưa hỗ trợ mời thủ công.',
+  EXISTING_SERVICE_ORDER: 'Đơn vị đã có đơn sửa chữa nên không thể mời thêm kỹ thuật viên.',
+  ACTIVE_STAFF_INVITATION: 'Đang có lời mời thủ công chờ kỹ thuật viên phản hồi.',
+  INVALID_BOOKING_STATUS: 'Trạng thái đặt lịch hiện tại không cho phép gửi lời mời.',
+  UNVERIFIED_CLOSED_EXHAUSTION: 'Đơn đã đóng nhưng chưa đủ căn cứ xác nhận hết danh sách gợi ý.',
+  WINDOW_EXPIRED: 'Đã quá cửa sổ hẹn nên không thể gửi lời mời.',
+  CUSTOMER_INELIGIBLE: 'Khách hàng hiện không đủ điều kiện để mời kỹ thuật viên.',
+};
+
+const GENERIC_DISPATCH_REASON = 'Hiện chưa thể gửi lời mời thủ công cho đơn vị này.';
+
+const INVITE_REASON_MIN = 5;
+const INVITE_REASON_MAX = 500;
+
 const SLOT_LABELS: Record<string, string> = {
   morning: '08:00–12:00',
   afternoon: '13:00–18:00',
@@ -264,6 +285,253 @@ const diagnostics = ref<MatchingCandidateDiagnostics | null>(null);
 const diagnosticsLoading = ref(false);
 const diagnosticsError = ref('');
 
+// --- R4.42 manual invitation state -------------------------------------------------
+const canSendInvitePermission = computed(
+  () => auth.hasPermission('booking:read_all') && auth.hasPermission('assignment:override'),
+);
+const canInviteByCapability = computed(() => detail.value?.dispatchCapability?.allowed === true);
+const canSendInvite = computed(() => canSendInvitePermission.value && canInviteByCapability.value);
+const dispatchDisabledReason = computed(() => {
+  const capability = detail.value?.dispatchCapability;
+  if (!capability || capability.allowed === true) return '';
+  return (capability.reasonCode && DISPATCH_REASON_LABELS[capability.reasonCode]) || GENERIC_DISPATCH_REASON;
+});
+const hasCompetingInvites = computed(() => {
+  const summary = detail.value?.invitationSummary;
+  if (summary && ((summary.pendingCount ?? 0) > 0 || (summary.standbyCount ?? 0) > 0)) return true;
+  return (detail.value?.invitations ?? []).some(
+    (invitation) =>
+      invitation.source === 'customer_auto' &&
+      (invitation.status === 'pending' || invitation.status === 'standby'),
+  );
+});
+
+interface InviteTarget {
+  unitId: string;
+  technicianId: string;
+  technicianName: string;
+  technicianCode: string | null;
+}
+
+const inviteOpen = ref(false);
+const inviteTarget = ref<InviteTarget | null>(null);
+const inviteReason = ref('');
+const inviteError = ref('');
+const inviteSubmitting = ref(false);
+const inviteNotice = ref('');
+
+let inviteGeneration = 0;
+let inviteController: AbortController | null = null;
+let inviteRequestId = '';
+let inviteIntentKey = '';
+
+function resetInviteRequestId() {
+  inviteRequestId = '';
+  inviteIntentKey = '';
+}
+
+/** `crypto.randomUUID` with a UUIDv4 fallback for older embedded webviews. */
+function newInviteRequestId(): string {
+  const cryptoApi = globalThis.crypto;
+  if (cryptoApi && typeof cryptoApi.randomUUID === 'function') return cryptoApi.randomUUID();
+  const bytes = new Uint8Array(16);
+  if (cryptoApi && typeof cryptoApi.getRandomValues === 'function') cryptoApi.getRandomValues(bytes);
+  else for (let index = 0; index < bytes.length; index += 1) bytes[index] = Math.floor(Math.random() * 256);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = [...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+/**
+ * Reuse the same requestId while the SM retries exactly the same intent
+ * (unit + technician + trimmed reason). Any change is a genuinely new action.
+ */
+function stableInviteRequestId(unitId: string, technicianId: string, reason: string): string {
+  const key = `${unitId}|${technicianId}|${reason}`;
+  if (!inviteRequestId || key !== inviteIntentKey) {
+    inviteIntentKey = key;
+    inviteRequestId = newInviteRequestId();
+  }
+  return inviteRequestId;
+}
+
+const inviteReasonTrimmed = computed(() => inviteReason.value.trim());
+const inviteReasonProblem = computed(() => {
+  const text = inviteReasonTrimmed.value;
+  if (!text) return 'Vui lòng nhập lý do mời kỹ thuật viên.';
+  if (text.length < INVITE_REASON_MIN) return `Lý do cần ít nhất ${INVITE_REASON_MIN} ký tự.`;
+  if (text.length > INVITE_REASON_MAX) return `Lý do không được vượt quá ${INVITE_REASON_MAX} ký tự.`;
+  return '';
+});
+
+function invitationSourceLabel(invitation: MatchingUnitInvitation): string {
+  if (invitation.source === 'staff_manual') return 'SM mời thủ công';
+  if (invitation.source === 'customer_auto') return 'Tự động';
+  return 'Chưa xác định nguồn';
+}
+
+function invitationOutcomeLabel(invitation: MatchingUnitInvitation): string {
+  if (invitation.status === 'accepted') return 'Kỹ thuật viên đã nhận việc · đơn sửa chữa đã được tạo.';
+  if (invitation.status === 'pending' || invitation.status === 'standby') {
+    return 'Đang chờ kỹ thuật viên nhận việc · chưa tạo đơn sửa chữa.';
+  }
+  return 'Chưa tạo đơn sửa chữa.';
+}
+
+function isInvitableCandidate(candidate: MatchingDiagnosticCandidate): boolean {
+  // The diagnostics list already means eligible; a technician explicitly marked
+  // unavailable stays non-invitable, and the server revalidates on POST.
+  return candidate.userId.trim() !== '' && candidate.isAvailable !== false;
+}
+
+function clearInviteState() {
+  inviteGeneration += 1;
+  inviteController?.abort();
+  inviteController = null;
+  inviteOpen.value = false;
+  inviteTarget.value = null;
+  inviteReason.value = '';
+  inviteError.value = '';
+  inviteSubmitting.value = false;
+  inviteNotice.value = '';
+  resetInviteRequestId();
+}
+
+function openInvite(candidate: MatchingDiagnosticCandidate) {
+  if (!canSendInvite.value || !isInvitableCandidate(candidate) || inviteSubmitting.value) return;
+  const unitId = detail.value?.unitId ?? selected.value?.unitId ?? '';
+  if (!unitId) return;
+  inviteTarget.value = {
+    unitId,
+    technicianId: candidate.userId,
+    technicianName: candidate.fullName,
+    technicianCode: candidate.code,
+  };
+  inviteReason.value = '';
+  inviteError.value = '';
+  inviteNotice.value = '';
+  inviteOpen.value = true;
+}
+
+function closeInvite() {
+  if (inviteSubmitting.value) return;
+  inviteOpen.value = false;
+  inviteTarget.value = null;
+  inviteReason.value = '';
+  inviteError.value = '';
+}
+
+function onInviteReasonInput(value: string) {
+  inviteReason.value = value;
+  inviteError.value = '';
+}
+
+async function refreshAfterInvite() {
+  const unitId = selected.value?.unitId;
+  if (!unitId) return;
+  const signature = principal.value;
+  const inviteRun = inviteGeneration;
+  const detailRun = detailGeneration;
+  const listRun = await loadList();
+  // A late list must not recreate a closed drawer or displace a newer selection.
+  if (
+    listRun !== listGeneration ||
+    inviteRun !== inviteGeneration ||
+    detailRun !== detailGeneration ||
+    signature !== principal.value ||
+    !canRead.value ||
+    !drawerOpen.value ||
+    selected.value?.unitId !== unitId
+  ) return;
+  // The invitation may move this still-selected unit out of the current bucket.
+  await openDetail(rows.value.find((row) => row.unitId === unitId) ?? selected.value);
+}
+
+async function submitInvite() {
+  if (inviteSubmitting.value) return;
+  const target = inviteTarget.value;
+  if (!target) return;
+  const reasonProblem = inviteReasonProblem.value;
+  if (reasonProblem) {
+    inviteError.value = reasonProblem;
+    return;
+  }
+  if (!canSendInvite.value) {
+    inviteError.value = dispatchDisabledReason.value || GENERIC_DISPATCH_REASON;
+    return;
+  }
+  const accessToken = auth.token ?? '';
+  if (!accessToken) {
+    clearAll();
+    state.value = 'denied';
+    return;
+  }
+  const currentUnitId = detail.value?.unitId ?? selected.value?.unitId ?? '';
+  if (currentUnitId !== target.unitId) {
+    inviteError.value = 'Đơn vị điều phối đã thay đổi. Vui lòng mở lại chi tiết.';
+    return;
+  }
+
+  const reason = inviteReasonTrimmed.value;
+  const requestId = stableInviteRequestId(target.unitId, target.technicianId, reason);
+  const run = ++inviteGeneration;
+  inviteController?.abort();
+  const controller = new AbortController();
+  inviteController = controller;
+  const signature = principal.value;
+  inviteSubmitting.value = true;
+  inviteError.value = '';
+  try {
+    const sent = await smMatchingApi.sendInvitation(
+      target.unitId,
+      { technicianId: target.technicianId, reason, requestId },
+      { accessToken, signal: controller.signal },
+    );
+    if (run !== inviteGeneration || signature !== principal.value || controller.signal.aborted) return;
+    if (selected.value?.unitId !== target.unitId) {
+      closeInvite();
+      return;
+    }
+    const technicianName = target.technicianName;
+    resetInviteRequestId();
+    inviteOpen.value = false;
+    inviteTarget.value = null;
+    inviteReason.value = '';
+    if (sent.status === 'accepted') {
+      inviteNotice.value = `Kỹ thuật viên ${technicianName} đã nhận việc. Đơn sửa chữa đã được tạo.`;
+    } else if (sent.status === 'pending') {
+      // An idempotent replay may return the original `pending` invitation even
+      // though its deadline has already elapsed. Never claim a fresh live invite
+      // was sent in that case; surface the truthful expired status instead.
+      const expMs = sent.expiresAt ? Date.parse(sent.expiresAt) : NaN;
+      const pendingDeadlineElapsed = Number.isFinite(expMs) && expMs <= Date.now();
+      inviteNotice.value = pendingDeadlineElapsed
+        ? `Lời mời tới ${technicianName}: ${INVITATION_STATUS_LABELS.expired}.`
+        : `Đã gửi lời mời tới ${technicianName}. Đơn dịch vụ chỉ được tạo khi kỹ thuật viên bấm Nhận việc.`;
+    } else {
+      inviteNotice.value = `Lời mời tới ${technicianName}: ${INVITATION_STATUS_LABELS[sent.status]}.`;
+    }
+    await refreshAfterInvite();
+  } catch (reasonError) {
+    if (run !== inviteGeneration || signature !== principal.value || controller.signal.aborted) return;
+    const status = getHttpStatus(reasonError);
+    if (status === 401 || status === 403) {
+      clearAll();
+      state.value = 'denied';
+      return;
+    }
+    inviteError.value =
+      status === 409
+        ? 'Không thể gửi lời mời vì trạng thái đơn vị vừa thay đổi. Đang tải lại dữ liệu mới nhất.'
+        : userFacingError(reasonError, 'Không gửi được lời mời, vui lòng thử lại.');
+    await refreshAfterInvite();
+  } finally {
+    if (run === inviteGeneration) inviteSubmitting.value = false;
+    if (inviteController === controller) inviteController = null;
+  }
+}
+
 function abortReads() {
   listGeneration += 1;
   listController?.abort();
@@ -283,6 +551,7 @@ function clearDrawerState() {
   diagnosticsGeneration += 1;
   diagnosticsController?.abort();
   diagnosticsController = null;
+  clearInviteState();
   drawerOpen.value = false;
   selected.value = null;
   detail.value = null;
@@ -344,6 +613,7 @@ async function loadList() {
     rows.value = result.items;
     total.value = result.total;
     state.value = 'ready';
+    return run;
   } catch (reason) {
     if (run !== listGeneration || signature !== principal.value || controller.signal.aborted) return;
     rows.value = [];
@@ -399,6 +669,7 @@ async function loadDiagnostics(unitId: string, signature: string, accessToken: s
 async function openDetail(row: MatchingQueueRow) {
   const accessToken = auth.token ?? '';
   if (!canRead.value || !accessToken) return;
+  if (selected.value && selected.value.unitId !== row.unitId) clearInviteState();
   const run = ++detailGeneration;
   detailController?.abort();
   diagnosticsGeneration += 1;
@@ -482,8 +753,8 @@ async function revalidate() {
       state.value = 'denied';
       return;
     }
-    await loadList();
-    if (openUnitId && state.value === 'ready') {
+    const listRun = await loadList();
+    if (openUnitId && listRun === listGeneration && !drawerOpen.value) {
       const freshRow = rows.value.find((row) => row.unitId === openUnitId);
       if (freshRow) await openDetail(freshRow);
     }
@@ -542,6 +813,7 @@ onBeforeUnmount(() => {
   if (typeof window !== 'undefined') window.removeEventListener('focus', onWindowFocus);
   if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibilityChange);
   abortReads();
+  clearInviteState();
 });
 </script>
 
@@ -551,14 +823,14 @@ onBeforeUnmount(() => {
       class="animate-slide-up"
       title="Hàng đợi điều phối"
       :count="state === 'ready' ? total : null"
-      subtitle="Chỉ đọc: theo dõi đơn vị điều phối, nhóm nhiều thiết bị và chẩn đoán ứng viên kỹ thuật viên."
+      subtitle="Theo dõi đơn vị điều phối, nhóm nhiều thiết bị, chẩn đoán ứng viên và gửi lời mời kỹ thuật viên khi đủ điều kiện."
     />
 
     <p
       class="rounded-[var(--radius-md)] border border-ink-200/80 bg-ink-50/70 px-4 py-2.5 text-xs text-ink-600"
       data-testid="matching-unit-scope-note"
     >
-      Mỗi hàng là một đơn vị điều phối: yêu cầu đơn lẻ hoặc 1 nhóm nhiều thiết bị gộp chung lượt. Số đếm trên Tổng quan tính theo từng yêu cầu đặt lịch riêng lẻ, nên tổng hai nơi có thể khác nhau. Chế độ chỉ đọc, không hỗ trợ gán thủ công.
+      Mỗi hàng là một đơn vị điều phối: yêu cầu đơn lẻ hoặc 1 nhóm nhiều thiết bị gộp chung lượt. Số đếm trên Tổng quan tính theo từng yêu cầu đặt lịch riêng lẻ, nên tổng hai nơi có thể khác nhau. SM có thể gửi lời mời cho kỹ thuật viên đủ điều kiện khi máy chủ cho phép; đây không phải thao tác gán đơn và đơn dịch vụ chỉ được tạo khi kỹ thuật viên nhận việc.
     </p>
 
     <div class="animate-slide-up-delay-1 flex flex-wrap items-center gap-2.5 rounded-[var(--radius-md)] border border-ink-200/90 bg-white p-3 shadow-(--shadow-e1)">
@@ -779,7 +1051,16 @@ onBeforeUnmount(() => {
                 class="rounded-[var(--radius-sm)] border border-ink-200/80 bg-ink-50/70 px-3.5 py-2 text-xs text-ink-600"
                 data-testid="matching-readonly-notice"
               >
-                Chế độ chỉ đọc: thông tin liên hệ đã được che, không hiển thị ghi chú tự do hay tọa độ, và không có thao tác gán kỹ thuật viên thủ công.
+                Dữ liệu chỉ đọc: thông tin liên hệ đã được che, không hiển thị ghi chú tự do hay tọa độ. SM chỉ có thể gửi lời mời; không có thao tác gán kỹ thuật viên thủ công.
+              </p>
+
+              <p
+                v-if="inviteNotice"
+                role="status"
+                class="rounded-[var(--radius-sm)] border border-ink-200 bg-ink-50 px-3.5 py-2 text-xs text-ink-800"
+                data-testid="matching-invite-notice"
+              >
+                {{ inviteNotice }}
               </p>
 
               <p v-if="detailLoading" class="text-sm text-ink-500" role="status">Đang tải chi tiết đơn vị điều phối…</p>
@@ -936,11 +1217,22 @@ onBeforeUnmount(() => {
                           </template>
                           <template v-else>Kỹ thuật viên</template>
                         </span>
-                        <span class="font-medium text-ink-700">
-                          {{ labelFrom(INVITATION_STATUS_LABELS, inv.status, 'Trạng thái chưa xác định') }}
-                          <span v-if="inv.isExpiredAtRead === true" class="ml-1 text-warning-700">(Quá hạn khi đọc)</span>
+                        <span class="flex flex-wrap items-center gap-1.5">
+                          <span
+                            class="rounded px-1.5 py-0.5 font-medium"
+                            :class="inv.source === 'staff_manual' ? 'bg-brand-50 text-brand-700' : 'bg-ink-100 text-ink-600'"
+                          >
+                            {{ invitationSourceLabel(inv) }}
+                          </span>
+                          <span class="font-medium text-ink-700">
+                            {{ labelFrom(INVITATION_STATUS_LABELS, inv.status, 'Trạng thái chưa xác định') }}
+                            <span v-if="inv.isExpiredAtRead === true" class="ml-1 text-warning-700">(Quá hạn khi đọc)</span>
+                          </span>
                         </span>
                       </div>
+                      <p v-if="inv.source === 'staff_manual'" class="text-ink-600">
+                        {{ invitationOutcomeLabel(inv) }}
+                      </p>
                       <p class="font-num text-ink-500">
                         <template v-if="inv.invitedAt">Gửi: {{ vnDateTimeString(inv.invitedAt) }}</template>
                         <template v-if="inv.expiresAt"> · Hạn: {{ vnDateTimeString(inv.expiresAt) }}</template>
@@ -1003,6 +1295,13 @@ onBeforeUnmount(() => {
 
               <section aria-label="Chẩn đoán ứng viên kỹ thuật viên" data-testid="matching-diagnostics">
                 <h3 class="font-semibold text-ink-900">Chẩn đoán ứng viên kỹ thuật viên</h3>
+                <p
+                  v-if="canSendInvitePermission && detail?.dispatchCapability && !canInviteByCapability"
+                  class="mt-1 rounded-[var(--radius-sm)] border border-warning-200 bg-warning-50 px-3 py-2 text-xs text-warning-800"
+                  data-testid="matching-dispatch-reason"
+                >
+                  {{ dispatchDisabledReason }}
+                </p>
                 <p v-if="diagnosticsLoading" class="mt-1 text-xs text-ink-500" role="status">
                   Đang tải chẩn đoán ứng viên…
                 </p>
@@ -1062,7 +1361,7 @@ onBeforeUnmount(() => {
                   </p>
 
                   <div>
-                    <h4 class="font-medium text-ink-800">Ứng viên đủ điều kiện (chỉ đọc)</h4>
+                    <h4 class="font-medium text-ink-800">Ứng viên đủ điều kiện</h4>
                     <ul
                       v-if="diagnostics.candidates.length"
                       class="mt-1 divide-y divide-ink-100 rounded-[var(--radius-sm)] border border-ink-200/80"
@@ -1095,24 +1394,42 @@ onBeforeUnmount(() => {
                             </template>
                           </span>
                         </div>
-                        <span
-                          class="rounded px-2 py-0.5 font-medium"
-                          :class="
-                            candidate.isAvailable === true
-                              ? 'bg-success-50 text-success-700'
-                              : candidate.isAvailable === false
-                                ? 'bg-ink-100 text-ink-600'
-                                : 'bg-ink-100 text-ink-500'
-                          "
-                        >
-                          {{
-                            candidate.isAvailable === true
-                              ? 'Đang sẵn sàng'
-                              : candidate.isAvailable === false
-                                ? 'Tạm không sẵn sàng'
-                                : 'Chưa xác định'
-                          }}
-                        </span>
+                        <div class="flex flex-wrap items-center gap-2">
+                          <span
+                            class="rounded px-2 py-0.5 font-medium"
+                            :class="
+                              candidate.isAvailable === true
+                                ? 'bg-success-50 text-success-700'
+                                : candidate.isAvailable === false
+                                  ? 'bg-ink-100 text-ink-600'
+                                  : 'bg-ink-100 text-ink-500'
+                            "
+                          >
+                            {{
+                              candidate.isAvailable === true
+                                ? 'Đang sẵn sàng'
+                                : candidate.isAvailable === false
+                                  ? 'Tạm không sẵn sàng'
+                                  : 'Chưa xác định'
+                            }}
+                          </span>
+                          <button
+                            v-if="canSendInvite && isInvitableCandidate(candidate)"
+                            type="button"
+                            class="inline-flex h-8 cursor-pointer items-center rounded-[var(--radius-sm)] bg-brand-600 px-2.5 text-xs font-semibold text-white transition-colors hover:bg-brand-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-45"
+                            :disabled="inviteSubmitting"
+                            :data-testid="`matching-invite-${candidate.userId}`"
+                            @click="openInvite(candidate)"
+                          >
+                            Mời kỹ thuật viên
+                          </button>
+                          <span
+                            v-else-if="canSendInvite && !isInvitableCandidate(candidate)"
+                            class="text-xs text-ink-500"
+                          >
+                            Không đủ điều kiện để mời
+                          </span>
+                        </div>
                       </li>
                     </ul>
                     <p v-else class="mt-1 text-ink-500">Không có ứng viên đủ điều kiện trong danh sách.</p>
@@ -1124,5 +1441,19 @@ onBeforeUnmount(() => {
         </div>
       </Transition>
     </Teleport>
+
+    <MatchingInviteDialog
+      :open="inviteOpen"
+      :unit-code="detail?.unitCode ?? selected?.unitCode ?? ''"
+      :technician-name="inviteTarget?.technicianName ?? ''"
+      :technician-code="inviteTarget?.technicianCode ?? null"
+      :reason="inviteReason"
+      :error="inviteError"
+      :submitting="inviteSubmitting"
+      :competing-warning="hasCompetingInvites"
+      @update:reason="onInviteReasonInput"
+      @confirm="submitInvite"
+      @cancel="closeInvite"
+    />
   </div>
 </template>
