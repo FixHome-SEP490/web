@@ -98,6 +98,49 @@ const orderSupportCases = ref<SupportCaseSummary[]>([]);
 const orderAdditionalCosts = ref<AdditionalCostRecord[]>([]);
 const fieldEvidence = ref<OrderEvidenceRecord[]>([]);
 const arrivalProof = ref<ArrivalProof | null>(null);
+type EvidenceState = 'loading' | 'ready' | 'error';
+const photosState = ref<EvidenceState>('loading');
+const arrivalState = ref<EvidenceState>('loading');
+const evidenceRequests = { photos: 0, arrival: 0 };
+
+function resetEvidence() {
+  ++evidenceRequests.photos;
+  ++evidenceRequests.arrival;
+  fieldEvidence.value = [];
+  arrivalProof.value = null;
+  selectedFallbackImage.value = null;
+  photosState.value = arrivalState.value = 'loading';
+}
+
+async function loadEvidence(kind: 'photos' | 'arrival') {
+  const request = ++evidenceRequests[kind];
+  const id = orderId;
+  const session = staffSessionKey.value;
+  const current = () => !disposed && request === evidenceRequests[kind]
+    && id === orderId && session === staffSessionKey.value;
+  const state = kind === 'photos' ? photosState : arrivalState;
+  state.value = 'loading';
+  try {
+    if (kind === 'photos') {
+      const rows = await ordersApi.getEvidence(id);
+      if (!current()) return;
+      if (!Array.isArray(rows)) throw new Error('Missing photo evidence');
+      fieldEvidence.value = rows;
+    } else {
+      const proof = await ordersApi.getArrivalProof(id);
+      if (!current()) return;
+      if (!proof || proof.checkIn === undefined || proof.face === undefined) throw new Error('Missing arrival proof');
+      arrivalProof.value = proof;
+    }
+    state.value = 'ready';
+  } catch {
+    if (!current()) return;
+    if (kind === 'photos') fieldEvidence.value = [];
+    else arrivalProof.value = null;
+    state.value = 'error';
+  }
+}
+
 const evidenceOf = (type: OrderEvidenceRecord['type']) => fieldEvidence.value.filter((item) => item.type === type);
 const CHECKIN_RESULT_LABELS: Record<string, string> = {
   valid: 'Hợp lệ', out_of_geofence: 'Ngoài phạm vi địa chỉ', low_accuracy: 'GPS kém chính xác', failed: 'Thất bại',
@@ -144,8 +187,7 @@ const loadOrder = async (requestedOrderId = orderId, quiet = false) => {
       bookingForMedia.value = null;
       orderSupportCases.value = [];
       orderAdditionalCosts.value = [];
-      fieldEvidence.value = [];
-      arrivalProof.value = null;
+      resetEvidence();
       loadError.value = true;
       loading.value = false;
       return;
@@ -165,8 +207,7 @@ const loadOrder = async (requestedOrderId = orderId, quiet = false) => {
     bookingForMedia.value = null;
     orderSupportCases.value = [];
     orderAdditionalCosts.value = [];
-    fieldEvidence.value = [];
-    arrivalProof.value = null;
+    resetEvidence();
   }
   try {
     const nextOrder = await consoleOrderContextApi.getConsoleOrderContext(requestedOrderId, requestScope);
@@ -195,9 +236,9 @@ const loadOrder = async (requestedOrderId = orderId, quiet = false) => {
       });
     }
 
-    if (isAdminOrSm.value && typeof ordersApi?.getEvidence === 'function' && typeof ordersApi?.getArrivalProof === 'function') {
-      void ordersApi.getEvidence(requestedOrderId).then((rows) => { if (isCurrent()) fieldEvidence.value = rows; }).catch(() => {});
-      void ordersApi.getArrivalProof(requestedOrderId).then((proof) => { if (isCurrent()) arrivalProof.value = proof; }).catch(() => {});
+    if (isAdminOrSm.value) {
+      void loadEvidence('photos');
+      void loadEvidence('arrival');
     }
 
     if (canReadAdditionalCosts) {
@@ -260,8 +301,7 @@ watch(staffSessionKey, (nextKey, previousKey) => {
   bookingForMedia.value = null;
   orderSupportCases.value = [];
   orderAdditionalCosts.value = [];
-  fieldEvidence.value = [];
-  arrivalProof.value = null;
+  resetEvidence();
   void loadOrder(orderId);
 });
 
@@ -684,8 +724,12 @@ function scrollToAudit() {
                   <span class="rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-brand-700">
                     Kỹ thuật viên
                   </span>
-                  <span class="rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[11px] font-medium text-emerald-700 flex items-center gap-1">
-                    <ShieldCheck :size="11" aria-hidden="true" />
+                  <span
+                    data-testid="technician-verification"
+                    class="rounded-full border px-2 py-0.5 text-[11px] font-medium flex items-center gap-1"
+                    :class="details.technicianVerified ? 'bg-emerald-50 border-emerald-200 text-emerald-700' : 'bg-ink-50 border-ink-200 text-ink-600'"
+                  >
+                    <ShieldCheck v-if="details.technicianVerified" :size="11" aria-hidden="true" />
                     <span>{{ details.technicianVerificationText }}</span>
                   </span>
                 </div>
@@ -917,7 +961,7 @@ function scrollToAudit() {
                   <span>Mô tả sự cố</span>
                 </div>
                 <div class="min-w-0 flex-1 text-ink-900 leading-relaxed">
-                  {{ details.serviceProblem || 'Máy lạnh không làm lạnh, có hiện tượng chảy nước.' }}
+                  {{ details.serviceProblem.trim() || 'Chưa có thông tin' }}
                 </div>
               </div>
 
@@ -928,7 +972,7 @@ function scrollToAudit() {
                   <span>Phạm vi công việc</span>
                 </div>
                 <div class="min-w-0 flex-1 text-ink-900 leading-relaxed">
-                  {{ details.workScope || 'Kiểm tra, vệ sinh và sửa chữa thiết bị theo phạm vi Booking.' }}
+                  {{ details.workScope.trim() || 'Chưa có thông tin' }}
                 </div>
               </div>
 
@@ -939,7 +983,7 @@ function scrollToAudit() {
                   <span>Ghi chú khách hàng</span>
                 </div>
                 <div class="min-w-0 flex-1 text-ink-900 leading-relaxed">
-                  {{ details.specialNote || 'Khách mong muốn kỹ thuật viên đến đúng lịch hẹn và liên hệ trước khi qua.' }}
+                  {{ details.specialNote.trim() || 'Chưa có ghi chú' }}
                 </div>
               </div>
             </div>
@@ -995,12 +1039,17 @@ function scrollToAudit() {
                 <Camera :size="18" class="text-brand-600 shrink-0" aria-hidden="true" />
                 <h3>Bằng chứng tại hiện trường</h3>
               </div>
-              <span class="rounded-full bg-ink-100 px-2.5 py-0.5 font-num text-xs font-semibold text-ink-700">
+              <span v-if="photosState === 'ready'" class="rounded-full bg-ink-100 px-2.5 py-0.5 font-num text-xs font-semibold text-ink-700">
                 {{ fieldEvidenceCount }} ảnh
               </span>
             </div>
 
-            <dl class="grid gap-3 sm:grid-cols-3">
+            <p v-if="arrivalState === 'loading'" role="status" class="text-sm text-ink-600">Đang tải dữ liệu check-in…</p>
+            <p v-else-if="arrivalState === 'error'" role="alert" class="text-sm text-ink-700">
+              Chưa tải được dữ liệu check-in.
+              <button type="button" data-testid="retry-arrival-proof" class="ml-1 font-medium text-brand-700 hover:underline" @click="loadEvidence('arrival')">Thử lại</button>
+            </p>
+            <dl v-else class="grid gap-3 sm:grid-cols-3">
               <div class="rounded-xl border border-ink-100 bg-ink-25/70 px-3.5 py-3 space-y-1.5">
                 <dt class="flex items-center gap-1.5 text-xs font-medium text-ink-500">
                   <MapPin :size="14" class="text-ink-400 shrink-0" aria-hidden="true" />
@@ -1056,7 +1105,12 @@ function scrollToAudit() {
               </div>
             </dl>
 
-            <div class="space-y-4 pt-1">
+            <p v-if="photosState === 'loading'" role="status" class="text-sm text-ink-600">Đang tải ảnh hiện trường…</p>
+            <p v-else-if="photosState === 'error'" role="alert" class="text-sm text-ink-700">
+              Chưa tải được ảnh hiện trường.
+              <button type="button" data-testid="retry-order-evidence" class="ml-1 font-medium text-brand-700 hover:underline" @click="loadEvidence('photos')">Thử lại</button>
+            </p>
+            <div v-else class="space-y-4 pt-1">
               <div
                 v-for="group in [
                   { title: 'Ảnh khuôn mặt check-in', items: evidenceOf('checkin_face') },

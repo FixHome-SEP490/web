@@ -27,7 +27,11 @@ async function loadCase(id: string) {
   loading.value = true;
   error.value = false;
   try {
-    supportCase.value = await supportCasesApi.getCase(id);
+    const detail = await supportCasesApi.getCase(id);
+    // A slower response for case A must never replace case B after navigation.
+    if (requestId !== latestRequest || caseId.value !== id) return;
+    if (detail.id !== id) throw new Error('Unexpected support case');
+    supportCase.value = detail;
   } catch {
     if (requestId !== latestRequest) return;
     error.value = true;
@@ -38,7 +42,11 @@ async function loadCase(id: string) {
 
 watch(caseId, (id) => {
   if (id) void loadCase(id);
-  else loading.value = false;
+  else {
+    ++latestRequest;
+    supportCase.value = null;
+    loading.value = false;
+  }
 }, { immediate: true });
 </script>
 
