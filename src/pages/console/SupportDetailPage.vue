@@ -420,7 +420,7 @@ const toggleHold = () => {
   if (!current || !canHold.value) return;
   return runAction(
     () => supportCasesApi.setHold(current.id, !current.holdCompletion),
-    current.holdCompletion ? 'Đã bỏ giữ hoàn tất đơn.' : 'Đơn sẽ không tự hoàn tất cho đến khi case được xử lý hoặc bạn bỏ giữ.',
+    current.holdCompletion ? 'Đã bỏ giữ hoàn tất đơn.' : 'Đơn sẽ không tự hoàn tất cho đến khi yêu cầu hỗ trợ được xử lý hoặc bạn bỏ giữ.',
   );
 };
 
