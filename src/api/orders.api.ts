@@ -148,7 +148,19 @@ export interface FailedWorkFinance {
   refundState: 'NOT_DETERMINED';
   message: string;
 }
+export type DelayDecision = 'wait' | 'switch' | 'cancel';
+export type DelayReasonCode = 'new_fault_found' | 'waiting_parts' | 'repair_longer' | 'other';
+/** The technician reported this order late. `waitUntil` is set only once the customer agreed to wait, and may already be past. */
+export interface DelayNoticeView {
+  minutes: number;
+  noticedAt: string;
+  decision: DelayDecision | null;
+  reasonCode: DelayReasonCode | null;
+  waitUntil?: string | null;
+}
 export interface ServiceOrderItem {
+  /** Only on the reported order, also inside a visit; null when an earlier technician sent it. */
+  delayNotice?: DelayNoticeView | null;
   workStopped?: boolean;
   assignmentReleased?: boolean;
   operationalDisposition?: 'STOPPED';
@@ -837,10 +849,11 @@ export const ordersApi = {
   },
 
   /** Whether the technician, still on another job, may release this upcoming order without losing points (PO 20/10/2026). */
-  async overrunReleaseStatus(orderId: string): Promise<{ eligible: boolean; currentOrderCode: string | null; currentOrderId: string | null }> {
-    const res = await apiClient.get<ApiResponse<{ eligible?: boolean; currentOrderCode?: string | null; currentOrderId?: string | null }>>(`/service-orders/${orderId}/overrun-release`);
-    const data = (res.data?.data || {}) as { eligible?: boolean; currentOrderCode?: string | null; currentOrderId?: string | null };
-    return { eligible: data.eligible === true, currentOrderCode: data.currentOrderCode ?? null, currentOrderId: data.currentOrderId ?? null };
+  async overrunReleaseStatus(orderId: string): Promise<{ eligible: boolean; canRelease: boolean | null; currentOrderCode: string | null; currentOrderId: string | null }> {
+    const res = await apiClient.get<ApiResponse<{ eligible?: boolean; canRelease?: boolean; currentOrderCode?: string | null; currentOrderId?: string | null }>>(`/service-orders/${orderId}/overrun-release`);
+    const data = (res.data?.data || {}) as { eligible?: boolean; canRelease?: boolean; currentOrderCode?: string | null; currentOrderId?: string | null };
+    // `eligible` also covers reporting a delay; a device of a visit can be reported late but not released alone.
+    return { eligible: data.eligible === true, canRelease: typeof data.canRelease === 'boolean' ? data.canRelease : null, currentOrderCode: data.currentOrderCode ?? null, currentOrderId: data.currentOrderId ?? null };
   },
 
   /** The server needs a reason, 1 to 3 photos of the job still under repair and a confirmation (DelayReportDto). */
@@ -848,9 +861,27 @@ export const ordersApi = {
     await apiClient.post(`/service-orders/${orderId}/overrun-release`, body);
   },
 
+  /**
+   * The customer's answer to a delay notice; costs no fee and no points. On a device of a visit, `wait` postpones
+   * and `cancel` cancels the whole visit, and `switch` is refused.
+   */
+  async decideDelay(orderId: string, decision: DelayDecision): Promise<void> {
+    await apiClient.post(`/service-orders/${orderId}/delay-decision`, { decision });
+  },
+
   /** `onBehalfOfCustomer`: a Service Manager cancels because the customer called in (PO 09/12/2026). */
-  async cancelOrder(orderId: string, reason: string, options?: { onBehalfOfCustomer?: boolean }): Promise<Record<string, unknown>> {
-    const body = options?.onBehalfOfCustomer ? { reason, onBehalfOfCustomer: true } : { reason };
+  async cancelOrder(orderId: string, reason: string, options?: {
+    onBehalfOfCustomer?: boolean;
+    /** Staff only: the assignment and status the manager confirmed. `null` means the order showed no technician. */
+    expectedAssignmentId?: string | null;
+    expectedStatus?: string;
+  }): Promise<Record<string, unknown>> {
+    const body = {
+      reason,
+      ...(options?.onBehalfOfCustomer ? { onBehalfOfCustomer: true } : {}),
+      ...(options?.expectedAssignmentId !== undefined ? { expectedAssignmentId: options.expectedAssignmentId } : {}),
+      ...(options?.expectedStatus ? { expectedStatus: options.expectedStatus.toLowerCase() } : {}),
+    };
     const res = await apiClient.post<ApiResponse<Record<string, unknown>>>(`/service-orders/${orderId}/cancel`, body);
     return (res.data?.data || res.data || {}) as Record<string, unknown>;
   },

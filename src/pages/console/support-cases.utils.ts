@@ -72,11 +72,27 @@ export function supportExecutionLabel(row: SupportCaseSummary): string {
 export const CASH_CONFIRMED_BY_MANAGER = 'CASH_SETTLEMENT_CONFIRMED_BY_MANAGER';
 export const cashResolutionCodeLabels: Record<string, string> = {
   [CASH_CONFIRMED_BY_MANAGER]: 'Xác nhận khách đã trả đủ tiền mặt theo hoá đơn',
-  no_action: 'Đóng case, không chốt tiền mặt',
+  no_action: 'Đóng hồ sơ, không chốt tiền mặt',
 };
 
 // Money goes back into the customer's wallet only for a faulty part or a warranty failure (PO 09/10/2026).
 export const REFUND_CASE_TYPES: readonly SupportCaseType[] = ['parts_dispute', 'warranty_dispute'];
+
+const delayReasonLabels: Record<string, string> = {
+  new_fault_found: 'Phát hiện thêm lỗi', waiting_parts: 'Chờ linh kiện', repair_longer: 'Sửa lâu hơn dự kiến', other: 'Lý do khác',
+};
+export const delayReasonLabel = (code: string | null): string => (code ? delayReasonLabels[code] ?? 'Lý do khác' : 'Chưa ghi lý do');
+
+/** The customer's own answer. Agreeing to wait never means the technician has arrived. */
+export function delayDecisionLabel(decision: string | null): string {
+  switch (decision) {
+    case null: return 'Chưa trả lời';
+    case 'wait': return 'Đồng ý chờ';
+    case 'switch': return 'Muốn đổi kỹ thuật viên';
+    case 'cancel': return 'Huỷ đơn';
+    default: return 'Chưa xác định';
+  }
+}
 
 export const liablePartyLabels: Record<string, string> = {
   technician: 'Kỹ thuật viên',

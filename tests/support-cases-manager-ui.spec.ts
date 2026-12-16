@@ -21,7 +21,7 @@ vi.mock('../src/api/client', async (importOriginal) => ({
   default: apiClientMock,
 }));
 
-import { supportCasesApi } from '../src/api/support-cases.api';
+import { supportCasesApi, type SupportCaseDetail, type SupportWorkbench } from '../src/api/support-cases.api';
 import SupportDetailPage from '../src/pages/console/SupportDetailPage.vue';
 import SupportQueuePage from '../src/pages/console/SupportQueuePage.vue';
 
@@ -50,6 +50,7 @@ const baseCase = (overrides: Record<string, unknown> = {}) => ({
   holdCompletion: false,
   liableParty: null,
   amount: null,
+  workflowVersion: 1,
   createdAt: '2026-09-29T08:00:00.000Z',
   updatedAt: '2026-09-29T08:00:00.000Z',
   ...overrides,
@@ -103,6 +104,28 @@ describe('supportCasesApi manager additions', () => {
   });
 });
 
+/** A case this manager already took; the server only allows a decision from here. */
+const claimedCase = (overrides: Record<string, unknown> = {}) => baseCase({
+  status: 'in_review', assignedManagerId: 'sm-1', ...overrides,
+});
+
+/** Mirrors the Backend `advice()` order so a page test never relies on a state the server cannot return. */
+function serverAdvice(row: SupportCaseDetail): SupportWorkbench {
+  const nextAction = ['resolved', 'rejected'].includes(row.status) ? 'CLOSED'
+    : row.resolutionCode === 'escalate_admin' ? 'ADMIN_REVIEW'
+    : row.caseType === 'technician_delay' ? 'CONTACT_CUSTOMER'
+    : row.status === 'open' && !row.assignedManagerId ? 'CLAIM'
+    : row.status !== 'in_review' || row.assignedManagerId !== 'sm-1' ? 'READ_ONLY'
+    : row.requestIntent === 'stop_or_replace' || row.caseType === 'technician_replacement' ? 'CHECK_REPLACEMENT' : 'REVIEW';
+  return {
+    caseId: row.id, workflowVersion: row.workflowVersion ?? 0, assignedManagerId: row.assignedManagerId ?? null,
+    ownerName: null, customerName: null, technicianName: null, serviceName: null, scheduledAt: null,
+    etaUpdatedAt: null, etaSeconds: null, evidenceCount: 0, stopState: 'NONE', verifiedStop: false, nextAction,
+    reason: 'Theo máy chủ.', canEscalate: ['REVIEW', 'CHECK_REPLACEMENT'].includes(nextAction),
+    rebook: { state: 'NOT_APPLICABLE', targetServiceOrderId: null, bookingId: null, visitGroupId: null, status: null },
+  };
+}
+
 describe('SupportDetailPage for a complaint', () => {
   const mounted: Array<{ unmount: () => void }> = [];
   beforeEach(() => {
@@ -114,7 +137,10 @@ describe('SupportDetailPage for a complaint', () => {
     document.body.replaceChildren();
   });
 
-  const mountPage = async (data = baseCase()) => {
+  let adviceSpy: { mockRestore: () => void } | null = null;
+  afterEach(() => { adviceSpy?.mockRestore(); adviceSpy = null; });
+  const mountPage = async (data = baseCase(), { advise = !apiClientMock.get.getMockImplementation() } = {}) => {
+    if (advise) adviceSpy = vi.spyOn(supportCasesApi, 'getWorkbench').mockImplementation(async row => serverAdvice(row));
     const router = createRouter({
       history: createMemoryHistory(),
       routes: [
@@ -404,7 +430,7 @@ describe('SupportDetailPage for a complaint', () => {
   );
 
   it('blocks a pending resolution callback if the role changes to Admin', async () => {
-    const wrapper = await mountPage();
+    const wrapper = await mountPage(claimedCase());
     await wrapper.findAll('select')[1].setValue('warning_issued');
     await wrapper.get('textarea').setValue('Đã kiểm tra bằng chứng và ghi nhận kết quả.');
     await wrapper.get('form').trigger('submit');
@@ -444,7 +470,7 @@ describe('SupportDetailPage for a complaint', () => {
   });
 
   it('does not claim resolution success when the server rejects it', async () => {
-    const wrapper = await mountPage();
+    const wrapper = await mountPage(claimedCase());
     await wrapper.findAll('select')[1].setValue('warning_issued');
     await wrapper.get('textarea').setValue('Đã kiểm tra bằng chứng và ghi nhận kết quả.');
     await wrapper.get('form').trigger('submit');
@@ -457,12 +483,12 @@ describe('SupportDetailPage for a complaint', () => {
   });
 
   it('drops a pending resolution when navigating to another case', async () => {
-    const wrapper = await mountPage();
+    const wrapper = await mountPage(claimedCase());
     await wrapper.findAll('select')[1].setValue('warning_issued');
     await wrapper.get('textarea').setValue('Kết quả chỉ dành cho yêu cầu hỗ trợ đầu tiên.');
     await wrapper.get('form').trigger('submit');
     const dialog = wrapper.getComponent(FhConfirmDialog);
-    apiClientMock.get.mockResolvedValueOnce(envelope(baseCase({ id: 'case-2', reason: 'Yêu cầu hỗ trợ khác' })));
+    apiClientMock.get.mockResolvedValueOnce(envelope(claimedCase({ id: 'case-2', reason: 'Yêu cầu hỗ trợ khác' })));
     await wrapper.getComponent(SupportDetailPage).vm.$router.push('/console/support/case-2');
     await flushPromises();
     dialog.vm.$emit('confirm');
@@ -513,9 +539,12 @@ describe('SupportDetailPage for a complaint', () => {
     expect(text).toContain('Cần xử lý ngay');
     expect(text).toContain('Quá hạn phản hồi');
     expect(text).toContain('Nhận xử lý yêu cầu này');
-    await wrapper.get('button[aria-haspopup="menu"]').trigger('click');
-    expect(document.body.textContent).toContain('Giữ đơn không tự hoàn tất');
+    expect(text).not.toContain('Giữ đơn không tự hoàn tất');
     wrapper.unmount();
+    const claimed = await mountPage(claimedCase());
+    await claimed.get('button[aria-haspopup="menu"]').trigger('click');
+    expect(document.body.textContent).toContain('Giữ đơn không tự hoàn tất');
+    claimed.unmount();
   });
 
   it('takes the case and toggles the hold through the Backend', async () => {
@@ -528,7 +557,7 @@ describe('SupportDetailPage for a complaint', () => {
     expect(button(wrapper, 'Nhận xử lý yêu cầu này')).toBeUndefined();
 
     await wrapper.get('button[aria-haspopup="menu"]').trigger('click');
-    apiClientMock.post.mockResolvedValueOnce(envelope(baseCase({ status: 'in_review', holdCompletion: true })));
+    apiClientMock.post.mockResolvedValueOnce(envelope(claimedCase({ holdCompletion: true })));
     await button(wrapper, 'Giữ đơn không tự hoàn tất')!.trigger('click');
     await flushPromises();
     expect(apiClientMock.post).toHaveBeenLastCalledWith('/support/cases/case-1/hold', { hold: true });
@@ -537,8 +566,33 @@ describe('SupportDetailPage for a complaint', () => {
     wrapper.unmount();
   });
 
+  it('offers no write while the workbench is missing, and a dropped read keeps the draft', async () => {
+    const read = vi.spyOn(supportCasesApi, 'getWorkbench').mockRejectedValueOnce(new Error('offline'));
+    const wrapper = await mountPage(claimedCase(), { advise: false });
+    expect(wrapper.find('form').exists()).toBe(false);
+    expect(button(wrapper, 'Giữ đơn không tự hoàn tất')).toBeUndefined();
+    read.mockImplementation(async row => serverAdvice(row));
+    await wrapper.get('[data-testid="workbench-retry"]').trigger('click');
+    await flushPromises();
+    await wrapper.get('textarea').setValue('Bản nháp đang nhập dở của quản lý.');
+    expect(apiClientMock.get).toHaveBeenCalledTimes(1);
+    expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe('Bản nháp đang nhập dở của quản lý.');
+    expect(apiClientMock.post).not.toHaveBeenCalled();
+    read.mockRestore();
+  });
+
+  it('shows what the technician reported about a delay without treating it as a new order', async () => {
+    const wrapper = await mountPage(baseCase({ caseType: 'technician_delay', technicianDelay: {
+      reasonCode: 'repair_longer', delayMinutes: 60, noticedAt: '2026-12-15T03:00:00.000Z', decision: 'wait',
+      currentOrderId: 'order-busy', currentOrderCode: 'FH-BUSY',
+    } }));
+    const delay = wrapper.get('[data-testid="technician-delay"]').text();
+    for (const text of ['60 phút', 'Sửa lâu hơn dự kiến', 'Đồng ý chờ', 'Đơn kỹ thuật viên đang làm dở', 'FH-BUSY']) expect(delay).toContain(text);
+    expect(wrapper.html()).not.toContain('/console/orders/order-busy');
+  });
+
   it('asks the Backend to re-check completion after a release', async () => {
-    const wrapper = await mountPage();
+    const wrapper = await mountPage(claimedCase());
     await wrapper.get('button[aria-haspopup="menu"]').trigger('click');
     apiClientMock.post.mockResolvedValueOnce(envelope({ completed: false, status: 'under_repair' }));
     await button(wrapper, 'Kiểm tra lại hoàn tất đơn')!.trigger('click');
@@ -549,7 +603,7 @@ describe('SupportDetailPage for a complaint', () => {
   });
 
   it('resolves with a standard outcome, the liable party and the amount', async () => {
-    const wrapper = await mountPage();
+    const wrapper = await mountPage(claimedCase());
     const options = wrapper.findAll('select option').map((o) => o.text());
     expect(options).toContain('Cảnh cáo');
     expect(options).toContain('Ghi nhận hoàn tiền');
@@ -584,7 +638,7 @@ describe('SupportDetailPage for a complaint', () => {
     expect(recorded.text()).toContain('Chỉ ghi nhận kết luận');
     expect(recorded.text()).toContain('chưa thực hiện thao tác nghiệp vụ');
     recorded.unmount();
-    const wrapper = await mountPage(baseCase({ workflowVersion: 4, holdCompletion: true,
+    const wrapper = await mountPage(claimedCase({ workflowVersion: 4, holdCompletion: true,
       resolutionExecutionKind: 'NOT_RECORDED', needsManualAction: false, nextActor: null }));
     await wrapper.findAll('select')[1].setValue('escalate_admin');
     await wrapper.get('textarea').setValue('Cần quản trị viên xem xét chứng cứ.');
@@ -597,7 +651,7 @@ describe('SupportDetailPage for a complaint', () => {
     expect(sent).toEqual({ finalStatus: 'resolved', resolutionCode: 'escalate_admin', reason: 'Cần quản trị viên xem xét chứng cứ.',
       commandId: expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i), expectedVersion: 4 });
     await wrapper.get('form').trigger('submit'); await flushPromises();
-    apiClientMock.post.mockResolvedValueOnce(envelope(baseCase({ status: 'in_review', workflowVersion: 5, holdCompletion: true,
+    apiClientMock.post.mockResolvedValueOnce(envelope(claimedCase({ workflowVersion: 5, holdCompletion: true,
       resolutionCode: 'escalate_admin', resolutionExecutionKind: 'ESCALATED_ADMIN', needsManualAction: true, nextActor: 'admin' })));
     Array.from(document.body.querySelectorAll('button')).find(b => b.textContent?.includes('Gửi kết quả'))!.click();
     await flushPromises();
@@ -610,7 +664,7 @@ describe('SupportDetailPage for a complaint', () => {
   });
 
   it('settles a cash case with the exact code the backend acts on', async () => {
-    const wrapper = await mountPage(baseCase({ caseType: 'cash_mismatch', isUrgent: false, respondBy: null }));
+    const wrapper = await mountPage(claimedCase({ caseType: 'cash_mismatch', isUrgent: false, respondBy: null }));
     expect(wrapper.find('input[type="text"]').exists()).toBe(false);
     expect(wrapper.text()).not.toContain('Bên chịu trách nhiệm');
     const selects = wrapper.findAll('select');
@@ -632,7 +686,7 @@ describe('SupportDetailPage for a complaint', () => {
   });
 
   it('shows the typed technician report and posts a versioned manager responsibility decision', async () => {
-    const typedCase = baseCase({
+    const typedCase = claimedCase({
       caseType: 'technician_replacement',
       reason: 'Thao tác khoan sai quy trình làm hỏng dây cấp nguồn.',
       reasonClass: 'technician_skill_gap',
@@ -654,7 +708,7 @@ describe('SupportDetailPage for a complaint', () => {
     });
     apiClientMock.get.mockImplementation(async (path: string) => {
       if (path === '/support/cases/case-1/replacement-options') return envelope({
-        caseId: 'case-1', caseStatus: 'open', caseVersion: 1, serviceOrderId: 'order-1', visitGroupId: null,
+        caseId: 'case-1', caseStatus: 'in_review', caseVersion: 1, serviceOrderId: 'order-1', visitGroupId: null,
         requestIntent: null,
         flags: { approvedQuote: false, openQuote: false, invoice: false, payment: false, voucher: false, incompleteSiblings: false, assignmentChanged: false, conflictingCase: false },
         actions: {
@@ -666,7 +720,7 @@ describe('SupportDetailPage for a complaint', () => {
       if (path === '/support/cases/case-1') return envelope(resolvedCase);
       return envelope([]);
     });
-    const wrapper = await mountPage(typedCase);
+    const wrapper = await mountPage(typedCase, { advise: true });
 
     expect(wrapper.text()).toContain('Đánh giá trách nhiệm');
     expect(wrapper.text()).toContain('Lỗi thuộc kỹ năng hoặc thao tác kỹ thuật');
@@ -675,7 +729,7 @@ describe('SupportDetailPage for a complaint', () => {
     await wrapper.get('[data-testid="responsibility-decision"]').setValue('technician_fault');
     await wrapper.get('[data-testid="responsibility-reason"]').setValue('Ảnh kiểm tra cho thấy thao tác sai quy trình.');
 
-    apiClientMock.post.mockResolvedValueOnce(envelope(baseCase({
+    apiClientMock.post.mockResolvedValueOnce(envelope(claimedCase({
       caseType: 'technician_replacement',
       reason: 'Thao tác khoan sai quy trình làm hỏng dây cấp nguồn.',
       reasonClass: 'technician_skill_gap',
@@ -737,7 +791,7 @@ describe('SupportDetailPage for a complaint', () => {
   });
 
   it('does not offer settling the cash when the cash case is rejected', async () => {
-    const wrapper = await mountPage(baseCase({ caseType: 'cash_non_response', isUrgent: false, respondBy: null }));
+    const wrapper = await mountPage(claimedCase({ caseType: 'cash_non_response', isUrgent: false, respondBy: null }));
     const selects = wrapper.findAll('select');
     await selects[1].setValue('CASH_SETTLEMENT_CONFIRMED_BY_MANAGER');
     await selects[0].setValue('rejected');
@@ -749,7 +803,7 @@ describe('SupportDetailPage for a complaint', () => {
   });
 
   it('submits an approved funded gross separately from customer NET, including 0 wallet due', async () => {
-    const wrapper = await mountPage(baseCase({ caseType: 'parts_dispute' }));
+    const wrapper = await mountPage(claimedCase({ caseType: 'parts_dispute' }));
     await wrapper.findAll('select')[1].setValue('refund_to_wallet');
     await flushPromises();
     expect(wrapper.find('[data-testid="funded-gross-refund-field"]').exists()).toBe(true);
@@ -773,12 +827,12 @@ describe('SupportDetailPage for a complaint', () => {
   });
 
   it('offers a wallet refund only for a faulty part or a warranty, borne by FixHome', async () => {
-    const quality = await mountPage(baseCase({ caseType: 'quality' }));
+    const quality = await mountPage(claimedCase({ caseType: 'quality' }));
     expect(quality.findAll('select')[1].findAll('option').map((o) => o.attributes('value'))).not.toContain('refund_to_wallet');
     quality.unmount();
 
     for (const caseType of ['parts_dispute', 'warranty_dispute']) {
-      const wrapper = await mountPage(baseCase({ caseType }));
+      const wrapper = await mountPage(claimedCase({ caseType }));
       const selects = wrapper.findAll('select');
       expect(selects[1].findAll('option').map((o) => o.attributes('value'))).toContain('refund_to_wallet');
       await selects[1].setValue('refund_to_wallet');
@@ -790,7 +844,7 @@ describe('SupportDetailPage for a complaint', () => {
   });
 
   it('uses only resolve-interruption for customer stop_or_replace cases instead of showing the conflicting /resolve form', async () => {
-    const stopCase = baseCase({
+    const stopCase = claimedCase({
       caseType: 'mid_job_interruption',
       requestIntent: 'stop_or_replace',
       holdCompletion: true,
@@ -808,7 +862,7 @@ describe('SupportDetailPage for a complaint', () => {
       if (path === '/support/cases/case-1/replacement-options') {
         return envelope({
           caseId: 'case-1',
-          caseStatus: 'open',
+          caseStatus: 'in_review',
           caseVersion: 0,
           serviceOrderId: 'order-1',
           visitGroupId: null,
@@ -824,7 +878,7 @@ describe('SupportDetailPage for a complaint', () => {
       return envelope(resolvedCase);
     });
 
-    const wrapper = await mountPage(stopCase);
+    const wrapper = await mountPage(stopCase, { advise: true });
     const replacement = wrapper.get('[data-testid="replacement-panel"]');
     expect(wrapper.text()).not.toContain('Kiểm tra và xác nhận');
     expect(wrapper.text()).not.toContain('Ghi nhận kết quả');

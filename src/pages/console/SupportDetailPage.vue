@@ -45,6 +45,7 @@ import {
   FhSkeleton,
 } from '../../components';
 import {
+  SupportCaseContractError,
   supportCasesApi,
   type SupportWorkbench,
   type SupportCaseDetail,
@@ -67,6 +68,8 @@ import {
   supportCaseStatusLabels,
   supportCaseTypeLabels,
   technicianReportCodeLabels,
+  delayDecisionLabel,
+  delayReasonLabel,
   supportExecutionLabel,
 } from './support-cases.utils';
 
@@ -88,6 +91,10 @@ let latestRequest = 0;
 const workbench = ref<SupportWorkbench | null>(null);
 const workbenchPending = ref(false);
 const workbenchFailed = ref(false);
+const workbenchOutdated = ref(false);
+// Reading a case is not permission to act on it: writes need this case's own advice, freshly read.
+const canWrite = computed(() => canManage.value && !!workbench.value);
+const writeReady = computed(() => canWrite.value && !workbenchPending.value);
 const canReadWorkbench = computed(() => auth.userRole === 'SERVICE_MANAGER' && auth.hasPermission('support:read_all'));
 const delegated = computed(() => !!supportCase.value?.assignedManagerId && supportCase.value.assignedManagerId !== auth.user?.id);
 const canReadOrder = computed(() => auth.hasPermission('order:read_related'));
@@ -115,9 +122,10 @@ const allowEscalation = computed(() => canManage.value && activeOwner.value
   && workbench.value?.canEscalate === true && !awaitingAdmin.value);
 const incidentOnly = computed(() => requiresInterruptionCommand.value || isTypedTechnicianReport.value || stopRecorded.value);
 const readOnly = computed(() => delegated.value || workbench.value?.nextAction === 'READ_ONLY');
-const canResolveNormally = computed(() => canManage.value && !isTerminal.value && !incidentOnly.value && !awaitingAdmin.value
+const canResolveNormally = computed(() => canWrite.value && !isTerminal.value && !incidentOnly.value && !awaitingAdmin.value
   && workbench.value?.nextAction !== 'CLAIM');
-const canClaim = computed(() => canManage.value && supportCase.value?.status === 'open' && !awaitingAdmin.value);
+const canClaim = computed(() => canWrite.value && supportCase.value?.status === 'open' && !awaitingAdmin.value
+  && workbench.value?.nextAction === 'CLAIM');
 const canEscalateIncident = computed(() => allowEscalation.value && incidentOnly.value);
 const principal = computed(() => [auth.user?.id, auth.token, auth.userRole, [...auth.permissions].sort().join(',')].join('|'));
 
@@ -132,11 +140,12 @@ async function loadWorkbench(row: SupportCaseDetail, quiet: boolean) {
   try {
     const result = await supportCasesApi.getWorkbench(row);
     if (current()) workbench.value = result;
-  } catch {
+  } catch (failure) {
     // An older API or stale advisory data cannot grant a new action or hide the case.
     if (current()) {
       workbench.value = null;
       workbenchFailed.value = true;
+      workbenchOutdated.value = failure instanceof SupportCaseContractError;
     }
   } finally {
     if (request === workbenchRequest) workbenchPending.value = false;
@@ -148,19 +157,31 @@ watch([supportCase, canReadWorkbench], ([row, allowed]) => {
   workbench.value = null;
   workbenchFailed.value = false;
   workbenchPending.value = false;
-  if (!row || !allowed || row.workflowVersion == null) return;
+  if (!row || !allowed) return;
+  if (row.workflowVersion == null) {
+    workbenchFailed.value = true;
+    workbenchOutdated.value = true;
+    return;
+  }
   void loadWorkbench(row, false);
 }, { flush: 'sync' });
 
 // The customer confirms and the technician accepts outside this page; re-read only the read-only
 // progress so a matched booking shows its new order without discarding any form in progress.
 const tracksRebook = computed(() => workbench.value?.rebook.state === 'AWAITING_CUSTOMER'
-  || workbench.value?.rebook.state === 'CONFIRMED');
+  || workbench.value?.rebook.state === 'UNAVAILABLE' || workbench.value?.rebook.state === 'CONFIRMED');
 function refreshRebookProgress() {
   const row = supportCase.value;
   if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
   if (!row || !canReadWorkbench.value || !tracksRebook.value || workbenchPending.value) return;
   void loadWorkbench(row, true);
+}
+// A dropped read keeps the drafts; a case that moved on must be read again in full.
+function retryWorkbench() {
+  const row = supportCase.value;
+  if (!row || workbenchPending.value) return;
+  if (workbenchOutdated.value) void loadCase(caseId.value);
+  else void loadWorkbench(row, false);
 }
 onMounted(() => {
   window.addEventListener('focus', refreshRebookProgress);
@@ -207,7 +228,7 @@ const responsibilityLabels: Record<TechnicianResponsibility, string> = {
 const isTypedTechnicianReport = computed(() => !!supportCase.value?.reasonClass && !!supportCase.value.reasonCode);
 const responsibilityEvidenceRefs = computed(() => responsibilityEvidenceRefsText.value
   .split(/\r?\n/).map((value) => value.trim()).filter(Boolean));
-const canDecideResponsibility = computed(() => canManage.value && isTypedTechnicianReport.value
+const canDecideResponsibility = computed(() => canWrite.value && isTypedTechnicianReport.value
   && (!awaitingAdmin.value || activeOwner.value)
   && workbench.value?.nextAction !== 'CLAIM' && supportCase.value?.responsibility === 'pending'
   && Number.isSafeInteger(supportCase.value.workflowVersion)
@@ -244,8 +265,8 @@ const settlesCash = computed(() => !usesStandardCodes.value && resolutionCode.va
 watch(codeLabels, (labels) => {
   if (resolutionCode.value && !(resolutionCode.value in labels)) resolutionCode.value = '';
 });
-const canHold = computed(() => canManage.value && !!supportCase.value?.serviceOrderId && !isTerminal.value
-  && !incidentOnly.value && !awaitingAdmin.value && !workbenchPending.value && workbench.value?.nextAction !== 'CLAIM');
+const canHold = computed(() => canWrite.value && !!supportCase.value?.serviceOrderId && !isTerminal.value
+  && !incidentOnly.value && !awaitingAdmin.value && workbench.value?.nextAction !== 'CLAIM');
 const overdue = computed(() =>
   supportCase.value ? isResponseOverdue(supportCase.value.status, supportCase.value.respondBy) : false,
 );
@@ -344,7 +365,7 @@ async function onReplacementDone(message: string) {
 }
 
 async function runAction(action: () => Promise<SupportCaseDetail>, success: string) {
-  if (!canManage.value || actionBusy.value || resolutionRetry.value) return;
+  if (!writeReady.value || actionBusy.value || resolutionRetry.value) return;
   const requestId = latestRequest;
   actionBusy.value = true;
   error.value = '';
@@ -373,7 +394,7 @@ async function submitResponsibilityDecision() {
   const requestId = latestRequest;
   const reason = responsibilityReason.value.trim();
   const evidenceRefs = responsibilityEvidenceRefs.value;
-  if (!current || !canDecideResponsibility.value || responsibilitySubmitting.value || replacementLocked.value
+  if (!current || !canDecideResponsibility.value || !writeReady.value || responsibilitySubmitting.value || replacementLocked.value
     || actionBusy.value || submitting.value || resolutionRetry.value) return;
   responsibilityError.value = '';
   if (!responsibilityDecision.value) {
@@ -426,7 +447,7 @@ const toggleHold = () => {
 
 async function retryCompletion() {
   const orderId = supportCase.value?.serviceOrderId;
-  if (!canHold.value || !orderId || actionBusy.value || resolutionRetry.value) return;
+  if (!canHold.value || !writeReady.value || !orderId || actionBusy.value || resolutionRetry.value) return;
   const requestId = latestRequest;
   actionBusy.value = true;
   error.value = '';
@@ -529,14 +550,14 @@ function buildResolvePayload(): SupportCaseResolvePayload | null {
 }
 
 function submitIncidentEscalation() {
-  if (!canEscalateIncident.value || replacementLocked.value || responsibilitySubmitting.value || actionBusy.value) return;
+  if (!canEscalateIncident.value || !writeReady.value || replacementLocked.value || responsibilitySubmitting.value || actionBusy.value) return;
   resolutionCode.value = 'escalate_admin';
   evidenceRefsText.value = '';
   submitResolution();
 }
 
 function submitResolution() {
-  if (!canManage.value || !supportCase.value || isTerminal.value || submitting.value || resolutionNeedsReload.value
+  if (!writeReady.value || !supportCase.value || isTerminal.value || submitting.value || resolutionNeedsReload.value
     || awaitingAdmin.value || replacementLocked.value || workbenchPending.value || workbench.value?.nextAction === 'CLAIM') return;
   formError.value = '';
   const payload = buildResolvePayload();
@@ -552,7 +573,7 @@ function cancelResolution() {
 }
 
 async function confirmResolution() {
-  if (!canManage.value || !supportCase.value || !pendingPayload.value || submitting.value || isTerminal.value) return;
+  if (!writeReady.value || !supportCase.value || !pendingPayload.value || submitting.value || isTerminal.value) return;
   if (awaitingAdmin.value || resolutionNeedsReload.value || replacementLocked.value || workbench.value?.nextAction === 'CLAIM'
     || (incidentOnly.value && (!allowEscalation.value || pendingPayload.value.resolutionCode !== 'escalate_admin'))) return;
   const requestId = latestRequest;
@@ -653,6 +674,14 @@ watch([caseId, principal], ([id]) => {
         role="status"
       >
         Chỉ xem. Đây là thông báo hệ thống về kỹ thuật viên đến trễ; không thực hiện hủy đơn hoặc quyết định tài chính tại đây.
+        <dl v-if="supportCase.technicianDelay?.noticedAt" data-testid="technician-delay" class="mt-3 grid gap-3 text-ink-700 sm:grid-cols-2 lg:grid-cols-4">
+          <div><dt class="text-xs">Báo trễ lúc</dt><dd class="font-num font-medium text-ink-900">{{ formatSupportDate(supportCase.technicianDelay.noticedAt) }}</dd></div>
+          <div v-if="supportCase.technicianDelay.delayMinutes !== null"><dt class="text-xs">Thời gian trễ dự kiến</dt><dd class="font-num font-medium text-ink-900">{{ supportCase.technicianDelay.delayMinutes }} phút</dd></div>
+          <div><dt class="text-xs">Lý do</dt><dd class="font-medium text-ink-900">{{ delayReasonLabel(supportCase.technicianDelay.reasonCode) }}</dd></div>
+          <div><dt class="text-xs">Khách hàng</dt><dd class="font-medium text-ink-900">{{ delayDecisionLabel(supportCase.technicianDelay.decision) }}</dd></div>
+          <div v-if="supportCase.technicianDelay.currentOrderCode"><dt class="text-xs">Đơn kỹ thuật viên đang làm dở</dt><dd class="font-num font-medium text-ink-900">{{ supportCase.technicianDelay.currentOrderCode }}</dd></div>
+        </dl>
+        <p v-else-if="supportCase.technicianDelay" class="mt-2">Báo trễ này đã được thay bằng thông tin mới hơn trên đơn.</p>
       </div>
 
       <div
@@ -760,7 +789,7 @@ watch([caseId, principal], ([id]) => {
               v-if="canClaim"
               size="sm"
               :loading="actionBusy"
-              :disabled="actionBusy || replacementLocked || responsibilitySubmitting"
+              :disabled="!writeReady || actionBusy || replacementLocked || responsibilitySubmitting"
               @click="startReview"
             >
               Nhận xử lý yêu cầu này
@@ -771,10 +800,10 @@ watch([caseId, principal], ([id]) => {
               show-label
               button-label="Thao tác"
             >
-              <ConsoleMenuItem v-if="canHold" :disabled="actionBusy" @click="toggleHold">
+              <ConsoleMenuItem v-if="canHold" :disabled="!writeReady || actionBusy" @click="toggleHold">
                 {{ supportCase.holdCompletion ? 'Bỏ giữ hoàn tất đơn' : 'Giữ đơn không tự hoàn tất' }}
               </ConsoleMenuItem>
-              <ConsoleMenuItem v-if="canHold && !supportCase.holdCompletion" :disabled="actionBusy" @click="retryCompletion">
+              <ConsoleMenuItem v-if="canHold && !supportCase.holdCompletion" :disabled="!writeReady || actionBusy" @click="retryCompletion">
                 Kiểm tra lại hoàn tất đơn
               </ConsoleMenuItem>
               <ConsoleMenuItem v-if="canReadOrder && supportCase.serviceOrderId && !workbench" @click="router.push(`/console/orders/${supportCase.serviceOrderId}`)">
@@ -795,7 +824,7 @@ watch([caseId, principal], ([id]) => {
         <div v-else-if="workbenchFailed" class="mt-3 flex flex-wrap items-center gap-x-3 text-sm text-ink-700" role="status">
           Chưa đối chiếu được thông tin bổ sung. Chỉ dùng điều kiện xử lý đã xác minh.
           <button type="button" class="min-h-11 cursor-pointer font-medium text-brand-700 hover:underline" data-testid="workbench-retry"
-            :disabled="replacementLocked || submitting || responsibilitySubmitting || actionBusy" @click="loadCase(caseId)">Tải lại hồ sơ</button>
+            :disabled="replacementLocked || submitting || responsibilitySubmitting || actionBusy" @click="retryWorkbench">Tải lại hồ sơ</button>
         </div>
         <a v-if="awaitingAdmin && canDecideResponsibility" href="#case-responsibility"
           class="mt-2 inline-flex min-h-11 items-center rounded font-medium text-brand-700 underline focus-visible:ring-2 focus-visible:ring-brand-500">
@@ -820,7 +849,7 @@ watch([caseId, principal], ([id]) => {
 
       <!-- Replacement Action Panel -->
       <TechnicianReplacementPanel
-        v-if="isReplacementCase && !isTerminal && !stopRecorded && !awaitingAdmin && workbench?.nextAction !== 'CLAIM'"
+        v-if="isReplacementCase && !isTerminal && !!workbench && !stopRecorded && !awaitingAdmin && workbench.nextAction !== 'CLAIM'"
         :key="supportCase.id"
         :support-case="supportCase"
         :disabled="workbenchPending || actionBusy || responsibilitySubmitting || submitting || showConfirm || !!resolutionRetry"
@@ -839,7 +868,7 @@ watch([caseId, principal], ([id]) => {
         <p v-if="formError" role="alert" class="text-sm text-danger-700">{{ formError }}</p>
         <FhButton v-if="resolutionNeedsReload" variant="secondary" @click="loadCase(caseId)">Tải lại hồ sơ</FhButton>
         <FhButton v-else type="submit" :variant="stopRecorded ? 'primary' : 'secondary'"
-          :disabled="replacementLocked || responsibilitySubmitting || submitting || actionBusy">
+          :disabled="!writeReady || replacementLocked || responsibilitySubmitting || submitting || actionBusy">
           {{ resolutionRetry ? 'Thử lại cùng lệnh' : 'Xác nhận chuyển' }}
         </FhButton>
       </form>
@@ -1180,7 +1209,7 @@ watch([caseId, principal], ([id]) => {
             <p v-if="responsibilityError" class="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800" role="alert">{{ responsibilityError }}</p>
           </Transition>
           <div class="flex justify-end">
-            <FhButton type="submit" class="w-full sm:w-auto" :disabled="responsibilitySubmitting" :loading="responsibilitySubmitting">Gửi kết luận</FhButton>
+            <FhButton type="submit" class="w-full sm:w-auto" :disabled="!writeReady || responsibilitySubmitting" :loading="responsibilitySubmitting">Gửi kết luận</FhButton>
           </div>
         </form>
         <p v-else-if="canManage && supportCase.responsibility === 'pending' && supportCase.workflowVersion == null" class="mt-4 text-sm text-amber-800">
@@ -1355,7 +1384,7 @@ watch([caseId, principal], ([id]) => {
 
           <div class="flex justify-end">
             <FhButton v-if="resolutionNeedsReload" type="button" variant="secondary" @click="loadCase(caseId)">Tải lại hồ sơ</FhButton>
-            <FhButton v-else type="submit" :disabled="submitting">{{ resolutionRetry ? 'Thử lại cùng lệnh' : 'Kiểm tra và xác nhận' }}</FhButton>
+            <FhButton v-else type="submit" :disabled="!writeReady || submitting">{{ resolutionRetry ? 'Thử lại cùng lệnh' : 'Kiểm tra và xác nhận' }}</FhButton>
           </div>
         </form>
       </div>

@@ -150,6 +150,17 @@ function requestReload() {
   });
 }
 
+// Another account, role or permission set must never see the rows read for the previous one.
+const principal = computed(() => [auth.user?.id, auth.token, auth.userRole, [...(auth.permissions ?? [])].sort().join(',')].join('|'));
+watch(principal, () => {
+  ++latestRequest;
+  cases.value = [];
+  total.value = 0;
+  error.value = '';
+  if (auth.user && auth.hasPermission('support:read_all')) requestReload();
+  else loading.value = false;
+}, { flush: 'sync' });
+
 function applySearch() {
   if (page.value !== 1) {
     page.value = 1;

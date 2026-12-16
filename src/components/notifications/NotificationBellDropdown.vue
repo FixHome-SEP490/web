@@ -137,7 +137,7 @@ const handleItemClick = async (item: NotificationItem) => {
       router.push('/tech/invitations');
       return;
     }
-    if (refType === 'VISIT_GROUP') {
+    if (refType === 'VISIT_GROUP' || refType === 'SUPPORT_CASE') {
       router.push('/tech/jobs');
       return;
     }
@@ -153,6 +153,10 @@ const handleItemClick = async (item: NotificationItem) => {
   if (role === 'SERVICE_MANAGER' || role === 'ADMIN') {
     if (itemType.startsWith('WARRANTY_')) {
       router.push('/console/warranty');
+      return;
+    }
+    if (refType === 'SUPPORT_CASE') {
+      router.push(item.referenceId ? `/console/support/${encodeURIComponent(item.referenceId)}` : '/console/support');
       return;
     }
     if (itemType === 'OFFICE_VISIT_BOOKED') {

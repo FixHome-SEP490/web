@@ -292,10 +292,11 @@ const diagnosticsError = ref('');
 
 // --- R4.42 manual invitation state -------------------------------------------------
 const canSendInvitePermission = computed(
-  () => auth.hasPermission('booking:read_all') && auth.hasPermission('assignment:override'),
+  // Admin's global permission shortcut only opens the queue for reading.
+  () => auth.userRole === 'SERVICE_MANAGER' && auth.hasPermission('booking:read_all') && auth.hasPermission('assignment:override'),
 );
 const canInviteByCapability = computed(() => detail.value?.dispatchCapability?.allowed === true);
-const canSendInvite = computed(() => canSendInvitePermission.value && canInviteByCapability.value);
+const canSendInvite = computed(() => canSendInvitePermission.value && canInviteByCapability.value && !detailLoading.value);
 const dispatchDisabledReason = computed(() => {
   const capability = detail.value?.dispatchCapability;
   if (!capability || capability.allowed === true) return '';
@@ -376,8 +377,18 @@ function invitationSourceLabel(invitation: MatchingUnitInvitation): string {
   return 'Chưa xác định nguồn';
 }
 
+// Accepting an invitation is only an answer; the order exists once the server names it.
+const hasLinkedOrder = computed(() => (detail.value?.linkedOrders?.length ?? 0) > 0);
+
 function invitationOutcomeLabel(invitation: MatchingUnitInvitation): string {
-  if (invitation.status === 'accepted') return 'Kỹ thuật viên đã nhận việc · đơn sửa chữa đã được tạo.';
+  if (invitation.status === 'accepted') {
+    return hasLinkedOrder.value
+      ? 'Kỹ thuật viên đã nhận việc · đơn sửa chữa đã được tạo.'
+      : 'Kỹ thuật viên đã nhận việc · đang cập nhật đơn sửa chữa.';
+  }
+  if (invitation.isExpiredAtRead === true && (invitation.status === 'pending' || invitation.status === 'standby')) {
+    return 'Lời mời đã hết hạn · chưa tạo đơn sửa chữa.';
+  }
   if (invitation.status === 'pending' || invitation.status === 'standby') {
     return 'Đang chờ kỹ thuật viên nhận việc · chưa tạo đơn sửa chữa.';
   }
@@ -567,7 +578,7 @@ async function submitInvite() {
     inviteTarget.value = null;
     inviteReason.value = '';
     if (sent.status === 'accepted') {
-      inviteNotice.value = `Kỹ thuật viên ${technicianName} đã nhận việc. Đơn sửa chữa đã được tạo.`;
+      inviteNotice.value = `Kỹ thuật viên ${technicianName} đã nhận việc. Đang cập nhật đơn sửa chữa.`;
     } else if (sent.status === 'pending') {
       // An idempotent replay may return the original `pending` invitation even
       // though its deadline has already elapsed. Never claim a fresh live invite
@@ -592,7 +603,9 @@ async function submitInvite() {
     inviteError.value =
       status === 409
         ? 'Không thể gửi lời mời vì trạng thái đơn vị vừa thay đổi. Đang tải lại dữ liệu mới nhất.'
-        : userFacingError(reasonError, 'Không gửi được lời mời, vui lòng thử lại.');
+        : status === undefined || status === 408 || status >= 500
+          ? 'Chưa xác nhận được lời mời đã gửi hay chưa. Kiểm tra danh sách lời mời trước khi thử lại.'
+          : userFacingError(reasonError, 'Không gửi được lời mời, vui lòng thử lại.');
     await refreshAfterInvite();
   } finally {
     if (run === inviteGeneration) inviteSubmitting.value = false;

@@ -166,7 +166,18 @@ export interface SupportCashSettlementContext {
   receiptEvidenceUrl?: string | null;
 }
 
+/** What the technician reported about a late order. `currentOrderId` is the job they are still on, never a replacement order. */
+export interface SupportTechnicianDelay {
+  reasonCode: string | null;
+  delayMinutes: number | null;
+  noticedAt: string | null;
+  decision: string | null;
+  currentOrderId: string | null;
+  currentOrderCode: string | null;
+}
+
 export interface SupportCaseDetail extends SupportCaseSummary {
+  technicianDelay?: SupportTechnicianDelay | null;
   booking?: SupportBookingContext | null;
   serviceOrder?: SupportServiceOrderContext | null;
   invoice?: SupportInvoiceContext | null;
@@ -559,6 +570,19 @@ function normalizeCashSettlementContext(payload: unknown): SupportCashSettlement
   };
 }
 
+function normalizeTechnicianDelay(payload: unknown): SupportTechnicianDelay {
+  const message = 'Backend returned an invalid technician delay.';
+  if (!isRecord(payload)) invalid(message);
+  return {
+    reasonCode: optionalString(payload, 'reasonCode', message) ?? null,
+    delayMinutes: optionalNumber(payload, 'delayMinutes', message) ?? null,
+    noticedAt: optionalString(payload, 'noticedAt', message) ?? null,
+    decision: optionalString(payload, 'decision', message) ?? null,
+    currentOrderId: optionalString(payload, 'currentOrderId', message) ?? null,
+    currentOrderCode: optionalString(payload, 'currentOrderCode', message) ?? null,
+  };
+}
+
 function normalizeDetail(payload: unknown): SupportCaseDetail {
   if (!isRecord(payload)) invalid('Backend returned an invalid support case response.');
   const summary = normalizeSummary(payload);
@@ -568,6 +592,7 @@ function normalizeDetail(payload: unknown): SupportCaseDetail {
     serviceOrder: normalizeNullableContext(payload, 'serviceOrder', normalizeServiceOrderContext),
     invoice: normalizeNullableContext(payload, 'invoice', normalizeInvoiceContext),
     cashSettlement: normalizeNullableContext(payload, 'cashSettlement', normalizeCashSettlementContext),
+    technicianDelay: normalizeNullableContext(payload, 'technicianDelay', normalizeTechnicianDelay),
   };
 }
 
