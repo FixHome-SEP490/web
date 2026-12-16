@@ -1918,7 +1918,7 @@ const parsedReview = computed(() => {
                   <span>Số tiền phải trả: <strong class="text-ink-900">Chưa xác định</strong></span>
                   <span>Hoàn tiền: <strong class="text-ink-900">Chưa xác định</strong></span>
                 </div>
-                <p class="text-xs text-ink-500">FixHome đang đối soát nghĩa vụ cũ. Đặt lịch mới độc lập với việc đối soát và nhận linh kiện cũ.</p>
+                <p class="text-xs text-ink-500">FixHome đang đối soát nghĩa vụ cũ. Đặt lịch mới độc lập với việc đối soát.</p>
               </div>
               <p v-else-if="notQuotedYet" class="text-ink-600 text-pretty" data-testid="order-not-quoted">
                 {{ order.status === 'CANCELLED' ? 'Đơn đã huỷ trước khi có báo giá.' : 'Kỹ thuật viên sẽ báo giá sau khi kiểm tra tại nhà.' }}

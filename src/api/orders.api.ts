@@ -849,8 +849,18 @@ export const ordersApi = {
   },
 
   /** `onBehalfOfCustomer`: a Service Manager cancels because the customer called in (PO 09/12/2026). */
-  async cancelOrder(orderId: string, reason: string, options?: { onBehalfOfCustomer?: boolean }): Promise<Record<string, unknown>> {
-    const body = options?.onBehalfOfCustomer ? { reason, onBehalfOfCustomer: true } : { reason };
+  async cancelOrder(orderId: string, reason: string, options?: {
+    onBehalfOfCustomer?: boolean;
+    /** Staff only: the assignment and status the manager confirmed. `null` means the order showed no technician. */
+    expectedAssignmentId?: string | null;
+    expectedStatus?: string;
+  }): Promise<Record<string, unknown>> {
+    const body = {
+      reason,
+      ...(options?.onBehalfOfCustomer ? { onBehalfOfCustomer: true } : {}),
+      ...(options?.expectedAssignmentId !== undefined ? { expectedAssignmentId: options.expectedAssignmentId } : {}),
+      ...(options?.expectedStatus ? { expectedStatus: options.expectedStatus.toLowerCase() } : {}),
+    };
     const res = await apiClient.post<ApiResponse<Record<string, unknown>>>(`/service-orders/${orderId}/cancel`, body);
     return (res.data?.data || res.data || {}) as Record<string, unknown>;
   },

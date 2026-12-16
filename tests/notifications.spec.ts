@@ -1,6 +1,7 @@
 // tests/notifications.spec.ts
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { setActivePinia, createPinia } from 'pinia';
+import { supportCasesApi, type MySupportCase } from '../src/api/support-cases.api';
 import { customerNotificationPath, getNotificationCategory, resolveCustomerNotificationPath, type NotificationItem } from '../src/api/notifications.api';
 import { useNotificationsStore } from '../src/stores/notifications.store';
 import apiClient from '../src/api/client';
@@ -189,6 +190,22 @@ describe('Departure warning and matching exhausted notifications', () => {
     expect(customerNotificationPath(item)).toBe('/app/visits/visit-1');
     await expect(resolveCustomerNotificationPath(item)).resolves.toBe('/app/visits/visit-1');
     expect(customerNotificationPath({ ...item, referenceId: null })).toBeNull();
+  });
+
+  it('opens the order named by the customer own support case, never the case id', async () => {
+    const item: NotificationItem = { ...base, id: 'case-event', title: '', message: '', type: 'MANAGER_RESOLVE_INTERRUPTION', referenceType: 'SUPPORT_CASE', referenceId: 'case-1' };
+    expect(customerNotificationPath(item)).toBeNull();
+    const read = vi.spyOn(supportCasesApi, 'getMine');
+    const found = (change: object) => read.mockResolvedValueOnce({ id: 'case-1', serviceOrderId: 'order-9', bookingId: 'booking-9', ...change } as MySupportCase);
+    found({});
+    await expect(resolveCustomerNotificationPath(item)).resolves.toBe('/app/orders/order-9');
+    found({ serviceOrderId: null });
+    await expect(resolveCustomerNotificationPath(item)).resolves.toBe('/app/bookings/booking-9');
+    found({ id: 'another-case' });
+    await expect(resolveCustomerNotificationPath(item)).resolves.toBeNull();
+    read.mockRejectedValueOnce(new Error('forbidden'));
+    await expect(resolveCustomerNotificationPath(item)).resolves.toBeNull();
+    read.mockRestore();
   });
 
   it('uses only the VisitGroup reference for its new route and keeps the ID in one path segment', () => {

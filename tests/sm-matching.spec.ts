@@ -981,7 +981,7 @@ describe('ConsoleMatchingQueuePage behavior', () => {
     expect(sendInvitation.mock.calls[2][1].requestId).not.toBe(firstId);
   });
 
-  it('reports an accepted manual invitation as an order created', async () => {
+  it('does not claim an order from an accepted invitation alone', async () => {
     sendInvitation.mockResolvedValueOnce({
       invitationId: 'inv-manual-2',
       groupId: 'ig-manual-2',
@@ -1000,7 +1000,7 @@ describe('ConsoleMatchingQueuePage behavior', () => {
     await flushPromises();
 
     expect(wrapper.get('[data-testid="matching-invite-notice"]').text()).toContain(
-      'Kỹ thuật viên Lê Kỹ Thuật đã nhận việc. Đơn sửa chữa đã được tạo.',
+      'Kỹ thuật viên Lê Kỹ Thuật đã nhận việc. Đang cập nhật đơn sửa chữa.',
     );
   });
 

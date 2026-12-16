@@ -1,4 +1,5 @@
 // src/api/notifications.api.ts
+import { supportCasesApi } from './support-cases.api';
 import apiClient from './client';
 import { readPage } from './paging';
 
@@ -287,12 +288,22 @@ export function customerNotificationPath(item: NotificationItem): string | null 
   if (type === 'TECHNICIAN_RELEASED') return `/app/bookings/${item.referenceId}/candidates?released=1`;
   if (refType === 'VISIT_GROUP') return `/app/visits/${encodeURIComponent(item.referenceId)}`;
   if (refType.includes('BOOKING')) return `/app/bookings/${item.referenceId}`;
+  // A support case id is not an order id; only its owner-scoped read can name the order.
+  if (refType === 'SUPPORT_CASE') return null;
   return `/app/orders/${item.referenceId}`;
 }
 
 /** Resolves notification targets that need their server-owned parent reference. */
 export async function resolveCustomerNotificationPath(item: NotificationItem): Promise<string | null> {
-  return customerNotificationPath(item);
+  if ((item.referenceType || '').toUpperCase() !== 'SUPPORT_CASE' || !item.referenceId) return customerNotificationPath(item);
+  try {
+    const found = await supportCasesApi.getMine(item.referenceId);
+    if (found.id !== item.referenceId) return null;
+    if (found.serviceOrderId) return `/app/orders/${encodeURIComponent(found.serviceOrderId)}`;
+    return found.bookingId ? `/app/bookings/${encodeURIComponent(found.bookingId)}` : null;
+  } catch {
+    return null;
+  }
 }
 
 export interface NotificationApiEnvelope<T> {

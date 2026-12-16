@@ -71,6 +71,8 @@ export interface ConsoleOrderMedia {
 export interface ConsoleOrderContext {
   partRecord?: ConsolePartRecordSummary;
   visitGroupId?: string | null;
+  /** Current assignment; null when nobody holds the order, absent when the server did not say. */
+  activeAssignmentId?: string | null;
   id: string;
   code: string;
   bookingId: string;
@@ -268,6 +270,8 @@ function normalizeConsoleOrderContext(payload: unknown): ConsoleOrderContext {
   const context: ConsoleOrderContext = {
     ...(partRecord ? { partRecord } : {}),
     ...(payload.visitGroupId === null || typeof payload.visitGroupId === 'string' ? { visitGroupId: payload.visitGroupId } : {}),
+    ...(payload.activeAssignmentId === null || (typeof payload.activeAssignmentId === 'string' && payload.activeAssignmentId.trim())
+      ? { activeAssignmentId: payload.activeAssignmentId as string | null } : {}),
     id: requiredString(payload.id, 'Backend returned an invalid service order response.'),
     code: requiredString(payload.code, 'Backend returned an invalid service order response.'),
     bookingId: requiredString(payload.bookingId, 'Backend returned an invalid service order response.'),

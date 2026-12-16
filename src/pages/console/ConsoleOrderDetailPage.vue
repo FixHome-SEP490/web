@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import OrderWarrantyLinks from '../../components/common/OrderWarrantyLinks.vue';
-import { computed, ref, onMounted, onUnmounted, watch } from 'vue';
+import { computed, nextTick, ref, onMounted, onUnmounted, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
   User,
@@ -50,7 +50,7 @@ import { supportCasesApi, type SupportCaseSummary } from '../../api/support-case
 import { supportCaseStatusLabels, supportCaseTypeLabels } from './support-cases.utils';
 import { categoryIcon } from '../../components/booking/service-icons';
 import { useAuthStore } from '../../stores/auth';
-import type { StaffKycRequestScope } from '../../api/client';
+import { getHttpStatus, type StaffKycRequestScope } from '../../api/client';
 import { vnDateTimeString } from '../../utils/vn-time';
 import { ordersApi, type AdditionalCostRecord, type ArrivalProof, type OrderEvidenceRecord } from '../../api/orders.api';
 import { consoleTextarea } from '../../components/console/console-ui';
@@ -321,42 +321,139 @@ onUnmounted(() => {
 });
 
 // Cancellation handling
+// The server re-checks everything; this only keeps a command from leaving without the facts it must carry.
 const canCancel = computed(() => isServiceManager.value
-  && ['accepted', 'en_route'].includes(String(order.value?.status ?? '').toLowerCase()));
+  && authStore.hasPermission('order:cancel')
+  && order.value?.id === orderId
+  && ['accepted', 'en_route'].includes(String(order.value?.status ?? '').toLowerCase())
+  && !order.value?.visitGroupId
+  // Absent is not null: without the server's answer the confirmed assignment is unknown.
+  && order.value?.activeAssignmentId !== undefined);
 const cancelOpen = ref(false);
 const cancelReason = ref('');
 const cancelBusy = ref(false);
 const cancelError = ref('');
 const cancelDone = ref('');
+const cancelNotice = ref('');
+const cancelReasonInput = ref<HTMLTextAreaElement | null>(null);
 // The customer cancels through a Service Manager (they call in): marked so the
 // manager can grant the technician a Priority Boost after a check-in (PO 09/12/2026).
 const cancelForCustomer = ref(false);
+interface CancelSnapshot { orderId: string; status: string; assignmentId: string | null; session: string }
+let cancelSnapshot: CancelSnapshot | null = null;
+let cancelOpener: HTMLElement | null = null;
+let cancelRun = 0;
+const ORDER_CHANGED = 'Đơn đã thay đổi, vui lòng kiểm tra lại trước khi huỷ.';
+
+function matchesCancelSnapshot(snapshot: CancelSnapshot): boolean {
+  return canCancel.value && order.value?.id === snapshot.orderId && order.value.status === snapshot.status
+    && order.value.activeAssignmentId === snapshot.assignmentId && staffSessionKey.value === snapshot.session;
+}
 
 function openCancel() {
+  const current = order.value;
+  if (cancelBusy.value || !canCancel.value || !current || current.activeAssignmentId === undefined) return;
+  cancelSnapshot = {
+    orderId: current.id, status: current.status, assignmentId: current.activeAssignmentId, session: staffSessionKey.value,
+  };
   cancelReason.value = '';
   cancelForCustomer.value = false;
   cancelError.value = '';
+  cancelDone.value = '';
+  cancelNotice.value = '';
+  cancelOpener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   cancelOpen.value = true;
+  void nextTick(() => cancelReasonInput.value?.focus());
 }
 
-async function submitCancel() {
-  if (cancelBusy.value || !order.value) return;
-  const reason = cancelReason.value.trim();
-  if (!reason || reason.length > 2000) {
-    cancelError.value = reason.length > 2000 ? 'Lý do không được vượt quá 2.000 ký tự.' : 'Vui lòng nhập lý do huỷ đơn.';
+function closeCancel() {
+  cancelOpen.value = false;
+  cancelSnapshot = null;
+  cancelOpener?.focus();
+  cancelOpener = null;
+}
+
+function onCancelKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape') {
+    if (!cancelBusy.value) closeCancel();
     return;
   }
+  if (event.key !== 'Tab') return;
+  const controls = [...(event.currentTarget as HTMLElement)
+    .querySelectorAll<HTMLElement>('button:not(:disabled), textarea:not(:disabled), input:not(:disabled)')];
+  const edge = event.shiftKey ? controls[0] : controls.at(-1);
+  if (edge && document.activeElement === edge) {
+    event.preventDefault();
+    (event.shiftKey ? controls.at(-1) : controls[0])?.focus();
+  }
+}
+
+// Another order or another session: nothing about the previous cancellation may survive.
+watch([() => String(route.params.id ?? ''), staffSessionKey], () => {
+  ++cancelRun;
+  cancelBusy.value = false;
+  cancelDone.value = '';
+  cancelNotice.value = '';
+  closeCancel();
+}, { flush: 'sync' });
+// A background refresh moved the order on while the dialog was open.
+watch([() => order.value?.status, () => order.value?.activeAssignmentId, canCancel], () => {
+  if (!cancelOpen.value || cancelBusy.value || !cancelSnapshot || matchesCancelSnapshot(cancelSnapshot)) return;
+  closeCancel();
+  cancelNotice.value = ORDER_CHANGED;
+});
+
+async function submitCancel() {
+  const snapshot = cancelSnapshot;
+  if (cancelBusy.value || !snapshot) return;
+  if (!matchesCancelSnapshot(snapshot)) {
+    closeCancel();
+    cancelNotice.value = ORDER_CHANGED;
+    return;
+  }
+  const reason = cancelReason.value.trim();
+  if (reason.length < 10 || reason.length > 2000) {
+    cancelError.value = reason.length > 2000 ? 'Lý do không được vượt quá 2.000 ký tự.'
+      : reason ? 'Lý do huỷ cần ít nhất 10 ký tự.' : 'Vui lòng nhập lý do huỷ đơn.';
+    return;
+  }
+  const run = ++cancelRun;
   cancelBusy.value = true;
   cancelError.value = '';
   try {
-    await ordersApi.cancelOrder(order.value.id, reason, { onBehalfOfCustomer: cancelForCustomer.value });
-    cancelOpen.value = false;
-    cancelDone.value = 'Đã huỷ đơn. Khách hàng và kỹ thuật viên đã được báo.';
-    await loadOrder(order.value.id);
-  } catch (reasonError) {
-    cancelError.value = userFacingError(reasonError, 'Chưa huỷ được đơn. Đơn có thể đã đổi trạng thái, hãy tải lại trang.');
+    let refused = '';
+    try {
+      await ordersApi.cancelOrder(snapshot.orderId, reason, {
+        onBehalfOfCustomer: cancelForCustomer.value,
+        expectedAssignmentId: snapshot.assignmentId,
+        expectedStatus: snapshot.status,
+      });
+    } catch (reasonError) {
+      if (run !== cancelRun) return;
+      const status = getHttpStatus(reasonError);
+      if (status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 409) {
+        cancelError.value = userFacingError(reasonError, 'Chưa huỷ được đơn. Vui lòng kiểm tra lại thông tin.');
+        return;
+      }
+      // Same 409, two meanings: the order moved on, or this order may not be cancelled here at all.
+      if (status === 409) {
+        const code = (reasonError as { response?: { data?: { code?: unknown } } }).response?.data?.code;
+        refused = code === 'ORDER_INVALID_TRANSITION'
+          ? 'Không thể huỷ đơn này tại đây. Đơn đang sửa hoặc thuộc lượt nhiều thiết bị cần xử lý ở Yêu cầu hỗ trợ.'
+          : ORDER_CHANGED;
+      }
+    }
+    if (run !== cancelRun) return;
+    closeCancel();
+    // Only the order read back from the server proves the outcome; the command is never resent by itself.
+    await loadOrder(snapshot.orderId);
+    if (run !== cancelRun) return;
+    if (refused) cancelNotice.value = refused;
+    else if (order.value?.id === snapshot.orderId && String(order.value.status).toLowerCase() === 'cancelled') {
+      cancelDone.value = 'Đã huỷ đơn.';
+    } else cancelNotice.value = 'Chưa xác nhận được kết quả huỷ. Kiểm tra trạng thái đơn trước khi thử lại.';
   } finally {
-    cancelBusy.value = false;
+    if (run === cancelRun) cancelBusy.value = false;
   }
 }
 
@@ -621,6 +718,14 @@ function scrollToAudit() {
             {{ cancelDone }}
           </p>
         </Transition>
+        <p
+          v-if="cancelNotice"
+          role="alert"
+          data-testid="order-cancel-notice"
+          class="rounded-xl border border-warning-200 bg-warning-50 px-4 py-2.5 text-sm text-warning-800"
+        >
+          {{ cancelNotice }}
+        </p>
       </header>
 
       <OrderWarrantyLinks v-if="order" :order-id="order.id" base-path="/console/warranty" />
@@ -804,8 +909,8 @@ function scrollToAudit() {
         <div
           v-if="cancelOpen"
           class="fixed inset-0 z-50 flex items-center justify-center bg-ink-950/45 p-4"
-          @click.self="cancelBusy || (cancelOpen = false)"
-          @keydown.esc="cancelBusy || (cancelOpen = false)"
+          @click.self="cancelBusy || closeCancel()"
+          @keydown="onCancelKeydown"
         >
           <section
             class="fh-modal-panel w-full max-w-lg space-y-4 rounded-2xl border border-ink-200 bg-white p-5 shadow-(--shadow-e3) sm:p-6"
@@ -817,7 +922,7 @@ function scrollToAudit() {
             <h2 id="order-cancel-title" class="text-base font-semibold text-ink-900">Huỷ đơn {{ order.code }}</h2>
             <p class="text-sm text-ink-600">Đơn sẽ kết thúc, kỹ thuật viên rời đơn. Huỷ bởi quản lý không trừ điểm uy tín của khách hay thợ.</p>
             <label class="flex flex-col gap-1.5 text-sm font-medium text-ink-700">Lý do huỷ (10–2.000 ký tự)
-              <textarea v-model="cancelReason" rows="3" maxlength="2000" :class="consoleTextarea" data-testid="order-cancel-reason" />
+              <textarea ref="cancelReasonInput" v-model="cancelReason" :disabled="cancelBusy" rows="3" maxlength="2000" :class="consoleTextarea" data-testid="order-cancel-reason" />
             </label>
             <label class="flex items-start gap-2.5 text-sm text-ink-700">
               <input
@@ -835,7 +940,7 @@ function scrollToAudit() {
               <p v-if="cancelError" class="text-sm text-danger-700" role="alert">{{ cancelError }}</p>
             </Transition>
             <div class="flex justify-end gap-2 border-t border-ink-100 pt-3">
-              <FhButton variant="ghost" size="md" :disabled="cancelBusy" @click="cancelOpen = false">Quay lại</FhButton>
+              <FhButton variant="ghost" size="md" :disabled="cancelBusy" @click="closeCancel">Quay lại</FhButton>
               <FhButton variant="danger" size="md" :loading="cancelBusy" :disabled="cancelBusy" data-testid="order-cancel-confirm" @click="submitCancel">Huỷ đơn</FhButton>
             </div>
           </section>

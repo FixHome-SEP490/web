@@ -9,6 +9,7 @@ import { formatSupportDate } from '../../pages/console/support-cases.utils';
 const props = defineProps<{ row: SupportCaseDetail; workbench: SupportWorkbench; refreshing?: boolean }>();
 const emit = defineEmits<{ (e: 'refresh'): void }>();
 const tracksRebook = computed(() => props.workbench.rebook.state === 'AWAITING_CUSTOMER'
+  || props.workbench.rebook.state === 'UNAVAILABLE'
   || props.workbench.rebook.state === 'CONFIRMED');
 const auth = useAuthStore();
 const canReadOrder = computed(() => auth.hasPermission('order:read_related'));
@@ -44,13 +45,14 @@ const rebookNote = computed(() => {
   const next = props.workbench.rebook;
   if (next.state !== 'CONFIRMED') return '';
   if (next.status === 'matched') {
-    return targetOrder.value
+    return next.targetServiceOrderId && next.targetServiceOrderId !== props.row.serviceOrderId
       ? 'Kỹ thuật viên đã nhận lịch hẹn mới và đơn sửa chữa mới đã được tạo.'
-      : 'Kỹ thuật viên đã nhận lịch hẹn mới.';
+      : 'Kỹ thuật viên đã nhận lịch hẹn mới; đang cập nhật đơn sửa chữa mới.';
   }
   if (next.status === 'submitted' || next.status === 'matching') {
     return 'Lịch hẹn mới đang chờ kỹ thuật viên. Chưa có đơn sửa chữa mới; đơn chỉ được tạo khi kỹ thuật viên nhận lời.';
   }
+  if (next.status === 'closed') return 'Lịch hẹn mới đã đóng. Chưa đủ căn cứ kết luận đã hết kỹ thuật viên.';
   return `Lịch hẹn mới: ${next.status ? bookingStatusLabel(next.status) : 'chưa rõ trạng thái'}.`;
 });
 const milestones = computed(() => [
@@ -100,10 +102,10 @@ const milestones = computed(() => [
         <p v-else-if="rebookNote" class="mt-1" data-testid="rebook-note">{{ rebookNote }}</p>
       </div>
       <div v-if="target || targetOrder || tracksRebook" class="flex w-full flex-wrap items-center gap-2 sm:w-auto">
-      <router-link v-if="target" :to="target" class="inline-flex min-h-11 w-full items-center justify-center gap-2 sm:w-auto rounded-lg bg-brand-600 px-4 font-medium text-white hover:bg-brand-700 focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2">
+      <router-link v-if="target && !refreshing" :to="target" class="inline-flex min-h-11 w-full items-center justify-center gap-2 sm:w-auto rounded-lg bg-brand-600 px-4 font-medium text-white hover:bg-brand-700 focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2">
         Mở lịch hẹn mới <ArrowRight :size="16" aria-hidden="true" />
       </router-link>
-      <router-link v-else-if="targetOrder" :to="targetOrder" data-testid="rebook-new-order" class="inline-flex min-h-11 w-full items-center justify-center gap-2 sm:w-auto rounded-lg bg-brand-600 px-4 font-medium text-white hover:bg-brand-700 focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2">
+      <router-link v-else-if="targetOrder && !refreshing" :to="targetOrder" data-testid="rebook-new-order" class="inline-flex min-h-11 w-full items-center justify-center gap-2 sm:w-auto rounded-lg bg-brand-600 px-4 font-medium text-white hover:bg-brand-700 focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2">
         Xem đơn sửa chữa mới <ArrowRight :size="16" aria-hidden="true" />
       </router-link>
       <button v-if="tracksRebook" type="button" data-testid="rebook-refresh" :disabled="refreshing"
