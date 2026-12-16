@@ -541,7 +541,10 @@ const WITHDRAW_REASONS = [
 ];
 
 // Still on another job and this one starts soon (PO 20/10/2026): release it, no points lost, the customer picks another technician.
-const overrun = ref<{ eligible: boolean; currentOrderCode: string | null; currentOrderId: string | null } | null>(null);
+const overrun = ref<{ eligible: boolean; canRelease: boolean | null; currentOrderCode: string | null; currentOrderId: string | null } | null>(null);
+// An older server does not say `canRelease`; a device of a visit is then refused here as it is there.
+const canReleaseForOverrun = computed(() => !!overrun.value
+  && (overrun.value.canRelease ?? (overrun.value.eligible && !job.value?.visitGroupId)));
 const showOverrunModal = ref(false);
 const releasing = ref(false);
 const releaseError = ref('');
@@ -2261,7 +2264,7 @@ const toggleMore = async () => {
               Không sửa được máy này
             </button>
             <button
-              v-if="overrun?.eligible"
+              v-if="overrun && canReleaseForOverrun"
               type="button"
               role="menuitem"
               class="w-full h-11 px-4 flex items-center gap-3 text-ink-700 hover:bg-ink-50 text-left transition-colors"
@@ -2428,7 +2431,7 @@ const toggleMore = async () => {
       </section>
 
       <section
-        v-if="overrun?.eligible"
+        v-if="overrun && canReleaseForOverrun"
         class="rounded-2xl bg-white border border-brand-200 p-4 flex flex-wrap items-center gap-3"
         data-testid="overrun-release-card"
       >

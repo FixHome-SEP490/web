@@ -68,7 +68,15 @@ export interface ConsoleOrderMedia {
   sizeBytes: number | null;
 }
 
+/** The current technician's late notice. `waitUntil` exists only once the customer agreed to wait. */
+export interface ConsoleDelayNotice {
+  minutes: number;
+  decision: string | null;
+  waitUntil: string | null;
+}
+
 export interface ConsoleOrderContext {
+  delayNotice?: ConsoleDelayNotice | null;
   partRecord?: ConsolePartRecordSummary;
   visitGroupId?: string | null;
   /** Current assignment; null when nobody holds the order, absent when the server did not say. */
@@ -284,6 +292,17 @@ function normalizeConsoleOrderContext(payload: unknown): ConsoleOrderContext {
     createdAt: optionalDateTime(payload.createdAt),
     updatedAt: optionalDateTime(payload.updatedAt),
   };
+  if (isRecord(payload.delayNotice)) {
+    const minutes = Number(payload.delayNotice.minutes);
+    const waitUntil = optionalDateTime(payload.delayNotice.waitUntil);
+    if (Number.isFinite(minutes) && minutes > 0) {
+      context.delayNotice = {
+        minutes,
+        decision: normalizeNullableString(payload.delayNotice.decision) ?? null,
+        waitUntil: waitUntil && Number.isFinite(Date.parse(waitUntil)) ? waitUntil : null,
+      };
+    }
+  }
   const timeline = normalizeTimeline(payload.timeline);
   if (timeline !== undefined) context.timeline = timeline;
   if (payload.arrivalVerified === true) context.arrivalVerified = true;

@@ -93,6 +93,18 @@ export function getNotificationCategory(item: NotificationItem): NotificationCat
       iconName: 'alert',
     };
   }
+  if (t === 'VISIT_DEPARTURE_NEEDS_REVIEW' || t === 'TECHNICIAN_DELAY_NOTICE' || t === 'TECHNICIAN_DELAY_REPORTED') {
+    const visit = t === 'VISIT_DEPARTURE_NEEDS_REVIEW';
+    return {
+      category: visit ? 'SERVICE_MANAGER' : 'TECHNICIAN',
+      severity: 'warning',
+      label: visit ? 'Quản lý dịch vụ' : 'Kỹ thuật viên',
+      eventLabel: visit ? 'Cần kiểm tra lượt sửa' : 'Kỹ thuật viên báo trễ',
+      badgeClass: 'bg-ink-100 text-ink-600 border-ink-200',
+      ...toneOf('warning'),
+      iconName: visit ? 'alert' : 'clock',
+    };
+  }
   // Every chosen technician declined or let the invitation lapse: the customer
   // has to pick others, so it needs the reader.
   if (t === 'BOOKING_MATCHING_EXHAUSTED') {

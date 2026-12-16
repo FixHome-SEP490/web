@@ -192,6 +192,14 @@ describe('Departure warning and matching exhausted notifications', () => {
     expect(customerNotificationPath({ ...item, referenceId: null })).toBeNull();
   });
 
+  it.each([
+    ['VISIT_DEPARTURE_NEEDS_REVIEW', 'Cần kiểm tra lượt sửa'],
+    ['TECHNICIAN_DELAY_NOTICE', 'Kỹ thuật viên báo trễ'],
+  ])('shows %s as a warning with its own label', (type, label) => {
+    const meta = getNotificationCategory({ ...base, id: type, type, title: '', message: '', referenceType: 'SERVICE_ORDER', referenceId: 'order-1' });
+    expect(meta).toMatchObject({ severity: 'warning', eventLabel: label });
+  });
+
   it('opens the order named by the customer own support case, never the case id', async () => {
     const item: NotificationItem = { ...base, id: 'case-event', title: '', message: '', type: 'MANAGER_RESOLVE_INTERRUPTION', referenceType: 'SUPPORT_CASE', referenceId: 'case-1' };
     expect(customerNotificationPath(item)).toBeNull();

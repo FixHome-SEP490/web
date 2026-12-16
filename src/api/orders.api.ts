@@ -837,10 +837,11 @@ export const ordersApi = {
   },
 
   /** Whether the technician, still on another job, may release this upcoming order without losing points (PO 20/10/2026). */
-  async overrunReleaseStatus(orderId: string): Promise<{ eligible: boolean; currentOrderCode: string | null; currentOrderId: string | null }> {
-    const res = await apiClient.get<ApiResponse<{ eligible?: boolean; currentOrderCode?: string | null; currentOrderId?: string | null }>>(`/service-orders/${orderId}/overrun-release`);
-    const data = (res.data?.data || {}) as { eligible?: boolean; currentOrderCode?: string | null; currentOrderId?: string | null };
-    return { eligible: data.eligible === true, currentOrderCode: data.currentOrderCode ?? null, currentOrderId: data.currentOrderId ?? null };
+  async overrunReleaseStatus(orderId: string): Promise<{ eligible: boolean; canRelease: boolean | null; currentOrderCode: string | null; currentOrderId: string | null }> {
+    const res = await apiClient.get<ApiResponse<{ eligible?: boolean; canRelease?: boolean; currentOrderCode?: string | null; currentOrderId?: string | null }>>(`/service-orders/${orderId}/overrun-release`);
+    const data = (res.data?.data || {}) as { eligible?: boolean; canRelease?: boolean; currentOrderCode?: string | null; currentOrderId?: string | null };
+    // `eligible` also covers reporting a delay; a device of a visit can be reported late but not released alone.
+    return { eligible: data.eligible === true, canRelease: typeof data.canRelease === 'boolean' ? data.canRelease : null, currentOrderCode: data.currentOrderCode ?? null, currentOrderId: data.currentOrderId ?? null };
   },
 
   /** The server needs a reason, 1 to 3 photos of the job still under repair and a confirmation (DelayReportDto). */

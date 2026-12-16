@@ -144,6 +144,21 @@ describe('Service Manager cancels an order', () => {
     expect(wrapper.text()).not.toContain('Đã huỷ đơn');
   });
 
+  it('warns that the customer is waiting, without blocking the manager', async () => {
+    mocks.getConsoleOrderContext.mockResolvedValue({
+      ...order('accepted'), delayNotice: { minutes: 60, decision: 'wait', waitUntil: '2026-12-16T08:30:00.000Z' },
+    });
+    mocks.cancelOrder.mockResolvedValue({});
+    const wrapper = await mountPage();
+    expect(wrapper.get('[data-testid="order-delay-notice"]').text()).toContain('Khách đồng ý đợi đến');
+    await wrapper.get('[data-testid="order-cancel-open"]').trigger('click');
+    expect(wrapper.get('[data-testid="order-cancel-delay-warning"]').text()).toContain('15:30');
+    await wrapper.get('[data-testid="order-cancel-reason"]').setValue('Đã gọi khách và khách đồng ý huỷ');
+    await wrapper.get('[data-testid="order-cancel-confirm"]').trigger('click');
+    await flushPromises();
+    expect(mocks.cancelOrder).toHaveBeenCalledTimes(1);
+  });
+
   it('sends an explicit null when the order has no technician', async () => {
     mocks.getConsoleOrderContext.mockResolvedValue({ ...order('accepted'), activeAssignmentId: null });
     mocks.cancelOrder.mockResolvedValue({});

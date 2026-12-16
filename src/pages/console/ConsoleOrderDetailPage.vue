@@ -320,6 +320,18 @@ onUnmounted(() => {
   bookingForMedia.value = null;
 });
 
+// Late notice of the technician now on the order; only while the order still waits for them.
+const delayNotice = computed(() => ['accepted', 'en_route'].includes(String(order.value?.status ?? '').toLowerCase())
+  ? order.value?.delayNotice ?? null : null);
+const delayNoticeText = computed(() => {
+  const notice = delayNotice.value;
+  if (!notice) return '';
+  const answer = notice.decision === 'wait'
+    ? notice.waitUntil ? `Khách đồng ý đợi đến ${vnDateTimeString(notice.waitUntil)}.` : 'Khách đồng ý đợi.'
+    : notice.decision === null ? 'Khách chưa trả lời.' : '';
+  return `Kỹ thuật viên báo trễ khoảng ${notice.minutes} phút. ${answer}`.trim();
+});
+
 // Cancellation handling
 // The server re-checks everything; this only keeps a command from leaving without the facts it must carry.
 const canCancel = computed(() => isServiceManager.value
@@ -726,6 +738,14 @@ function scrollToAudit() {
         >
           {{ cancelNotice }}
         </p>
+        <p
+          v-if="delayNoticeText"
+          role="status"
+          data-testid="order-delay-notice"
+          class="rounded-xl border border-warning-200 bg-warning-50 px-4 py-2.5 text-sm text-warning-800"
+        >
+          {{ delayNoticeText }}
+        </p>
       </header>
 
       <OrderWarrantyLinks v-if="order" :order-id="order.id" base-path="/console/warranty" />
@@ -921,6 +941,9 @@ function scrollToAudit() {
           >
             <h2 id="order-cancel-title" class="text-base font-semibold text-ink-900">Huỷ đơn {{ order.code }}</h2>
             <p class="text-sm text-ink-600">Đơn sẽ kết thúc, kỹ thuật viên rời đơn. Huỷ bởi quản lý không trừ điểm uy tín của khách hay thợ.</p>
+            <p v-if="delayNoticeText" data-testid="order-cancel-delay-warning" class="rounded-lg border border-warning-200 bg-warning-50 px-3 py-2 text-sm text-warning-800">
+              {{ delayNoticeText }} Hãy liên hệ khách trước khi huỷ.
+            </p>
             <label class="flex flex-col gap-1.5 text-sm font-medium text-ink-700">Lý do huỷ (10–2.000 ký tự)
               <textarea ref="cancelReasonInput" v-model="cancelReason" :disabled="cancelBusy" rows="3" maxlength="2000" :class="consoleTextarea" data-testid="order-cancel-reason" />
             </label>
