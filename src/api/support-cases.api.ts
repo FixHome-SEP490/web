@@ -166,11 +166,53 @@ export interface SupportCashSettlementContext {
   receiptEvidenceUrl?: string | null;
 }
 
+/** What the technician reported about a late order. `currentOrderId` is the job they are still on, never a replacement order. */
+export interface SupportTechnicianDelay {
+  reasonCode: string | null;
+  delayMinutes: number | null;
+  noticedAt: string | null;
+  decision: string | null;
+  currentOrderId: string | null;
+  currentOrderCode: string | null;
+}
+
 export interface SupportCaseDetail extends SupportCaseSummary {
+  technicianDelay?: SupportTechnicianDelay | null;
   booking?: SupportBookingContext | null;
   serviceOrder?: SupportServiceOrderContext | null;
   invoice?: SupportInvoiceContext | null;
   cashSettlement?: SupportCashSettlementContext | null;
+}
+
+const NEXT_ACTIONS = ['CLAIM', 'REVIEW', 'CONTACT_CUSTOMER', 'CHECK_REPLACEMENT', 'ESCALATE',
+  'ADMIN_REVIEW', 'TRACK_REBOOK', 'CLOSED', 'READ_ONLY'] as const;
+const STOP_STATES = ['NONE', 'RECORDED', 'STOPPED', 'UNVERIFIED'] as const;
+const REBOOK_STATES = ['NOT_APPLICABLE', 'AWAITING_CUSTOMER', 'CONFIRMED', 'UNAVAILABLE'] as const;
+
+export interface SupportWorkbench {
+  caseId: string;
+  workflowVersion: number;
+  assignedManagerId: string | null;
+  ownerName: string | null;
+  customerName: string | null;
+  technicianName: string | null;
+  serviceName: string | null;
+  scheduledAt: string | null;
+  etaUpdatedAt: string | null;
+  etaSeconds: number | null;
+  evidenceCount: number;
+  stopState: typeof STOP_STATES[number];
+  verifiedStop: boolean;
+  nextAction: typeof NEXT_ACTIONS[number];
+  reason: string;
+  canEscalate: boolean;
+  rebook: {
+    state: typeof REBOOK_STATES[number];
+    targetServiceOrderId: string | null;
+    bookingId: string | null;
+    visitGroupId: string | null;
+    status: string | null;
+  };
 }
 
 export interface SupportCaseQuery {
@@ -178,6 +220,8 @@ export interface SupportCaseQuery {
   limit?: number;
   caseType?: SupportCaseType;
   stopOrReplace?: boolean;
+  unassigned?: boolean;
+  overdue?: boolean;
   status?: SupportCaseStatus;
   bookingId?: string;
   serviceOrderId?: string;
@@ -213,11 +257,13 @@ export interface ReplacementOptions {
   requestIntent: SupportCaseRequestIntent | null;
   flags: {
     approvedQuote: boolean;
+    openQuote: boolean;
     invoice: boolean;
     payment: boolean;
     voucher: boolean;
-    parts: boolean;
     incompleteSiblings: boolean;
+    assignmentChanged: boolean;
+    conflictingCase: boolean;
   };
   actions: Record<InterruptionAction, InterruptionDecision>;
 }
@@ -524,6 +570,19 @@ function normalizeCashSettlementContext(payload: unknown): SupportCashSettlement
   };
 }
 
+function normalizeTechnicianDelay(payload: unknown): SupportTechnicianDelay {
+  const message = 'Backend returned an invalid technician delay.';
+  if (!isRecord(payload)) invalid(message);
+  return {
+    reasonCode: optionalString(payload, 'reasonCode', message) ?? null,
+    delayMinutes: optionalNumber(payload, 'delayMinutes', message) ?? null,
+    noticedAt: optionalString(payload, 'noticedAt', message) ?? null,
+    decision: optionalString(payload, 'decision', message) ?? null,
+    currentOrderId: optionalString(payload, 'currentOrderId', message) ?? null,
+    currentOrderCode: optionalString(payload, 'currentOrderCode', message) ?? null,
+  };
+}
+
 function normalizeDetail(payload: unknown): SupportCaseDetail {
   if (!isRecord(payload)) invalid('Backend returned an invalid support case response.');
   const summary = normalizeSummary(payload);
@@ -533,6 +592,48 @@ function normalizeDetail(payload: unknown): SupportCaseDetail {
     serviceOrder: normalizeNullableContext(payload, 'serviceOrder', normalizeServiceOrderContext),
     invoice: normalizeNullableContext(payload, 'invoice', normalizeInvoiceContext),
     cashSettlement: normalizeNullableContext(payload, 'cashSettlement', normalizeCashSettlementContext),
+    technicianDelay: normalizeNullableContext(payload, 'technicianDelay', normalizeTechnicianDelay),
+  };
+}
+
+// Read-only advisory data: never merge unrecognized contacts, links or command fields into the detail.
+function normalizeWorkbench(payload: unknown, row: SupportCaseDetail): SupportWorkbench {
+  const message = 'Invalid or outdated case workbench.';
+  if (!isRecord(payload) || !isRecord(payload.rebook)
+    || payload.caseId !== row.id || !Number.isSafeInteger(row.workflowVersion)
+    || payload.workflowVersion !== row.workflowVersion || payload.assignedManagerId !== (row.assignedManagerId ?? null)
+    || typeof payload.canEscalate !== 'boolean' || typeof payload.verifiedStop !== 'boolean'
+    || typeof payload.evidenceCount !== 'number' || !Number.isSafeInteger(payload.evidenceCount) || payload.evidenceCount < 0) {
+    invalid(message);
+  }
+  const nextAction = optionalEnum(payload, 'nextAction', NEXT_ACTIONS, message);
+  const stopState = optionalEnum(payload, 'stopState', STOP_STATES, message);
+  const state = optionalEnum(payload.rebook, 'state', REBOOK_STATES, message);
+  const bookingId = optionalString(payload.rebook, 'bookingId', message) ?? null;
+  const visitGroupId = optionalString(payload.rebook, 'visitGroupId', message) ?? null;
+  const status = optionalString(payload.rebook, 'status', message) ?? null;
+  const targetId = optionalString(payload.rebook, 'targetServiceOrderId', message);
+  const targetServiceOrderId = state === 'CONFIRMED' && status === 'matched'
+    && targetId && targetId !== row.serviceOrderId ? targetId : null;
+  if (!nextAction || !state || !stopState || payload.verifiedStop !== (stopState === 'STOPPED')
+    || (state === 'CONFIRMED' && (!bookingId || bookingId === row.bookingId || (visitGroupId && visitGroupId === row.bookingId)))
+    || (state !== 'CONFIRMED' && (bookingId || visitGroupId || status))) invalid(message);
+  const date = (key: string) => {
+    const value = optionalString(payload, key, message);
+    return value && Number.isFinite(Date.parse(value)) ? value : null;
+  };
+  return {
+    caseId: row.id, workflowVersion: row.workflowVersion!, assignedManagerId: row.assignedManagerId ?? null,
+    ownerName: optionalString(payload, 'ownerName', message) ?? null,
+    customerName: optionalString(payload, 'customerName', message) ?? null,
+    technicianName: optionalString(payload, 'technicianName', message) ?? null,
+    serviceName: optionalString(payload, 'serviceName', message) ?? null,
+    scheduledAt: date('scheduledAt'), etaUpdatedAt: date('etaUpdatedAt'),
+    etaSeconds: typeof payload.etaSeconds === 'number' && Number.isSafeInteger(payload.etaSeconds)
+      && payload.etaSeconds >= 0 ? payload.etaSeconds : null,
+    evidenceCount: payload.evidenceCount, stopState, verifiedStop: payload.verifiedStop,
+    nextAction, reason: requiredString(payload.reason, message), canEscalate: payload.canEscalate,
+    rebook: { state, bookingId, visitGroupId, status, targetServiceOrderId },
   };
 }
 
@@ -545,7 +646,10 @@ function normalizeReplacementOptions(payload: unknown): ReplacementOptions {
   }
   const flags = payload.flags;
   const actions = payload.actions;
-  const flagNames = ['approvedQuote', 'invoice', 'payment', 'voucher', 'parts', 'incompleteSiblings'] as const;
+  const flagNames = [
+    'approvedQuote', 'openQuote', 'invoice', 'payment', 'voucher',
+    'incompleteSiblings', 'assignmentChanged', 'conflictingCase',
+  ] as const;
   const actionNames: InterruptionAction[] = ['DIRECT_REASSIGN_SOLO', 'CLOSE_FOR_REBOOK', 'REJECT_REQUEST'];
   if (flagNames.some(name => typeof flags[name] !== 'boolean')) invalid('Backend returned invalid replacement flags.');
   for (const name of actionNames) {
@@ -649,6 +753,8 @@ function normalizeQuery(query: SupportCaseQuery): Record<string, unknown> {
     const value = query[key];
     if (value !== undefined && value !== null && value !== '') params[key] = value;
   }
+  if (query.unassigned === true) params.unassigned = true;
+  if (query.overdue === true) params.overdue = true;
   if (query.stopOrReplace === true) {
     params.stopOrReplace = true;
   }
@@ -729,6 +835,11 @@ export const supportCasesApi = {
     const response = await apiClient.get<unknown>(`/support/cases/${encodeURIComponent(assertId(id))}`);
     const envelope = unwrapEnvelope(response.data, 'Backend returned an invalid support case detail response.');
     return normalizeDetail(envelope.data);
+  },
+
+  async getWorkbench(row: SupportCaseDetail): Promise<SupportWorkbench> {
+    const response = await apiClient.get<unknown>(`/support/cases/${encodeURIComponent(assertId(row.id))}/workbench`);
+    return normalizeWorkbench(unwrapEnvelope(response.data, 'Invalid case workbench.').data, row);
   },
 
   async replacementOptions(id: string): Promise<ReplacementOptions> {

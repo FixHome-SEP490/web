@@ -30,6 +30,8 @@ export interface CreateVisitDto {
   idempotencyKey: string;
   /** The assistant conversation that suggested the visit; its summary goes with the first device. */
   aiSessionId?: string;
+  /** One consent for the whole visit; required when the fee is on and a device needs inspection. */
+  inspectionFeeConsent?: { policyVersion: string };
   items: VisitDeviceInput[];
 }
 
@@ -157,6 +159,8 @@ export interface VisitCheckout {
     invoiceId: string | null;
     amount: number;
     paid: boolean;
+    /** What the amount is: a repair invoice, the visit's one inspection fee, or nothing. */
+    charge?: 'repair' | 'inspection' | 'none';
     financialFollowupRequired?: boolean;
     /** A stopped or failed device already booked again: no second rebook is offered. */
     rebooked?: boolean;
@@ -169,6 +173,8 @@ export interface VisitCheckout {
   paid: boolean;
   pendingCash: { id: string; amount: number; declaredAt: string } | null;
   financialFollowupRequired?: boolean;
+  /** The visit's one inspection fee; `total` already includes it when due. Read with readVisitInspectionFee. */
+  inspectionFee?: unknown;
 }
 
 const URGENCY = { LOW: 'low', NORMAL: 'medium', HIGH: 'high', EMERGENCY: 'critical' } as const;

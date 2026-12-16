@@ -6,10 +6,16 @@ const mocks = vi.hoisted(() => ({
   getConsoleOrderContext: vi.fn(),
   listCases: vi.fn(),
   getAdditionalCosts: vi.fn(),
+  getEvidence: vi.fn(),
+  getArrivalProof: vi.fn(),
   authStore: { userRole: 'ADMIN' as string, token: 'staff-token-a' as string, user: { id: 'staff-a' }, permissions: ['order:read_related', 'invoice:read_related', 'support:read_all'], hasPermission: () => true },
   route: { params: { id: 'order-1' } },
 }));
 
+vi.mock('../src/api/client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/api/client')>()),
+  default: { get: vi.fn().mockRejectedValue(new Error('No live requests in console tests')) },
+}));
 vi.mock('../src/api/console-order-context.api', () => ({
   consoleOrderContextApi: { getConsoleOrderContext: mocks.getConsoleOrderContext },
 }));
@@ -17,7 +23,7 @@ vi.mock('../src/api/support-cases.api', () => ({
   supportCasesApi: { listCases: mocks.listCases },
 }));
 vi.mock('../src/api/orders.api', () => ({
-  ordersApi: { getAdditionalCosts: mocks.getAdditionalCosts, cancelOrder: vi.fn() },
+  ordersApi: { getAdditionalCosts: mocks.getAdditionalCosts, cancelOrder: vi.fn(), getEvidence: mocks.getEvidence, getArrivalProof: mocks.getArrivalProof },
 }));
 vi.mock('../src/api/bookings.api', () => ({
   bookingsApi: { getBooking: vi.fn() },
@@ -74,7 +80,9 @@ describe('Service Manager console order timeline', () => {
   });
   beforeEach(() => {
     mocks.authStore = reactive({ userRole: 'ADMIN', token: 'staff-token-a', user: { id: 'staff-a' }, permissions: ['order:read_related', 'invoice:read_related', 'support:read_all'], hasPermission: () => true });
-    mocks.route.params.id = 'order-1';
+    mocks.route = reactive({ params: { id: 'order-1' } });
+    mocks.getEvidence.mockReset().mockResolvedValue([]);
+    mocks.getArrivalProof.mockReset().mockResolvedValue({ checkIn: null, face: null });
     mocks.getConsoleOrderContext.mockReset();
     mocks.getConsoleOrderContext.mockResolvedValue(order());
     mocks.listCases.mockReset();
@@ -156,6 +164,84 @@ describe('Service Manager console order timeline', () => {
         'Contact nguyenvana@example.com at 12 Nguyen Trai street', 'Lý do dài',
       ][index]);
     }
+    wrapper.unmount();
+  });
+
+
+  it.each([
+    [undefined, 'Chưa có thông tin xác minh', false],
+    ['unrecognized', 'Chưa có thông tin xác minh', false],
+    ['PENDING', 'Chờ xác minh', false],
+    ['REJECTED', 'Chưa xác minh', false],
+    ['APPROVED', 'Đã xác minh', true],
+    ['verified', 'Đã xác minh', true],
+  ])('shows the actual verification state for %s and never fabricates order text', async (verificationStatus, label, verified) => {
+    mocks.getConsoleOrderContext.mockResolvedValueOnce({
+      ...order(), serviceName: 'Sửa máy giặt',
+      technician: { id: 'tech-1', fullName: 'Thợ kiểm thử', phoneNumber: '', verificationStatus },
+    });
+    const wrapper = mountPage();
+    await flushPromises();
+    const badge = wrapper.get('[data-testid="technician-verification"]');
+    expect(badge.text()).toBe(label);
+    expect(badge.find('svg').exists()).toBe(verified);
+    expect(wrapper.text()).not.toMatch(/Máy lạnh không làm lạnh|theo phạm vi Booking|Khách mong muốn kỹ thuật viên/u);
+    expect(wrapper.text()).toContain('Chưa có ghi chú');
+    wrapper.unmount();
+  });
+
+  it('shows real descriptions, handles missing GPS separately from errors and retries only the failed read', async () => {
+    mocks.getConsoleOrderContext.mockResolvedValueOnce({
+      ...order(), bookingDescription: 'Máy giặt rung', scopeDescription: 'Kiểm tra chân máy', customerNote: 'Gọi trước 15 phút',
+    });
+    mocks.getArrivalProof.mockRejectedValueOnce(new Error('offline'));
+    mocks.getEvidence.mockResolvedValueOnce([{ id: 'photo-1', type: 'before', mediaUrl: 'data:,' }]);
+    const wrapper = mountPage();
+    await flushPromises();
+    for (const text of ['Máy giặt rung', 'Kiểm tra chân máy', 'Gọi trước 15 phút', '1 ảnh', 'Chưa tải được dữ liệu check-in']) {
+      expect(wrapper.text()).toContain(text);
+    }
+    expect(wrapper.text()).not.toContain('Chưa check-in');
+    await wrapper.get('[data-testid="retry-arrival-proof"]').trigger('click');
+    await flushPromises();
+    expect(mocks.getEvidence).toHaveBeenCalledTimes(1);
+    expect(wrapper.text()).toContain('Chưa check-in');
+    wrapper.unmount();
+  });
+
+  it('does not report zero photos after an evidence failure and preserves the GPS result on retry', async () => {
+    mocks.getEvidence.mockRejectedValueOnce(new Error('offline'));
+    mocks.getArrivalProof.mockResolvedValueOnce({
+      checkIn: { result: 'valid', checkedInAt: '2026-12-14T03:00:00Z', accuracyMeters: 5, distanceMeters: 7 }, face: null,
+    });
+    const wrapper = mountPage();
+    await flushPromises();
+    expect(wrapper.text()).toContain('Hợp lệ');
+    expect(wrapper.text()).toContain('Chưa tải được ảnh hiện trường');
+    expect(wrapper.text()).not.toContain('Chưa có ảnh.');
+    await wrapper.get('[data-testid="retry-order-evidence"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.text()).toContain('Chưa có ảnh.');
+    expect(mocks.getArrivalProof).toHaveBeenCalledTimes(1);
+    wrapper.unmount();
+  });
+
+  it('does not assume no check-in while loading, or reuse a delayed response from another order', async () => {
+    let complete!: (proof: unknown) => void;
+    mocks.getArrivalProof.mockReturnValueOnce(new Promise(resolve => { complete = resolve; }));
+    const wrapper = mountPage();
+    await flushPromises();
+    expect(wrapper.text()).toContain('Đang tải dữ liệu check-in');
+    expect(wrapper.text()).not.toContain('Chưa check-in');
+    mocks.getConsoleOrderContext.mockResolvedValueOnce({ ...order(), id: 'order-2', code: 'SO-2' });
+    mocks.route.params.id = 'order-2';
+    await nextTick();
+    await flushPromises();
+    complete({ checkIn: { result: 'valid', checkedInAt: '2026-12-14T03:00:00Z', accuracyMeters: 5, distanceMeters: 7 }, face: null });
+    await flushPromises();
+    expect(wrapper.text()).toContain('SO-2');
+    expect(wrapper.text()).toContain('Chưa check-in');
+    expect(wrapper.text()).not.toContain('7 m / 5 m');
     wrapper.unmount();
   });
 

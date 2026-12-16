@@ -13,6 +13,8 @@ const { route, getCategories, getAddresses, trackOrder, getOrder, chat } = vi.ho
   chat: { value: null as unknown },
 }));
 
+// Inspection fee is off here; its consent flow has its own spec.
+vi.mock('../src/api/inspection-fee.api', () => ({ inspectionFeeApi: { policy: async () => ({ enabled: false, amountVnd: 0, policyVersion: 'IF1-0' }) } }));
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn(), back: vi.fn(), replace: vi.fn(), go: vi.fn() }), useRoute: () => route }));
 vi.mock('../src/api/catalog.api', () => ({ catalogApi: { getCategories } }));
 vi.mock('../src/api/profile.api', () => ({ profileApi: { getAddresses } }));

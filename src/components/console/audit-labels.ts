@@ -16,6 +16,7 @@ export const auditActionLabels: Record<string, string> = {
   CREATE: 'Tạo mới',
   CUSTOMER_COMPLETION_CONFIRMED: 'Khách xác nhận hoàn tất',
   CUSTOMER_WALLET_ADJUSTMENT: 'Điều chỉnh ví khách',
+  CUSTOMER_DELAY_DECISION: 'Khách trả lời báo trễ',
   DEACTIVATE: 'Ngừng hoạt động',
   EVIDENCE_DELETE: 'Xoá ảnh bằng chứng',
   INVITATION_ACCEPT: 'Nhận lời mời',
@@ -68,6 +69,8 @@ export const auditActionLabels: Record<string, string> = {
   SECURITY_LOGIN_LOCKED: 'Khoá đăng nhập tạm',
   SECURITY_ANOMALY_DETECTED: 'Phát hiện bất thường',
   SECURITY_ADMIN_UNBLOCK: 'Quản trị gỡ chặn',
+  TECHNICIAN_DELAY_NOTICE: 'Thợ báo trễ',
+  VISIT_DEPARTURE_NEEDS_REVIEW: 'Lượt sửa cần kiểm tra',
 };
 
 export const auditResourceLabels: Record<string, string> = {

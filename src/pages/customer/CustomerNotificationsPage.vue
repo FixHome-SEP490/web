@@ -94,6 +94,7 @@ const handleItemClick = async (item: NotificationItem) => {
   }
   const path = await resolveCustomerNotificationPath(item);
   if (path) router.push(path);
+  else if (item.referenceId) toast.error('Chưa mở được nội dung của thông báo này. Vui lòng xem trong Đơn của tôi.');
 };
 
 const handleMarkAllRead = async () => {

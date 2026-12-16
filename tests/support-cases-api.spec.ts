@@ -195,7 +195,7 @@ describe('supportCasesApi', () => {
     apiClientMock.get.mockResolvedValueOnce(envelope({
       caseId: 'case-1', caseStatus: 'open', caseVersion: 2, serviceOrderId: 'order-1', visitGroupId: null,
       requestIntent: 'stop_or_replace',
-      flags: { approvedQuote: false, invoice: false, payment: false, voucher: false, parts: false, incompleteSiblings: false },
+      flags: { approvedQuote: false, openQuote: false, invoice: false, payment: false, voucher: false, incompleteSiblings: false, assignmentChanged: false, conflictingCase: false },
       actions: {
         DIRECT_REASSIGN_SOLO: { allowed: true, reasons: [] },
         CLOSE_FOR_REBOOK: { allowed: true, reasons: [] },
@@ -207,7 +207,21 @@ describe('supportCasesApi', () => {
 
     expect(apiClientMock.get).toHaveBeenCalledWith('/support/cases/case-1/replacement-options');
     expect(options.actions.DIRECT_REASSIGN_SOLO.allowed).toBe(true);
-    expect(options.flags.parts).toBe(false);
+    expect(options.flags).toEqual({ approvedQuote: false, openQuote: false, invoice: false, payment: false, voucher: false, incompleteSiblings: false, assignmentChanged: false, conflictingCase: false });
+  });
+
+  it('still rejects a malformed live replacement flag', async () => {
+    apiClientMock.get.mockResolvedValueOnce(envelope({
+      caseId: 'case-1', caseStatus: 'open', caseVersion: 2, serviceOrderId: 'order-1', visitGroupId: null,
+      requestIntent: 'stop_or_replace',
+      flags: { approvedQuote: false, openQuote: 'false', invoice: false, payment: false, voucher: false, incompleteSiblings: false, assignmentChanged: false, conflictingCase: false },
+      actions: {
+        DIRECT_REASSIGN_SOLO: { allowed: false, reasons: [] },
+        CLOSE_FOR_REBOOK: { allowed: false, reasons: ['OPEN_QUOTE'] },
+        REJECT_REQUEST: { allowed: true, reasons: [] },
+      },
+    }));
+    await expect(supportCasesApi.replacementOptions('case-1')).rejects.toThrow();
   });
 
   it('sends one versioned interruption command and returns the real order result', async () => {
