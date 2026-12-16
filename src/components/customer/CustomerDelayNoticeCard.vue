@@ -48,7 +48,8 @@ const waitUntil = computed(() => {
 const overdue = computed(() => !!waitUntil.value && new Date(waitUntil.value).getTime() <= now.value.getTime());
 
 // Another order, another account or a new notice: a late answer belongs to what was on screen before.
-watch(() => [props.order.id, props.order.delayNotice?.noticedAt, auth.user?.id, auth.token], () => {
+// Separate sources, so reading the same order again keeps the message and the lock.
+watch([() => props.order.id, () => props.order.delayNotice?.noticedAt, () => auth.user?.id, () => auth.token], () => {
   scope += 1;
   busy.value = null;
   checking.value = false;

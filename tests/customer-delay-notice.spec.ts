@@ -96,6 +96,26 @@ describe('customer delay notice', () => {
     expect(w.find('[data-testid="delay-waiting"]').exists()).toBe(true);
   });
 
+  it('keeps the message and the lock when the page reads the same order again', async () => {
+    decideDelay.mockRejectedValue({ response: { status: 409, data: { error: { message: 'Lượt sửa không còn ở trạng thái chờ kỹ thuật viên tới.' } } } });
+    getOrder.mockResolvedValue(order());
+    const w = mountCard();
+    refresh.mockImplementation(() => w.setProps({ order: order() }));
+    await w.get('[data-testid="delay-choice-wait"]').trigger('click');
+    await flushPromises();
+    expect(w.get('[data-testid="delay-error"]').text()).toContain('không còn ở trạng thái chờ');
+
+    decideDelay.mockRejectedValue(new Error('network'));
+    getOrder.mockRejectedValue(new Error('network'));
+    await w.get('[data-testid="delay-choice-wait"]').trigger('click');
+    await flushPromises();
+    await w.setProps({ order: order() });
+    expect(w.find('[data-testid="delay-check"]').exists()).toBe(true);
+    await w.get('[data-testid="delay-choice-wait"]').trigger('click');
+    await flushPromises();
+    expect(decideDelay).toHaveBeenCalledTimes(2);
+  });
+
   it('drops a late answer for an order no longer on screen', async () => {
     let finish!: () => void;
     decideDelay.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
