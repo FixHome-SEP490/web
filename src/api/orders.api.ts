@@ -148,7 +148,19 @@ export interface FailedWorkFinance {
   refundState: 'NOT_DETERMINED';
   message: string;
 }
+export type DelayDecision = 'wait' | 'switch' | 'cancel';
+export type DelayReasonCode = 'new_fault_found' | 'waiting_parts' | 'repair_longer' | 'other';
+/** The technician reported this order late. `waitUntil` is set only once the customer agreed to wait, and may already be past. */
+export interface DelayNoticeView {
+  minutes: number;
+  noticedAt: string;
+  decision: DelayDecision | null;
+  reasonCode: DelayReasonCode | null;
+  waitUntil?: string | null;
+}
 export interface ServiceOrderItem {
+  /** Only on the reported order, also inside a visit; null when an earlier technician sent it. */
+  delayNotice?: DelayNoticeView | null;
   workStopped?: boolean;
   assignmentReleased?: boolean;
   operationalDisposition?: 'STOPPED';
@@ -847,6 +859,14 @@ export const ordersApi = {
   /** The server needs a reason, 1 to 3 photos of the job still under repair and a confirmation (DelayReportDto). */
   async releaseForOverrun(orderId: string, body: OverrunReleaseReport): Promise<void> {
     await apiClient.post(`/service-orders/${orderId}/overrun-release`, body);
+  },
+
+  /**
+   * The customer's answer to a delay notice; costs no fee and no points. On a device of a visit, `wait` postpones
+   * and `cancel` cancels the whole visit, and `switch` is refused.
+   */
+  async decideDelay(orderId: string, decision: DelayDecision): Promise<void> {
+    await apiClient.post(`/service-orders/${orderId}/delay-decision`, { decision });
   },
 
   /** `onBehalfOfCustomer`: a Service Manager cancels because the customer called in (PO 09/12/2026). */

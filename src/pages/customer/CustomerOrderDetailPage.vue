@@ -51,10 +51,12 @@ import CustomerContinuationPanel from '../../components/customer/CustomerContinu
 import CustomerCancelledRebookAction from '../../components/customer/CustomerCancelledRebookAction.vue';
 import WarrantyClaimLink from '../../components/customer/WarrantyClaimLink.vue';
 import WarrantyClaimModal, { type ClaimableCoverage } from '../../components/customer/WarrantyClaimModal.vue';
+import CustomerDelayNoticeCard from '../../components/customer/CustomerDelayNoticeCard.vue';
 import LiveArrivalCard from '../../components/customer/LiveArrivalCard.vue';
 import { getServiceArtworkUrl } from '../../utils/service-presentation';
 import { isOpenClaim } from '../../utils/warranty-claim';
 import { vnDateString, vnDateTimeString, vnTimeString } from '../../utils/vn-time';
+import { activeDelayNotice, isDelayUnanswered } from '../../utils/customer-delay-notice';
 import { toTimelineSteps } from '../../utils/order-timeline';
 import { useCacheUpdates, useCachedQuery } from '../../composables/useCachedQuery';
 import { affectedBy, queryKeys } from '../../lib/query-keys';
@@ -568,6 +570,10 @@ onMounted(async () => {
   if (!mounted) return;
   if (route.query.claimWarranty === 'true' || route.query.claimWarranty === '1') {
     showWarrantyClaimModal.value = true;
+  }
+  if (route.query.support === '1') {
+    await nextTick();
+    openSupport();
   }
   if (
     (route.query.autoReview === 'true' || route.query.review === 'true') &&
@@ -1115,7 +1121,14 @@ watch(isPaid, (paid, wasPaid) => {
 });
 // A device of a visit is cancelled and paid with the whole visit (PO 21/10/2026).
 const visitGroupId = computed(() => order.value?.visitGroupId ?? null);
-const canCancel = computed(() => !oldFinanceReview.value && !visitGroupId.value && (order.value?.status === 'ACCEPTED' || order.value?.status === 'EN_ROUTE'));
+// While a delay notice waits for an answer, its own cancel (no points lost) replaces the normal one.
+const canCancel = computed(() => !oldFinanceReview.value && !visitGroupId.value && !isDelayUnanswered(order.value) && (order.value?.status === 'ACCEPTED' || order.value?.status === 'EN_ROUTE'));
+watch(canCancel, allowed => { if (!allowed && !actionLoading.value) showCancelModal.value = false; });
+const complaintPanel = ref<InstanceType<typeof OrderComplaintPanel> | null>(null);
+const openSupport = () => complaintPanel.value?.openForm?.();
+const chooseAnotherTechnician = () => {
+  if (order.value?.bookingId) void router.push(`/app/bookings/${order.value.bookingId}/candidates?released=1`);
+};
 const canRebook = computed(() => isCompleted.value);
 /** The warranty block shows its own button; the menu only offers the claim when that block is not there. */
 const claimInWarrantyBlock = computed(() => isCompleted.value && orderWarranties.value.length > 0 && hasClaimableCoverage.value);
@@ -1340,6 +1353,15 @@ const parsedReview = computed(() => {
     </section>
 
     <div v-else-if="order" class="flex flex-col gap-5 lg:grid lg:grid-cols-[minmax(0,1.45fr)_minmax(20rem,1fr)] lg:items-start">
+      <CustomerDelayNoticeCard
+        v-if="activeDelayNotice(order)"
+        class="order-0 lg:col-start-1"
+        :order="order"
+        :in-visit="!!visitGroupId"
+        :refresh="() => loadOrder(true)"
+        @switched="chooseAnotherTechnician"
+        @support="openSupport"
+      />
       <section
         v-if="awaitingTechnician"
         role="status"
@@ -2148,6 +2170,7 @@ const parsedReview = computed(() => {
         />
         <CustomerStopReplaceRequest v-if="!workStopped" :order-id="order.id" :order-status="order.status" />
         <OrderComplaintPanel
+          ref="complaintPanel"
           :order-id="orderId"
           :order-status="order.status"
           :completed-at="order.completedAt"
