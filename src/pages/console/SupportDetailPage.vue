@@ -448,7 +448,12 @@ async function submitResponsibilityDecision() {
     successMessage.value = 'Đã ghi nhận kết luận trách nhiệm từ Backend.';
   } catch (reasonError) {
     if (requestId !== latestRequest || !canManage.value) return;
-    responsibilityError.value = getSupportErrorMessage(reasonError, 'Chưa lưu được kết luận. Có thể thử lại với cùng mã thao tác.');
+    if (getHttpStatus(reasonError) === 409) {
+      resolutionNeedsReload.value = true;
+      responsibilityError.value = 'Hồ sơ đã thay đổi. Tải lại hồ sơ trước khi gửi kết luận.';
+    } else {
+      responsibilityError.value = getSupportErrorMessage(reasonError, 'Chưa lưu được kết luận. Có thể thử lại với cùng mã thao tác.');
+    }
   } finally {
     if (requestId === latestRequest) responsibilitySubmitting.value = false;
   }
@@ -459,9 +464,10 @@ const startReview = () => canClaim.value
 
 const toggleHold = () => {
   const current = supportCase.value;
-  if (!current || !canHold.value) return;
+  const version = current?.workflowVersion;
+  if (!current || !canHold.value || version == null || !Number.isSafeInteger(version) || version < 0) return;
   return runAction(
-    () => supportCasesApi.setHold(current.id, !current.holdCompletion),
+    () => supportCasesApi.setHold(current.id, !current.holdCompletion, version),
     current.holdCompletion ? 'Đã bỏ giữ hoàn tất đơn.' : 'Đơn sẽ không tự hoàn tất cho đến khi yêu cầu hỗ trợ được xử lý hoặc bạn bỏ giữ.',
   );
 };
@@ -483,7 +489,7 @@ async function retryCompletion() {
     if (requestId !== latestRequest || !canManage.value) return;
     error.value = getSupportErrorMessage(reason, 'Chưa kiểm tra lại được, vui lòng thử lại.');
   } finally {
-    actionBusy.value = false;
+    if (requestId === latestRequest) actionBusy.value = false;
   }
 }
 
@@ -1251,7 +1257,8 @@ watch([caseId, principal], ([id]) => {
             <p v-if="responsibilityError" class="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800" role="alert">{{ responsibilityError }}</p>
           </Transition>
           <div class="flex justify-end">
-            <FhButton type="submit" class="w-full sm:w-auto" :disabled="!writeReady || responsibilitySubmitting" :loading="responsibilitySubmitting">Gửi kết luận</FhButton>
+            <FhButton v-if="resolutionNeedsReload" type="button" variant="secondary" data-testid="responsibility-reload" @click="loadCase(caseId)">Tải lại hồ sơ</FhButton>
+            <FhButton v-else type="submit" class="w-full sm:w-auto" :disabled="!writeReady || responsibilitySubmitting" :loading="responsibilitySubmitting">Gửi kết luận</FhButton>
           </div>
         </form>
         <p v-else-if="canManage && supportCase.responsibility === 'pending' && supportCase.workflowVersion == null" class="mt-4 text-sm text-amber-800">

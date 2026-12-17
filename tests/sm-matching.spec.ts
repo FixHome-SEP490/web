@@ -1256,12 +1256,39 @@ describe('ConsoleMatchingQueuePage behavior', () => {
     await flushPromises();
 
     expect(wrapper.get('[data-testid="matching-invite-error"]').text()).toContain(
-      'Không thể gửi lời mời vì trạng thái đơn vị vừa thay đổi. Đang tải lại dữ liệu mới nhất.',
+      'Trạng thái đơn vị vừa thay đổi. Kiểm tra dữ liệu mới trước khi gửi lại.',
     );
     expect(listQueue).toHaveBeenCalledTimes(2);
     expect(getUnitDetail).toHaveBeenCalledTimes(2);
     expect(getCandidateDiagnostics).toHaveBeenCalledTimes(2);
+    expect(sendInvitation).toHaveBeenCalledTimes(1);
+    expect(wrapper.get('[data-testid="matching-invite-confirm"]').attributes('disabled')).toBeUndefined();
   });
+
+  it.each(['list', 'detail', 'diagnostics', 'candidate removed'])(
+    'blocks stale confirmation when the 409 refresh misses %s',
+    async (missing) => {
+      const { wrapper } = await mountPage();
+      await flushPromises();
+      await openGroupDetail(wrapper);
+      const failure = new Error('offline');
+      if (missing === 'list') listQueue.mockRejectedValueOnce(failure);
+      if (missing === 'detail') getUnitDetail.mockRejectedValueOnce(failure);
+      if (missing === 'diagnostics') getCandidateDiagnostics.mockRejectedValueOnce(failure);
+      if (missing === 'candidate removed') {
+        getCandidateDiagnostics.mockResolvedValueOnce({ ...diagnosticsPayload, candidates: [] });
+      }
+      sendInvitation.mockRejectedValueOnce({ response: { status: 409 } });
+      await wrapper.get('[data-testid="matching-invite-t2"]').trigger('click');
+      await wrapper.get('[data-testid="matching-invite-reason"]').setValue('Kỹ thuật viên phù hợp khu vực và tay nghề');
+      const confirm = () => wrapper.get('[data-testid="matching-invite-confirm"]');
+      await confirm().trigger('click');
+      await flushPromises();
+      expect(confirm().attributes('disabled')).toBeDefined();
+      await confirm().trigger('click');
+      expect(sendInvitation).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it('closes the dialog and hides write data on a 403 without replaying the invitation', async () => {
     sendInvitation.mockRejectedValueOnce({ response: { status: 403 } });

@@ -932,8 +932,14 @@ export const supportCasesApi = {
     return normalizeDetail(envelope.data);
   },
 
-  async setHold(id: string, hold: boolean): Promise<SupportCaseDetail> {
-    const response = await apiClient.post<unknown>(`/support/cases/${encodeURIComponent(assertId(id))}/hold`, { hold });
+  async setHold(id: string, hold: boolean, expectedVersion: number): Promise<SupportCaseDetail> {
+    if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 0) {
+      throw new SupportCaseContractError('Invalid support case workflow version.');
+    }
+    const response = await apiClient.post<unknown>(`/support/cases/${encodeURIComponent(assertId(id))}/hold`, {
+      hold,
+      expectedVersion,
+    });
     const envelope = unwrapEnvelope(response.data, 'Backend returned an invalid support case hold response.');
     return normalizeDetail(envelope.data);
   },
