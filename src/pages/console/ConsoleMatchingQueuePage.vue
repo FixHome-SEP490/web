@@ -378,21 +378,22 @@ function invitationSourceLabel(invitation: MatchingUnitInvitation): string {
 }
 
 // Accepting an invitation is only an answer; the order exists once the server names it.
-const hasLinkedOrder = computed(() => (detail.value?.linkedOrders?.length ?? 0) > 0);
+const hasLinkedOrder = computed(() => canReadOrders.value && (detail.value?.linkedOrders?.length ?? 0) > 0);
 
 function invitationOutcomeLabel(invitation: MatchingUnitInvitation): string {
   if (invitation.status === 'accepted') {
+    if (!canReadOrders.value) return 'Kỹ thuật viên đã nhận việc.';
     return hasLinkedOrder.value
-      ? 'Kỹ thuật viên đã nhận việc · đơn sửa chữa đã được tạo.'
+      ? 'Kỹ thuật viên đã nhận việc. Xem đơn sửa chữa liên quan bên dưới.'
       : 'Kỹ thuật viên đã nhận việc · đang cập nhật đơn sửa chữa.';
   }
   if (invitation.isExpiredAtRead === true && (invitation.status === 'pending' || invitation.status === 'standby')) {
-    return 'Lời mời đã hết hạn · chưa tạo đơn sửa chữa.';
+    return 'Lời mời này đã hết hạn.';
   }
   if (invitation.status === 'pending' || invitation.status === 'standby') {
-    return 'Đang chờ kỹ thuật viên nhận việc · chưa tạo đơn sửa chữa.';
+    return 'Đang chờ kỹ thuật viên phản hồi lời mời này.';
   }
-  return 'Chưa tạo đơn sửa chữa.';
+  return 'Lời mời này không còn chờ phản hồi.';
 }
 
 function isInvitableCandidate(candidate: MatchingDiagnosticCandidate): boolean {
@@ -400,6 +401,14 @@ function isInvitableCandidate(candidate: MatchingDiagnosticCandidate): boolean {
   // unavailable stays non-invitable, and the server revalidates on POST.
   return candidate.userId.trim() !== '' && candidate.isAvailable !== false;
 }
+
+const canSubmitInviteTarget = computed(() => {
+  const target = inviteTarget.value;
+  return !!target && canSendInvite.value && !diagnosticsLoading.value
+    && detail.value?.unitId === target.unitId && selected.value?.unitId === target.unitId
+    && diagnostics.value?.candidates.some((candidate) =>
+      candidate.userId === target.technicianId && isInvitableCandidate(candidate)) === true;
+});
 
 function clearInviteState() {
   inviteGeneration += 1;
@@ -546,9 +555,8 @@ async function submitInvite() {
     state.value = 'denied';
     return;
   }
-  const currentUnitId = detail.value?.unitId ?? selected.value?.unitId ?? '';
-  if (currentUnitId !== target.unitId) {
-    inviteError.value = 'Đơn vị điều phối đã thay đổi. Vui lòng mở lại chi tiết.';
+  if (!canSubmitInviteTarget.value) {
+    inviteError.value = 'Chưa xác nhận được lịch và kỹ thuật viên từ dữ liệu mới. Vui lòng mở lại chi tiết.';
     return;
   }
 
@@ -600,9 +608,15 @@ async function submitInvite() {
       state.value = 'denied';
       return;
     }
+    if (status === 409) {
+      // A failed list refresh must not leave the previous detail or candidates usable.
+      abortReads();
+      detail.value = null;
+      diagnostics.value = null;
+    }
     inviteError.value =
       status === 409
-        ? 'Không thể gửi lời mời vì trạng thái đơn vị vừa thay đổi. Đang tải lại dữ liệu mới nhất.'
+        ? 'Trạng thái đơn vị vừa thay đổi. Kiểm tra dữ liệu mới trước khi gửi lại. Nếu chưa tải được, đóng và mở lại chi tiết.'
         : status === undefined || status === 408 || status >= 500
           ? 'Chưa xác nhận được lời mời đã gửi hay chưa. Kiểm tra danh sách lời mời trước khi thử lại.'
           : userFacingError(reasonError, 'Không gửi được lời mời, vui lòng thử lại.');
@@ -1576,6 +1590,7 @@ onBeforeUnmount(() => {
       :reason="inviteReason"
       :error="inviteError"
       :submitting="inviteSubmitting"
+      :confirm-disabled="!canSubmitInviteTarget"
       :competing-warning="hasCompetingInvites"
       @update:reason="onInviteReasonInput"
       @confirm="submitInvite"

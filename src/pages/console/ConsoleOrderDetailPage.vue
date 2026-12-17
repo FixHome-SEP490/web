@@ -95,6 +95,9 @@ const categories = ref<ServiceCategory[]>([]);
 const isQuotationCollapsed = ref(false);
 const selectedFallbackImage = ref<string | null>(null);
 const orderSupportCases = ref<SupportCaseSummary[]>([]);
+const supportReadFailed = ref(false);
+const supportTotal = ref(0);
+const partialSupport = computed(() => supportTotal.value > orderSupportCases.value.length);
 const orderAdditionalCosts = ref<AdditionalCostRecord[]>([]);
 const fieldEvidence = ref<OrderEvidenceRecord[]>([]);
 const arrivalProof = ref<ArrivalProof | null>(null);
@@ -203,6 +206,8 @@ const loadOrder = async (requestedOrderId = orderId, quiet = false) => {
     && requestedSessionKey === staffSessionKey.value;
   if (!quiet) loading.value = true;
   if (!quiet) {
+    supportReadFailed.value = false;
+    supportTotal.value = 0;
     loadError.value = false;
     bookingForMedia.value = null;
     orderSupportCases.value = [];
@@ -230,9 +235,14 @@ const loadOrder = async (requestedOrderId = orderId, quiet = false) => {
       }).then((result) => {
         if (isCurrent() && Array.isArray(result?.data)) {
           orderSupportCases.value = result.data;
+          supportTotal.value = result.meta.total;
+          supportReadFailed.value = false;
         }
       }).catch(() => {
-        if (isCurrent() && !quiet) orderSupportCases.value = [];
+        if (!isCurrent()) return;
+        orderSupportCases.value = [];
+        supportTotal.value = 0;
+        supportReadFailed.value = true;
       });
     }
 
@@ -341,6 +351,15 @@ const canCancel = computed(() => isServiceManager.value
   && !order.value?.visitGroupId
   // Absent is not null: without the server's answer the confirmed assignment is unknown.
   && order.value?.activeAssignmentId !== undefined);
+const cancelGuidance = computed(() => {
+  const row = order.value;
+  if (!row || !isServiceManager.value || !authStore.hasPermission('order:cancel') || canCancel.value) return '';
+  const status = String(row.status ?? '').toLowerCase();
+  if (!['accepted', 'en_route', 'under_repair'].includes(status)) return '';
+  if (row.visitGroupId) return 'Không thể huỷ riêng một thiết bị trong lượt sửa nhiều thiết bị.';
+  if (status === 'under_repair') return 'Đơn đang sửa chữa. Nếu khách muốn dừng hoặc đổi kỹ thuật viên, cần xử lý yêu cầu gián đoạn.';
+  return 'Chưa xác minh được phân công. Tải lại đơn trước khi huỷ.';
+});
 const cancelOpen = ref(false);
 const cancelReason = ref('');
 const cancelBusy = ref(false);
@@ -663,8 +682,9 @@ function scrollToAudit() {
           </div>
 
           <!-- Right Actions (Available for SM and Admin) -->
-          <div v-if="isAdminOrSm" class="flex items-center gap-2.5">
+          <div v-if="isAdminOrSm" class="flex flex-wrap items-center gap-2.5">
             <button
+              v-if="canReadSupportEvidence"
               type="button"
               class="inline-flex items-center gap-1.5 rounded-xl border border-brand-200 bg-white px-3.5 py-2 text-xs sm:text-sm font-semibold text-brand-700 shadow-xs transition-colors hover:bg-brand-50 hover:text-brand-800"
               @click="router.push({ path: '/console/support', query: { serviceOrderId: order.id } })"
@@ -672,7 +692,8 @@ function scrollToAudit() {
               <Headphones :size="16" aria-hidden="true" />
               <span>Yêu cầu hỗ trợ</span>
               <span
-                v-if="openSupportCasesCount > 0"
+                v-if="openSupportCasesCount > 0 && !partialSupport"
+                data-testid="order-support-open-count"
                 class="inline-flex min-w-5 items-center justify-center rounded-full bg-danger-50 border border-danger-200 px-1.5 py-0.5 font-num text-[11px] font-bold text-danger-700"
               >
                 {{ openSupportCasesCount }}
@@ -688,11 +709,11 @@ function scrollToAudit() {
               <span>Đối soát</span>
             </button>
 
-            <ConsoleMoreMenu>
-              <ConsoleMenuItem @click="router.push({ path: '/console/support', query: { serviceOrderId: order.id } })">
+            <ConsoleMoreMenu v-if="isServiceManager || canReadSupportEvidence" show-label>
+              <ConsoleMenuItem v-if="canReadSupportEvidence" @click="router.push({ path: '/console/support', query: { serviceOrderId: order.id } })">
                 Mở yêu cầu hỗ trợ
               </ConsoleMenuItem>
-              <ConsoleMenuItem @click="router.push('/console/cancellations')">
+              <ConsoleMenuItem v-if="isServiceManager" @click="router.push('/console/cancellations')">
                 Xem huỷ đơn
               </ConsoleMenuItem>
               <ConsoleMenuItem v-if="canCancel" danger data-testid="order-cancel-open" @click="openCancel">
@@ -713,6 +734,7 @@ function scrollToAudit() {
           </div>
 
           <router-link
+            v-if="canReadSupportEvidence"
             :to="{ path: '/console/support', query: { serviceOrderId: order.id } }"
             class="font-medium text-brand-700 hover:text-brand-800 underline transition-colors"
             data-testid="order-support-link"
@@ -721,6 +743,12 @@ function scrollToAudit() {
           </router-link>
         </div>
 
+        <p v-if="cancelGuidance" class="text-sm text-ink-700" data-testid="order-cancel-guidance">
+          {{ cancelGuidance }}
+        </p>
+        <p v-if="canReadSupportEvidence && supportReadFailed" role="status" class="text-sm text-warning-800" data-testid="order-support-load-error">
+          Chưa tải được các yêu cầu của đơn này. Mở danh sách yêu cầu hỗ trợ để kiểm tra.
+        </p>
         <Transition name="fh-fade-slide">
           <p
             v-if="cancelDone"
@@ -993,6 +1021,9 @@ function scrollToAudit() {
           </router-link>
         </div>
 
+        <p v-if="partialSupport" class="text-sm text-ink-700" data-testid="order-support-preview">
+          Đang hiển thị {{ orderSupportCases.length }}/{{ supportTotal }} yêu cầu. Mở danh sách hỗ trợ để xem tất cả.
+        </p>
         <ul class="divide-y divide-ink-100">
           <li
             v-for="item in orderSupportCases"

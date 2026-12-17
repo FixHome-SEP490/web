@@ -15,6 +15,7 @@ interface Props {
   reason: string;
   error: string;
   submitting: boolean;
+  confirmDisabled?: boolean;
   competingWarning: boolean;
   maxLength?: number;
 }
@@ -128,7 +129,7 @@ function onCancel() {
             <FhButton
               size="sm"
               :loading="submitting"
-              :disabled="submitting"
+              :disabled="submitting || confirmDisabled"
               data-testid="matching-invite-confirm"
               @click="emit('confirm')"
             >
