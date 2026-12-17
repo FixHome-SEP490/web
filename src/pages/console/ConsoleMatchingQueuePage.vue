@@ -378,21 +378,22 @@ function invitationSourceLabel(invitation: MatchingUnitInvitation): string {
 }
 
 // Accepting an invitation is only an answer; the order exists once the server names it.
-const hasLinkedOrder = computed(() => (detail.value?.linkedOrders?.length ?? 0) > 0);
+const hasLinkedOrder = computed(() => canReadOrders.value && (detail.value?.linkedOrders?.length ?? 0) > 0);
 
 function invitationOutcomeLabel(invitation: MatchingUnitInvitation): string {
   if (invitation.status === 'accepted') {
+    if (!canReadOrders.value) return 'Kỹ thuật viên đã nhận việc.';
     return hasLinkedOrder.value
-      ? 'Kỹ thuật viên đã nhận việc · đơn sửa chữa đã được tạo.'
+      ? 'Kỹ thuật viên đã nhận việc. Xem đơn sửa chữa liên quan bên dưới.'
       : 'Kỹ thuật viên đã nhận việc · đang cập nhật đơn sửa chữa.';
   }
   if (invitation.isExpiredAtRead === true && (invitation.status === 'pending' || invitation.status === 'standby')) {
-    return 'Lời mời đã hết hạn · chưa tạo đơn sửa chữa.';
+    return 'Lời mời này đã hết hạn.';
   }
   if (invitation.status === 'pending' || invitation.status === 'standby') {
-    return 'Đang chờ kỹ thuật viên nhận việc · chưa tạo đơn sửa chữa.';
+    return 'Đang chờ kỹ thuật viên phản hồi lời mời này.';
   }
-  return 'Chưa tạo đơn sửa chữa.';
+  return 'Lời mời này không còn chờ phản hồi.';
 }
 
 function isInvitableCandidate(candidate: MatchingDiagnosticCandidate): boolean {

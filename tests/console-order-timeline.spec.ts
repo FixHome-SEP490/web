@@ -91,6 +91,30 @@ describe('Service Manager console order timeline', () => {
     mocks.getAdditionalCosts.mockResolvedValue([]);
   });
 
+  it('keeps the order visible but distinguishes a failed support read from an empty list', async () => {
+    mocks.authStore.userRole = 'SERVICE_MANAGER';
+    mocks.listCases.mockRejectedValueOnce(new Error('private failure'));
+    const wrapper = mountPage();
+    await flushPromises();
+    expect(wrapper.get('[data-testid="order-support-load-error"]').text()).toContain('Chưa tải được');
+    expect(wrapper.text()).not.toContain('private failure');
+    expect(wrapper.get('[data-testid="order-support-link"]').attributes('data-to')).toContain('order-1');
+    expect(wrapper.find('[data-testid="order-support-cases-panel"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it('reports a partial support preview instead of presenting it as a complete count', async () => {
+    mocks.listCases.mockResolvedValueOnce({
+      data: [{ id: 'case-1', caseType: 'property_damage', status: 'open' }],
+      meta: { page: 1, limit: 1, total: 21, totalPages: 21 },
+    });
+    const wrapper = mountPage();
+    await flushPromises();
+    expect(wrapper.get('[data-testid="order-support-preview"]').text()).toContain('1/21');
+    expect(wrapper.find('[data-testid="order-support-open-count"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
   it.each(['ADMIN', 'SERVICE_MANAGER'])('%s sees localized primary statuses and preserves entry order, actor, and time', async (role) => {
     mocks.authStore.userRole = role;
     mocks.getConsoleOrderContext.mockResolvedValue(order([

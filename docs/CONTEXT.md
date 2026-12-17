@@ -1,6 +1,6 @@
 # Context repo web — FixHome
 
-> Cập nhật lần cuối: 2026-12-16 18:46 (UTC+7) · Người cập nhật (git): hoangtruong01 · Nhánh: hoang_help
+> Cập nhật lần cuối: 2026-12-17 16:57 (UTC+7) · Người cập nhật (git): Codex · Nhánh: foxonworld/fixhome-sm-v2-1712-web
 ## 0. Quy tắc cập nhật file này (bắt buộc)
 
 File này là nguồn ngữ cảnh chung của repo cho cả dev lẫn AI agent. Đọc trước khi làm bất kỳ việc gì trong repo. Bốn repo `ai-service`, `backend`, `web`, `mobile` dùng chung một bộ quy tắc này; test `tests/context-doc.spec.ts` kiểm tra định dạng mỗi lần chạy `npm test` và trong CI, sai quy tắc là CI đỏ.
@@ -533,6 +533,7 @@ Role trong web là enum viết hoa `UserRole`; `auth.store` đổi role viết t
 
 - F3 wallet-only source/UX change remains pending backend PR and Web CI verification; not yet available to DEV users.
 ## 8. Việc đang dở và rủi ro đã biết
+Console Service Manager: hàng đợi matching và màn hồ sơ/đơn giữ phản hồi mới nhất khi có thay đổi phiên; thao tác mới chỉ gửi tiếp sau khi người quản lý xác nhận lại trạng thái.
 - Phí kiểm tra: đơn lẻ đã hủy của thợ không đọc được cờ cash-first (cash-intent SOLO trả 403 cho thợ không còn phân công); khi báo nhận tiền mặt bị 409 mà phí vẫn còn nợ, thẻ chuyển sang câu "Khách thanh toán qua hóa đơn FixHome."; khi Backend tắt phí sau 422 Web chỉ ẩn khối đồng ý sau lần đọc policy mới. Kiểm thử Web, trình duyệt và Mobile: CHƯA KIỂM CHỨNG.
 
 - Đăng ký kỹ thuật viên: migration 1797000000000 chưa áp dụng; kiểm thử PostgreSQL thật, duyệt KYC thực tế và giao diện trên thiết bị: NOT VERIFIED. Backend/Web/Mobile cần phát hành đồng bộ hợp đồng declarationAccepted/declarationVersion.
@@ -600,6 +601,7 @@ Role trong web là enum viết hoa `UserRole`; `auth.store` đổi role viết t
 - Admin voucher DRAFT/PUBLISHED/PAUSED/ARCHIVED và Web tương ứng vẫn cần migration Backend mới, review RLS/quyền truy cập và kiểm thử thật. Không bỏ guard để mở tính năng. Vẫn chưa xác minh checkout voucher bằng tài khoản thật, ảnh riêng tư trên DEV hay E2E toàn VisitGroup.
 - Tích hợp Web T4b + T3c trên nhánh `foxonworld/fixhome-platform-first-web-integration-20261029` giữ cả luồng gián đoạn/đặt lại điền sẵn T4b và nhóm linh kiện lịch sử chỉ đọc T3c; conflict chỉ ở `docs/CONTEXT.md`. Focused và full gate đã chạy; chưa push, chưa release, signed-in E2E, Browser và Backend DEV CHƯA KIỂM CHỨNG. Chi tiết `docs/PLATFORM-FIRST-WEB-INTEGRATION-REVIEW.md`.
 ## 9. Nhật ký cập nhật context
+- 2026-12-17 16:57 (UTC+7) | Codex | foxonworld/fixhome-sm-v2-1712-web | Hàng đợi matching và màn hồ sơ/đơn quản lý chặn gửi trùng khi trạng thái đổi.
 - 2026-12-16 18:46 (UTC+7) | hoangtruong01 | hoang_help | Khách trả lời báo trễ trên web: đợi thêm, chọn thợ khác, huỷ không mất phí, huỷ cả lượt nhiều thiết bị; chưa chạy test, chưa UAT.
 - 2026-12-16 18:41 (UTC+7) | hoangtruong01 | hoang_help | Hiện báo trễ và giờ khách đợi cho SM, ẩn nhả đơn lẻ trong lượt nhiều thiết bị, nhãn thông báo lượt cần kiểm tra; chưa UAT.
 - 2026-12-16 16:47 (UTC+7) | hoangtruong01 | hoang_help | Khoá thao tác SM theo workbench và lượt phân công đã xác nhận, huỷ đơn kèm ảnh chụp trạng thái, thông báo hồ sơ hỗ trợ mở đúng đơn; chưa UAT.
@@ -639,4 +641,3 @@ Role trong web là enum viết hoa `UserRole`; `auth.store` đổi role viết t
 - 2026-11-30 10:14 (UTC+7) | Lạc Vỹ | LacVy | Sửa skeleton bảng không khớp cột ở Bảo hành Console, sửa skeleton bị giật khi đổi tab ở Linh kiện cần trả của thợ và bổ sung unit test
 - 2026-11-30 09:12 (UTC+7) | Lạc Vỹ | LacVy | Đồng bộ và thu gọn UI chi tiết bảo hành Khách hàng & Kỹ thuật viên, thêm ảnh badge bảo hành 3D và làm gọn cột tiến trình
 - 2026-11-29 23:20 (UTC+7) | Lạc Vỹ | LacVy | Thiết kế lại giao diện modal thanh toán đơn hàng và hộp thoại chọn voucher cho Khách hàng
-- 2026-11-29 22:58 (UTC+7) | Lạc Vỹ | LacVy | Chỉnh tỷ lệ ảnh ở khung báo giá dự kiến của Kỹ thuật viên cho đồng bộ với giao diện Khách hàng
