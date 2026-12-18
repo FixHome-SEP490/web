@@ -326,7 +326,7 @@ describe('SupportDetailPage for a complaint', () => {
     expect(wrapper.text()).toContain('Nhận xử lý để phụ trách hồ sơ.');
     expect(wrapper.find('[data-testid="replacement-panel"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="escalate-incident"]').exists()).toBe(false);
-    expect(button(wrapper, 'Nhận xử lý yêu cầu này')).toBeDefined();
+    expect(button(wrapper, 'Nhận phụ trách')).toBeDefined();
     expect(apiClientMock.post).not.toHaveBeenCalled();
   });
 
@@ -501,7 +501,7 @@ describe('SupportDetailPage for a complaint', () => {
         expect(wrapper.text()).toContain('Chỉ xem');
         expect(wrapper.find('a[href="https://example.test/evidence.jpg"]').exists()).toBe(true);
         expect(wrapper.findAll('form, textarea, input, select')).toHaveLength(0);
-        for (const label of ['Nhận xử lý yêu cầu này', 'Giữ đơn không tự hoàn tất', 'Kiểm tra lại hoàn tất đơn', 'Xem đối soát tiền mặt']) {
+        for (const label of ['Nhận phụ trách', 'Giữ đơn không tự hoàn tất', 'Kiểm tra lại hoàn tất đơn', 'Xem đối soát tiền mặt']) {
           expect(button(wrapper, label)).toBeUndefined();
         }
         expect(wrapper.find('[data-testid="replacement-panel"]').exists()).toBe(false);
@@ -533,7 +533,7 @@ describe('SupportDetailPage for a complaint', () => {
     try {
       expect(wrapper.text()).toContain('Thợ làm vỡ gạch');
       expect(wrapper.find('form').exists()).toBe(false);
-      expect(button(wrapper, 'Nhận xử lý yêu cầu này')).toBeUndefined();
+      expect(button(wrapper, 'Nhận phụ trách')).toBeUndefined();
       expect(button(wrapper, 'Giữ đơn không tự hoàn tất')).toBeUndefined();
       expect(apiClientMock.post).not.toHaveBeenCalled();
     } finally { wrapper.unmount(); }
@@ -604,7 +604,7 @@ describe('SupportDetailPage for a complaint', () => {
     const wrapper = await mountPage();
     let resolveClaim!: (value: unknown) => void;
     apiClientMock.post.mockImplementationOnce(() => new Promise(resolve => { resolveClaim = resolve; }));
-    await button(wrapper, 'Nhận xử lý yêu cầu này')!.trigger('click');
+    await button(wrapper, 'Nhận phụ trách')!.trigger('click');
     apiClientMock.get.mockResolvedValueOnce(envelope(baseCase({ id: 'case-2', reason: 'Hồ sơ đang xem' })));
     await wrapper.getComponent(SupportDetailPage).vm.$router.push('/console/support/case-2');
     await flushPromises();
@@ -622,7 +622,7 @@ describe('SupportDetailPage for a complaint', () => {
     const text = wrapper.text();
     expect(text).toContain('Cần xử lý ngay');
     expect(text).toContain('Quá hạn phản hồi');
-    expect(text).toContain('Nhận xử lý yêu cầu này');
+    expect(text).toContain('Nhận phụ trách');
     expect(text).not.toContain('Giữ đơn không tự hoàn tất');
     wrapper.unmount();
     const claimed = await mountPage(claimedCase());
@@ -651,11 +651,11 @@ describe('SupportDetailPage for a complaint', () => {
   it('takes the case and toggles the hold through the Backend', async () => {
     const wrapper = await mountPage();
     apiClientMock.post.mockResolvedValueOnce(envelope(baseCase({ status: 'in_review', assignedManagerId: 'sm-1' })));
-    await button(wrapper, 'Nhận xử lý yêu cầu này')!.trigger('click');
+    await button(wrapper, 'Nhận phụ trách')!.trigger('click');
     await flushPromises();
     expect(apiClientMock.post).toHaveBeenCalledWith('/support/cases/case-1/review');
     expect(wrapper.text()).toContain('Bạn đã nhận xử lý yêu cầu này');
-    expect(button(wrapper, 'Nhận xử lý yêu cầu này')).toBeUndefined();
+    expect(button(wrapper, 'Nhận phụ trách')).toBeUndefined();
 
     await wrapper.get('button[aria-haspopup="menu"]').trigger('click');
     apiClientMock.post.mockResolvedValueOnce(envelope(claimedCase({ holdCompletion: true })));

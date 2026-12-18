@@ -377,6 +377,21 @@ const isReplacementCase = computed(() => canManage.value && !!supportCase.value?
   supportCase.value.caseType === 'technician_replacement'
   || (supportCase.value.caseType === 'mid_job_interruption' && supportCase.value.requestIntent === 'stop_or_replace')
 ));
+const showReplacementPanel = computed(() => isReplacementCase.value && !isTerminal.value && !!workbench.value
+  && !stopRecorded.value && !awaitingAdmin.value && workbench.value.nextAction !== 'CLAIM');
+/**
+ * "Bước tiếp theo": the one primary action of the next step (table D), shown only when its target is on the page.
+ * CONTACT_CUSTOMER, TRACK_REBOOK, ADMIN_REVIEW, READ_ONLY and CLOSED have no primary button of their own here.
+ */
+const nextStepCta = computed<'claim' | 'resolve' | 'replacement' | 'escalate' | null>(() => {
+  const action = workbench.value?.nextAction;
+  if (action === 'CLAIM') return canClaim.value ? 'claim' : null;
+  if (action === 'REVIEW') return canResolveNormally.value ? 'resolve' : canEscalateIncident.value ? 'escalate' : null;
+  if (action === 'CHECK_REPLACEMENT') return showReplacementPanel.value ? 'replacement' : null;
+  if (action === 'ESCALATE') return canEscalateIncident.value ? 'escalate' : null;
+  return null;
+});
+const nextStepLinkClass = 'inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-brand-600 px-4 font-medium text-white hover:bg-brand-700 focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2 sm:w-auto';
 async function onReplacementDone(message: string) {
   const id = supportCase.value?.id;
   if (!id) return;
@@ -833,16 +848,6 @@ watch([caseId, principal], ([id]) => {
 
           <!-- Header Actions -->
           <div class="flex flex-wrap items-center gap-2 self-start lg:self-auto">
-            <FhButton
-              v-if="canClaim"
-              size="sm"
-              :loading="actionBusy"
-              :disabled="!writeReady || actionBusy || replacementLocked || responsibilitySubmitting"
-              @click="startReview"
-            >
-              Nhận xử lý yêu cầu này
-            </FhButton>
-
             <ConsoleMoreMenu
               v-if="canHold || (canReadOrder && supportCase.serviceOrderId && !workbench) || (canManage && isCashCase(supportCase.caseType))"
               show-label
@@ -867,7 +872,19 @@ watch([caseId, principal], ([id]) => {
           </div>
         </div>
         <SupportWorkbenchPanel v-if="workbench" :row="supportCase" :workbench="workbench"
-          :refreshing="workbenchPending" @refresh="refreshRebookProgress" />
+          :refreshing="workbenchPending" @refresh="refreshRebookProgress">
+          <template #cta>
+            <!-- One primary action per next step (table D). Never a resolve-interruption command here. -->
+            <FhButton v-if="nextStepCta === 'claim'" data-testid="next-step-claim" class="w-full sm:w-auto"
+              :loading="actionBusy" :disabled="!writeReady || actionBusy || replacementLocked || responsibilitySubmitting"
+              @click="startReview">
+              Nhận phụ trách
+            </FhButton>
+            <a v-else-if="nextStepCta === 'resolve'" href="#case-resolve" data-testid="next-step-resolve" :class="nextStepLinkClass">Ghi nhận kết quả</a>
+            <a v-else-if="nextStepCta === 'replacement'" href="#case-replacement" data-testid="next-step-replacement" :class="nextStepLinkClass">Xem phương án dừng sửa / đổi thợ</a>
+            <a v-else-if="nextStepCta === 'escalate'" href="#case-escalate" data-testid="next-step-escalate" :class="nextStepLinkClass">Chuyển quản trị viên</a>
+          </template>
+        </SupportWorkbenchPanel>
         <p v-else-if="workbenchPending" class="mt-3 text-sm text-ink-600" role="status">Đang kiểm tra thông tin xử lý…</p>
         <div v-else-if="workbenchFailed" class="mt-3 flex flex-wrap items-center gap-x-3 text-sm text-ink-700" role="status">
           Chưa đối chiếu được thông tin bổ sung. Chỉ dùng điều kiện xử lý đã xác minh.
@@ -896,8 +913,8 @@ watch([caseId, principal], ([id]) => {
       </Transition>
 
       <!-- Replacement Action Panel -->
+      <div v-if="showReplacementPanel" id="case-replacement" tabindex="-1" class="scroll-mt-24 focus:outline-none">
       <TechnicianReplacementPanel
-        v-if="isReplacementCase && !isTerminal && !!workbench && !stopRecorded && !awaitingAdmin && workbench.nextAction !== 'CLAIM'"
         :key="supportCase.id"
         :support-case="supportCase"
         :disabled="resolutionNeedsReload || workbenchPending || actionBusy || responsibilitySubmitting || submitting || showConfirm || !!resolutionRetry"
@@ -905,8 +922,9 @@ watch([caseId, principal], ([id]) => {
         @refresh="loadCase(caseId)"
         @done="onReplacementDone"
       />
+      </div>
 
-      <form v-if="canEscalateIncident" class="space-y-3 rounded-2xl border border-ink-100 bg-white p-4 shadow-xs sm:p-6"
+      <form v-if="canEscalateIncident" id="case-escalate" tabindex="-1" class="scroll-mt-24 space-y-3 rounded-2xl border border-ink-100 bg-white p-4 shadow-xs sm:p-6"
         data-testid="escalate-incident" @submit.prevent="submitIncidentEscalation">
         <h2 class="text-base font-semibold text-ink-900">Chuyển quản trị viên</h2>
         <p class="text-sm text-ink-700">Hồ sơ vẫn do bạn phụ trách. Giữ nguyên đơn, khoản tiền và kết luận trách nhiệm.</p>
@@ -1342,7 +1360,9 @@ watch([caseId, principal], ([id]) => {
       <!-- Section G: Ghi nhận kết quả (Form cho Service Manager khi chưa hoàn tất; không dùng cho case đổi thợ/dừng sửa) -->
       <div
         v-if="canResolveNormally"
-        class="rounded-2xl border border-slate-100 bg-white p-4 shadow-xs sm:p-6"
+        id="case-resolve"
+        tabindex="-1"
+        class="scroll-mt-24 rounded-2xl border border-slate-100 bg-white p-4 shadow-xs focus:outline-none sm:p-6"
       >
         <div class="mb-4 flex items-center gap-3">
           <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
