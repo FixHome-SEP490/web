@@ -27,6 +27,7 @@ import SupportCaseCode from '../../components/support/SupportCaseCode.vue';
 import SupportEvidenceGallery from '../../components/support/SupportEvidenceGallery.vue';
 import TechnicianReplacementPanel from '../../components/console/TechnicianReplacementPanel.vue';
 import RebookProposalPanel from '../../components/console/RebookProposalPanel.vue';
+import ContactAttemptsPanel from '../../components/console/ContactAttemptsPanel.vue';
 import GroupStopIncidentsPanel from '../../components/console/GroupStopIncidentsPanel.vue';
 import StoppedWorkFinancePanel from '../../components/console/StoppedWorkFinancePanel.vue';
 import ConsolePageHeader from '../../components/console/ConsolePageHeader.vue';
@@ -441,6 +442,17 @@ async function onReplacementDone(message: string) {
   if (!id) return;
   await loadCase(id);
   if (supportCase.value?.id === id && caseId.value === id) successMessage.value = message;
+}
+
+/** C05: the owner of an open case notes calls; the server checks ownership again. */
+const canRecordContact = computed(() => canManage.value && !isTerminal.value && !!auth.user?.id
+  && supportCase.value?.assignedManagerId === auth.user.id && !!workbench.value);
+/** C05: the case version did not move; only the workbench (log and reminder) is read again. */
+async function onContactRecorded(message: string) {
+  const row = supportCase.value;
+  if (!row) return;
+  await loadWorkbench(row, true);
+  if (supportCase.value === row) successMessage.value = message;
 }
 
 /** B01/B03: the command wrote; read the case again on screen, then say what happened. */
@@ -1526,6 +1538,18 @@ watch([caseId, principal], ([id]) => {
           </div>
         </form>
       </div>
+
+      <!-- C05: the case owner's call log and callback reminder (internal). -->
+      <ContactAttemptsPanel
+        v-if="canReadWorkbench && workbench"
+        :workbench="workbench"
+        :has-technician="!!supportCase.technicianId"
+        :can-record="canRecordContact && !resolutionNeedsReload"
+        :current-user-id="auth.user?.id ?? null"
+        :disabled="workbenchPending || resolutionNeedsReload || actionBusy"
+        @conflict="onWriteConflict(supportCase.id)"
+        @done="onContactRecorded"
+      />
 
       <!-- Confirm Dialog -->
       <FhConfirmDialog

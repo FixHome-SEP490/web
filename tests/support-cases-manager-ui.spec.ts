@@ -196,7 +196,7 @@ describe('SupportDetailPage for a complaint', () => {
       expect(wrapper.text()).toContain(label);
     }
     expect(wrapper.find('[data-testid="replacement-panel"]').exists()).toBe(false);
-    expect(wrapper.find('select').exists()).toBe(false);
+    expect(wrapper.find('select:not([data-testid="contact-outcome"])').exists()).toBe(false);
     expect(wrapper.find('a[href="/console/orders/order-1"]').exists()).toBe(true);
     const form = wrapper.get('[data-testid="escalate-incident"]');
     const reason = 'Chuyển quản trị viên kiểm tra biên nhận.';

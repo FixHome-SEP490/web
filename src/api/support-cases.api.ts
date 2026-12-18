@@ -172,6 +172,32 @@ export interface WorkbenchRebookProposal {
 
 export type CloseRebookOutcome = 'REBOOKED' | 'NOT_REBOOKED';
 
+export const CONTACT_PARTIES = ['customer', 'technician'] as const;
+export type ContactParty = typeof CONTACT_PARTIES[number];
+export const CONTACT_OUTCOMES = ['REACHED', 'NO_ANSWER', 'BUSY', 'WRONG_NUMBER', 'CALLBACK_REQUESTED'] as const;
+export type ContactOutcome = typeof CONTACT_OUTCOMES[number];
+
+/** C05 (Backend bf750fe): one call the case owner noted. Internal: the customer and the technician never see it. */
+export interface SupportContactAttempt {
+  id: string;
+  party: ContactParty;
+  outcome: ContactOutcome;
+  callbackAt: string | null;
+  note: string | null;
+  /** User id of the manager who noted it. */
+  recordedBy: string;
+  recordedAt: string;
+}
+
+export interface RecordContactAttemptPayload {
+  commandId: string;
+  party: ContactParty;
+  outcome: ContactOutcome;
+  /** Required exactly with CALLBACK_REQUESTED: in the future, at most 14 days ahead (the server checks). */
+  callbackAt?: string;
+  note?: string;
+}
+
 export interface SupportCommandBase {
   /** UUID v4, one per command; the same id on a retry of the same content. */
   commandId: string;
@@ -303,6 +329,12 @@ export interface SupportWorkbench {
   canProposeRebook: boolean;
   canWithdrawProposal: boolean;
   canCloseRebook: boolean;
+  /** C05: the 20 latest calls, newest first. Missing on older servers: none. */
+  contactAttempts: SupportContactAttempt[];
+  /** C05: the earliest promised callback still in force; null once closed. */
+  nextCallbackAt: string | null;
+  /** C05: a reminder label only, nothing happens on its own. */
+  callbackOverdue: boolean;
   rebook: {
     state: typeof REBOOK_STATES[number];
     targetServiceOrderId: string | null;
@@ -873,6 +905,7 @@ function normalizeWorkbench(payload: unknown, row: SupportCaseDetail): SupportWo
     evidenceCount: payload.evidenceCount, stopState, verifiedStop: payload.verifiedStop,
     nextAction, reason: requiredString(payload.reason, message), canEscalate: payload.canEscalate,
     ...workbenchRebookConsent(payload),
+    ...workbenchContacts(payload),
     rebook: { state, bookingId, visitGroupId, status, targetServiceOrderId },
   };
 }
@@ -889,6 +922,25 @@ function workbenchRebookConsent(payload: Record<string, unknown>) {
     canWithdrawProposal: payload.canWithdrawProposal === true && status === 'PENDING',
     canCloseRebook: payload.canCloseRebook === true && (status === 'ACCEPTED' || status === 'DECLINED'),
   };
+}
+
+/** C05: rows this build cannot read are left out instead of failing the whole workbench. */
+function workbenchContacts(payload: Record<string, unknown>) {
+  const rows = Array.isArray(payload.contactAttempts) ? payload.contactAttempts : [];
+  const contactAttempts: SupportContactAttempt[] = [];
+  for (const raw of rows.slice(0, 20)) {
+    if (!isRecord(raw) || typeof raw.id !== 'string' || !SAFE_ID.test(raw.id)
+      || !(CONTACT_PARTIES as readonly unknown[]).includes(raw.party) || !(CONTACT_OUTCOMES as readonly unknown[]).includes(raw.outcome)
+      || typeof raw.recordedBy !== 'string' || !validDate(raw.recordedAt)) continue;
+    contactAttempts.push({
+      id: raw.id, party: raw.party as ContactParty, outcome: raw.outcome as ContactOutcome,
+      callbackAt: raw.outcome === 'CALLBACK_REQUESTED' && validDate(raw.callbackAt) ? raw.callbackAt : null,
+      note: typeof raw.note === 'string' && raw.note.trim() ? raw.note.trim() : null,
+      recordedBy: raw.recordedBy, recordedAt: raw.recordedAt,
+    });
+  }
+  const nextCallbackAt = validDate(payload.nextCallbackAt) ? payload.nextCallbackAt : null;
+  return { contactAttempts, nextCallbackAt, callbackOverdue: !!nextCallbackAt && payload.callbackOverdue === true };
 }
 
 function assertCommandBase(command: SupportCommandBase): void {
@@ -1172,6 +1224,24 @@ export const supportCasesApi = {
     const publicNote = assertPublicText(command.publicNote, 10);
     return postStaffCommand(`/support/cases/${encodeURIComponent(assertId(id))}/close-rebook`,
       { commandId: command.commandId, expectedVersion: command.expectedVersion, outcome: command.outcome, publicNote });
+  },
+
+  /**
+   * C05: the case owner notes one call. No expectedVersion: the case version does not move, so other open forms keep
+   * working. The same commandId with the same content answers the first receipt.
+   */
+  async recordContactAttempt(id: string, payload: RecordContactAttemptPayload): Promise<SupportCommandReceipt> {
+    const note = typeof payload?.note === 'string' ? payload.note.trim() : '';
+    const callback = payload?.outcome === 'CALLBACK_REQUESTED';
+    if (!isUuidV4(payload?.commandId) || !CONTACT_PARTIES.includes(payload.party) || !CONTACT_OUTCOMES.includes(payload.outcome)
+      || note.length > 500 || (callback ? !validDate(payload.callbackAt) : payload.callbackAt !== undefined)) {
+      invalid('Invalid contact attempt.');
+    }
+    const body = { commandId: payload.commandId, party: payload.party, outcome: payload.outcome,
+      ...(callback ? { callbackAt: new Date(payload.callbackAt!).toISOString() } : {}), ...(note ? { note } : {}) };
+    const response = await apiClient.post<unknown>(`/support/cases/${encodeURIComponent(assertId(id))}/contact-attempts`, body);
+    const envelope = unwrapEnvelope(response.data, 'Backend returned an invalid command receipt.');
+    return normalizeSupportReceipt(envelope.data, payload.commandId, envelope.meta);
   },
 
   /** B01: expectedVersion is the proposal's version. */

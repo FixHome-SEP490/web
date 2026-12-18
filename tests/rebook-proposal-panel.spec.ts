@@ -23,6 +23,7 @@ const workbench = (over: Partial<SupportWorkbench> = {}): SupportWorkbench => ({
   serviceName: null, scheduledAt: null, etaUpdatedAt: null, etaSeconds: null, evidenceCount: 0, stopState: 'NONE',
   verifiedStop: false, nextAction: 'REVIEW', reason: 'x', canEscalate: false,
   rebookProposal: null, rebookServiceOrderId: null, canProposeRebook: false, canWithdrawProposal: false, canCloseRebook: false,
+  contactAttempts: [], nextCallbackAt: null, callbackOverdue: false,
   rebook: { state: 'NOT_APPLICABLE', targetServiceOrderId: null, bookingId: null, visitGroupId: null, status: null },
   ...over,
 });
