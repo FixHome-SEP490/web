@@ -53,7 +53,8 @@ describe('delayDraftErrors', () => {
 
 describe('DelayReportDialog', () => {
   const current = { id: 'cur', code: 'CUR', status: 'UNDER_REPAIR' as const, visitGroupId: null };
-  const nextJob = { ...job('next'), status: 'ACCEPTED', scheduledAt: '2026-12-18T05:00:00.000Z', addressSummary: 'Q1' };
+  // Shaped like a real /service-orders/my row: the order normalizer needs status and paymentStatus.
+  const nextJob = { ...job('next'), status: 'ACCEPTED', paymentStatus: 'pending', scheduledAt: '2026-12-18T05:00:00.000Z', addressSummary: 'Q1' };
 
   beforeEach(() => {
     vi.resetAllMocks();

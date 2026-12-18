@@ -82,7 +82,7 @@ describe('candidate ETA and nearby map', () => {
     expect(wrapper.findAll('[data-testid="select-technician-btn"]')).toHaveLength(0);
 
     await wrapper.get('[data-testid="nearby-chip-a"]').trigger('click');
-    expect(wrapper.get('[data-testid="nearby-focused-card"]').text()).toContain('4,8/5 · 12 lượt đánh giá · khoảng 12 phút · 5 năm kinh nghiệm');
+    expect(wrapper.get('[data-testid="nearby-focused-card"]').text()).toContain('4.8/5 · 12 lượt đánh giá · khoảng 12 phút · 5 năm kinh nghiệm');
     await wrapper.get('[data-testid="nearby-focused-pick"]').trigger('click');
     expect(wrapper.get('[data-testid="nearby-focused-pick"]').text()).toBe('Bỏ chọn');
 
