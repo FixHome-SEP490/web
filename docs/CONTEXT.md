@@ -1,6 +1,6 @@
 # Context repo web — FixHome
 
-> Cập nhật lần cuối: 2026-12-17 16:57 (UTC+7) · Người cập nhật (git): Codex · Nhánh: foxonworld/fixhome-sm-v2-1712-web
+> Cập nhật lần cuối: 2026-12-18 13:24 (UTC+7) · Người cập nhật (git): hoangtruong01 · Nhánh: hoang_booking_sync
 ## 0. Quy tắc cập nhật file này (bắt buộc)
 
 File này là nguồn ngữ cảnh chung của repo cho cả dev lẫn AI agent. Đọc trước khi làm bất kỳ việc gì trong repo. Bốn repo `ai-service`, `backend`, `web`, `mobile` dùng chung một bộ quy tắc này; test `tests/context-doc.spec.ts` kiểm tra định dạng mỗi lần chạy `npm test` và trong CI, sai quy tắc là CI đỏ.
@@ -88,6 +88,8 @@ Luật nghiệp vụ gốc nằm ở tài liệu dự án (bản chính thức c
 - R4 thêm hàng đợi điều phối tại `/console/matching`. Dashboard dẫn tới nhóm đang chờ khi có quyền `booking:read_all`. Mỗi nhóm thiết bị chiếm một dòng trong hàng đợi, còn bộ đếm Dashboard vẫn tính từng booking. R4.42 thêm nút "Mời kỹ thuật viên" chỉ khi có `booking:read_all` và `assignment:override` cùng `dispatchCapability.allowed=true`; hộp xác nhận bắt buộc lý do 5–500 ký tự, cảnh báo lời mời tự động đang chờ sẽ bị thay thế, và phân biệt lời mời SM đang chờ thợ nhận việc với lời mời đã tạo đơn sửa chữa.
 - R3 thêm mục Tra cứu cho SM với `/console/directory/technicians` và `/console/directory/customers`. Chỉ hiển thị liên hệ đã che và liên kết được cấp quyền. Tab ẩn hoặc phiên đổi sẽ dọn dữ liệu cũ trước lần đọc mới.
 - Đăng ký kỹ thuật viên: giới hạn kinh nghiệm theo tuổi Việt Nam và ngày sinh hồ sơ KYC; nhãn kinh nghiệm tổng thể độc lập tay nghề từng dịch vụ; cam kết chủ động tại bước cá nhân và gửi hồ sơ (phiên bản 2026-12-11). Điểm khởi tạo 5,0 chỉ hiển thị cho thợ được duyệt, đang hoạt động và chưa có đánh giá thật; không thay đổi xếp hạng.
+### Đồng bộ đặt lịch với mobile (18/12/2026, nhánh `hoang_booking_sync`)
+- Phát sinh (api): `ordersApi.getExtraLaborOptions` đọc `GET /service-orders/:id/extra-labor-options`. Dòng phát sinh chỉ là tiền công; dòng dịch vụ có giá sẵn gửi `serviceId`, `variantCode`, `quantity`, server tự điền tên và giá, trả `priceSource` `catalog`/`custom` và `scopeSnapshot`. Không còn gửi `parts_equipment` (backend từ chối từ trước). Ảnh phát sinh tải bằng `ordersApi.uploadEvidenceAdditional` (`POST /service-orders/:id/evidence`, `type=additional`).
 ### Dashboard vận hành, tài liệu KYC và duyệt hồ sơ (13/12/2026)
 
 - `/console` cho SM/Admin đọc `GET /dashboard/operations`: 4 KPI, biểu đồ đơn 7/14/30 ngày, donut trạng thái, "Đơn hàng gần đây" tối đa 6 dòng và "Cần xử lý"; trường vắng được ẩn hoặc báo chưa có dữ liệu, tùy khối. Khoá đệm gồm user id, role và quyền đã sắp xếp, nên đổi tài khoản/quyền làm mới phiên đọc; 401/403, ẩn tab hoặc phản hồi đến muộn thì xoá số cũ và không hiện dữ liệu của người khác. `registerConsoleDashboardRefreshHandler` thay lần đọc đang chạy khi cache báo đổi.
@@ -602,6 +604,7 @@ Console Service Manager: hàng đợi matching và màn hồ sơ/đơn giữ ph�
 - Admin voucher DRAFT/PUBLISHED/PAUSED/ARCHIVED và Web tương ứng vẫn cần migration Backend mới, review RLS/quyền truy cập và kiểm thử thật. Không bỏ guard để mở tính năng. Vẫn chưa xác minh checkout voucher bằng tài khoản thật, ảnh riêng tư trên DEV hay E2E toàn VisitGroup.
 - Tích hợp Web T4b + T3c trên nhánh `foxonworld/fixhome-platform-first-web-integration-20261029` giữ cả luồng gián đoạn/đặt lại điền sẵn T4b và nhóm linh kiện lịch sử chỉ đọc T3c; conflict chỉ ở `docs/CONTEXT.md`. Focused và full gate đã chạy; chưa push, chưa release, signed-in E2E, Browser và Backend DEV CHƯA KIỂM CHỨNG. Chi tiết `docs/PLATFORM-FIRST-WEB-INTEGRATION-REVIEW.md`.
 ## 9. Nhật ký cập nhật context
+- 2026-12-18 13:24 (UTC+7) | hoangtruong01 | hoang_booking_sync | Thêm hợp đồng phát sinh như mobile: lấy dịch vụ có giá sẵn, gửi serviceId/variantCode, bỏ dòng linh kiện, ảnh phát sinh là bằng chứng của đơn; chưa chạy vitest.
 - 2026-12-17 16:57 (UTC+7) | Codex | foxonworld/fixhome-sm-v2-1712-web | Hàng đợi matching và màn hồ sơ/đơn quản lý chặn gửi trùng khi trạng thái đổi.
 - 2026-12-16 18:46 (UTC+7) | hoangtruong01 | hoang_help | Khách trả lời báo trễ trên web: đợi thêm, chọn thợ khác, huỷ không mất phí, huỷ cả lượt nhiều thiết bị; chưa chạy test, chưa UAT.
 - 2026-12-16 18:41 (UTC+7) | hoangtruong01 | hoang_help | Hiện báo trễ và giờ khách đợi cho SM, ẩn nhả đơn lẻ trong lượt nhiều thiết bị, nhãn thông báo lượt cần kiểm tra; chưa UAT.
@@ -641,4 +644,3 @@ Console Service Manager: hàng đợi matching và màn hồ sơ/đơn giữ ph�
 - 2026-11-30 14:17 (UTC+7) | Lạc Vỹ | LacVy | Tinh gọn UI chi tiết bảo hành Console sang bố cục 2 cột, bỏ lặp chữ và sửa lỗi timeline khi SM từ chối trên cả Console lẫn Khách hàng
 - 2026-11-30 10:14 (UTC+7) | Lạc Vỹ | LacVy | Sửa skeleton bảng không khớp cột ở Bảo hành Console, sửa skeleton bị giật khi đổi tab ở Linh kiện cần trả của thợ và bổ sung unit test
 - 2026-11-30 09:12 (UTC+7) | Lạc Vỹ | LacVy | Đồng bộ và thu gọn UI chi tiết bảo hành Khách hàng & Kỹ thuật viên, thêm ảnh badge bảo hành 3D và làm gọn cột tiến trình
-- 2026-11-29 23:20 (UTC+7) | Lạc Vỹ | LacVy | Thiết kế lại giao diện modal thanh toán đơn hàng và hộp thoại chọn voucher cho Khách hàng

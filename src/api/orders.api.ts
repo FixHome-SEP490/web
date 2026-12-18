@@ -282,7 +282,35 @@ export interface AdditionalCostRecord {
     partSource?: 'fixhome' | 'technician' | 'external' | null;
     partCatalogId?: string | null;
     partNameSnapshot?: string | null;
+    /** Set by the server: `catalog` when the line is a FixHome listed service, `custom` when the technician typed the price. */
+    priceSource?: ExtraCostPriceSource | null;
+    serviceId?: string | null;
+    variantCode?: string | null;
+    /** What the listed price covers, frozen when the line was proposed. */
+    scopeSnapshot?: string | null;
   }[];
+}
+
+export type ExtraCostPriceSource = 'catalog' | 'custom';
+
+/** A FixHome listed service the technician may add as extra work (GET /service-orders/:id/extra-labor-options). */
+export interface ExtraLaborOption {
+  serviceId: string;
+  serviceName: string;
+  variantCode: string | null;
+  scopeVi: string | null;
+  laborPriceVnd: number;
+  warrantyDays: number;
+}
+
+/** One extra-work line as the technician sends it. A line with `serviceId` is a listed service: the server sets its name and price. */
+export interface ExtraCostItemPayload {
+  description: string;
+  quantity: number;
+  unitPrice: number;
+  warrantyDays?: number | null;
+  serviceId?: string | null;
+  variantCode?: string | null;
 }
 
 export interface CancellationRecord {
@@ -596,7 +624,53 @@ function normalizeAdditionalCost(rec: AdditionalCostRecord): AdditionalCostRecor
       partSource: item.partSource || null,
       partCatalogId: item.partCatalogId || null,
       partNameSnapshot: item.partNameSnapshot || null,
+      priceSource: item.priceSource === 'catalog' || item.priceSource === 'custom' ? item.priceSource : null,
+      serviceId: item.serviceId || null,
+      variantCode: item.variantCode || null,
+      scopeSnapshot: item.scopeSnapshot || null,
     })),
+  };
+}
+
+/**
+ * Body for creating or revising extra work. Only labor lines: the backend refuses parts lines ("Chỉ báo giá tiền
+ * công…"), parts are agreed directly with the technician outside FixHome.
+ */
+export function extraCostRequestBody(body: { reason: string; items: ExtraCostItemPayload[]; evidenceUrls?: string[] }): Record<string, unknown> {
+  const payload: Record<string, unknown> = {
+    reason: body.reason.trim(),
+    items: body.items.map((item) => {
+      const quantity = Math.max(1, Math.round(Number(item.quantity) || 1));
+      if (item.serviceId) {
+        // Listed service: the server takes name, price and warranty from the option and refuses a mismatch.
+        return { type: 'labor', serviceId: item.serviceId, ...(item.variantCode ? { variantCode: item.variantCode } : {}), quantity };
+      }
+      return {
+        type: 'labor',
+        description: item.description.trim(),
+        quantity,
+        unitPrice: Math.max(0, Math.round(Number(item.unitPrice) || 0)),
+        // Left out, the server uses the technician's default labor warranty.
+        ...(item.warrantyDays != null ? { warrantyDays: Math.max(0, Math.round(Number(item.warrantyDays))) } : {}),
+      };
+    }),
+  };
+  if (body.evidenceUrls && body.evidenceUrls.length > 0) payload.evidenceUrls = body.evidenceUrls;
+  return payload;
+}
+
+function normalizeExtraLaborOption(row: Record<string, unknown>): ExtraLaborOption | null {
+  const serviceId = typeof row?.serviceId === 'string' ? row.serviceId : '';
+  const serviceName = typeof row?.serviceName === 'string' ? row.serviceName : '';
+  const price = Number(row?.laborPriceVnd);
+  if (!serviceId || !serviceName || !Number.isFinite(price)) return null;
+  return {
+    serviceId,
+    serviceName,
+    variantCode: typeof row.variantCode === 'string' && row.variantCode ? row.variantCode : null,
+    scopeVi: typeof row.scopeVi === 'string' && row.scopeVi ? row.scopeVi : null,
+    laborPriceVnd: price,
+    warrantyDays: Number.isFinite(Number(row.warrantyDays)) ? Number(row.warrantyDays) : 0,
   };
 }
 
@@ -812,6 +886,20 @@ export const ordersApi = {
     return (res.data?.data || res.data || {}) as Record<string, unknown>;
   },
 
+  /**
+   * An extra-work photo: stored as ADDITIONAL evidence of this order. The extra-work request accepts only photos of
+   * this order uploaded by this technician, so the public /media/upload must not be used for it.
+   */
+  async uploadEvidenceAdditional(orderId: string, file: File): Promise<{ id: string }> {
+    const form = new FormData();
+    form.append('file', file);
+    form.append('type', 'additional');
+    const res = await apiClient.post<ApiResponse<{ id?: string }>>(`/service-orders/${orderId}/evidence`, form, { headers: { 'Content-Type': 'multipart/form-data' } });
+    const id = (res.data?.data as { id?: string } | undefined)?.id;
+    if (typeof id !== 'string' || !id) throw new Error('Không nhận được mã ảnh vừa tải lên.');
+    return { id };
+  },
+
   async getEvidence(orderId: string, scope?: StaffKycRequestScope): Promise<OrderEvidenceRecord[]> {
     const config = scope ? staffKycRequestConfig(scope) : undefined;
     const res = await apiClient.get<ApiResponse<OrderEvidenceRecord[]>>(`/service-orders/${orderId}/evidence`, config);
@@ -913,51 +1001,18 @@ export const ordersApi = {
     return res.data.data.map(normalizeAdditionalCost);
   },
 
+  /** Listed services this technician may add as extra work on the order (verified skills only). */
+  async getExtraLaborOptions(orderId: string): Promise<ExtraLaborOption[]> {
+    const res = await apiClient.get<{ data: Record<string, unknown>[] }>(`/service-orders/${orderId}/extra-labor-options`);
+    const rows = Array.isArray(res.data?.data) ? res.data.data : [];
+    return rows.flatMap((row) => { const option = normalizeExtraLaborOption(row); return option ? [option] : []; });
+  },
+
   async createAdditionalCost(
     orderId: string,
-    body: {
-      reason: string;
-      items: QuotationItemPayload[];
-      evidenceUrls?: string[];
-    },
+    body: { reason: string; items: ExtraCostItemPayload[]; evidenceUrls?: string[] },
   ): Promise<AdditionalCostRecord> {
-    const payload: Record<string, unknown> = {
-      reason: body.reason.trim(),
-      items: body.items.map((item) => {
-        const isLabor = item.type === 'LABOR';
-        if (isLabor) {
-          return {
-            type: 'labor',
-            description: item.description.trim(),
-            quantity: Math.max(1, Math.round(Number(item.quantity) || 1)),
-            unitPrice: Math.max(0, Math.round(Number(item.unitPrice) || 0)),
-            // Left out, the server uses the technician's default labor warranty.
-            ...(item.warrantyDays != null ? { warrantyDays: Math.max(0, Math.round(Number(item.warrantyDays))) } : {}),
-          };
-        }
-        const partSource = item.partSource || 'technician';
-        const resItem: Record<string, unknown> = {
-          type: 'parts_equipment',
-          description: item.description.trim(),
-          quantity: Math.max(1, Math.round(Number(item.quantity) || 1)),
-          unitPrice: Math.max(0, Math.round(Number(item.unitPrice) || 0)),
-          partSource,
-          partNameSnapshot: (item.partNameSnapshot || item.description).trim(),
-        };
-        if (item.warrantyDays !== undefined && item.warrantyDays !== null) {
-          resItem.warrantyDays = Math.round(Number(item.warrantyDays));
-        }
-        return resItem;
-      }),
-    };
-    if (body.evidenceUrls && body.evidenceUrls.length > 0) {
-      payload.evidenceUrls = body.evidenceUrls;
-    }
-
-    const res = await apiClient.post<{ data: AdditionalCostRecord }>(
-      `/service-orders/${orderId}/additional-costs`,
-      payload,
-    );
+    const res = await apiClient.post<{ data: AdditionalCostRecord }>(`/service-orders/${orderId}/additional-costs`, extraCostRequestBody(body));
     return normalizeAdditionalCost(res.data.data);
   },
 
@@ -968,49 +1023,9 @@ export const ordersApi = {
 
   async reviseAdditionalCost(
     id: string,
-    body: {
-      reason: string;
-      items: QuotationItemPayload[];
-      evidenceUrls?: string[];
-    },
+    body: { reason: string; items: ExtraCostItemPayload[]; evidenceUrls?: string[] },
   ): Promise<AdditionalCostRecord> {
-    const payload: Record<string, unknown> = {
-      reason: body.reason.trim(),
-      items: body.items.map((item) => {
-        const isLabor = item.type === 'LABOR';
-        if (isLabor) {
-          return {
-            type: 'labor',
-            description: item.description.trim(),
-            quantity: Math.max(1, Math.round(Number(item.quantity) || 1)),
-            unitPrice: Math.max(0, Math.round(Number(item.unitPrice) || 0)),
-            // Left out, the server uses the technician's default labor warranty.
-            ...(item.warrantyDays != null ? { warrantyDays: Math.max(0, Math.round(Number(item.warrantyDays))) } : {}),
-          };
-        }
-        const partSource = item.partSource || 'technician';
-        const resItem: Record<string, unknown> = {
-          type: 'parts_equipment',
-          description: item.description.trim(),
-          quantity: Math.max(1, Math.round(Number(item.quantity) || 1)),
-          unitPrice: Math.max(0, Math.round(Number(item.unitPrice) || 0)),
-          partSource,
-          partNameSnapshot: (item.partNameSnapshot || item.description).trim(),
-        };
-        if (item.warrantyDays !== undefined && item.warrantyDays !== null) {
-          resItem.warrantyDays = Math.round(Number(item.warrantyDays));
-        }
-        return resItem;
-      }),
-    };
-    if (body.evidenceUrls && body.evidenceUrls.length > 0) {
-      payload.evidenceUrls = body.evidenceUrls;
-    }
-
-    const res = await apiClient.post<{ data: AdditionalCostRecord }>(
-      `/additional-costs/${id}/revise`,
-      payload,
-    );
+    const res = await apiClient.post<{ data: AdditionalCostRecord }>(`/additional-costs/${id}/revise`, extraCostRequestBody(body));
     return normalizeAdditionalCost(res.data.data);
   },
 
