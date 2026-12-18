@@ -55,6 +55,7 @@ import WarrantyClaimLink from '../../components/customer/WarrantyClaimLink.vue';
 import WarrantyClaimModal, { type ClaimableCoverage } from '../../components/customer/WarrantyClaimModal.vue';
 import CustomerDelayNoticeCard from '../../components/customer/CustomerDelayNoticeCard.vue';
 import LiveArrivalCard from '../../components/customer/LiveArrivalCard.vue';
+import ArrivalCheckInMap from '../../components/customer/ArrivalCheckInMap.vue';
 import { getServiceArtworkUrl } from '../../utils/service-presentation';
 import { isOpenClaim } from '../../utils/warranty-claim';
 import { vnDateString, vnDateTimeString, vnTimeString } from '../../utils/vn-time';
@@ -350,6 +351,14 @@ const showLiveArrival = computed(() =>
   && !!order.value
   && ['EN_ROUTE', 'en_route'].includes(String(order.value.status))
   && !order.value.arrivalVerified,
+);
+
+// As on Mobile: once the technician has checked in and until the repair starts, the customer sees where the check-in happened.
+const showArrivalCheckIn = computed(() =>
+  !workStopped.value
+  && !!order.value?.arrivalCheckIn
+  && order.value.arrivalVerified === true
+  && String(order.value.status).toUpperCase() === 'EN_ROUTE',
 );
 
 // PO 18/10/2026: the technician's position arrives live over the socket and
@@ -1403,6 +1412,13 @@ const parsedReview = computed(() => {
         :markers="trackingMarkers"
         @expand="showTrackingModal = true"
         @chat="handleChatWithTech"
+      />
+      <ArrivalCheckInMap
+        v-if="showArrivalCheckIn && order.arrivalCheckIn"
+        class="order-0 lg:col-start-1"
+        :destination="order.destination ?? null"
+        :check-in="order.arrivalCheckIn"
+        :radius-meters="order.geofenceRadiusMeters"
       />
       <!-- 1. Summary: what, where, when, who -->
       <section class="overflow-hidden order-0 lg:col-start-1 rounded-2xl bg-white border border-ink-200/75 shadow-(--shadow-e1) animate-slide-up-delay-1">

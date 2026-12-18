@@ -161,6 +161,8 @@ export interface DelayNoticeView {
 /** `source: 'estimate'` is a straight-line guess used when MapTiler could not answer: show it as "khoảng". */
 export interface OrderEta { seconds: number; distanceMeters: number | null; source: 'maptiler' | 'estimate'; updatedAt: string }
 export interface TravelSummary { distanceMeters: number; durationSeconds: number }
+/** Where the technician stood at the valid check-in; `distanceMeters` is the server's measure to the address, null when it had none. */
+export interface ArrivalCheckIn { lat: number; lng: number; accuracyMeters: number | null; distanceMeters: number | null; checkedInAt: string | null }
 export interface ServiceOrderItem {
   /** Only on the reported order, also inside a visit; null when an earlier technician sent it. */
   delayNotice?: DelayNoticeView | null;
@@ -206,6 +208,10 @@ export interface ServiceOrderItem {
   routeGeometry?: string | null;
   /** Fixed at the valid check-in: distance driven and time from setting out. */
   travelSummary?: TravelSummary | null;
+  /** The valid check-in, once the technician has arrived. */
+  arrivalCheckIn?: ArrivalCheckIn | null;
+  /** Radius of the valid check-in zone around the address, in metres. */
+  geofenceRadiusMeters?: number | null;
   technician?: {
     id: string;
     fullName: string;
@@ -608,6 +614,19 @@ function readTravelSummary(value: unknown): TravelSummary | null {
   return finiteNumber(row.distanceMeters) && finiteNumber(row.durationSeconds)
     ? { distanceMeters: row.distanceMeters, durationSeconds: row.durationSeconds } : null;
 }
+export function readArrivalCheckIn(value: unknown): ArrivalCheckIn | null {
+  if (!value || typeof value !== 'object') return null;
+  const row = value as Record<string, unknown>;
+  const lat = Number(row.lat), lng = Number(row.lng);
+  if (row.lat == null || row.lng == null || !Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  const num = (v: unknown) => (v == null || !Number.isFinite(Number(v)) ? null : Number(v));
+  return {
+    lat, lng,
+    accuracyMeters: num(row.accuracyMeters),
+    distanceMeters: num(row.distanceMeters),
+    checkedInAt: typeof row.checkedInAt === 'string' && row.checkedInAt ? row.checkedInAt : null,
+  };
+}
 
 function normalizeOrder(order: ServiceOrderItem): ServiceOrderItem {
   return { ...order, status: order.status.toUpperCase() as CanonicalOrderStatus,
@@ -618,6 +637,8 @@ function normalizeOrder(order: ServiceOrderItem): ServiceOrderItem {
     eta: readOrderEta(order.eta),
     routeGeometry: typeof order.routeGeometry === 'string' && order.routeGeometry ? order.routeGeometry : null,
     travelSummary: readTravelSummary(order.travelSummary),
+    arrivalCheckIn: readArrivalCheckIn(order.arrivalCheckIn),
+    geofenceRadiusMeters: order.geofenceRadiusMeters != null && Number(order.geofenceRadiusMeters) > 0 ? Number(order.geofenceRadiusMeters) : null,
     quotation: order.quotation ? { ...order.quotation,
       items: order.quotation.items.map(item => ({ ...item,
         type: String(item.type).toLowerCase() === 'labor' ? 'LABOR' : 'PARTS',

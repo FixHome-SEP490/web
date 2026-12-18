@@ -1,6 +1,6 @@
 # Context repo web — FixHome
 
-> Cập nhật lần cuối: 2026-12-18 13:45 (UTC+7) · Người cập nhật (git): hoangtruong01 · Nhánh: hoang_booking_sync
+> Cập nhật lần cuối: 2026-12-18 13:51 (UTC+7) · Người cập nhật (git): hoangtruong01 · Nhánh: hoang_booking_sync
 ## 0. Quy tắc cập nhật file này (bắt buộc)
 
 File này là nguồn ngữ cảnh chung của repo cho cả dev lẫn AI agent. Đọc trước khi làm bất kỳ việc gì trong repo. Bốn repo `ai-service`, `backend`, `web`, `mobile` dùng chung một bộ quy tắc này; test `tests/context-doc.spec.ts` kiểm tra định dạng mỗi lần chạy `npm test` và trong CI, sai quy tắc là CI đỏ.
@@ -100,6 +100,7 @@ Luật nghiệp vụ gốc nằm ở tài liệu dự án (bản chính thức c
 - Voucher khi thanh toán: `fundedCheckoutApi.getHold` đọc `GET /vouchers/checkout/:scopeId/hold`; `VoucherCheckoutChooser` hỏi server mỗi lần mở (server thắng bộ nhớ đệm) và `utils/voucher-hold-recovery.ts` xử lý 409 `VOUCHER_HOLD_ACTIVE` ở các nút trả tiền của trang đơn và trang lượt: đọc lại voucher đang giữ, báo "Đơn này đang giữ một voucher nên chưa thanh toán không voucher được. Hãy dùng voucher đang giữ hoặc bỏ voucher rồi thử lại."
 - Lỗi đã sửa: voucher đang giữ chỉ nằm trong bộ nhớ trang, tải lại trang hoặc đổi máy là mất; trả tiền không voucher bị 409 không xử lý, áp lại voucher bị coi là sai vì server trả `attemptId` của lần giữ cũ, khách kẹt tới khi hết 15 phút. Nay nhận `attemptId` khác chỉ khi cùng mã giữ chỗ, cùng voucher, cùng phạm vi, trạng thái RESERVED và không phải lượt kiểm tra lại một chỗ giữ đã biết (test `tests/voucher-hold-recovery.spec.ts`, NOT RUN).
 - ETA cho khách: `LiveArrivalCard.vue` hiện dòng như mobile, "Còn khoảng X · Y km" (nguồn MapTiler) hoặc "Ước tính còn khoảng …", khi không có ETA thì khoảng cách đường chim bay, kèm lộ trình dự kiến từ `routeGeometry` (polyline6, `utils/geo-route.ts`). Sự kiện `order:location` có thêm `etaSeconds`, `remainingMeters`, `etaSource`; đơn đọc thêm `eta`, `routeGeometry`, `travelSummary`. `MapTilerMap.vue` có thêm `lines`, `circles`, sự kiện `ready`/`failed`; không có khoá bản đồ hoặc tải lỗi thì thẻ ẩn bản đồ, giữ dòng ETA và ghi chú ngắn.
+- Vùng check-in (khách): sau khi thợ check-in hợp lệ và đơn còn chờ bắt đầu sửa, `ArrivalCheckInMap.vue` hiện vòng `geofenceRadiusMeters` quanh địa chỉ, vị trí check-in (`arrivalCheckIn`) và dòng "Kỹ thuật viên check-in cách địa chỉ của bạn … · giờ", như mobile `ArrivalStatusScreen`. Bản đồ lỗi hoặc thiếu khoá thì chỉ còn dòng chữ.
 ### Dashboard vận hành, tài liệu KYC và duyệt hồ sơ (13/12/2026)
 
 - `/console` cho SM/Admin đọc `GET /dashboard/operations`: 4 KPI, biểu đồ đơn 7/14/30 ngày, donut trạng thái, "Đơn hàng gần đây" tối đa 6 dòng và "Cần xử lý"; trường vắng được ẩn hoặc báo chưa có dữ liệu, tùy khối. Khoá đệm gồm user id, role và quyền đã sắp xếp, nên đổi tài khoản/quyền làm mới phiên đọc; 401/403, ẩn tab hoặc phản hồi đến muộn thì xoá số cũ và không hiện dữ liệu của người khác. `registerConsoleDashboardRefreshHandler` thay lần đọc đang chạy khi cache báo đổi.
@@ -614,6 +615,7 @@ Console Service Manager: hàng đợi matching và màn hồ sơ/đơn giữ ph�
 - Admin voucher DRAFT/PUBLISHED/PAUSED/ARCHIVED và Web tương ứng vẫn cần migration Backend mới, review RLS/quyền truy cập và kiểm thử thật. Không bỏ guard để mở tính năng. Vẫn chưa xác minh checkout voucher bằng tài khoản thật, ảnh riêng tư trên DEV hay E2E toàn VisitGroup.
 - Tích hợp Web T4b + T3c trên nhánh `foxonworld/fixhome-platform-first-web-integration-20261029` giữ cả luồng gián đoạn/đặt lại điền sẵn T4b và nhóm linh kiện lịch sử chỉ đọc T3c; conflict chỉ ở `docs/CONTEXT.md`. Focused và full gate đã chạy; chưa push, chưa release, signed-in E2E, Browser và Backend DEV CHƯA KIỂM CHỨNG. Chi tiết `docs/PLATFORM-FIRST-WEB-INTEGRATION-REVIEW.md`.
 ## 9. Nhật ký cập nhật context
+- 2026-12-18 13:51 (UTC+7) | hoangtruong01 | hoang_booking_sync | Khách thấy vùng check-in hợp lệ và vị trí check-in của thợ như mobile; chưa chạy vitest.
 - 2026-12-18 13:45 (UTC+7) | hoangtruong01 | hoang_booking_sync | Khách thấy thời gian đến dự kiến và lộ trình như mobile; bản đồ lỗi hoặc thiếu khoá vẫn hiện chữ ETA; chưa chạy vitest.
 - 2026-12-18 13:40 (UTC+7) | hoangtruong01 | hoang_booking_sync | Đọc lại voucher đang giữ từ server khi mở thanh toán, xử lý 409 VOUCHER_HOLD_ACTIVE và attemptId của lần giữ cũ; chưa chạy vitest.
 - 2026-12-18 13:38 (UTC+7) | hoangtruong01 | hoang_booking_sync | Thợ báo trễ đơn kế tiếp trên web như mobile (lý do, số phút, 1–3 ảnh, xác nhận), nhả đơn chỉ khi canRelease; chưa chạy vitest.
@@ -653,4 +655,3 @@ Console Service Manager: hàng đợi matching và màn hồ sơ/đơn giữ ph�
 - 2026-12-06 21:33 (UTC+7) | Hgnv11 | dev | Mọi khai trả linh kiện của thợ đi qua POST /part-returns/requests (declareReturn chỉ còn là lối gọi tắt), số khai tối đa trừ cả yêu cầu đang chờ (pendingRequestQty); hàng đợi SM chỉ nhận phần khai ở sổ, yêu cầu chờ duyệt ở tab Yêu cầu.
 - 2026-12-06 14:23 (UTC+7) | ToanAltF4 | chore/web-audit-fix | Cập nhật bản vá thư viện (follow-redirects 1.16.3, source-map-js 1.3.0, socket.io-client 4.8.4, engine.io-client 6.6.8) theo npm audit, không đổi code
 - 2026-12-06 13:25 (UTC+7) | Hgnv11 | dev | Thẻ và trang chi tiết đơn cũ của thợ hiện tên dịch vụ, giờ hủy và ai hủy/lý do (cancelledBy, cancelReason).
-- 2026-12-05 13:50 (UTC+7) | ToanAltF4 | sec/captcha-monitor | Captcha Turnstile ở đăng nhập/đăng ký/quên mật khẩu và trang admin Giám sát bảo mật (SEP-184)
