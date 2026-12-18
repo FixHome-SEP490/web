@@ -25,6 +25,10 @@ const headings: Record<SupportWorkbench['nextAction'], string> = {
   TRACK_REBOOK: 'Theo dõi lịch hẹn mới',
   CLOSED: 'Hồ sơ đã đóng',
   READ_ONLY: 'Chỉ xem',
+  WAIT_CUSTOMER_DECISION: 'Đang chờ khách xác nhận phương án',
+  CONTACT_AFTER_DECLINE: 'Khách chưa đồng ý: liên hệ lại khách',
+  FOLLOW_UP_REBOOK: 'Theo dõi khách đặt lịch mới',
+  CONFIRM_AND_CLOSE: 'Đã có đơn mới: xác nhận và đóng hồ sơ',
 };
 const stopLabels = {
   NONE: '', STOPPED: 'Đã xác minh dừng việc',

@@ -118,7 +118,10 @@ const canMarkUrgent = computed(() => ACTIVE_ORDER_STATUSES.includes(props.orderS
 const isOpenCase = (item: MySupportCase) => item.status === 'open' || item.status === 'in_review';
 /** B2: who the case waits for, in the party's words. The manager behind it is always "FixHome". */
 function progressLabel(item: MySupportCase): string {
+  if (item.nextStep === 'CONFIRM_PROPOSAL') return 'Cần bạn xác nhận phương án đặt lại';
   if (item.nextStep === 'CONFIRM_REBOOK') return 'Đang chờ bạn chọn lịch hẹn mới';
+  if (item.nextStep === 'WAIT_FOR_TECHNICIAN') return 'Đã gửi lời mời · Chờ kỹ thuật viên nhận';
+  if (item.nextStep === 'VIEW_NEW_ORDER') return 'Đã có đơn sửa chữa mới';
   if (item.nextStep === 'WAIT_FOR_REVIEW') return 'Đang chờ FixHome tiếp nhận';
   if (item.nextStep === 'BEING_HANDLED') return 'FixHome đang xử lý';
   return item.status === 'rejected' ? 'Đã đóng, không chấp nhận yêu cầu' : 'Đã có kết quả';

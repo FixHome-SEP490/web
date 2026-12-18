@@ -34,6 +34,8 @@ const readOnlyText = computed(() => {
     case 'unclaimed': return 'Nhận phụ trách để nhắn khách hàng và kỹ thuật viên.';
     case 'not_your_case': return 'Chỉ người phụ trách hồ sơ được nhắn.';
     case 'admin_read_only': return 'Quản trị viên chỉ xem cuộc trò chuyện.';
+    case 'technician_replaced': return 'Công việc đã chuyển sang kỹ thuật viên khác, chỉ xem lại tin nhắn.';
+    case 'other': return 'Cuộc trò chuyện chỉ còn xem.';
     default: return '';
   }
 });

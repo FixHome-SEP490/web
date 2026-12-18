@@ -44,8 +44,10 @@ export const MANAGER_OPENABLE_CASE_TYPES = [
 ] as const satisfies readonly SupportCaseType[];
 export type ManagerOpenableCaseType = (typeof MANAGER_OPENABLE_CASE_TYPES)[number];
 /** Who a customer's or technician's case waits for (B2). */
-export type MyCaseWaitingOn = 'fixhome' | 'customer' | 'none';
-export type MyCaseNextStep = 'WAIT_FOR_REVIEW' | 'BEING_HANDLED' | 'CONFIRM_REBOOK' | 'VIEW_RESULT';
+export type MyCaseWaitingOn = 'fixhome' | 'customer' | 'technician' | 'none';
+/** Phase 2 (contract SM-R2 giai đoạn 2 §0) adds CONFIRM_PROPOSAL, WAIT_FOR_TECHNICIAN, VIEW_NEW_ORDER. */
+export type MyCaseNextStep = 'WAIT_FOR_REVIEW' | 'BEING_HANDLED' | 'CONFIRM_REBOOK' | 'VIEW_RESULT'
+  | 'CONFIRM_PROPOSAL' | 'WAIT_FOR_TECHNICIAN' | 'VIEW_NEW_ORDER';
 
 export interface TechnicianReportPayload {
   serviceOrderId: string;
@@ -130,6 +132,10 @@ export interface MySupportCase {
    * when the server could build that draft now; null otherwise and on older servers.
    */
   rebookBookingId: string | null;
+  /** C06 (Backend f37a752): the server allows "Gửi yêu cầu tiếp nối" on this case. Missing means no. */
+  canFollowUp: boolean;
+  /** C06: the closed case this one follows up, when it is a follow-up. */
+  parentCaseId: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -225,7 +231,9 @@ export interface SupportCaseDetail extends SupportCaseSummary {
 }
 
 const NEXT_ACTIONS = ['CLAIM', 'REVIEW', 'CONTACT_CUSTOMER', 'CHECK_REPLACEMENT', 'ESCALATE',
-  'ADMIN_REVIEW', 'TRACK_REBOOK', 'CLOSED', 'READ_ONLY'] as const;
+  'ADMIN_REVIEW', 'TRACK_REBOOK', 'CLOSED', 'READ_ONLY',
+  // Phase 2 rebook with the customer's consent (contract §1.5).
+  'WAIT_CUSTOMER_DECISION', 'CONTACT_AFTER_DECLINE', 'FOLLOW_UP_REBOOK', 'CONFIRM_AND_CLOSE'] as const;
 const STOP_STATES = ['NONE', 'RECORDED', 'STOPPED', 'UNVERIFIED'] as const;
 const REBOOK_STATES = ['NOT_APPLICABLE', 'AWAITING_CUSTOMER', 'CONFIRMED', 'UNAVAILABLE'] as const;
 
@@ -253,6 +261,65 @@ export interface SupportWorkbench {
     visitGroupId: string | null;
     status: string | null;
   };
+}
+
+/**
+ * Phase 2 command receipt (contract SM-R2 giai đoạn 2 §0): `data = { receipt, case }`. `case` is the caller's own DTO
+ * (workbench for staff, mine for the parties) and is read by the slice that sends the command. Slice-specific ids
+ * (proposalId, pauseId, attemptId, …) stay in `extra` until that slice reads them.
+ */
+export interface SupportCommandReceipt {
+  commandId: string;
+  kind: string;
+  caseId: string;
+  outcome: string;
+  caseVersion: number | null;
+  at: string;
+  /** The server answered an earlier send of the same command (`meta.replayed`). */
+  replayed: boolean;
+  extra: Record<string, unknown>;
+}
+
+export function normalizeSupportReceipt(payload: unknown, expectedCommandId: string, meta?: unknown): SupportCommandReceipt {
+  const message = 'Backend returned an invalid command receipt.';
+  if (!isRecord(payload) || !isRecord(payload.receipt)) invalid(message);
+  const raw = payload.receipt;
+  const { commandId, kind, caseId, outcome, caseVersion, at, ...extra } = raw;
+  if (commandId !== expectedCommandId || typeof kind !== 'string' || !kind || typeof caseId !== 'string' || !caseId
+    || typeof outcome !== 'string' || typeof at !== 'string' || Number.isNaN(Date.parse(at))) invalid(message);
+  if (caseVersion !== undefined && caseVersion !== null
+    && (typeof caseVersion !== 'number' || !Number.isSafeInteger(caseVersion) || caseVersion < 0)) invalid(message);
+  return {
+    commandId, kind, caseId, outcome, at,
+    caseVersion: typeof caseVersion === 'number' ? caseVersion : null,
+    replayed: isRecord(meta) && meta.replayed === true,
+    extra,
+  };
+}
+
+/** What the screen does after a phase 2 command failed (contract §0 error table). */
+export type SupportCommandFailure =
+  | 'version_changed' | 'not_owner' | 'unavailable' | 'command_reused'
+  | 'forbidden' | 'not_found' | 'invalid' | 'retryable';
+
+/**
+ * Reads `response.data.error.code` (Backend f37a752; never the message or details). A 409 without a known code is treated as a
+ * changed case. No answer or a server error may have been saved: the same command may be sent again by the person.
+ */
+export function supportCommandFailure(failure: unknown): SupportCommandFailure {
+  const response = isRecord(failure) && isRecord(failure.response) ? failure.response : null;
+  const status = response && typeof response.status === 'number' ? response.status : undefined;
+  const data = response && isRecord(response.data) ? response.data : {};
+  const code = isRecord(data.error) && typeof data.error.code === 'string' ? data.error.code : '';
+  if (code === 'SUPPORT_CASE_VERSION_CHANGED') return 'version_changed';
+  if (code === 'SUPPORT_CASE_NOT_OWNER') return 'not_owner';
+  if (code === 'SUPPORT_ACTION_UNAVAILABLE') return 'unavailable';
+  if (code === 'SUPPORT_COMMAND_REUSED') return 'command_reused';
+  if (status === 409) return 'version_changed';
+  if (status === 401 || status === 403) return 'forbidden';
+  if (status === 404) return 'not_found';
+  if (status === 400 || status === 422) return 'invalid';
+  return 'retryable';
 }
 
 export interface SupportCaseEvidenceLink {
@@ -520,8 +587,9 @@ function normalizeSummary(payload: unknown): SupportCaseSummary {
   };
 }
 
-const MY_WAITING_ON: readonly MyCaseWaitingOn[] = ['fixhome', 'customer', 'none'];
-const MY_NEXT_STEPS: readonly MyCaseNextStep[] = ['WAIT_FOR_REVIEW', 'BEING_HANDLED', 'CONFIRM_REBOOK', 'VIEW_RESULT'];
+const MY_WAITING_ON: readonly MyCaseWaitingOn[] = ['fixhome', 'customer', 'technician', 'none'];
+const MY_NEXT_STEPS: readonly MyCaseNextStep[] = ['WAIT_FOR_REVIEW', 'BEING_HANDLED', 'CONFIRM_REBOOK', 'VIEW_RESULT',
+  'CONFIRM_PROPOSAL', 'WAIT_FOR_TECHNICIAN', 'VIEW_NEW_ORDER'];
 
 /**
  * B2 progress. An older backend sends neither field: derive it from the status. CONFIRM_REBOOK needs the server's
@@ -567,6 +635,9 @@ function normalizeMine(payload: unknown): MySupportCase {
     resolvedAt: base.resolvedAt ?? null,
     ...mineProgress(payload, base.status),
     rebookBookingId: readRebookBookingId(payload),
+    canFollowUp: isRecord(payload) && payload.canFollowUp === true,
+    parentCaseId: isRecord(payload) && typeof payload.parentCaseId === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(payload.parentCaseId)
+      ? payload.parentCaseId : null,
     createdAt: base.createdAt,
     updatedAt: base.updatedAt,
   };
@@ -686,7 +757,10 @@ function normalizeWorkbench(payload: unknown, row: SupportCaseDetail): SupportWo
     || typeof payload.evidenceCount !== 'number' || !Number.isSafeInteger(payload.evidenceCount) || payload.evidenceCount < 0) {
     invalid(message);
   }
-  const nextAction = optionalEnum(payload, 'nextAction', NEXT_ACTIONS, message);
+  // A value this build does not know (a newer server) reads as READ_ONLY: no action is offered from a guess.
+  const rawAction = payload.nextAction;
+  const nextAction = typeof rawAction === 'string' && !(NEXT_ACTIONS as readonly string[]).includes(rawAction)
+    ? 'READ_ONLY' as const : optionalEnum(payload, 'nextAction', NEXT_ACTIONS, message);
   const stopState = optionalEnum(payload, 'stopState', STOP_STATES, message);
   const state = optionalEnum(payload.rebook, 'state', REBOOK_STATES, message);
   const bookingId = optionalString(payload.rebook, 'bookingId', message) ?? null;
