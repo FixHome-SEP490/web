@@ -490,6 +490,38 @@ export const OVERRUN_REASONS = [
 ] as const;
 export type OverrunReasonCode = (typeof OVERRUN_REASONS)[number]['code'];
 export interface OverrunReleaseReport { reasonCode: OverrunReasonCode; reason: string; evidenceIds: string[]; confirm: true }
+/** DelayNoticeDto: the release report plus how late the technician expects to be. */
+export interface DelayNoticePayload extends OverrunReleaseReport { delayMinutes: number }
+/** The technician's own read of a delay notice also carries what they wrote and the photos they attached. */
+export interface TechnicianDelayNoticeView extends DelayNoticeView { reason?: string | null; evidenceIds?: string[] }
+export interface OverrunReleaseStatus {
+  eligible: boolean;
+  /** Null when an older Backend does not say; a device of a visit is never released alone. */
+  canRelease: boolean | null;
+  block: string | null;
+  currentOrderCode: string | null;
+  currentOrderId: string | null;
+  currentOrderStatus: string | null;
+  windowMinutes: number | null;
+  delayNotice: TechnicianDelayNoticeView | null;
+}
+const DELAY_DECISIONS: readonly DelayDecision[] = ['wait', 'switch', 'cancel'];
+const DELAY_REASON_CODES: readonly DelayReasonCode[] = ['new_fault_found', 'waiting_parts', 'repair_longer', 'other'];
+function readTechnicianDelayNotice(value: unknown): TechnicianDelayNoticeView | null {
+  if (!value || typeof value !== 'object') return null;
+  const row = value as Record<string, unknown>;
+  const minutes = Number(row.minutes);
+  if (!Number.isFinite(minutes) || minutes <= 0) return null;
+  return {
+    minutes,
+    noticedAt: typeof row.noticedAt === 'string' ? row.noticedAt : '',
+    decision: DELAY_DECISIONS.includes(row.decision as DelayDecision) ? row.decision as DelayDecision : null,
+    reasonCode: DELAY_REASON_CODES.includes(row.reasonCode as DelayReasonCode) ? row.reasonCode as DelayReasonCode : null,
+    waitUntil: typeof row.waitUntil === 'string' ? row.waitUntil : null,
+    reason: typeof row.reason === 'string' ? row.reason : null,
+    evidenceIds: Array.isArray(row.evidenceIds) ? row.evidenceIds.filter((id): id is string => typeof id === 'string') : [],
+  };
+}
 
 export interface ArrivalProof {
   checkIn: { result: 'valid' | 'out_of_geofence' | 'low_accuracy' | 'failed'; checkedInAt: string; distanceMeters: number | null; accuracyMeters: number } | null;
@@ -937,11 +969,26 @@ export const ordersApi = {
   },
 
   /** Whether the technician, still on another job, may release this upcoming order without losing points (PO 20/10/2026). */
-  async overrunReleaseStatus(orderId: string): Promise<{ eligible: boolean; canRelease: boolean | null; currentOrderCode: string | null; currentOrderId: string | null }> {
-    const res = await apiClient.get<ApiResponse<{ eligible?: boolean; canRelease?: boolean; currentOrderCode?: string | null; currentOrderId?: string | null }>>(`/service-orders/${orderId}/overrun-release`);
-    const data = (res.data?.data || {}) as { eligible?: boolean; canRelease?: boolean; currentOrderCode?: string | null; currentOrderId?: string | null };
+  async overrunReleaseStatus(orderId: string): Promise<OverrunReleaseStatus> {
+    const res = await apiClient.get<ApiResponse<Record<string, unknown>>>(`/service-orders/${orderId}/overrun-release`);
+    const data = (res.data?.data || {}) as Record<string, unknown>;
+    const text = (value: unknown) => (typeof value === 'string' && value ? value : null);
     // `eligible` also covers reporting a delay; a device of a visit can be reported late but not released alone.
-    return { eligible: data.eligible === true, canRelease: typeof data.canRelease === 'boolean' ? data.canRelease : null, currentOrderCode: data.currentOrderCode ?? null, currentOrderId: data.currentOrderId ?? null };
+    return {
+      eligible: data.eligible === true,
+      canRelease: typeof data.canRelease === 'boolean' ? data.canRelease : null,
+      block: text(data.block),
+      currentOrderCode: text(data.currentOrderCode),
+      currentOrderId: text(data.currentOrderId),
+      currentOrderStatus: text(data.currentOrderStatus),
+      windowMinutes: typeof data.windowMinutes === 'number' && Number.isFinite(data.windowMinutes) ? data.windowMinutes : null,
+      delayNotice: readTechnicianDelayNotice(data.delayNotice),
+    };
+  },
+
+  /** BE 31/10/2026: tell the customer of the upcoming order it will start late; the customer waits, picks another technician or cancels. */
+  async sendDelayNotice(nextOrderId: string, body: DelayNoticePayload): Promise<void> {
+    await apiClient.post(`/service-orders/${nextOrderId}/delay-notice`, body);
   },
 
   /** The server needs a reason, 1 to 3 photos of the job still under repair and a confirmation (DelayReportDto). */

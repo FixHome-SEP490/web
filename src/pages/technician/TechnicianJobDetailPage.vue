@@ -64,6 +64,7 @@ import {
 } from '../../api/orders.api';
 import FailedRepairDialog from '../../components/technician/FailedRepairDialog.vue';
 import ExtraCostProposalForm from '../../components/technician/ExtraCostProposalForm.vue';
+import DelayReportDialog from '../../components/technician/DelayReportDialog.vue';
 import { createGroupStopPort, type GroupStopResult } from '../../api/group-stop.api';
 import CannotContinueDialog from '../../components/technician/CannotContinueDialog.vue';
 import { createCannotContinuePort, type CustomerContinuation } from '../../api/platform-continuation.api';
@@ -539,6 +540,8 @@ const WITHDRAW_REASONS = [
 ];
 
 // Still on another job and this one starts soon (PO 20/10/2026): release it, no points lost, the customer picks another technician.
+// The technician on THIS job reports the next order late (same flow as mobile DelayReportScreen).
+const delayReportOpen = ref(false);
 const overrun = ref<{ eligible: boolean; canRelease: boolean | null; currentOrderCode: string | null; currentOrderId: string | null } | null>(null);
 // An older server does not say `canRelease`; a device of a visit is then refused here as it is there.
 const canReleaseForOverrun = computed(() => !!overrun.value
@@ -2189,6 +2192,17 @@ const toggleMore = async () => {
               Không sửa được máy này
             </button>
             <button
+              v-if="statusUpper === 'UNDER_REPAIR' && !completionRequested"
+              type="button"
+              role="menuitem"
+              class="w-full h-11 px-4 flex items-center gap-3 text-ink-700 hover:bg-ink-50 text-left transition-colors"
+              data-testid="delay-report-menu"
+              @click="moreOpen = false; delayReportOpen = true"
+            >
+              <Calendar :size="16" class="text-ink-500" />
+              Báo trễ đơn tiếp theo
+            </button>
+            <button
               v-if="overrun && canReleaseForOverrun"
               type="button"
               role="menuitem"
@@ -3230,6 +3244,13 @@ const toggleMore = async () => {
         </div>
       </div>
     </Transition>
+
+    <DelayReportDialog
+      v-if="delayReportOpen && job"
+      :current-order="job"
+      @close="delayReportOpen = false"
+      @released="delayReportOpen = false"
+    />
 
     <!-- Dialog: release an upcoming order while still on another job -->
     <Transition name="fh-modal">
