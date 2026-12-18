@@ -24,6 +24,7 @@ import { getHttpStatus } from '../../api/client';
 import SupportWorkbenchPanel from '../../components/console/SupportWorkbenchPanel.vue';
 import SupportCaseContactPanel from '../../components/support/SupportCaseContactPanel.vue';
 import SupportCaseCode from '../../components/support/SupportCaseCode.vue';
+import SupportEvidenceGallery from '../../components/support/SupportEvidenceGallery.vue';
 import TechnicianReplacementPanel from '../../components/console/TechnicianReplacementPanel.vue';
 import GroupStopIncidentsPanel from '../../components/console/GroupStopIncidentsPanel.vue';
 import StoppedWorkFinancePanel from '../../components/console/StoppedWorkFinancePanel.vue';
@@ -101,6 +102,8 @@ const workbenchPending = ref(false);
 const workbenchFailed = ref(false);
 const workbenchOutdated = ref(false);
 const resolutionNeedsReload = ref(false);
+/** A05: a write came back 409. Writes stay off, the case is read again, and nothing is sent again by itself. */
+const conflictNotice = ref('');
 // Reading a case is not permission to act on it: writes need this case's own advice, freshly read.
 const canWrite = computed(() => canManage.value && !!workbench.value);
 const writeReady = computed(() => canWrite.value && !workbenchPending.value && !resolutionNeedsReload.value);
@@ -327,14 +330,26 @@ function statusDotClasses(status: string): string {
   }
 }
 
-async function loadCase(id: string, refreshingDelay = false) {
+function onWriteConflict(id: string | undefined) {
+  resolutionNeedsReload.value = true;
+  conflictNotice.value = 'Hồ sơ vừa được cập nhật. Xem lại trước khi tiếp tục.';
+  // Read again only while the same case is open; the person then chooses the next step on the fresh data.
+  if (id && id === caseId.value) void loadCase(id, false, true);
+}
+
+/**
+ * `quiet` (after a 409): the case stays on screen while it is read again, with every write kept off until the
+ * fresh copy arrives; if that read fails, writes stay off and "Tải lại hồ sơ" is offered.
+ */
+async function loadCase(id: string, refreshingDelay = false, quiet = false) {
   const requestId = ++latestRequest;
   resetActionForms();
+  if (quiet) resolutionNeedsReload.value = true;
   actionBusy.value = false;
   responsibilitySubmitting.value = false;
   delayRefreshing.value = refreshingDelay;
-  if (!refreshingDelay) supportCase.value = null;
-  loading.value = !refreshingDelay;
+  if (!refreshingDelay && !quiet) supportCase.value = null;
+  loading.value = !refreshingDelay && !quiet;
   error.value = '';
   successMessage.value = '';
   try {
@@ -342,8 +357,13 @@ async function loadCase(id: string, refreshingDelay = false) {
     if (detail.id !== id || (refreshingDelay && detail.caseType !== 'technician_delay')) throw new Error('Unexpected support case');
     if (requestId !== latestRequest) return;
     supportCase.value = detail;
+    if (quiet) resolutionNeedsReload.value = false;
   } catch {
     if (requestId !== latestRequest) return;
+    if (quiet && supportCase.value?.id === id) {
+      error.value = 'Chưa tải lại được hồ sơ. Các thao tác đang tạm khóa.';
+      return;
+    }
     supportCase.value = null;
     // A failed load shows one plain sentence and a retry, never the server's text.
     error.value = 'load';
@@ -422,6 +442,7 @@ async function runAction(action: () => Promise<SupportCaseDetail>, success: stri
   actionBusy.value = true;
   error.value = '';
   successMessage.value = '';
+  conflictNotice.value = '';
   try {
     const detail = await action();
     if (requestId !== latestRequest || !canManage.value) return;
@@ -430,7 +451,10 @@ async function runAction(action: () => Promise<SupportCaseDetail>, success: stri
     successMessage.value = success;
   } catch (reason) {
     if (requestId !== latestRequest || !canManage.value) return;
-    if (getHttpStatus(reason) === 409) resolutionNeedsReload.value = true;
+    if (getHttpStatus(reason) === 409) {
+      onWriteConflict(supportCase.value?.id);
+      return;
+    }
     error.value = getSupportErrorMessage(reason, 'Chưa xác nhận được kết quả. Vui lòng tải lại trước khi thực hiện lại.');
   } finally {
     if (requestId === latestRequest) actionBusy.value = false;
@@ -481,8 +505,8 @@ async function submitResponsibilityDecision() {
   } catch (reasonError) {
     if (requestId !== latestRequest || !canManage.value) return;
     if (getHttpStatus(reasonError) === 409) {
-      resolutionNeedsReload.value = true;
-      responsibilityError.value = 'Hồ sơ đã thay đổi. Tải lại hồ sơ trước khi gửi kết luận.';
+      responsibilityCommandId.value = null;
+      onWriteConflict(current.id);
     } else {
       responsibilityError.value = getSupportErrorMessage(reasonError, 'Chưa lưu được kết luận. Có thể thử lại với cùng mã thao tác.');
     }
@@ -664,8 +688,9 @@ async function confirmResolution() {
     error.value = getSupportErrorMessage(reason, 'Chưa lưu được kết quả, vui lòng thử lại.');
     const status = getHttpStatus(reason);
     if (status === 409) {
-      resolutionNeedsReload.value = true;
-      error.value = 'Chưa thể xác nhận kết quả. Kiểm tra lại trạng thái và người phụ trách trước khi tiếp tục.';
+      showConfirm.value = false;
+      onWriteConflict(supportCase.value?.id);
+      return;
     } else if (resolutionRetry.value) {
       if (status === 400 || status === 422) resolutionRetry.value = null;
       else if (status !== undefined && status < 500 && status !== 408) resolutionNeedsReload.value = true;
@@ -696,6 +721,7 @@ function openEvidence(refValue: string) {
 }
 
 watch([caseId, principal], ([id]) => {
+  conflictNotice.value = '';
   if (id && auth.user && auth.hasPermission('support:read_all')) void loadCase(id);
   else {
     ++latestRequest;
@@ -922,6 +948,11 @@ watch([caseId, principal], ([id]) => {
         <div v-if="error" class="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800" role="alert">
           {{ error }}
           <button v-if="!resolutionRetry" type="button" class="ml-2 cursor-pointer font-medium underline" @click="loadCase(caseId)">Tải lại hồ sơ</button>
+        </div>
+      </Transition>
+      <Transition name="fh-fade-slide">
+        <div v-if="conflictNotice" class="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900" role="alert" data-testid="case-conflict-notice">
+          {{ conflictNotice }}
         </div>
       </Transition>
       <Transition name="fh-fade-slide">
@@ -1333,37 +1364,8 @@ watch([caseId, principal], ([id]) => {
           <h2 class="text-base font-semibold text-slate-900">Bằng chứng</h2>
         </div>
 
-        <div v-if="supportCase.evidenceRefs?.length" class="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3">
-          <div
-            v-for="(refValue, idx) in supportCase.evidenceRefs"
-            :key="refValue"
-            class="flex items-center gap-3 rounded-xl border border-slate-100 bg-slate-50/60 p-3.5 transition-colors hover:bg-slate-50"
-          >
-            <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
-              <ImageIcon :size="16" />
-            </div>
-            <div class="min-w-0 flex-1">
-              <a
-                v-if="isSafeEvidenceLink(refValue)"
-                :href="refValue"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="inline-flex max-w-full items-center gap-1 truncate text-sm font-medium text-blue-600 hover:text-blue-800 hover:underline"
-                :title="refValue"
-                @click.prevent="openEvidence(refValue)"
-              >
-                <span>Bằng chứng <span class="font-num">{{ idx + 1 }}</span></span>
-                <ExternalLink :size="13" class="shrink-0" />
-              </a>
-              <span v-else class="break-all font-mono text-xs text-slate-700">{{ refValue }}</span>
-            </div>
-          </div>
-        </div>
-
-        <div v-else class="flex items-center justify-center gap-2 py-6 text-sm text-slate-400">
-          <ImageIcon :size="18" class="text-slate-400" />
-          <span>Chưa có bằng chứng.</span>
-        </div>
+        <!-- A07: stored evidence ids open through the case reader; old https links keep opening as before. -->
+        <SupportEvidenceGallery :case-id="supportCase.id" :refs="supportCase.evidenceRefs ?? []" />
       </div>
 
       <!-- Section F: Kết quả xử lý (nếu đã có kết luận) -->

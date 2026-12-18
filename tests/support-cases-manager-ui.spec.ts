@@ -655,6 +655,28 @@ describe('SupportDetailPage for a complaint', () => {
     claimed.unmount();
   });
 
+  it('A05: a 409 turns writing off, reads the case again by itself and never sends the command again', async () => {
+    const wrapper = await mountPage(claimedCase({ workflowVersion: 0 }));
+    let finishRead: (value: unknown) => void = () => undefined;
+    apiClientMock.get.mockImplementationOnce(() => new Promise(resolve => { finishRead = resolve; }));
+    await wrapper.get('button[aria-haspopup="menu"]').trigger('click');
+    apiClientMock.post.mockRejectedValueOnce({ response: { status: 409 } });
+    await button(wrapper, 'Giữ đơn không tự hoàn tất')!.trigger('click');
+    await flushPromises();
+    expect(apiClientMock.post).toHaveBeenCalledWith('/support/cases/case-1/hold', { hold: true, expectedVersion: 0 });
+    expect(wrapper.get('[data-testid="case-conflict-notice"]').text()).toBe('Hồ sơ vừa được cập nhật. Xem lại trước khi tiếp tục.');
+    expect(apiClientMock.get).toHaveBeenLastCalledWith('/support/cases/case-1');
+    // While the fresh copy is on its way the case stays visible and the command stays locked.
+    expect(wrapper.text()).toContain('Thợ làm vỡ gạch');
+    expect(button(wrapper, 'Giữ đơn không tự hoàn tất')!.attributes('disabled')).toBeDefined();
+    await button(wrapper, 'Giữ đơn không tự hoàn tất')!.trigger('click');
+    finishRead(envelope(claimedCase({ holdCompletion: true, workflowVersion: 2 })));
+    await flushPromises();
+    expect(wrapper.text()).toContain('Đang giữ đơn');
+    expect(wrapper.get('[data-testid="case-conflict-notice"]').exists()).toBe(true);
+    expect(apiClientMock.post).toHaveBeenCalledTimes(1);
+  });
+
   it('locks the hold command on conflict and waits for a fresh read', async () => {
     const wrapper = await mountPage(claimedCase({ workflowVersion: 0 }));
     await wrapper.get('button[aria-haspopup="menu"]').trigger('click');
@@ -852,7 +874,7 @@ describe('SupportDetailPage for a complaint', () => {
       apiClientMock.post.mockRejectedValueOnce({ response: { status: 409 } });
       await form().trigger('submit');
       await flushPromises();
-      expect(form().text()).toContain('Tải lại hồ sơ trước khi gửi kết luận');
+      expect(wrapper.get('[data-testid="case-conflict-notice"]').text()).toContain('Hồ sơ vừa được cập nhật. Xem lại trước khi tiếp tục');
       await form().trigger('submit');
       expect(apiClientMock.post).toHaveBeenCalledTimes(1);
 

@@ -250,6 +250,14 @@ export interface SupportWorkbench {
   };
 }
 
+export interface SupportCaseEvidenceLink {
+  caseId: string;
+  evidenceId: string;
+  /** Private, about 5 minutes. Show it, then drop it. */
+  url: string;
+  mimeType: string;
+}
+
 export interface SupportCaseQuery {
   page?: number;
   limit?: number;
@@ -896,6 +904,33 @@ export const supportCasesApi = {
     const response = await apiClient.get<unknown>(`/support/cases/${encodeURIComponent(assertId(id))}`);
     const envelope = unwrapEnvelope(response.data, 'Backend returned an invalid support case detail response.');
     return normalizeDetail(envelope.data);
+  },
+
+  /**
+   * A07 (Backend 9b4fe32): a short-lived private link to one evidence image of this case. The link is used once to
+   * show the image and is never stored, cached or logged; ask again when it has expired or failed to load.
+   */
+  async getEvidence(caseId: string, evidenceId: string): Promise<SupportCaseEvidenceLink> {
+    const id = assertId(caseId);
+    const ref = assertId(evidenceId);
+    const response = await apiClient.get<unknown>(`/support/cases/${encodeURIComponent(id)}/evidence/${encodeURIComponent(ref)}`);
+    const data = unwrapEnvelope(response.data, 'Backend returned an invalid evidence response.').data;
+    if (!isRecord(data) || data.caseId !== id || data.evidenceId !== ref || typeof data.url !== 'string') {
+      invalid('Backend returned an invalid evidence response.');
+    }
+    let protocol = '';
+    try {
+      protocol = new URL(data.url).protocol;
+    } catch {
+      invalid('Backend returned an invalid evidence link.');
+    }
+    if (protocol !== 'https:' && protocol !== 'http:') invalid('Backend returned an invalid evidence link.');
+    return {
+      caseId: id,
+      evidenceId: ref,
+      url: data.url,
+      mimeType: typeof data.mimeType === 'string' ? data.mimeType : '',
+    };
   },
 
   async getWorkbench(row: SupportCaseDetail): Promise<SupportWorkbench> {
