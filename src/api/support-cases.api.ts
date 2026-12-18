@@ -297,6 +297,26 @@ export interface SupportCaseDetail extends SupportCaseSummary {
   serviceOrder?: SupportServiceOrderContext | null;
   invoice?: SupportInvoiceContext | null;
   cashSettlement?: SupportCashSettlementContext | null;
+  /** C06 (Backend cca89af): the closed case this one follows up. */
+  parentCaseId?: string | null;
+  /** C06: follow-up cases of this closed case, oldest first. Only on GET /support/cases/:id. */
+  followUpCaseIds?: string[];
+}
+
+export interface FollowUpPayload {
+  /** UUID v4, one per intent; the same id on a retry of the same content. */
+  commandId: string;
+  caseType: SupportCaseType;
+  reason: string;
+  description?: string;
+}
+
+export interface FollowUpResult {
+  case: MySupportCase;
+  /** The person already had a follow-up open for this case: that one is returned, nothing new was made. */
+  reused: boolean;
+  /** The server answered an earlier send of the same command. */
+  replayed: boolean;
 }
 
 const NEXT_ACTIONS = ['CLAIM', 'REVIEW', 'CONTACT_CUSTOMER', 'CHECK_REPLACEMENT', 'ESCALATE',
@@ -861,6 +881,9 @@ function normalizeDetail(payload: unknown): SupportCaseDetail {
     invoice: normalizeNullableContext(payload, 'invoice', normalizeInvoiceContext),
     cashSettlement: normalizeNullableContext(payload, 'cashSettlement', normalizeCashSettlementContext),
     technicianDelay: normalizeNullableContext(payload, 'technicianDelay', normalizeTechnicianDelay),
+    parentCaseId: typeof payload.parentCaseId === 'string' && SAFE_ID.test(payload.parentCaseId) ? payload.parentCaseId : null,
+    followUpCaseIds: Array.isArray(payload.followUpCaseIds)
+      ? payload.followUpCaseIds.filter((id): id is string => typeof id === 'string' && SAFE_ID.test(id)) : [],
   };
 }
 
@@ -1242,6 +1265,27 @@ export const supportCasesApi = {
     const response = await apiClient.post<unknown>(`/support/cases/${encodeURIComponent(assertId(id))}/contact-attempts`, body);
     const envelope = unwrapEnvelope(response.data, 'Backend returned an invalid command receipt.');
     return normalizeSupportReceipt(envelope.data, payload.commandId, envelope.meta);
+  },
+
+  /**
+   * C06: a party of a closed case asks again about it. The new case points back with parentCaseId. With a follow-up
+   * already open for this person, the server returns that one (`reused`) and makes nothing new.
+   */
+  async followUp(id: string, payload: FollowUpPayload): Promise<FollowUpResult> {
+    const caseId = assertId(id);
+    const reason = typeof payload?.reason === 'string' ? payload.reason.trim() : '';
+    const description = typeof payload?.description === 'string' ? payload.description.trim() : '';
+    if (!isUuidV4(payload?.commandId) || typeof payload.caseType !== 'string' || !payload.caseType
+      || reason.length < 10 || reason.length > 2000 || description.length > 5000) invalid('Invalid follow-up request.');
+    const response = await apiClient.post<unknown>(`/support/cases/mine/${encodeURIComponent(caseId)}/follow-up`, {
+      commandId: payload.commandId, caseType: payload.caseType, reason, ...(description ? { description } : {}),
+    });
+    const envelope = unwrapEnvelope(response.data, 'Backend returned an invalid follow-up response.');
+    const row = normalizeMine(envelope.data);
+    const reused = isRecord(envelope.data) && envelope.data.reused === true;
+    // A new or reused follow-up always points back at this case.
+    if (row.parentCaseId !== caseId) invalid('Backend returned a follow-up of another case.');
+    return { case: row, reused, replayed: isRecord(envelope.meta) && envelope.meta.replayed === true };
   },
 
   /** B01: expectedVersion is the proposal's version. */

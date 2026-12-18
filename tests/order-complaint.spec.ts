@@ -368,3 +368,70 @@ describe('OrderComplaintPanel', () => {
     wrapper.unmount();
   });
 });
+
+describe('C06 follow-up on a closed case', () => {
+  const CLOSED = '11111111-1111-4111-8111-111111111111';
+  const NEW = '22222222-2222-4222-8222-222222222222';
+  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  const closed = (over: Record<string, unknown> = {}) => mineRow({ id: CLOSED, status: 'resolved', resolutionReason: 'Đã xử lý xong', canFollowUp: true, ...over });
+  beforeEach(() => {
+    vi.clearAllMocks();
+    setActivePinia(createPinia());
+  });
+  const mountPanel = async (rows: unknown[], props: Record<string, unknown> = {}) => {
+    apiClientMock.get.mockResolvedValue(envelope(rows, listMeta));
+    const wrapper = mount(OrderComplaintPanel, { props: { orderId: 'order-1', orderStatus: 'UNDER_REPAIR', ...props }, attachTo: document.body });
+    await flushPromises();
+    return wrapper;
+  };
+  const fill = async (wrapper: Awaited<ReturnType<typeof mountPanel>>) => {
+    await wrapper.get('[data-testid="support-follow-up-open"]').trigger('click');
+    await wrapper.get('[data-testid="support-follow-up-reason"]').setValue('Vòi nước lại rò rỉ sau một tuần');
+    await wrapper.get('[data-testid="support-follow-up-form"]').trigger('submit');
+    await flushPromises();
+  };
+
+  it('shows the button only with canFollowUp on a closed case, and never read-only', async () => {
+    expect((await mountPanel([closed({ canFollowUp: false })])).find('[data-testid="support-follow-up-open"]').exists()).toBe(false);
+    expect((await mountPanel([closed({ status: 'in_review', canFollowUp: true })])).find('[data-testid="support-follow-up-open"]').exists()).toBe(false);
+    expect((await mountPanel([closed()], { readOnly: true })).find('[data-testid="support-follow-up-open"]').exists()).toBe(false);
+    expect((await mountPanel([closed()])).find('[data-testid="support-follow-up-open"]').exists()).toBe(true);
+  });
+
+  it('sends the follow-up and pins the new case with its parent link', async () => {
+    const wrapper = await mountPanel([closed()]);
+    apiClientMock.post.mockResolvedValueOnce(envelope({ ...mineRow({ id: NEW, parentCaseId: CLOSED }), reused: false }, { replayed: false }, 201));
+    apiClientMock.get.mockResolvedValue(envelope([mineRow({ id: NEW, parentCaseId: CLOSED }), closed({ canFollowUp: false })], listMeta));
+    await fill(wrapper);
+    const [url, body] = apiClientMock.post.mock.calls[0];
+    expect(url).toBe(`/support/cases/mine/${CLOSED}/follow-up`);
+    expect(body).toMatchObject({ caseType: expect.any(String), reason: 'Vòi nước lại rò rỉ sau một tuần' });
+    expect(body.commandId).toMatch(UUID);
+    expect(wrapper.text()).toContain('Đã gửi yêu cầu tiếp nối #22222222');
+    expect(wrapper.get('[data-pinned="true"]').text()).toContain('Tiếp nối yêu cầu #11111111');
+    wrapper.unmount();
+  });
+
+  it('reused: says the existing request is open instead of a new one', async () => {
+    const wrapper = await mountPanel([closed()]);
+    apiClientMock.post.mockResolvedValueOnce(envelope({ ...mineRow({ id: NEW, parentCaseId: CLOSED }), reused: true }, { replayed: false }, 201));
+    await fill(wrapper);
+    expect(wrapper.text()).toContain('Đã có yêu cầu #22222222 đang mở');
+    expect(wrapper.text()).not.toContain('Đã gửi yêu cầu tiếp nối');
+    wrapper.unmount();
+  });
+
+  it('400 shows the server reason; 409 unavailable reads the list again', async () => {
+    const wrapper = await mountPanel([closed()]);
+    apiClientMock.post.mockRejectedValueOnce({ response: { status: 400, data: { error: { code: 'VALIDATION_FAILED', message: 'Kỹ thuật viên chưa check-in hợp lệ.' } } } });
+    await fill(wrapper);
+    expect(wrapper.get('[data-testid="support-follow-up-error"]').text()).toContain('Kỹ thuật viên chưa check-in hợp lệ.');
+    const reads = apiClientMock.get.mock.calls.length;
+    apiClientMock.post.mockRejectedValueOnce({ response: { status: 409, data: { error: { code: 'SUPPORT_ACTION_UNAVAILABLE' } } } });
+    await wrapper.get('[data-testid="support-follow-up-reason"]').setValue('Vòi nước lại rò rỉ sau hai tuần');
+    await wrapper.get('[data-testid="support-follow-up-form"]').trigger('submit');
+    await flushPromises();
+    expect(apiClientMock.get.mock.calls.length).toBeGreaterThan(reads);
+    wrapper.unmount();
+  });
+});

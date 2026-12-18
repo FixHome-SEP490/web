@@ -78,6 +78,7 @@ import {
   delayReasonLabel,
   supportExecutionLabel,
   CONTACT_SOURCE_LABELS,
+  supportCaseRef,
 } from './support-cases.utils';
 
 const route = useRoute();
@@ -893,6 +894,21 @@ watch([caseId, principal], ([id]) => {
                 </span>
               </div>
 
+              <!-- C06: a follow-up points back at its closed case; a closed case lists its follow-ups (oldest first). -->
+              <p v-if="supportCase.parentCaseId || supportCase.followUpCaseIds?.length" class="mb-1.5 flex flex-wrap items-center gap-x-2 text-sm text-slate-600" data-testid="case-follow-up-links">
+                <template v-if="supportCase.parentCaseId">
+                  <span>Tiếp nối yêu cầu</span>
+                  <router-link :to="{ path: `/console/support/${encodeURIComponent(supportCase.parentCaseId)}`, query: queueCarry }"
+                    class="font-medium text-brand-700 underline" data-testid="case-parent-link">{{ supportCaseRef(supportCase.parentCaseId) }}</router-link>
+                </template>
+                <template v-if="supportCase.followUpCaseIds?.length">
+                  <span>Yêu cầu tiếp nối:</span>
+                  <router-link v-for="followUpId in supportCase.followUpCaseIds" :key="followUpId"
+                    :to="{ path: `/console/support/${encodeURIComponent(followUpId)}`, query: queueCarry }"
+                    class="font-medium text-brand-700 underline" data-testid="case-follow-up-link">{{ supportCaseRef(followUpId) }}</router-link>
+                </template>
+              </p>
+
               <!-- Subtitle / Reason -->
               <p class="mb-3 text-sm text-slate-500">
                 {{ supportCase.reason || 'Quản lý yêu cầu hỗ trợ liên quan đến đơn và lịch làm việc.' }}
@@ -1546,6 +1562,7 @@ watch([caseId, principal], ([id]) => {
         :has-technician="!!supportCase.technicianId"
         :can-record="canRecordContact && !resolutionNeedsReload"
         :current-user-id="auth.user?.id ?? null"
+        :service-order-id="supportCase.serviceOrderId ?? null"
         :disabled="workbenchPending || resolutionNeedsReload || actionBusy"
         @conflict="onWriteConflict(supportCase.id)"
         @done="onContactRecorded"

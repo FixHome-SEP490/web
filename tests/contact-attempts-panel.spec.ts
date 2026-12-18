@@ -28,6 +28,7 @@ const ok = (body: { commandId: string }) => Promise.resolve({ data: { success: t
     at: '2026-12-18T10:00:00.000Z', attemptId: 'a-1', recordedAt: '2026-12-18T10:00:00.000Z' }, case: {} }, meta: { replayed: false } } });
 const mountPanel = (props: Partial<InstanceType<typeof ContactAttemptsPanel>['$props']> = {}) => mount(ContactAttemptsPanel, {
   props: { workbench: workbench(), hasTechnician: true, canRecord: true, currentUserId: ME, ...props },
+  global: { stubs: { RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' } } },
 });
 
 describe('C05 workbench reads', () => {
@@ -88,6 +89,14 @@ describe('ContactAttemptsPanel (C05)', () => {
     await wrapper.get('[data-testid="contact-attempt-form"]').trigger('submit');
     await flushPromises();
     expect(apiClientMock.post.mock.calls[0][1]).toMatchObject({ outcome: 'CALLBACK_REQUESTED', callbackAt: new Date('2026-12-19T09:00').toISOString() });
+  });
+
+  it('"Mở đơn để gọi" goes to the Console order page (never tel:), only when the case has an order', () => {
+    const link = mountPanel({ serviceOrderId: 'order-9' }).get('[data-testid="contact-open-order"]');
+    expect(link.attributes('href')).toBe('/console/orders/order-9');
+    expect(link.text()).toBe('Mở đơn để gọi');
+    expect(mountPanel({ serviceOrderId: null }).find('[data-testid="contact-open-order"]').exists()).toBe(false);
+    expect(mountPanel({ serviceOrderId: 'order-9' }).find('a[href^="tel:"]').exists()).toBe(false);
   });
 
   it('no technician on the case: no technician choice', () => {

@@ -2,6 +2,7 @@
 // SM R2 C05 (Backend bf750fe): the case owner notes each call and any callback promised. Internal only. Noting a call
 // does not move the case version, so other open forms on the page keep working. Nothing calls or cancels on its own.
 import { computed, ref, watch } from 'vue';
+import { RouterLink } from 'vue-router';
 import FhButton from '../FhButton.vue';
 import { consoleLabel, consoleTextarea } from './console-ui';
 import { useSupportCommand } from '../../composables/useSupportCommand';
@@ -22,6 +23,8 @@ const props = defineProps<{
   /** The signed-in manager owns this open case. */
   canRecord: boolean;
   currentUserId?: string | null;
+  /** The case's order: its Console page holds the call buttons (tel:) under that page's own permissions. */
+  serviceOrderId?: string | null;
   disabled?: boolean;
 }>();
 const emit = defineEmits<{ conflict: []; done: [message: string] }>();
@@ -46,6 +49,8 @@ const formError = ref('');
 const locked = computed(() => !!props.disabled || command.busy.value);
 const needsCallback = computed(() => outcome.value === 'CALLBACK_REQUESTED');
 const rows = computed(() => props.workbench.contactAttempts ?? []);
+/** Calling happens on the order page; opening the dialer there records nothing and does not mean a call was made. */
+const orderPath = computed(() => props.serviceOrderId ? `/console/orders/${encodeURIComponent(props.serviceOrderId)}` : null);
 const visible = computed(() => props.canRecord || rows.value.length > 0 || !!props.workbench.nextCallbackAt);
 
 watch(() => props.workbench.caseId, () => {
@@ -132,6 +137,11 @@ async function submit() {
         {{ workbench.callbackOverdue ? 'Đã quá giờ hẹn gọi lại' : 'Hẹn gọi lại' }} · {{ formatSupportDate(workbench.nextCallbackAt) }}
       </span>
     </div>
+
+    <RouterLink v-if="orderPath" :to="orderPath" data-testid="contact-open-order"
+      class="inline-flex min-h-11 items-center text-sm font-medium text-brand-700 underline focus-visible:ring-2 focus-visible:ring-brand-500">
+      Mở đơn để gọi
+    </RouterLink>
 
     <form v-if="canRecord" class="space-y-3" data-testid="contact-attempt-form" @submit.prevent="submit">
       <fieldset class="flex flex-wrap gap-4">

@@ -196,7 +196,9 @@ describe('SupportDetailPage for a complaint', () => {
       expect(wrapper.text()).toContain(label);
     }
     expect(wrapper.find('[data-testid="replacement-panel"]').exists()).toBe(false);
-    expect(wrapper.find('select:not([data-testid="contact-outcome"])').exists()).toBe(false);
+    // After a recorded stop only the versioned escalation is offered: no ordinary result form and its selects.
+    expect(wrapper.find('#case-resolve').exists()).toBe(false);
+    expect(wrapper.find('#case-resolve select').exists()).toBe(false);
     expect(wrapper.find('a[href="/console/orders/order-1"]').exists()).toBe(true);
     const form = wrapper.get('[data-testid="escalate-incident"]');
     const reason = 'Chuyển quản trị viên kiểm tra biên nhận.';
@@ -653,6 +655,22 @@ describe('SupportDetailPage for a complaint', () => {
     await claimed.get('button[aria-haspopup="menu"]').trigger('click');
     expect(document.body.textContent).toContain('Giữ đơn không tự hoàn tất');
     claimed.unmount();
+  });
+
+  it('C06: links the closed parent and its follow-ups by case code, keeping the queue', async () => {
+    const parent = '11111111-1111-4111-8111-111111111111';
+    const later = '33333333-3333-4333-8333-333333333333';
+    const wrapper = await mountPage(baseCase({ parentCaseId: parent, followUpCaseIds: [later, 'not an id'] }));
+    const links = wrapper.get('[data-testid="case-follow-up-links"]');
+    expect(links.get('[data-testid="case-parent-link"]').text()).toBe('#11111111');
+    expect(links.get('[data-testid="case-parent-link"]').attributes('href')).toBe(`/console/support/${parent}`);
+    const follow = links.findAll('[data-testid="case-follow-up-link"]');
+    expect(follow.map(link => link.text())).toEqual(['#33333333']);
+  });
+
+  it('C06: no links without a parent or follow-ups', async () => {
+    const wrapper = await mountPage(baseCase());
+    expect(wrapper.find('[data-testid="case-follow-up-links"]').exists()).toBe(false);
   });
 
   it('A05: a 409 turns writing off, reads the case again by itself and never sends the command again', async () => {

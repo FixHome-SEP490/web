@@ -17,6 +17,7 @@ import {
 } from '../../api/support-cases.api';
 import { supportCaseStatusLabels, getSupportErrorMessage, supportCaseRef } from '../../pages/console/support-cases.utils';
 import { getHttpStatus } from '../../api/client';
+import { useSupportCommand } from '../../composables/useSupportCommand';
 import { useEvidencePhotos } from '../../composables/useEvidencePhotos';
 import { formatDateTimeVN } from '../../utils/formatters';
 import {
@@ -179,6 +180,89 @@ async function loadCases() {
   }
 }
 
+// C06 (Backend cca89af): a party of a closed case asks again about it. The button follows canFollowUp only.
+const followUp = useSupportCommand();
+const followUpFor = ref<string | null>(null);
+const followUpType = ref<SupportCaseType | ''>('');
+const followUpReason = ref('');
+const followUpError = ref('');
+
+function openFollowUp(item: MySupportCase) {
+  if (props.readOnly || !item.canFollowUp || !typeOptions.value.length) return;
+  followUp.reset();
+  followUpFor.value = item.id;
+  followUpType.value = typeOptions.value[0]?.value ?? '';
+  followUpReason.value = '';
+  followUpError.value = '';
+}
+
+function closeFollowUp() {
+  if (followUp.busy.value) return;
+  followUpFor.value = null;
+  followUpError.value = '';
+}
+
+async function submitFollowUp() {
+  const parentId = followUpFor.value;
+  const type = followUpType.value;
+  const text = followUpReason.value.trim();
+  if (!parentId || followUp.busy.value) return;
+  if (!type) {
+    followUpError.value = 'Vui lòng chọn loại vấn đề.';
+    return;
+  }
+  if (text.length < 10 || text.length > 2000) {
+    followUpError.value = 'Mô tả cần từ 10 đến 2.000 ký tự.';
+    return;
+  }
+  followUpError.value = '';
+  const gen = generation;
+  let failureReason: unknown = null;
+  const result = await followUp.run(`${parentId}:${type}:${text}`, async (commandId) => {
+    try {
+      return await supportCasesApi.followUp(parentId, { commandId, caseType: type, reason: text });
+    } catch (error) {
+      failureReason = error;
+      throw error;
+    }
+  });
+  if (gen !== generation) return;
+  if (result.ok) {
+    const row = result.value.case;
+    followUpFor.value = null;
+    receiptCaseId.value = row.id;
+    pinnedReadFailed.value = false;
+    // Reused: the person already had one open; replayed: the same request answered again. Neither is a new case.
+    notice.value = { type: 'success', text: result.value.reused
+      ? `Đã có yêu cầu ${supportCaseRef(row.id)} đang mở cho vấn đề này.`
+      : `Đã gửi yêu cầu tiếp nối ${supportCaseRef(row.id)}.` };
+    await loadCases();
+    return;
+  }
+  switch (result.failure) {
+    case 'unavailable':
+    case 'version_changed':
+      followUpError.value = 'Yêu cầu này hiện không gửi tiếp nối được.';
+      void loadCases();
+      break;
+    case 'invalid':
+      // The server's own reason, e.g. a technician replacement without a valid check-in.
+      followUpError.value = getSupportErrorMessage(failureReason, 'Loại vấn đề này không gửi được cho đơn hiện tại.');
+      break;
+    case 'command_reused':
+    case 'blocked':
+      followUpError.value = 'Nội dung này đã được gửi trước đó. Sửa nội dung rồi gửi lại.';
+      break;
+    case 'busy':
+      break;
+    case 'retryable':
+      followUpError.value = 'Chưa gửi được. Bấm gửi lại, hệ thống không tạo hai yêu cầu.';
+      break;
+    default:
+      followUpError.value = 'Không gửi được yêu cầu tiếp nối. Vui lòng tải lại trang.';
+  }
+}
+
 /** Everything shown for the previous order, case or account goes before the next read starts. */
 function resetView() {
   ++generation;
@@ -190,6 +274,9 @@ function resetView() {
   focusUnavailable.value = false;
   showForm.value = false;
   formError.value = '';
+  followUp.reset();
+  followUpFor.value = null;
+  followUpError.value = '';
   caseType.value = '';
   reason.value = '';
   isUrgent.value = false;
@@ -351,6 +438,32 @@ watch(viewKey, () => {
           <p v-if="!isOpenCase(item) && item.resolutionReason" class="text-xs text-ink-800 bg-ink-50 p-2 rounded-[var(--radius-sm)]">
             <span class="font-semibold">Kết quả xử lý:</span> {{ item.resolutionReason }}
           </p>
+          <p v-if="item.parentCaseId" class="text-xs text-ink-600" data-testid="support-case-parent">Tiếp nối yêu cầu {{ supportCaseRef(item.parentCaseId) }}</p>
+          <FhButton
+            v-if="!readOnly && item.canFollowUp && !isOpenCase(item) && typeOptions.length && followUpFor !== item.id"
+            variant="secondary" size="sm" data-testid="support-follow-up-open" @click="openFollowUp(item)"
+          >
+            Gửi yêu cầu tiếp nối
+          </FhButton>
+          <form v-if="followUpFor === item.id" class="space-y-2 rounded-[var(--radius-sm)] border border-ink-200 bg-ink-50 p-3"
+            data-testid="support-follow-up-form" @submit.prevent="submitFollowUp">
+            <p class="text-xs text-ink-700">Yêu cầu mới sẽ gắn với yêu cầu {{ supportCaseRef(item.id) }}; yêu cầu cũ giữ nguyên kết quả.</p>
+            <label class="block space-y-1 text-xs font-medium text-ink-700">Loại vấn đề
+              <select v-model="followUpType" :disabled="followUp.busy.value" data-testid="support-follow-up-type"
+                class="w-full h-[44px] px-3 bg-white border border-ink-300 rounded-[var(--radius-sm)] text-sm">
+                <option v-for="option in typeOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+              </select>
+            </label>
+            <label class="block space-y-1 text-xs font-medium text-ink-700">Mô tả vấn đề (10–2.000 ký tự)
+              <textarea v-model="followUpReason" rows="3" maxlength="2000" :disabled="followUp.busy.value" data-testid="support-follow-up-reason"
+                class="w-full p-2.5 bg-white border border-ink-300 rounded-[var(--radius-sm)] text-sm" />
+            </label>
+            <p v-if="followUpError" role="alert" class="text-xs text-danger-700" data-testid="support-follow-up-error">{{ followUpError }}</p>
+            <div class="flex flex-wrap gap-2">
+              <FhButton type="submit" size="sm" :loading="followUp.busy.value" data-testid="support-follow-up-send">Gửi</FhButton>
+              <FhButton type="button" size="sm" variant="ghost" :disabled="followUp.busy.value" @click="closeFollowUp">Hủy</FhButton>
+            </div>
+          </form>
           <p class="flex flex-wrap items-center gap-x-2 text-xs text-ink-500"><SupportCaseCode :case-id="item.id" label="Mã" /><span class="font-num">Gửi lúc {{ formatDateTimeVN(item.createdAt) }}</span></p>
           <slot name="case-extra" :item="item" />
         </li>
