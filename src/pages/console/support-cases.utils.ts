@@ -173,3 +173,105 @@ export function isSafeEvidenceLink(value: string): boolean {
     return false;
   }
 }
+
+/**
+ * Short code shown for a case (#8 first characters of its id). The copy button always copies the full id;
+ * the server has no separate case code yet, so this is display only and is not searchable.
+ */
+export function supportCaseRef(id: string | null | undefined): string {
+  const compact = String(id ?? '').replace(/-/g, '');
+  return compact ? `#${compact.slice(0, 8).toUpperCase()}` : '';
+}
+
+export const SUPPORT_QUEUE_CASE_TYPES: readonly SupportCaseType[] = [
+  'matching_exhausted',
+  'arrival_abnormal',
+  'technician_delay',
+  'cash_non_response',
+  'cash_mismatch',
+  'cancellation_review',
+  'parts_dispute',
+  'warranty_dispute',
+  'mid_job_interruption',
+  'property_damage',
+  'quality',
+  'pricing_dispute',
+  'conduct',
+  'other',
+  'technician_replacement',
+];
+export const SUPPORT_QUEUE_STATUSES: readonly SupportCaseStatus[] = ['open', 'in_review', 'resolved', 'rejected'];
+export const SUPPORT_QUEUE_SCOPES = ['all', 'mine', 'unassigned', 'overdue'] as const;
+const QUEUE_SEARCH_MAX = 100;
+const QUEUE_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+
+function firstString(value: unknown): string | undefined {
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value) && typeof value[0] === 'string') return value[0];
+  return undefined;
+}
+
+/**
+ * The queue filters kept in the address bar, cleaned: unknown keys and values are dropped, defaults are left out.
+ * Used both to read the queue's own query and to rebuild the way back from a case detail.
+ */
+export function normalizeSupportQueueQuery(query: Record<string, unknown>): Record<string, string> {
+  const out: Record<string, string> = {};
+  const scope = firstString(query.scope);
+  if (scope && scope !== 'all' && (SUPPORT_QUEUE_SCOPES as readonly string[]).includes(scope)) out.scope = scope;
+  const stop = firstString(query.stopOrReplace);
+  const caseType = firstString(query.caseType);
+  if (stop === '1' || stop === 'true') out.stopOrReplace = '1';
+  else if (caseType && (SUPPORT_QUEUE_CASE_TYPES as readonly string[]).includes(caseType)) out.caseType = caseType;
+  const status = firstString(query.status);
+  if (status && (SUPPORT_QUEUE_STATUSES as readonly string[]).includes(status)) out.status = status;
+  const q = (firstString(query.q) ?? '').trim().slice(0, QUEUE_SEARCH_MAX);
+  if (q) out.q = q;
+  const page = Number(firstString(query.page));
+  if (Number.isInteger(page) && page > 1) out.page = String(page);
+  const orderId = (firstString(query.serviceOrderId) ?? '').trim();
+  if (QUEUE_ID_PATTERN.test(orderId)) out.serviceOrderId = orderId;
+  return out;
+}
+
+/** Value of `?queue=` carried to a case detail so "Yêu cầu hỗ trợ" goes back to the same filters and page. */
+export function encodeSupportQueueQuery(query: Record<string, unknown>): string | undefined {
+  const text = new URLSearchParams(normalizeSupportQueueQuery(query)).toString();
+  return text || undefined;
+}
+
+/** Way back to the queue. Only the fixed queue path is ever used; the carried text only supplies cleaned filters. */
+export function supportQueueLocation(raw: unknown): { path: string; query: Record<string, string> } {
+  const text = firstString(raw);
+  if (!text || text.length > 600) return { path: '/console/support', query: {} };
+  let params: URLSearchParams;
+  try {
+    params = new URLSearchParams(text);
+  } catch {
+    return { path: '/console/support', query: {} };
+  }
+  return { path: '/console/support', query: normalizeSupportQueueQuery(Object.fromEntries(params.entries())) };
+}
+
+/** Same as supportQueueLocation, as a link for components that take a plain path. */
+export function supportQueueHref(raw: unknown): string {
+  const { path, query } = supportQueueLocation(raw);
+  const text = new URLSearchParams(query).toString();
+  return text ? `${path}?${text}` : path;
+}
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const CASE_CODE_PATTERN = /^#?[0-9a-f]{8}$/i;
+
+/**
+ * A03: one search box, two server filters. Text that looks like a code goes to `code` (full id, #8-hex case code,
+ * or one word with a digit such as an order code); anything else searches reason, description and conclusion.
+ */
+export function supportQueueSearchParams(text: string): { code?: string; search?: string } {
+  const value = text.trim();
+  if (!value) return {};
+  if (value.length <= 64 && (UUID_PATTERN.test(value) || CASE_CODE_PATTERN.test(value) || (!/\s/.test(value) && /\d/.test(value)))) {
+    return { code: value };
+  }
+  return { search: value };
+}

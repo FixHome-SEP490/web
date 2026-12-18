@@ -25,6 +25,7 @@ import { supportCasesApi, type SupportCaseDetail, type SupportWorkbench } from '
 import { supportChatApi } from '../src/api/support-chat.api';
 import SupportDetailPage from '../src/pages/console/SupportDetailPage.vue';
 import SupportQueuePage from '../src/pages/console/SupportQueuePage.vue';
+import { supportQueueHref } from '../src/pages/console/support-cases.utils';
 
 const envelope = (data: unknown, meta?: unknown, statusCode = 200) => ({
   data: { success: true, statusCode, message: 'OK', data, ...(meta ? { meta } : {}) },
@@ -1102,6 +1103,75 @@ describe('SupportDetailPage for a complaint', () => {
 });
 
 describe('SupportQueuePage', () => {
+  it('A03: reads filters and page from the address, shows a copyable case code and carries the filters to the case', async () => {
+    const caseId = '1a2b3c4d-0000-4000-8000-000000000001';
+    const router = createRouter({ history: createMemoryHistory(), routes: [
+      { path: '/console/support', component: SupportQueuePage },
+      { path: '/console/support/:id', component: { template: '<div />' } },
+      { path: '/console/orders/:id', component: { template: '<div />' } },
+    ] });
+    apiClientMock.get.mockResolvedValue(envelope([baseCase({ id: caseId })], { page: 2, limit: 10, total: 11, totalPages: 2 }));
+    await router.push('/console/support?scope=overdue&status=open&q=g%E1%BA%A1ch&page=2&evil=https://x.test');
+    const wrapper = mount({ template: '<router-view />' }, { global: { plugins: [router] } });
+    await flushPromises();
+    expect(apiClientMock.get).toHaveBeenCalledTimes(1);
+    expect(apiClientMock.get).toHaveBeenLastCalledWith('/support/cases', { params: {
+      page: 2, limit: 10, status: 'open', overdue: true, search: 'gạch', sort: 'priority',
+    } });
+    expect((wrapper.get('input').element as HTMLInputElement).value).toBe('gạch');
+    expect(wrapper.get('[data-testid="support-case-code"]').text()).toContain('#1A2B3C4D');
+    expect(wrapper.get('[data-testid="support-case-code-copy"]').attributes('aria-label')).toContain('#1A2B3C4D');
+    expect(wrapper.find('input').attributes('placeholder')).toContain('Mã yêu cầu');
+    // Older servers send no serviceOrderCode: the row still links the order.
+    expect(wrapper.get('[data-testid="support-row-order"]').text()).toBe('Xem đơn');
+
+    await wrapper.get('[data-testid="support-open-case"]').trigger('click');
+    await flushPromises();
+    expect(router.currentRoute.value.path).toBe(`/console/support/${caseId}`);
+    const queue = String(router.currentRoute.value.query.queue);
+    expect(supportQueueHref(queue)).toBe('/console/support?scope=overdue&status=open&q=g%E1%BA%A1ch&page=2');
+    wrapper.unmount();
+  });
+
+  it('A03: a case or order code goes to the server code filter and the row shows the real order code', async () => {
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/console/support', component: SupportQueuePage }] });
+    apiClientMock.get.mockResolvedValue(envelope([baseCase({ serviceOrderCode: 'FH2612180001' })], { page: 1, limit: 10, total: 1, totalPages: 1 }));
+    await router.push('/console/support');
+    const wrapper = mount({ template: '<router-view />' }, { global: { plugins: [router] } });
+    await flushPromises();
+    expect(wrapper.get('[data-testid="support-row-order"]').text()).toBe('FH2612180001');
+    for (const [typed, params] of [
+      ['#1A2B3C4D', { code: '#1A2B3C4D' }],
+      ['FH2612180001', { code: 'FH2612180001' }],
+      ['1a2b3c4d-0000-4000-8000-000000000001', { code: '1a2b3c4d-0000-4000-8000-000000000001' }],
+      ['vỡ gạch', { search: 'vỡ gạch' }],
+    ] as const) {
+      await wrapper.get('input').setValue(typed);
+      await wrapper.get('form[role="search"]').trigger('submit');
+      await flushPromises();
+      expect(apiClientMock.get).toHaveBeenLastCalledWith('/support/cases', { params: { page: 1, limit: 10, sort: 'priority', ...params } });
+    }
+    wrapper.unmount();
+  });
+
+  it('A03: a filter picked on screen goes back to page 1, and the way back never leaves the queue path', async () => {
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/console/support', component: SupportQueuePage }] });
+    apiClientMock.get.mockResolvedValue(envelope([baseCase()], { page: 3, limit: 10, total: 30, totalPages: 3 }));
+    await router.push('/console/support?page=3');
+    const wrapper = mount({ template: '<router-view />' }, { global: { plugins: [router] } });
+    await flushPromises();
+    apiClientMock.get.mockClear();
+    await wrapper.findAll('select')[1].setValue('in_review');
+    await flushPromises();
+    expect(apiClientMock.get).toHaveBeenCalledTimes(1);
+    expect(apiClientMock.get).toHaveBeenLastCalledWith('/support/cases', { params: { page: 1, limit: 10, status: 'in_review', sort: 'priority' } });
+    expect(router.currentRoute.value.query).toEqual({ status: 'in_review' });
+    expect(supportQueueHref('//evil.test/?scope=mine')).toBe('/console/support');
+    expect(supportQueueHref('scope=nope&status=open&page=-2&caseType=x')).toBe('/console/support?status=open');
+    expect(supportQueueHref(undefined)).toBe('/console/support');
+    wrapper.unmount();
+  });
+
   it('queries mine, unassigned and overdue on the server, not just this page', async () => {
     const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/console/support', component: SupportQueuePage }] });
     apiClientMock.get.mockResolvedValue(envelope([], { page: 1, limit: 10, total: 0, totalPages: 0 }));

@@ -8,12 +8,16 @@ import SupportCaseContext from '../../components/console/SupportCaseContext.vue'
 import { supportCasesApi, type SupportCaseDetail } from '../../api/support-cases.api';
 import {
   formatSupportDate,
+  supportQueueHref,
   isCashCase,
   supportCaseStatusLabels,
   supportCaseTypeLabels,
 } from './support-cases.utils';
 
 const route = useRoute();
+// "Yêu cầu hỗ trợ" goes back to the filters and page the case was opened from (A03); deep links go to the plain queue.
+const queueBackTo = computed(() => supportQueueHref(route.query.queue));
+const queueCarry = computed(() => typeof route.query.queue === 'string' ? { queue: route.query.queue } : {});
 const router = useRouter();
 const caseId = computed(() => (typeof route.params.id === 'string' ? route.params.id : ''));
 const supportCase = ref<SupportCaseDetail | null>(null);
@@ -60,12 +64,12 @@ watch(caseId, (id) => {
     </div>
 
     <template v-else-if="error">
-      <ConsolePageHeader title="Đối soát tiền mặt" back-to="/console/support" back-label="Yêu cầu hỗ trợ" />
+      <ConsolePageHeader title="Đối soát tiền mặt" :back-to="queueBackTo" back-label="Yêu cầu hỗ trợ" />
       <ConsoleLoadError @retry="loadCase(caseId)" />
     </template>
 
     <template v-else-if="supportCase">
-      <ConsolePageHeader class="animate-slide-up" :title="supportCaseTypeLabels[supportCase.caseType]" back-to="/console/support" back-label="Yêu cầu hỗ trợ">
+      <ConsolePageHeader class="animate-slide-up" :title="supportCaseTypeLabels[supportCase.caseType]" :back-to="queueBackTo" back-label="Yêu cầu hỗ trợ">
         <template #badges>
           <FhStatusPill :status="supportCase.status" :label="supportCaseStatusLabels[supportCase.status]" />
         </template>
@@ -74,7 +78,7 @@ watch(caseId, (id) => {
           <p class="mt-1 whitespace-nowrap font-num text-sm text-ink-500">Tạo lúc {{ formatSupportDate(supportCase.createdAt) }}</p>
         </template>
         <template #actions>
-          <FhButton size="sm" @click="router.push(`/console/support/${encodeURIComponent(supportCase.id)}`)">
+          <FhButton size="sm" @click="router.push({ path: `/console/support/${encodeURIComponent(supportCase.id)}`, query: queueCarry })">
             Xử lý yêu cầu
           </FhButton>
         </template>

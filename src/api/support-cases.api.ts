@@ -72,6 +72,8 @@ export interface SupportCaseSummary {
   status: SupportCaseStatus;
   bookingId?: string | null;
   serviceOrderId?: string | null;
+  /** A03 (Backend bff54fe): the order's real code on Console reads; null without an order, missing on older servers. */
+  serviceOrderCode?: string | null;
   customerId?: string | null;
   technicianId?: string | null;
   createdByUserId?: string | null;
@@ -260,6 +262,8 @@ export interface SupportCaseQuery {
   serviceOrderId?: string;
   assignedManagerId?: string;
   search?: string;
+  /** A03: exact case id/order id, #8-hex case code, or order code. Filtered on the server before paging. */
+  code?: string;
   sort?: 'newest' | 'priority';
 }
 
@@ -497,6 +501,7 @@ function normalizeSummary(payload: unknown): SupportCaseSummary {
     amount: optionalNumber(payload, 'amount', 'Backend returned an invalid support case response.'),
     voucherGrossRefundVnd: optionalNumber(payload, 'voucherGrossRefundVnd', 'Invalid voucher refund source.'),
     contactSource: optionalEnum(payload, 'contactSource', SUPPORT_CASE_CONTACT_SOURCES, 'Backend returned an unsupported support case contact source.'),
+    serviceOrderCode: typeof payload.serviceOrderCode === 'string' && payload.serviceOrderCode.trim() ? payload.serviceOrderCode.trim() : null,
     createdAt: requiredString(payload.createdAt, 'Backend returned an invalid support case response.'),
     updatedAt: requiredString(payload.updatedAt, 'Backend returned an invalid support case response.'),
   };
@@ -803,6 +808,7 @@ function normalizeQuery(query: SupportCaseQuery): Record<string, unknown> {
     'serviceOrderId',
     'assignedManagerId',
     'search',
+    'code',
     'sort',
   ] as const) {
     const value = query[key];

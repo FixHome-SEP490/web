@@ -23,6 +23,7 @@ import { ordersApi } from '../../api/orders.api';
 import { getHttpStatus } from '../../api/client';
 import SupportWorkbenchPanel from '../../components/console/SupportWorkbenchPanel.vue';
 import SupportCaseContactPanel from '../../components/support/SupportCaseContactPanel.vue';
+import SupportCaseCode from '../../components/support/SupportCaseCode.vue';
 import TechnicianReplacementPanel from '../../components/console/TechnicianReplacementPanel.vue';
 import GroupStopIncidentsPanel from '../../components/console/GroupStopIncidentsPanel.vue';
 import StoppedWorkFinancePanel from '../../components/console/StoppedWorkFinancePanel.vue';
@@ -57,6 +58,7 @@ import {
 } from '../../api/support-cases.api';
 import {
   formatSupportDate,
+  supportQueueHref,
   getSupportErrorMessage,
   isCashCase,
   isSafeEvidenceLink,
@@ -76,6 +78,9 @@ import {
 } from './support-cases.utils';
 
 const route = useRoute();
+// "Yêu cầu hỗ trợ" goes back to the filters and page the case was opened from (A03); deep links go to the plain queue.
+const queueBackTo = computed(() => supportQueueHref(route.query.queue));
+const queueCarry = computed(() => typeof route.query.queue === 'string' ? { queue: route.query.queue } : {});
 const router = useRouter();
 const auth = useAuthStore();
 // Admin's global permission shortcut must never grant manager operations here.
@@ -728,7 +733,7 @@ watch([caseId, principal], ([id]) => {
 
     <!-- Error State -->
     <template v-else-if="error && !supportCase">
-      <ConsolePageHeader title="Chi tiết yêu cầu hỗ trợ" back-to="/console/support" back-label="Yêu cầu hỗ trợ" />
+      <ConsolePageHeader title="Chi tiết yêu cầu hỗ trợ" :back-to="queueBackTo" back-label="Yêu cầu hỗ trợ" />
       <ConsoleLoadError @retry="loadCase(caseId)" />
     </template>
 
@@ -770,7 +775,7 @@ watch([caseId, principal], ([id]) => {
       <!-- Breadcrumb -->
       <nav class="flex items-center gap-1.5 text-xs text-slate-500" aria-label="Breadcrumb">
         <router-link
-          to="/console/support"
+          :to="queueBackTo"
           class="flex items-center gap-1 font-medium text-slate-500 transition-colors hover:text-slate-900"
         >
           <ChevronLeft :size="14" />
@@ -795,6 +800,7 @@ watch([caseId, principal], ([id]) => {
                 <h1 class="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
                   {{ supportCase.requestIntent === 'stop_or_replace' ? 'Khách yêu cầu dừng sửa / Đổi thợ' : (supportCaseTypeLabels[supportCase.caseType] || 'Yêu cầu hỗ trợ') }}
                 </h1>
+                <SupportCaseCode :case-id="supportCase.id" class="text-sm" />
 
                 <!-- Status Badge -->
                 <span
@@ -876,7 +882,7 @@ watch([caseId, principal], ([id]) => {
               </ConsoleMenuItem>
               <ConsoleMenuItem
                 v-if="canManage && isCashCase(supportCase.caseType)"
-                @click="router.push(`/console/support/cash/${encodeURIComponent(supportCase.id)}`)"
+                @click="router.push({ path: `/console/support/cash/${encodeURIComponent(supportCase.id)}`, query: queueCarry })"
               >
                 Xem đối soát tiền mặt
               </ConsoleMenuItem>
