@@ -47,6 +47,7 @@ import { canDecideOfficialQuotation } from '../../utils/quotation-decision';
 import { reviewsApi, type Review } from '../../api/reviews.api';
 import { useChatStore } from '../../stores/chat.store';
 import OrderComplaintPanel from '../../components/customer/OrderComplaintPanel.vue';
+import PartySupportChat from '../../components/support/PartySupportChat.vue';
 import CustomerStopReplaceRequest from '../../components/customer/CustomerStopReplaceRequest.vue';
 import CustomerContinuationPanel from '../../components/customer/CustomerContinuationPanel.vue';
 import CustomerCancelledRebookAction from '../../components/customer/CustomerCancelledRebookAction.vue';
@@ -1515,6 +1516,9 @@ const parsedReview = computed(() => {
           <!-- L2: the booking comes from the order; the case may carry none. -->
           <template v-if="String(order.status).toUpperCase() === 'CANCELLED'" #rebook>
             <CustomerCancelledRebookAction :booking-id="order.bookingId" :order-id="order.id" :status="order.status" @legacy="showRebook = true" />
+          </template>
+          <template #case-extra="{ item }">
+            <PartySupportChat :case-id="item.id" :case-open="item.status === 'open' || item.status === 'in_review'" />
           </template>
         </OrderComplaintPanel>
       </div>

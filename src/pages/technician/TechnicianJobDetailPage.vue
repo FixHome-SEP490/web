@@ -76,6 +76,7 @@ import { mediaApi } from '../../api/media.api';
 import { reviewsApi, type Review } from '../../api/reviews.api';
 import { useChatStore } from '../../stores/chat.store';
 import OrderComplaintPanel from '../../components/customer/OrderComplaintPanel.vue';
+import PartySupportChat from '../../components/support/PartySupportChat.vue';
 import AiSummaryDialog from '../../components/technician/AiSummaryDialog.vue';
 import CameraCapture from '../../components/technician/CameraCapture.vue';
 import TechnicianVisitDeviceNavigator from '../../components/technician/TechnicianVisitDeviceNavigator.vue';
@@ -3270,7 +3271,11 @@ const toggleMore = async () => {
           :order-status="workStopped ? 'CANCELLED' : job.status"
           :completed-at="job.completedAt"
           role="technician"
-        />
+        >
+          <template #case-extra="{ item }">
+            <PartySupportChat :case-id="item.id" :case-open="item.status === 'open' || item.status === 'in_review'" />
+          </template>
+        </OrderComplaintPanel>
       </div>
       </div>
     </template>

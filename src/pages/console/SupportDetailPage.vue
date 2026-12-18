@@ -22,6 +22,7 @@ import {
 import { ordersApi } from '../../api/orders.api';
 import { getHttpStatus } from '../../api/client';
 import SupportWorkbenchPanel from '../../components/console/SupportWorkbenchPanel.vue';
+import SupportCaseContactPanel from '../../components/support/SupportCaseContactPanel.vue';
 import TechnicianReplacementPanel from '../../components/console/TechnicianReplacementPanel.vue';
 import GroupStopIncidentsPanel from '../../components/console/GroupStopIncidentsPanel.vue';
 import StoppedWorkFinancePanel from '../../components/console/StoppedWorkFinancePanel.vue';
@@ -384,12 +385,17 @@ const showReplacementPanel = computed(() => isReplacementCase.value && !isTermin
  * "Bước tiếp theo": the one primary action of the next step (table D), shown only when its target is on the page.
  * CONTACT_CUSTOMER, TRACK_REBOOK, ADMIN_REVIEW, READ_ONLY and CLOSED have no primary button of their own here.
  */
-const nextStepCta = computed<'claim' | 'resolve' | 'replacement' | 'escalate' | null>(() => {
+// B7: staff read every thread of a case with support:read_all; the server decides who may write.
+const canReadChat = computed(() => ['SERVICE_MANAGER', 'ADMIN'].includes(String(auth.userRole ?? '').toUpperCase())
+  && auth.hasPermission('support:read_all'));
+const contactPanel = ref<{ focusChannel: (channel: 'customer' | 'technician') => void } | null>(null);
+const nextStepCta = computed<'claim' | 'resolve' | 'replacement' | 'escalate' | 'contact' | null>(() => {
   const action = workbench.value?.nextAction;
   if (action === 'CLAIM') return canClaim.value ? 'claim' : null;
   if (action === 'REVIEW') return canResolveNormally.value ? 'resolve' : canEscalateIncident.value ? 'escalate' : null;
   if (action === 'CHECK_REPLACEMENT') return showReplacementPanel.value ? 'replacement' : null;
   if (action === 'ESCALATE') return canEscalateIncident.value ? 'escalate' : null;
+  if (action === 'CONTACT_CUSTOMER') return canReadChat.value ? 'contact' : null;
   return null;
 });
 const nextStepLinkClass = 'inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-brand-600 px-4 font-medium text-white hover:bg-brand-700 focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2 sm:w-auto';
@@ -884,6 +890,7 @@ watch([caseId, principal], ([id]) => {
             <a v-else-if="nextStepCta === 'resolve'" href="#case-resolve" data-testid="next-step-resolve" :class="nextStepLinkClass">Ghi nhận kết quả</a>
             <a v-else-if="nextStepCta === 'replacement'" href="#case-replacement" data-testid="next-step-replacement" :class="nextStepLinkClass">Xem phương án dừng sửa / đổi thợ</a>
             <a v-else-if="nextStepCta === 'escalate'" href="#case-escalate" data-testid="next-step-escalate" :class="nextStepLinkClass">Chuyển quản trị viên</a>
+            <a v-else-if="nextStepCta === 'contact'" href="#case-contact" data-testid="next-step-contact" :class="nextStepLinkClass" @click="contactPanel?.focusChannel('customer')">Nhắn khách hàng</a>
           </template>
         </SupportWorkbenchPanel>
         <p v-else-if="workbenchPending" class="mt-3 text-sm text-ink-600" role="status">Đang kiểm tra thông tin xử lý…</p>
@@ -898,6 +905,18 @@ watch([caseId, principal], ([id]) => {
         </a>
         <p v-if="readOnly && workbench?.nextAction !== 'READ_ONLY'" class="mt-2 text-sm text-ink-600">Chỉ xem. Hồ sơ đã có người phụ trách.</p>
       </div>
+
+      <!-- B7: "Liên hệ", the manager's threads with the customer and the technician of this case -->
+      <SupportCaseContactPanel
+        v-if="canReadChat"
+        ref="contactPanel"
+        :key="supportCase.id"
+        :case-id="supportCase.id"
+        :case-version="`${supportCase.status}:${supportCase.assignedManagerId ?? ''}:${supportCase.updatedAt}`"
+        :can-claim="canClaim && writeReady && !replacementLocked && !responsibilitySubmitting"
+        :claiming="actionBusy"
+        @claim="startReview"
+      />
 
       <!-- Feedback Alerts -->
       <Transition name="fh-fade-slide">

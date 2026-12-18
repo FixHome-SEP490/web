@@ -58,6 +58,12 @@ describe('Notification bell role-safe references', () => {
     expect(read).toHaveBeenCalledWith('case-1');
   });
 
+  it.each(['TECHNICIAN', 'CUSTOMER'])('sends a %s support chat notice to the case, never to the booking chat', async (role) => {
+    vi.spyOn(supportCasesApi, 'getMine').mockResolvedValue({ id: 'case-1', serviceOrderId: 'order-9', bookingId: null } as MySupportCase);
+    await clickNotice(role, notification({ type: 'SUPPORT_CHAT_MESSAGE', message: 'Bạn có tin nhắn mới' }),
+      role === 'TECHNICIAN' ? '/tech/jobs/order-9#order-support' : '/app/orders/order-9#order-support');
+  });
+
   it.each([
     ['TECHNICIAN', '/tech/jobs'], ['CUSTOMER', '/app/notifications'],
   ])('keeps the safe list for %s when the case can no longer be read', async (role, expected) => {
