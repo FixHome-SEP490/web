@@ -311,8 +311,24 @@ export async function resolveCustomerNotificationPath(item: NotificationItem): P
   try {
     const found = await supportCasesApi.getMine(item.referenceId);
     if (found.id !== item.referenceId) return null;
-    if (found.serviceOrderId) return `/app/orders/${encodeURIComponent(found.serviceOrderId)}`;
+    // Opens "Hỗ trợ đơn này" on the order (see useOrderSupportAnchor).
+    if (found.serviceOrderId) return `/app/orders/${encodeURIComponent(found.serviceOrderId)}#order-support`;
     return found.bookingId ? `/app/bookings/${encodeURIComponent(found.bookingId)}` : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A technician's support notification opens the job at "Hỗ trợ đơn này". Null when the case cannot be read
+ * (404/403: not, or no longer, this technician's) or has no order: the caller keeps the job list.
+ */
+export async function resolveTechnicianSupportPath(item: NotificationItem): Promise<string | null> {
+  if ((item.referenceType || '').toUpperCase() !== 'SUPPORT_CASE' || !item.referenceId) return null;
+  try {
+    const found = await supportCasesApi.getMine(item.referenceId);
+    if (found.id !== item.referenceId || !found.serviceOrderId) return null;
+    return `/tech/jobs/${encodeURIComponent(found.serviceOrderId)}#order-support`;
   } catch {
     return null;
   }

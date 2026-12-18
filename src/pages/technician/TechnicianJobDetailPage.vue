@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useOrderSupportAnchor } from '../../composables/useOrderSupportAnchor';
 import OrderWarrantyLinks from '../../components/common/OrderWarrantyLinks.vue';
 import { getServiceArtworkUrl } from '../../utils/service-presentation';
 import TechnicianPrivateNote from '../../components/technician/TechnicianPrivateNote.vue';
@@ -102,6 +103,7 @@ const queryClient = useQueryClient();
 
 const actionLoading = ref(false);
 const job = ref<ServiceOrderItem | null>(null);
+useOrderSupportAnchor(job);
 const cannotContinuePort = createCannotContinuePort();
 const groupStopPort = createGroupStopPort();
 const cannotContinueOpen = ref(false);
@@ -3260,15 +3262,14 @@ const toggleMore = async () => {
         </div>
       </FhCard>
 
-      <!-- Reports already sent; the form opens from the "Thêm" menu -->
-      <div class="order-5 lg:col-start-1">
+      <!-- "Hỗ trợ đơn này": every status, right after what to do now; the form also opens from the "Thêm" menu -->
+      <div id="order-support" tabindex="-1" class="order-2 lg:col-start-1 scroll-mt-24 focus:outline-none">
         <OrderComplaintPanel
           ref="complaintPanel"
           :order-id="job.id"
           :order-status="workStopped ? 'CANCELLED' : job.status"
           :completed-at="job.completedAt"
           role="technician"
-          inline
         />
       </div>
       </div>

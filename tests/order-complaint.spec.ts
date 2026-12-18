@@ -161,6 +161,35 @@ describe('OrderComplaintPanel', () => {
     withCase.unmount();
   });
 
+  it('titles the card "Hỗ trợ đơn này" and says who each case waits for, without an open case\'s reasoning', async () => {
+    apiClientMock.get.mockResolvedValueOnce(envelope([
+      mineRow({ id: 'case-1', status: 'in_review', resolutionReason: 'Ghi chú nội bộ', waitingOn: 'fixhome', nextStep: 'BEING_HANDLED' }),
+      mineRow({ id: 'case-2', status: 'open' }),
+    ], listMeta));
+    const wrapper = await mountPanel();
+    expect(wrapper.text()).toContain('Hỗ trợ đơn này');
+    const progress = wrapper.findAll('[data-testid="support-case-progress"]').map((p) => p.text());
+    expect(progress).toEqual(['FixHome đang xử lý', 'Đang chờ FixHome tiếp nhận']);
+    expect(wrapper.text()).not.toContain('Ghi chú nội bộ');
+    wrapper.unmount();
+  });
+
+  it('shows the page\'s rebook action only on a case waiting for the customer\'s new booking', async () => {
+    apiClientMock.get.mockResolvedValueOnce(envelope([
+      mineRow({ status: 'resolved', resolutionReason: 'Đóng đơn để đặt lịch mới.', waitingOn: 'customer', nextStep: 'CONFIRM_REBOOK' }),
+    ], listMeta));
+    const wrapper = mount(OrderComplaintPanel, {
+      props: { orderId: 'order-1', orderStatus: 'CANCELLED' },
+      slots: { rebook: '<button type="button">Đặt lịch mới</button>' },
+      attachTo: document.body,
+    });
+    await flushPromises();
+    expect(wrapper.find('[data-testid="support-case-rebook"]').text()).toContain('Đặt lịch mới');
+    expect(wrapper.text()).toContain('Đang chờ bạn chọn lịch hẹn mới');
+    expect(wrapper.text()).toContain('Đóng đơn để đặt lịch mới.');
+    wrapper.unmount();
+  });
+
   it('blocks an empty description and does not call the API', async () => {
     apiClientMock.get.mockResolvedValueOnce(envelope([], { ...listMeta, total: 0, totalPages: 0 }));
     const wrapper = await mountPanel();

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useOrderSupportAnchor } from '../../composables/useOrderSupportAnchor';
 import { useAuthStore } from '../../stores/auth';
 import VoucherCheckoutChooser from '../../components/vouchers/VoucherCheckoutChooser.vue';
 import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue';
@@ -79,6 +80,7 @@ const auth = useAuthStore();
 const actionLoading = ref(false);
 const financialReadReady = ref(false);
 const order = ref<ServiceOrderItem | null>(null);
+useOrderSupportAnchor(order);
 const workStopped = computed(() => order.value?.workStopped === true || order.value?.operationalDisposition === 'STOPPED');
 // The technician stepped off before arriving (PO 20/10/2026): the customer picks another one for the same order.
 const awaitingTechnician = computed(() => !workStopped.value && !!order.value && !order.value.technician
@@ -1492,6 +1494,31 @@ const parsedReview = computed(() => {
         </div>
       </section>
 
+      <!-- 1b. Support for this order (every status, also cancelled, stopped and completed): right under the summary -->
+      <div id="order-support" tabindex="-1" class="order-0 lg:col-start-1 scroll-mt-24 space-y-3 focus:outline-none">
+        <CustomerContinuationPanel
+          v-if="order.status === 'EN_ROUTE' || order.status === 'UNDER_REPAIR'"
+          :key="`${order.id}:${order.visitGroupId ?? ''}`"
+          :order-id="order.id"
+          :booking-id="order.bookingId"
+          :visit-group-id="order.visitGroupId ?? null"
+          :order-status="order.status"
+          class="mb-3"
+        />
+        <CustomerStopReplaceRequest v-if="!workStopped" :order-id="order.id" :order-status="order.status" />
+        <OrderComplaintPanel
+          ref="complaintPanel"
+          :order-id="orderId"
+          :order-status="order.status"
+          :completed-at="order.completedAt"
+        >
+          <!-- L2: the booking comes from the order; the case may carry none. -->
+          <template v-if="String(order.status).toUpperCase() === 'CANCELLED'" #rebook>
+            <CustomerCancelledRebookAction :booking-id="order.bookingId" :order-id="order.id" :status="order.status" @legacy="showRebook = true" />
+          </template>
+        </OrderComplaintPanel>
+      </div>
+
       <!-- 2. What needs the customer now -->
       <!-- Step 2: customer inspects after-repair evidence and confirms acceptance before payment. -->
       <section
@@ -2157,25 +2184,6 @@ const parsedReview = computed(() => {
         </div>
       </section>
 
-      <!-- 8. Complaint about this order (every status) -->
-      <div class="order-3 lg:col-start-1 space-y-3">
-        <CustomerContinuationPanel
-          v-if="order.status === 'EN_ROUTE' || order.status === 'UNDER_REPAIR'"
-          :key="`${order.id}:${order.visitGroupId ?? ''}`"
-          :order-id="order.id"
-          :booking-id="order.bookingId"
-          :visit-group-id="order.visitGroupId ?? null"
-          :order-status="order.status"
-          class="mb-3"
-        />
-        <CustomerStopReplaceRequest v-if="!workStopped" :order-id="order.id" :order-status="order.status" />
-        <OrderComplaintPanel
-          ref="complaintPanel"
-          :order-id="orderId"
-          :order-status="order.status"
-          :completed-at="order.completedAt"
-        />
-      </div>
     </div>
 
     <!-- Reject quotation: cancels the order; the inspection fee acknowledgement when the booking agreed to it -->
