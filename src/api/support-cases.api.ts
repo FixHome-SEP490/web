@@ -34,6 +34,18 @@ export type TechnicianReportReasonCode =
   | 'customer_cancelled'
   | 'dispute_or_other';
 export type TechnicianResponsibility = 'pending' | 'technician_fault' | 'no_technician_fault' | 'inconclusive';
+/** How a manager-opened case came in (B1). Null on cases opened by a customer, a technician or the system. */
+export type SupportCaseContactSource = 'customer_call' | 'technician_call' | 'manager_initiated' | 'other';
+export const SUPPORT_CASE_CONTACT_SOURCES: readonly SupportCaseContactSource[] = ['customer_call', 'technician_call', 'manager_initiated', 'other'];
+/** Case types a manager may open from an order (B1). Types with their own workflow stay out. */
+export const MANAGER_OPENABLE_CASE_TYPES = [
+  'arrival_abnormal', 'cancellation_review', 'parts_dispute', 'warranty_dispute', 'property_damage',
+  'quality', 'pricing_dispute', 'conduct', 'other',
+] as const satisfies readonly SupportCaseType[];
+export type ManagerOpenableCaseType = (typeof MANAGER_OPENABLE_CASE_TYPES)[number];
+/** Who a customer's or technician's case waits for (B2). */
+export type MyCaseWaitingOn = 'fixhome' | 'customer' | 'none';
+export type MyCaseNextStep = 'WAIT_FOR_REVIEW' | 'BEING_HANDLED' | 'CONFIRM_REBOOK' | 'VIEW_RESULT';
 
 export interface TechnicianReportPayload {
   serviceOrderId: string;
@@ -86,6 +98,7 @@ export interface SupportCaseSummary {
   liableParty?: string | null;
   amount?: number | null;
   voucherGrossRefundVnd?: number | null;
+  contactSource?: SupportCaseContactSource | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -107,8 +120,28 @@ export interface MySupportCase {
   requestIntent: SupportCaseRequestIntent | null;
   responsibility?: TechnicianResponsibility | null;
   resolvedAt: string | null;
+  /** From the server when it sends it (B2); otherwise derived from the status. */
+  waitingOn: MyCaseWaitingOn;
+  nextStep: MyCaseNextStep;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface OpenCaseFromOrderPayload {
+  /** UUID v4 made once per form; resend the same id on a retry of the same content. */
+  requestId: string;
+  serviceOrderId: string;
+  caseType: ManagerOpenableCaseType;
+  contactSource: SupportCaseContactSource;
+  reason: string;
+  description?: string;
+  isUrgent?: boolean;
+}
+
+export interface OpenCaseFromOrderResult {
+  case: SupportCaseDetail;
+  reused: boolean;
+  reusedReason: 'request_replay' | 'open_case' | null;
 }
 
 export interface CreateSupportCasePayload {
@@ -463,13 +496,33 @@ function normalizeSummary(payload: unknown): SupportCaseSummary {
     liableParty: optionalString(payload, 'liableParty', 'Backend returned an invalid support case response.'),
     amount: optionalNumber(payload, 'amount', 'Backend returned an invalid support case response.'),
     voucherGrossRefundVnd: optionalNumber(payload, 'voucherGrossRefundVnd', 'Invalid voucher refund source.'),
+    contactSource: optionalEnum(payload, 'contactSource', SUPPORT_CASE_CONTACT_SOURCES, 'Backend returned an unsupported support case contact source.'),
     createdAt: requiredString(payload.createdAt, 'Backend returned an invalid support case response.'),
     updatedAt: requiredString(payload.updatedAt, 'Backend returned an invalid support case response.'),
   };
 }
 
+const MY_WAITING_ON: readonly MyCaseWaitingOn[] = ['fixhome', 'customer', 'none'];
+const MY_NEXT_STEPS: readonly MyCaseNextStep[] = ['WAIT_FOR_REVIEW', 'BEING_HANDLED', 'CONFIRM_REBOOK', 'VIEW_RESULT'];
+
+/**
+ * B2 progress. An older backend sends neither field: derive it from the status. CONFIRM_REBOOK needs the server's
+ * rebook lookup, so it is never derived.
+ */
+function mineProgress(payload: unknown, status: SupportCaseStatus): { waitingOn: MyCaseWaitingOn; nextStep: MyCaseNextStep } {
+  const source = isRecord(payload) ? payload : {};
+  const waitingOn = source.waitingOn, nextStep = source.nextStep;
+  if (MY_WAITING_ON.includes(waitingOn as MyCaseWaitingOn) && MY_NEXT_STEPS.includes(nextStep as MyCaseNextStep)) {
+    return { waitingOn: waitingOn as MyCaseWaitingOn, nextStep: nextStep as MyCaseNextStep };
+  }
+  if (status === 'open') return { waitingOn: 'fixhome', nextStep: 'WAIT_FOR_REVIEW' };
+  if (status === 'in_review') return { waitingOn: 'fixhome', nextStep: 'BEING_HANDLED' };
+  return { waitingOn: 'none', nextStep: 'VIEW_RESULT' };
+}
+
 function normalizeMine(payload: unknown): MySupportCase {
   const base = normalizeSummary(payload);
+  const closed = base.status === 'resolved' || base.status === 'rejected';
   return {
     id: base.id,
     caseType: base.caseType,
@@ -478,7 +531,8 @@ function normalizeMine(payload: unknown): MySupportCase {
     serviceOrderId: base.serviceOrderId ?? null,
     reason: base.reason,
     description: base.description ?? null,
-    resolutionReason: base.resolutionReason ?? null,
+    // The manager's reasoning is shown to the parties only once the case is closed.
+    resolutionReason: closed ? base.resolutionReason ?? null : null,
     resolutionCode: base.resolutionCode ?? null,
     evidenceRefs: base.evidenceRefs ?? null,
     isUrgent: base.isUrgent === true,
@@ -487,6 +541,7 @@ function normalizeMine(payload: unknown): MySupportCase {
     requestIntent: base.requestIntent ?? null,
     responsibility: base.responsibility ?? null,
     resolvedAt: base.resolvedAt ?? null,
+    ...mineProgress(payload, base.status),
     createdAt: base.createdAt,
     updatedAt: base.updatedAt,
   };
@@ -865,6 +920,35 @@ export const supportCasesApi = {
     const response = await apiClient.post<unknown>(`/support/cases/${encodeURIComponent(caseId)}/resolve-interruption`, command);
     const envelope = unwrapEnvelope(response.data, 'Backend returned an invalid interruption result.');
     return normalizeInterruptionResult(envelope.data);
+  },
+
+  /** B1: a manager opens a case from an order, or gets back the one already open for the same order and type. */
+  async openFromOrder(payload: OpenCaseFromOrderPayload): Promise<OpenCaseFromOrderResult> {
+    const reason = typeof payload?.reason === 'string' ? payload.reason.trim() : '';
+    const description = typeof payload?.description === 'string' ? payload.description.trim() : '';
+    if (!isUuidV4(payload?.requestId) || !isUuidV4(payload.serviceOrderId)
+      || !MANAGER_OPENABLE_CASE_TYPES.includes(payload.caseType) || !SUPPORT_CASE_CONTACT_SOURCES.includes(payload.contactSource)
+      || reason.length < 10 || reason.length > 2000 || description.length > 5000) {
+      invalid('Invalid open-case-from-order payload.');
+    }
+    const command = {
+      requestId: payload.requestId,
+      serviceOrderId: payload.serviceOrderId,
+      caseType: payload.caseType,
+      contactSource: payload.contactSource,
+      reason,
+      ...(description ? { description } : {}),
+      ...(payload.isUrgent ? { isUrgent: true } : {}),
+    };
+    const response = await apiClient.post<unknown>('/support/cases/from-order', command);
+    const envelope = unwrapEnvelope(response.data, 'Backend returned an invalid open-case-from-order response.');
+    const detail = normalizeDetail(envelope.data);
+    if (detail.serviceOrderId !== payload.serviceOrderId) invalid('Backend returned a case for another order.');
+    const raw = isRecord(envelope.data) ? envelope.data : {};
+    // An older response without the flags is a fresh case (L1).
+    const reused = raw.reused === true;
+    const reusedReason = reused && (raw.reusedReason === 'request_replay' || raw.reusedReason === 'open_case') ? raw.reusedReason : null;
+    return { case: detail, reused, reusedReason };
   },
 
   async createCase(payload: CreateSupportCasePayload): Promise<MySupportCase> {
