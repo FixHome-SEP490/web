@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, useSlots } from 'vue';
 import { ArrowRight, Calendar, Clock, FileText, RotateCw, User, Wrench } from 'lucide-vue-next';
 import { useAuthStore } from '../../stores/auth';
 import type { SupportCaseDetail, SupportWorkbench } from '../../api/support-cases.api';
@@ -8,6 +8,8 @@ import { formatSupportDate } from '../../pages/console/support-cases.utils';
 
 const props = defineProps<{ row: SupportCaseDetail; workbench: SupportWorkbench; refreshing?: boolean }>();
 const emit = defineEmits<{ (e: 'refresh'): void }>();
+defineSlots<{ cta?: () => unknown }>();
+const slots = useSlots();
 const tracksRebook = computed(() => props.workbench.rebook.state === 'AWAITING_CUSTOMER'
   || props.workbench.rebook.state === 'UNAVAILABLE'
   || props.workbench.rebook.state === 'CONFIRMED');
@@ -92,16 +94,18 @@ const milestones = computed(() => [
     <p v-if="canReadOrder && row.serviceOrder?.status.toLowerCase() === 'en_route' && workbench.etaUpdatedAt && workbench.etaSeconds !== null" class="text-xs">
       Ước tính còn {{ Math.ceil(workbench.etaSeconds / 60) }} phút tại thời điểm {{ formatSupportDate(workbench.etaUpdatedAt) }}.
     </p>
-    <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-brand-100 bg-brand-50/70 px-4 py-3">
+    <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-brand-100 bg-brand-50/70 px-4 py-3" data-testid="next-step">
       <div class="min-w-0 flex-1 basis-60">
-        <h2 class="font-semibold text-brand-900">{{ headings[workbench.nextAction] }}</h2>
+        <p class="text-xs font-semibold uppercase tracking-wide text-brand-700">Bước tiếp theo</p>
+        <h2 class="mt-0.5 font-semibold text-brand-900">{{ headings[workbench.nextAction] }}</h2>
         <p class="mt-1 text-pretty">{{ workbench.reason }}</p>
         <p v-if="workbench.stopState !== 'NONE'" class="mt-1 font-medium">{{ stopLabels[workbench.stopState] }}. Không kết thúc đơn lần nữa.</p>
         <p v-if="workbench.rebook.state === 'AWAITING_CUSTOMER'" class="mt-1">Chờ khách xác nhận lịch và giá mới. Chưa gửi lời mời cho kỹ thuật viên.</p>
         <p v-else-if="workbench.rebook.state === 'UNAVAILABLE'" class="mt-1">Chưa xác minh được lịch mới. Không điều phối từ đơn cũ.</p>
         <p v-else-if="rebookNote" class="mt-1" data-testid="rebook-note">{{ rebookNote }}</p>
       </div>
-      <div v-if="target || targetOrder || tracksRebook" class="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+      <div v-if="slots.cta || target || targetOrder || tracksRebook" class="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+      <slot name="cta" />
       <router-link v-if="target && !refreshing" :to="target" class="inline-flex min-h-11 w-full items-center justify-center gap-2 sm:w-auto rounded-lg bg-brand-600 px-4 font-medium text-white hover:bg-brand-700 focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2">
         Mở lịch hẹn mới <ArrowRight :size="16" aria-hidden="true" />
       </router-link>

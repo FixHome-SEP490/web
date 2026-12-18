@@ -1,4 +1,4 @@
-import type { SupportCaseStatus, SupportCaseType, SupportCaseSummary, TechnicianReportReasonCode } from '../../api/support-cases.api';
+import type { ManagerOpenableCaseType, SupportCaseContactSource, SupportCaseStatus, SupportCaseType, SupportCaseSummary, TechnicianReportReasonCode } from '../../api/support-cases.api';
 import { userFacingError } from '../../utils/user-facing-error';
 import { vnDateTimeString } from '../../utils/vn-time';
 
@@ -110,6 +110,45 @@ export function isResponseOverdue(
   if (!respondBy || (status !== 'open' && status !== 'in_review')) return false;
   const deadline = new Date(respondBy).getTime();
   return !Number.isNaN(deadline) && deadline < now.getTime();
+}
+
+/**
+ * Who the case waits for, read only from fields the list already returns. It never claims a customer or a
+ * technician is the one to act: the list carries no such signal (the case detail's workbench does).
+ */
+/** B1: case types a manager may open from an order, in the manager's words. */
+export const MANAGER_CASE_TYPE_LABELS: Record<ManagerOpenableCaseType, string> = {
+  arrival_abnormal: 'Thợ đến không đúng hẹn',
+  cancellation_review: 'Xem lại việc huỷ đơn',
+  parts_dispute: 'Tranh chấp linh kiện',
+  warranty_dispute: 'Tranh chấp bảo hành',
+  property_damage: 'Hư hại tài sản',
+  quality: 'Chất lượng sửa chữa',
+  pricing_dispute: 'Tranh chấp giá',
+  conduct: 'Thái độ, ứng xử',
+  other: 'Khác',
+};
+
+/** B1: how a manager-opened case came in. */
+export const CONTACT_SOURCE_LABELS: Record<SupportCaseContactSource, string> = {
+  customer_call: 'Khách gọi',
+  technician_call: 'Thợ gọi',
+  manager_initiated: 'Quản lý tự phát hiện',
+  other: 'Khác',
+};
+
+export function supportWaitingLabel(row: Pick<SupportCaseSummary, 'status' | 'assignedManagerId' | 'nextActor' | 'resolutionExecutionKind' | 'caseType'>, viewerId: string | null | undefined): string {
+  if (row.status === 'resolved' || row.status === 'rejected') return 'Đã đóng';
+  if (row.nextActor === 'admin' || row.resolutionExecutionKind === 'ESCALATED_ADMIN') return 'Chờ quản trị viên';
+  if (row.caseType === 'technician_delay') return 'Theo dõi báo trễ, chỉ xem';
+  if (!row.assignedManagerId) return 'Chờ quản lý nhận';
+  return row.assignedManagerId === viewerId ? 'Chờ bạn xử lý' : 'Quản lý khác đang xử lý';
+}
+
+/** Who holds the case, without naming another manager (the list carries no name). */
+export function supportOwnerLabel(row: Pick<SupportCaseSummary, 'assignedManagerId'>, viewerId: string | null | undefined): string {
+  if (!row.assignedManagerId) return 'Chưa có người nhận';
+  return row.assignedManagerId === viewerId ? 'Bạn phụ trách' : 'Quản lý khác phụ trách';
 }
 
 export function isCashCase(caseType: SupportCaseType): boolean {

@@ -22,6 +22,7 @@ vi.mock('../src/api/client', async (importOriginal) => ({
 }));
 
 import { supportCasesApi, type SupportCaseDetail, type SupportWorkbench } from '../src/api/support-cases.api';
+import { supportChatApi } from '../src/api/support-chat.api';
 import SupportDetailPage from '../src/pages/console/SupportDetailPage.vue';
 import SupportQueuePage from '../src/pages/console/SupportQueuePage.vue';
 
@@ -326,7 +327,7 @@ describe('SupportDetailPage for a complaint', () => {
     expect(wrapper.text()).toContain('Nhận xử lý để phụ trách hồ sơ.');
     expect(wrapper.find('[data-testid="replacement-panel"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="escalate-incident"]').exists()).toBe(false);
-    expect(button(wrapper, 'Nhận xử lý yêu cầu này')).toBeDefined();
+    expect(button(wrapper, 'Nhận phụ trách')).toBeDefined();
     expect(apiClientMock.post).not.toHaveBeenCalled();
   });
 
@@ -501,7 +502,7 @@ describe('SupportDetailPage for a complaint', () => {
         expect(wrapper.text()).toContain('Chỉ xem');
         expect(wrapper.find('a[href="https://example.test/evidence.jpg"]').exists()).toBe(true);
         expect(wrapper.findAll('form, textarea, input, select')).toHaveLength(0);
-        for (const label of ['Nhận xử lý yêu cầu này', 'Giữ đơn không tự hoàn tất', 'Kiểm tra lại hoàn tất đơn', 'Xem đối soát tiền mặt']) {
+        for (const label of ['Nhận phụ trách', 'Giữ đơn không tự hoàn tất', 'Kiểm tra lại hoàn tất đơn', 'Xem đối soát tiền mặt']) {
           expect(button(wrapper, label)).toBeUndefined();
         }
         expect(wrapper.find('[data-testid="replacement-panel"]').exists()).toBe(false);
@@ -533,7 +534,7 @@ describe('SupportDetailPage for a complaint', () => {
     try {
       expect(wrapper.text()).toContain('Thợ làm vỡ gạch');
       expect(wrapper.find('form').exists()).toBe(false);
-      expect(button(wrapper, 'Nhận xử lý yêu cầu này')).toBeUndefined();
+      expect(button(wrapper, 'Nhận phụ trách')).toBeUndefined();
       expect(button(wrapper, 'Giữ đơn không tự hoàn tất')).toBeUndefined();
       expect(apiClientMock.post).not.toHaveBeenCalled();
     } finally { wrapper.unmount(); }
@@ -604,7 +605,7 @@ describe('SupportDetailPage for a complaint', () => {
     const wrapper = await mountPage();
     let resolveClaim!: (value: unknown) => void;
     apiClientMock.post.mockImplementationOnce(() => new Promise(resolve => { resolveClaim = resolve; }));
-    await button(wrapper, 'Nhận xử lý yêu cầu này')!.trigger('click');
+    await button(wrapper, 'Nhận phụ trách')!.trigger('click');
     apiClientMock.get.mockResolvedValueOnce(envelope(baseCase({ id: 'case-2', reason: 'Hồ sơ đang xem' })));
     await wrapper.getComponent(SupportDetailPage).vm.$router.push('/console/support/case-2');
     await flushPromises();
@@ -617,12 +618,32 @@ describe('SupportDetailPage for a complaint', () => {
     } finally { wrapper.unmount(); }
   });
 
+  it('offers "Nhắn khách hàng" only when the case has a thread to open', async () => {
+    const channels = vi.spyOn(supportChatApi, 'channels');
+    vi.spyOn(supportChatApi, 'messages').mockResolvedValue({ data: [], nextBefore: null });
+    // A technician delay case has no thread (404): no primary button, like ADMIN_REVIEW.
+    channels.mockRejectedValue({ response: { status: 404, data: {} } });
+    const hidden = await mountPage(claimedCase({ caseType: 'technician_delay' }));
+    expect(hidden.find('[data-testid="next-step"]').exists()).toBe(true);
+    expect(hidden.find('[data-testid="next-step-contact"]').exists()).toBe(false);
+    expect(hidden.find('[data-testid="case-contact-panel"]').exists()).toBe(false);
+    hidden.unmount();
+    adviceSpy?.mockRestore();
+
+    channels.mockResolvedValue([{ caseId: 'case-1', channel: 'customer', canSend: true, readOnlyReason: null, counterpart: null,
+      unreadCount: 0, lastMessage: null, lastReadAt: null, counterpartLastReadAt: null }]);
+    adviceSpy = vi.spyOn(supportCasesApi, 'getWorkbench').mockImplementation(async row => ({ ...serverAdvice(row), nextAction: 'CONTACT_CUSTOMER' }));
+    const shown = await mountPage(claimedCase(), { advise: false });
+    expect(shown.find('[data-testid="next-step-contact"]').exists()).toBe(true);
+    channels.mockRestore();
+  });
+
   it('shows urgency, the overdue response time and the intervention tools', async () => {
     const wrapper = await mountPage();
     const text = wrapper.text();
     expect(text).toContain('Cần xử lý ngay');
     expect(text).toContain('Quá hạn phản hồi');
-    expect(text).toContain('Nhận xử lý yêu cầu này');
+    expect(text).toContain('Nhận phụ trách');
     expect(text).not.toContain('Giữ đơn không tự hoàn tất');
     wrapper.unmount();
     const claimed = await mountPage(claimedCase());
@@ -651,11 +672,11 @@ describe('SupportDetailPage for a complaint', () => {
   it('takes the case and toggles the hold through the Backend', async () => {
     const wrapper = await mountPage();
     apiClientMock.post.mockResolvedValueOnce(envelope(baseCase({ status: 'in_review', assignedManagerId: 'sm-1' })));
-    await button(wrapper, 'Nhận xử lý yêu cầu này')!.trigger('click');
+    await button(wrapper, 'Nhận phụ trách')!.trigger('click');
     await flushPromises();
     expect(apiClientMock.post).toHaveBeenCalledWith('/support/cases/case-1/review');
     expect(wrapper.text()).toContain('Bạn đã nhận xử lý yêu cầu này');
-    expect(button(wrapper, 'Nhận xử lý yêu cầu này')).toBeUndefined();
+    expect(button(wrapper, 'Nhận phụ trách')).toBeUndefined();
 
     await wrapper.get('button[aria-haspopup="menu"]').trigger('click');
     apiClientMock.post.mockResolvedValueOnce(envelope(claimedCase({ holdCompletion: true })));
@@ -1186,7 +1207,7 @@ describe('SupportQueuePage', () => {
     await wrapper.get('[data-testid="console-load-error"] button').trigger('click');
     await flushPromises();
     expect(wrapper.find('[role="alert"]').exists()).toBe(false);
-    expect(wrapper.find('button[aria-label^="Mở chi tiết"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="support-open-case"]').exists()).toBe(true);
     wrapper.unmount();
   });
 
@@ -1215,7 +1236,7 @@ describe('SupportQueuePage', () => {
     const wrapper = mount({ template: '<router-view />' }, { global: { plugins: [router] } });
     await flushPromises();
     expect(wrapper.text()).toContain('Chỉ xem');
-    await wrapper.get('button[aria-label^="Mở chi tiết"]').trigger('click');
+    await wrapper.get('[data-testid="support-open-case"]').trigger('click');
     await flushPromises();
     expect(router.currentRoute.value.path).toBe('/console/support/case-1');
     wrapper.unmount();
