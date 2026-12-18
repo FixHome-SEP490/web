@@ -970,6 +970,7 @@ watch([caseId, principal], ([id]) => {
         :case-id="supportCase.id"
         :case-version="`${supportCase.status}:${supportCase.assignedManagerId ?? ''}:${supportCase.updatedAt}`"
         :can-claim="canClaim && writeReady && !replacementLocked && !responsibilitySubmitting"
+        :case-closed="isTerminal"
         :claiming="actionBusy"
         @claim="startReview"
         @availability="contactAvailable = $event"

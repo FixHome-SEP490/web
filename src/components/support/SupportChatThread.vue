@@ -26,7 +26,8 @@ const counterId = `support-chat-count-${useId()}`;
 const list = ref<HTMLElement | null>(null);
 
 const t = computed(() => props.thread);
-const readOnlyReason = computed<SupportChatReadOnlyReason | null>(() => t.value.state.value?.readOnlyReason ?? null);
+// C04: the composable folds in a case the parent already saw closed.
+const readOnlyReason = computed<SupportChatReadOnlyReason | null>(() => t.value.readOnlyReason.value);
 const readOnlyText = computed(() => {
   switch (readOnlyReason.value) {
     case 'case_closed': return 'Yêu cầu đã đóng, chỉ xem lại tin nhắn.';

@@ -19,6 +19,10 @@ const thread = useSupportChatThread({
   side: 'party',
   userId: computed(() => auth.user?.id),
   active: expanded,
+  // C04: the case card already shows it closed; writing stops at once.
+  closed: computed(() => !props.caseOpen),
+  // C01: the unread badge is read while collapsed, without marking anything read.
+  peekWhenInactive: true,
 });
 
 const unread = computed(() => thread.state.value?.unreadCount ?? 0);
