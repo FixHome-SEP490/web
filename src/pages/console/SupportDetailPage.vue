@@ -28,6 +28,7 @@ import SupportEvidenceGallery from '../../components/support/SupportEvidenceGall
 import TechnicianReplacementPanel from '../../components/console/TechnicianReplacementPanel.vue';
 import RebookProposalPanel from '../../components/console/RebookProposalPanel.vue';
 import ContactAttemptsPanel from '../../components/console/ContactAttemptsPanel.vue';
+import SafetyPausePanel from '../../components/console/SafetyPausePanel.vue';
 import GroupStopIncidentsPanel from '../../components/console/GroupStopIncidentsPanel.vue';
 import StoppedWorkFinancePanel from '../../components/console/StoppedWorkFinancePanel.vue';
 import ConsolePageHeader from '../../components/console/ConsolePageHeader.vue';
@@ -456,8 +457,8 @@ async function onContactRecorded(message: string) {
   if (supportCase.value === row) successMessage.value = message;
 }
 
-/** B01/B03: the command wrote; read the case again on screen, then say what happened. */
-async function onRebookDone(message: string) {
+/** B01/B03, D01: the command wrote; read the case again on screen, then say what happened. */
+async function onCaseCommandDone(message: string) {
   const id = supportCase.value?.id;
   if (!id) return;
   conflictNotice.value = '';
@@ -672,7 +673,16 @@ function submitIncidentEscalation() {
   submitResolution();
 }
 
+/** D01: while a safety pause holds the order, no command closes the case (escalation to Admin keeps it open). */
+const safetyPaused = computed(() => !!workbench.value?.safetyPause);
+const SAFETY_PAUSE_CLOSE_HINT = 'Gỡ tạm dừng trước khi đóng ca.';
+const resolutionBlockedByPause = computed(() => safetyPaused.value && resolutionCode.value !== 'escalate_admin');
+
 function submitResolution() {
+  if (resolutionBlockedByPause.value) {
+    formError.value = SAFETY_PAUSE_CLOSE_HINT;
+    return;
+  }
   if (!writeReady.value || !supportCase.value || isTerminal.value || submitting.value || resolutionNeedsReload.value
     || awaitingAdmin.value || replacementLocked.value || workbenchPending.value || workbench.value?.nextAction === 'CLAIM') return;
   formError.value = '';
@@ -1023,23 +1033,35 @@ watch([caseId, principal], ([id]) => {
 
       <!-- Replacement Action Panel -->
       <div v-if="showReplacementPanel" id="case-replacement" tabindex="-1" class="scroll-mt-24 focus:outline-none">
+      <p v-if="safetyPaused" class="mb-2 rounded-xl border border-warning-200 bg-warning-50 px-4 py-3 text-sm text-warning-800" data-testid="replacement-safety-pause-hint">
+        <a href="#case-safety-pause" class="underline">{{ SAFETY_PAUSE_CLOSE_HINT }}</a>
+      </p>
       <TechnicianReplacementPanel
         :key="supportCase.id"
         :support-case="supportCase"
-        :disabled="resolutionNeedsReload || workbenchPending || actionBusy || responsibilitySubmitting || submitting || showConfirm || !!resolutionRetry"
+        :disabled="safetyPaused || resolutionNeedsReload || workbenchPending || actionBusy || responsibilitySubmitting || submitting || showConfirm || !!resolutionRetry"
         @locked="replacementLocked = $event"
         @refresh="loadCase(caseId)"
         @done="onReplacementDone"
       />
       </div>
 
+      <SafetyPausePanel
+        v-if="canManage && workbench"
+        :workbench="workbench"
+        :disabled="!writeReady || resolutionNeedsReload || workbenchPending || actionBusy || responsibilitySubmitting || submitting || showConfirm || !!resolutionRetry"
+        @conflict="onWriteConflict(supportCase.id)"
+        @done="onCaseCommandDone"
+      />
+
       <RebookProposalPanel
         v-if="canManage && workbench && hasRebookConsent"
         :workbench="workbench"
+        :close-blocked="safetyPaused"
         :service-order-id="supportCase.serviceOrderId"
         :disabled="!writeReady || resolutionNeedsReload || workbenchPending || actionBusy || responsibilitySubmitting || submitting || showConfirm || !!resolutionRetry || replacementLocked"
         @conflict="onWriteConflict(supportCase.id)"
-        @done="onRebookDone"
+        @done="onCaseCommandDone"
       />
 
       <form v-if="canEscalateIncident" id="case-escalate" tabindex="-1" class="scroll-mt-24 space-y-3 rounded-2xl border border-ink-100 bg-white p-4 shadow-xs sm:p-6"
@@ -1550,8 +1572,11 @@ watch([caseId, principal], ([id]) => {
 
           <div class="flex justify-end">
             <FhButton v-if="resolutionNeedsReload" type="button" variant="secondary" @click="loadCase(caseId)">Tải lại hồ sơ</FhButton>
-            <FhButton v-else type="submit" :disabled="!writeReady || submitting">{{ resolutionRetry ? 'Thử lại cùng lệnh' : 'Kiểm tra và xác nhận' }}</FhButton>
+            <FhButton v-else type="submit" :disabled="!writeReady || submitting || resolutionBlockedByPause">{{ resolutionRetry ? 'Thử lại cùng lệnh' : 'Kiểm tra và xác nhận' }}</FhButton>
           </div>
+          <p v-if="resolutionBlockedByPause" class="text-right text-sm text-warning-800" data-testid="resolve-safety-pause-hint">
+            <a href="#case-safety-pause" class="underline">{{ SAFETY_PAUSE_CLOSE_HINT }}</a>
+          </p>
         </form>
       </div>
 

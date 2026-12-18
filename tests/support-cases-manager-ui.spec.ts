@@ -791,6 +791,19 @@ describe('SupportDetailPage for a complaint', () => {
     await flushPromises();
   });
 
+  it('D01: a safety pause blocks closing the case and points to the release first', async () => {
+    adviceSpy = vi.spyOn(supportCasesApi, 'getWorkbench').mockImplementation(async row => ({ ...serverAdvice(row),
+      safetyPause: { id: 'pause-1', pausedAt: '2026-12-18T10:00:00.000Z', reason: 'Kiểm tra an toàn điện', pausedByName: 'Quản lý A' },
+      canSafetyPause: false, canReleaseSafetyPause: true }));
+    const wrapper = await mountPage(claimedCase(), { advise: false });
+    expect(wrapper.get('[data-testid="safety-pause-active"]').text()).toContain('Kiểm tra an toàn điện');
+    expect(wrapper.get('[data-testid="resolve-safety-pause-hint"]').text()).toBe('Gỡ tạm dừng trước khi đóng ca.');
+    await wrapper.get('#case-resolve form').trigger('submit');
+    await flushPromises();
+    expect(apiClientMock.post).not.toHaveBeenCalled();
+    expect(Array.from(document.body.querySelectorAll('button')).some(b => b.textContent?.includes('Gửi kết quả'))).toBe(false);
+  });
+
   it('resolves with a standard outcome, the liable party and the amount', async () => {
     const wrapper = await mountPage(claimedCase());
     const options = wrapper.findAll('select option').map((o) => o.text());

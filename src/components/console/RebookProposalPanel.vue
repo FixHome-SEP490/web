@@ -17,7 +17,13 @@ import {
   type SupportWorkbench,
 } from '../../api/support-cases.api';
 
-const props = defineProps<{ workbench: SupportWorkbench; serviceOrderId?: string | null; disabled?: boolean }>();
+const props = defineProps<{
+  workbench: SupportWorkbench;
+  serviceOrderId?: string | null;
+  disabled?: boolean;
+  /** D01: a safety pause holds the order; closing the case waits until it is released. */
+  closeBlocked?: boolean;
+}>();
 const emit = defineEmits<{ conflict: []; done: [message: string] }>();
 
 const command = useSupportCommand();
@@ -196,7 +202,10 @@ function closeCase() {
       Muốn đóng hồ sơ khi khách chưa trả lời? Rút phương án trước.
     </p>
 
-    <form v-if="workbench.canCloseRebook" class="space-y-3 border-t border-ink-100 pt-4" data-testid="rebook-close-form" @submit.prevent="closeCase">
+    <p v-if="workbench.canCloseRebook && closeBlocked" class="border-t border-ink-100 pt-4 text-sm text-warning-800" data-testid="rebook-close-paused">
+      <a href="#case-safety-pause" class="underline">Gỡ tạm dừng trước khi đóng ca.</a>
+    </p>
+    <form v-else-if="workbench.canCloseRebook" class="space-y-3 border-t border-ink-100 pt-4" data-testid="rebook-close-form" @submit.prevent="closeCase">
       <fieldset class="space-y-2">
         <legend class="text-sm font-medium text-ink-700">Kết quả đặt lại</legend>
         <label v-if="workbench.rebookServiceOrderId" class="flex min-h-11 items-center gap-2 text-sm text-ink-800">

@@ -189,6 +189,14 @@ export interface SupportContactAttempt {
   recordedAt: string;
 }
 
+/** D01 (Backend 88d827f): the order's completion is held while this pause is in force. Internal to staff. */
+export interface SupportSafetyPause {
+  id: string;
+  pausedAt: string;
+  reason: string;
+  pausedByName: string | null;
+}
+
 export interface RecordContactAttemptPayload {
   commandId: string;
   party: ContactParty;
@@ -355,6 +363,10 @@ export interface SupportWorkbench {
   nextCallbackAt: string | null;
   /** C05: a reminder label only, nothing happens on its own. */
   callbackOverdue: boolean;
+  /** D01: the safety pause in force on this case's order, or null. Missing on older servers: none. */
+  safetyPause: SupportSafetyPause | null;
+  canSafetyPause: boolean;
+  canReleaseSafetyPause: boolean;
   rebook: {
     state: typeof REBOOK_STATES[number];
     targetServiceOrderId: string | null;
@@ -929,6 +941,7 @@ function normalizeWorkbench(payload: unknown, row: SupportCaseDetail): SupportWo
     nextAction, reason: requiredString(payload.reason, message), canEscalate: payload.canEscalate,
     ...workbenchRebookConsent(payload),
     ...workbenchContacts(payload),
+    ...workbenchSafetyPause(payload),
     rebook: { state, bookingId, visitGroupId, status, targetServiceOrderId },
   };
 }
@@ -964,6 +977,21 @@ function workbenchContacts(payload: Record<string, unknown>) {
   }
   const nextCallbackAt = validDate(payload.nextCallbackAt) ? payload.nextCallbackAt : null;
   return { contactAttempts, nextCallbackAt, callbackOverdue: !!nextCallbackAt && payload.callbackOverdue === true };
+}
+
+/** D01: a pause this build cannot read is treated as none, and then no release is offered either. */
+function workbenchSafetyPause(payload: Record<string, unknown>) {
+  const raw = payload.safetyPause;
+  const safetyPause: SupportSafetyPause | null = isRecord(raw) && typeof raw.id === 'string' && SAFE_ID.test(raw.id)
+    && validDate(raw.pausedAt) && typeof raw.reason === 'string'
+    ? { id: raw.id, pausedAt: raw.pausedAt, reason: raw.reason.trim(),
+      pausedByName: typeof raw.pausedByName === 'string' && raw.pausedByName.trim() ? raw.pausedByName.trim() : null }
+    : null;
+  return {
+    safetyPause,
+    canSafetyPause: payload.canSafetyPause === true && !safetyPause,
+    canReleaseSafetyPause: payload.canReleaseSafetyPause === true && !!safetyPause,
+  };
 }
 
 function assertCommandBase(command: SupportCommandBase): void {
@@ -1286,6 +1314,24 @@ export const supportCasesApi = {
     // A new or reused follow-up always points back at this case.
     if (row.parentCaseId !== caseId) invalid('Backend returned a follow-up of another case.');
     return { case: row, reused, replayed: isRecord(envelope.meta) && envelope.meta.replayed === true };
+  },
+
+  /**
+   * D01: hold the order's completion while something is checked. Nothing else changes: no cancel, no new technician,
+   * no change to payments. Releasing does not complete the order by itself.
+   */
+  async safetyPause(id: string, command: SupportCommandBase & { reason: string }): Promise<SupportCommandReceipt> {
+    assertCommandBase(command);
+    const reason = assertPublicText(command.reason, 10);
+    return postStaffCommand(`/support/cases/${encodeURIComponent(assertId(id))}/safety-pause`,
+      { commandId: command.commandId, expectedVersion: command.expectedVersion, reason });
+  },
+
+  async releaseSafetyPause(id: string, command: SupportCommandBase & { reason: string }): Promise<SupportCommandReceipt> {
+    assertCommandBase(command);
+    const reason = assertPublicText(command.reason, 10);
+    return postStaffCommand(`/support/cases/${encodeURIComponent(assertId(id))}/safety-pause/release`,
+      { commandId: command.commandId, expectedVersion: command.expectedVersion, reason });
   },
 
   /** B01: expectedVersion is the proposal's version. */
