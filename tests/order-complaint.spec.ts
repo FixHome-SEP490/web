@@ -1,8 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
+import { createPinia, setActivePinia } from 'pinia';
 
 const apiClientMock = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
-vi.mock('../src/api/client', () => ({ default: apiClientMock }));
+vi.mock('../src/api/client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/api/client')>()),
+  default: apiClientMock,
+}));
 
 const mediaMock = vi.hoisted(() => ({ upload: vi.fn() }));
 vi.mock('../src/api/media.api', () => ({
@@ -113,7 +117,10 @@ describe('supportCasesApi own-case calls', () => {
 });
 
 describe('OrderComplaintPanel', () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    setActivePinia(createPinia());
+  });
 
   const mountPanel = async (props: Record<string, unknown> = {}) => {
     const wrapper = mount(OrderComplaintPanel, {
@@ -123,6 +130,105 @@ describe('OrderComplaintPanel', () => {
     await flushPromises();
     return wrapper;
   };
+
+  const NEW_CASE = '9f8e7d6c-0000-4000-8000-000000000042';
+  const twentyOthers = Array.from({ length: 20 }, (_, i) => mineRow({ id: `case-old-${i}`, reason: `Yêu cầu cũ ${i}` }));
+  const sendComplaint = async (wrapper: Awaited<ReturnType<typeof mountPanel>>) => {
+    await wrapper.findAll('button').find((b) => b.text() === 'Gửi khiếu nại')!.trigger('click');
+    await wrapper.get('#complaint-reason').setValue('Vòi nước vẫn rò rỉ sau khi sửa xong');
+    await wrapper.findAll('button').filter((b) => b.text().includes('Gửi khiếu nại')).at(-1)!.trigger('click');
+    await flushPromises();
+  };
+
+  it('A04: keeps the receipt code and reads that exact case when it is past the first 20 rows', async () => {
+    apiClientMock.get.mockImplementation(async (url: string) => {
+      if (url === `/support/cases/mine/${NEW_CASE}`) return envelope(mineRow({ id: NEW_CASE, reason: 'Ca vừa gửi' }));
+      return envelope(twentyOthers, { page: 1, limit: 20, total: 21, totalPages: 2 });
+    });
+    apiClientMock.post.mockResolvedValueOnce(envelope(mineRow({ id: NEW_CASE }), undefined, 201));
+    const wrapper = await mountPanel();
+    await sendComplaint(wrapper);
+
+    expect(apiClientMock.post).toHaveBeenCalledTimes(1);
+    expect(wrapper.get('[data-testid="support-receipt"]').text()).toContain('Đã gửi yêu cầu');
+    expect(wrapper.get('[data-testid="support-receipt"]').text()).toContain('#9F8E7D6C');
+    const first = wrapper.findAll('[data-testid="support-case-item"]')[0];
+    expect(first.attributes('data-pinned')).toBe('true');
+    expect(first.text()).toContain('Ca vừa gửi');
+    wrapper.unmount();
+  });
+
+  it('A04: a receipt whose read fails offers "Thử tải yêu cầu #… lại" and blocks a second send', async () => {
+    let detailFails = true;
+    apiClientMock.get.mockImplementation(async (url: string) => {
+      if (url === `/support/cases/mine/${NEW_CASE}`) {
+        if (detailFails) throw { response: { status: 503 } };
+        return envelope(mineRow({ id: NEW_CASE, reason: 'Ca vừa gửi' }));
+      }
+      return envelope(twentyOthers, { page: 1, limit: 20, total: 21, totalPages: 2 });
+    });
+    apiClientMock.post.mockResolvedValueOnce(envelope(mineRow({ id: NEW_CASE }), undefined, 201));
+    const wrapper = await mountPanel();
+    await sendComplaint(wrapper);
+
+    const retry = wrapper.get('[data-testid="support-receipt-retry"]');
+    expect(retry.text()).toContain('Thử tải yêu cầu #9F8E7D6C lại');
+    expect(wrapper.findAll('button').find((b) => b.text() === 'Gửi khiếu nại')!.attributes('disabled')).toBeDefined();
+
+    detailFails = false;
+    await retry.get('button').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[data-testid="support-receipt-retry"]').exists()).toBe(false);
+    expect(wrapper.findAll('button').find((b) => b.text() === 'Gửi khiếu nại')!.attributes('disabled')).toBeUndefined();
+    expect(apiClientMock.post).toHaveBeenCalledTimes(1);
+    wrapper.unmount();
+  });
+
+  it('A04: a linked case is read by id; one this account cannot read shows a neutral note only', async () => {
+    apiClientMock.get.mockImplementation(async (url: string) => {
+      if (url === '/support/cases/mine/case-linked') return envelope(mineRow({ id: 'case-linked', reason: 'Ca từ thông báo' }));
+      if (url === '/support/cases/mine/case-hidden') throw { response: { status: 404 } };
+      return envelope(twentyOthers, { page: 1, limit: 20, total: 21, totalPages: 2 });
+    });
+    const linked = await mountPanel({ focusCaseId: 'case-linked' });
+    expect(linked.findAll('[data-testid="support-case-item"]')[0].text()).toContain('Ca từ thông báo');
+    linked.unmount();
+
+    const hidden = await mountPanel({ focusCaseId: 'case-hidden' });
+    expect(hidden.get('[data-testid="support-focus-unavailable"]').text()).toContain('Không mở được yêu cầu');
+    expect(hidden.find('[data-testid="support-receipt-retry"]').exists()).toBe(false);
+    expect(hidden.findAll('[data-testid="support-case-item"]')).toHaveLength(20);
+    hidden.unmount();
+  });
+
+  it('A05: after switching orders, the old reply is dropped and its end does not stop the new spinner', async () => {
+    const pending: Record<string, (value: unknown) => void> = {};
+    apiClientMock.get.mockImplementation((_url: string, config: { params: { serviceOrderId: string } }) =>
+      new Promise(resolve => { pending[config.params.serviceOrderId] = resolve; }));
+    const wrapper = mount(OrderComplaintPanel, { props: { orderId: 'order-A', orderStatus: 'UNDER_REPAIR' } });
+    await flushPromises();
+    await wrapper.setProps({ orderId: 'order-B' });
+    await flushPromises();
+    pending['order-A'](envelope([mineRow({ id: 'case-A', reason: 'Yêu cầu của đơn A' })], listMeta));
+    await flushPromises();
+    expect(wrapper.text()).not.toContain('Yêu cầu của đơn A');
+    expect(wrapper.find('[aria-busy="true"]').exists()).toBe(true);
+    pending['order-B'](envelope([mineRow({ id: 'case-B', serviceOrderId: 'order-B', reason: 'Yêu cầu của đơn B' })], listMeta));
+    await flushPromises();
+    expect(wrapper.text()).toContain('Yêu cầu của đơn B');
+    expect(wrapper.find('[aria-busy="true"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it('A06: read-only (technician history) lists past cases and never opens the form', async () => {
+    apiClientMock.get.mockResolvedValueOnce(envelope([mineRow()], listMeta));
+    const wrapper = await mountPanel({ role: 'technician', inline: true, readOnly: true, orderStatus: 'CANCELLED' });
+    expect(wrapper.text()).toContain('Vòi nước vẫn rò rỉ');
+    (wrapper.vm as unknown as { openForm: () => void }).openForm();
+    await flushPromises();
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
 
   it('lists existing complaints with the resolution outcome once decided', async () => {
     apiClientMock.get.mockResolvedValueOnce(

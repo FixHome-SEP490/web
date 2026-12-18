@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import { getActivePinia } from 'pinia';
+import { useAuthStore } from '../../stores/auth';
+import SupportCaseCode from '../support/SupportCaseCode.vue';
 import { Camera, X } from 'lucide-vue-next';
 import FhButton from '../FhButton.vue';
 import FhCard from '../FhCard.vue';
@@ -10,7 +13,8 @@ import {
   type MySupportCase,
   type SupportCaseType,
 } from '../../api/support-cases.api';
-import { supportCaseStatusLabels, getSupportErrorMessage } from '../../pages/console/support-cases.utils';
+import { supportCaseStatusLabels, getSupportErrorMessage, supportCaseRef } from '../../pages/console/support-cases.utils';
+import { getHttpStatus } from '../../api/client';
 import { useEvidencePhotos } from '../../composables/useEvidencePhotos';
 import { formatDateTimeVN } from '../../utils/formatters';
 import {
@@ -31,8 +35,12 @@ const props = withDefaults(
      * the page opens the form itself through the exposed `openForm` (technician job page).
      */
     inline?: boolean;
+    /** A04: the case a link or receipt points to (`?supportCaseId=`). Read on its own, never picked from the list. */
+    focusCaseId?: string | null;
+    /** A06: the order is in the technician's history: past cases stay readable, nothing new can be sent from here. */
+    readOnly?: boolean;
   }>(),
-  { role: 'customer', completedAt: null, inline: false },
+  { role: 'customer', completedAt: null, inline: false, focusCaseId: null, readOnly: false },
 );
 
 defineSlots<{
@@ -69,10 +77,18 @@ const copy = computed(() =>
 
 const evidence = useEvidencePhotos();
 
+// The app always has Pinia; a page mounted alone in a test may not, and then only the order keys the view.
+const auth = getActivePinia() ? useAuthStore() : null;
 const cases = ref<MySupportCase[]>([]);
 const loading = ref(true);
 const loadError = ref('');
 const notice = ref<{ type: 'success' | 'error'; text: string } | null>(null);
+/** A04: the case id the server gave back after sending. Kept on the card, also when its read fails. */
+const receiptCaseId = ref<string | null>(null);
+/** The receipt or linked case could not be read yet: offer "Thử tải lại" and do not let a new request go out. */
+const pinnedReadFailed = ref(false);
+/** The linked case is not readable for this account (403/404): a neutral note, no details. */
+const focusUnavailable = ref(false);
 
 const showForm = ref(false);
 const submitting = ref(false);
@@ -82,13 +98,22 @@ const reason = ref('');
 const isUrgent = ref(false);
 const typeSelect = ref<HTMLSelectElement | null>(null);
 
+// A05: each read belongs to one account + order + linked case + side. A reply for another one is dropped,
+// and its `finally` does not turn off the spinner of the current read.
+const viewKey = computed(() => [auth?.user?.id ?? '', props.role, props.orderId, props.focusCaseId ?? ''].join('|'));
+let generation = 0;
+/** The case to keep on the card: the receipt first, else the linked case. */
+const pinnedCaseId = computed(() => receiptCaseId.value ?? props.focusCaseId ?? null);
+
 const typeOptions = computed(() =>
   allowedComplaintTypes(props.orderStatus, props.completedAt, new Date(), props.role).map((value) => ({
     value,
     label: complaintTypeLabel(value, props.role),
   })),
 );
-const canComplain = computed(() => typeOptions.value.length > 0);
+const canComplain = computed(() => !props.readOnly && typeOptions.value.length > 0);
+/** A sent request whose receipt could not be read again blocks a second send until it is read. */
+const intakeBlocked = computed(() => !!receiptCaseId.value && pinnedReadFailed.value);
 const canMarkUrgent = computed(() => ACTIVE_ORDER_STATUSES.includes(props.orderStatus.toUpperCase()));
 const isOpenCase = (item: MySupportCase) => item.status === 'open' || item.status === 'in_review';
 /** B2: who the case waits for, in the party's words. The manager behind it is always "FixHome". */
@@ -100,19 +125,78 @@ function progressLabel(item: MySupportCase): string {
 }
 
 async function loadCases() {
+  const gen = ++generation;
+  const pinned = pinnedCaseId.value;
   loading.value = true;
   loadError.value = '';
   try {
     const result = await supportCasesApi.listMine({ serviceOrderId: props.orderId, limit: 20 });
-    cases.value = result.data;
+    if (gen !== generation) return;
+    let list = result.data;
+    if (pinned) {
+      // The pinned case may sit past the first 20 rows: read it by id instead of taking the first one.
+      let exact = list.find(item => item.id === pinned) ?? null;
+      if (!exact) {
+        try {
+          exact = await supportCasesApi.getMine(pinned);
+          if (gen !== generation) return;
+          if (exact.id !== pinned || (exact.serviceOrderId && exact.serviceOrderId !== props.orderId)) exact = null;
+          if (!exact) focusUnavailable.value = pinned !== receiptCaseId.value;
+          pinnedReadFailed.value = !exact && pinned === receiptCaseId.value;
+        } catch (reason) {
+          if (gen !== generation) return;
+          const status = getHttpStatus(reason);
+          if (pinned === receiptCaseId.value || !(status === 403 || status === 404)) pinnedReadFailed.value = true;
+          else focusUnavailable.value = true;
+          exact = null;
+        }
+      } else {
+        pinnedReadFailed.value = false;
+      }
+      if (exact) {
+        pinnedReadFailed.value = false;
+        focusUnavailable.value = false;
+        list = [exact, ...list.filter(item => item.id !== exact!.id)];
+      }
+    }
+    cases.value = list;
   } catch (reason) {
+    if (gen !== generation) return;
     loadError.value = getSupportErrorMessage(reason, copy.value.loadError);
+    if (pinned && pinned === receiptCaseId.value) pinnedReadFailed.value = true;
   } finally {
-    loading.value = false;
+    if (gen === generation) loading.value = false;
   }
 }
 
+/** Everything shown for the previous order, case or account goes before the next read starts. */
+function resetView() {
+  ++generation;
+  cases.value = [];
+  loadError.value = '';
+  notice.value = null;
+  receiptCaseId.value = null;
+  pinnedReadFailed.value = false;
+  focusUnavailable.value = false;
+  showForm.value = false;
+  formError.value = '';
+  caseType.value = '';
+  reason.value = '';
+  isUrgent.value = false;
+  evidence.reset();
+}
+
+/** Called by the page after a report sent elsewhere (technician dialog): keep its receipt on the card. */
+function showReceipt(caseId: string) {
+  if (!caseId) return;
+  receiptCaseId.value = caseId;
+  pinnedReadFailed.value = false;
+  notice.value = { type: 'success', text: copy.value.sent };
+  void loadCases();
+}
+
 function openForm() {
+  if (!canComplain.value || intakeBlocked.value) return;
   notice.value = null;
   formError.value = '';
   caseType.value = typeOptions.value[0]?.value ?? '';
@@ -142,31 +226,41 @@ async function submit() {
   submitting.value = true;
   formError.value = '';
   try {
-    await supportCasesApi.createCase({
+    const gen = generation;
+    const created = await supportCasesApi.createCase({
       caseType: caseType.value,
       reason: trimmed,
       serviceOrderId: props.orderId,
       ...(evidence.photos.value.length ? { evidenceRefs: evidence.urls() } : {}),
       ...(isUrgent.value && canMarkUrgent.value ? { isUrgent: true } : {}),
     });
+    if (gen !== generation) return;
     showForm.value = false;
+    receiptCaseId.value = created.id;
+    pinnedReadFailed.value = false;
     notice.value = { type: 'success', text: copy.value.sent };
     await loadCases();
   } catch (reason) {
     formError.value = getSupportErrorMessage(reason, 'Chưa xác nhận được kết quả. Vui lòng kiểm tra danh sách khiếu nại trước khi gửi lại.');
+    // No answer or a server error: the request may have been saved. Read the list again before another send.
+    const status = getHttpStatus(reason);
+    if (!status || status >= 500) void loadCases();
   } finally {
     submitting.value = false;
   }
 }
 
-defineExpose({ openForm, reload: loadCases });
+defineExpose({ openForm, reload: loadCases, showReceipt });
 
 onMounted(loadCases);
-watch(() => props.orderId, loadCases);
+watch(viewKey, () => {
+  resetView();
+  void loadCases();
+});
 </script>
 
 <template>
-  <FhCard v-if="!inline || cases.length > 0 || notice || loadError" :title="inline ? 'Báo cáo đã gửi' : copy.title">
+  <FhCard v-if="!inline || cases.length > 0 || notice || loadError || receiptCaseId || focusUnavailable" :title="inline ? 'Báo cáo đã gửi' : copy.title">
     <div class="space-y-3 text-sm">
       <p
         v-if="notice"
@@ -175,6 +269,17 @@ watch(() => props.orderId, loadCases);
         :class="notice.type === 'success' ? 'bg-success-50 border-success-200 text-success-700' : 'bg-danger-50 border-danger-200 text-danger-700'"
       >
         {{ notice.text }}
+      </p>
+      <div v-if="receiptCaseId" class="flex flex-wrap items-center gap-x-2 text-sm" data-testid="support-receipt" role="status">
+        <span class="font-medium text-ink-900">Đã gửi yêu cầu</span>
+        <SupportCaseCode :case-id="receiptCaseId" />
+      </div>
+      <div v-if="pinnedReadFailed && pinnedCaseId" role="alert" class="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-sm)] border border-warning-200 bg-warning-50 p-3 text-xs text-warning-800" data-testid="support-receipt-retry">
+        <span>Chưa tải được yêu cầu {{ supportCaseRef(pinnedCaseId) }}. Yêu cầu đã được ghi nhận, bạn không cần gửi lại.</span>
+        <FhButton variant="secondary" size="sm" :loading="loading" @click="loadCases">Thử tải yêu cầu {{ supportCaseRef(pinnedCaseId) }} lại</FhButton>
+      </div>
+      <p v-if="focusUnavailable" role="status" class="text-xs text-ink-600" data-testid="support-focus-unavailable">
+        Không mở được yêu cầu từ liên kết này. Các yêu cầu bạn xem được của đơn vẫn ở bên dưới.
       </p>
 
       <div v-if="loading && !inline" aria-busy="true" aria-label="Đang tải"><FhSkeleton height="18px" :count="2" /></div>
@@ -187,7 +292,10 @@ watch(() => props.orderId, loadCases);
         <li
           v-for="item in cases"
           :key="item.id"
-          class="p-3 rounded-[var(--radius-sm)] border border-ink-200 bg-white space-y-1.5"
+          class="p-3 rounded-[var(--radius-sm)] border bg-white space-y-1.5"
+          :class="item.id === pinnedCaseId ? 'border-brand-300 ring-1 ring-brand-200' : 'border-ink-200'"
+          :data-pinned="item.id === pinnedCaseId ? 'true' : undefined"
+          data-testid="support-case-item"
         >
           <div class="flex flex-wrap items-center gap-2">
             <span class="font-semibold text-ink-900">{{ complaintTypeLabel(item.caseType, role) }}</span>
@@ -209,7 +317,7 @@ watch(() => props.orderId, loadCases);
           <p v-if="!isOpenCase(item) && item.resolutionReason" class="text-xs text-ink-800 bg-ink-50 p-2 rounded-[var(--radius-sm)]">
             <span class="font-semibold">Kết quả xử lý:</span> {{ item.resolutionReason }}
           </p>
-          <p class="text-xs text-ink-500 font-num">Gửi lúc {{ formatDateTimeVN(item.createdAt) }}</p>
+          <p class="flex flex-wrap items-center gap-x-2 text-xs text-ink-500"><SupportCaseCode :case-id="item.id" label="Mã" /><span class="font-num">Gửi lúc {{ formatDateTimeVN(item.createdAt) }}</span></p>
           <slot name="case-extra" :item="item" />
         </li>
       </ul>
@@ -219,7 +327,7 @@ watch(() => props.orderId, loadCases);
           <template v-if="canComplain">{{ copy.hint }}</template>
           <template v-else>{{ copy.closed }}</template>
         </span>
-        <FhButton variant="secondary" size="sm" :disabled="!canComplain" @click="openForm">
+        <FhButton variant="secondary" size="sm" :disabled="!canComplain || intakeBlocked" @click="openForm">
           {{ copy.open }}
         </FhButton>
       </div>

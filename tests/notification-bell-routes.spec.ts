@@ -51,7 +51,7 @@ describe('Notification bell role-safe references', () => {
   });
 
   it.each([
-    ['TECHNICIAN', '/tech/jobs/order-9#order-support'], ['CUSTOMER', '/app/orders/order-9#order-support'],
+    ['TECHNICIAN', '/tech/jobs/order-9?supportCaseId=case-1#order-support'], ['CUSTOMER', '/app/orders/order-9?supportCaseId=case-1#order-support'],
   ])('opens "Hỗ trợ đơn này" on the order of the case for %s', async (role, expected) => {
     const read = vi.spyOn(supportCasesApi, 'getMine').mockResolvedValue({ id: 'case-1', serviceOrderId: 'order-9', bookingId: null } as MySupportCase);
     await clickNotice(role, notification({}), expected);
@@ -61,7 +61,7 @@ describe('Notification bell role-safe references', () => {
   it.each(['TECHNICIAN', 'CUSTOMER'])('sends a %s support chat notice to the case, never to the booking chat', async (role) => {
     vi.spyOn(supportCasesApi, 'getMine').mockResolvedValue({ id: 'case-1', serviceOrderId: 'order-9', bookingId: null } as MySupportCase);
     await clickNotice(role, notification({ type: 'SUPPORT_CHAT_MESSAGE', message: 'Bạn có tin nhắn mới' }),
-      role === 'TECHNICIAN' ? '/tech/jobs/order-9#order-support' : '/app/orders/order-9#order-support');
+      role === 'TECHNICIAN' ? '/tech/jobs/order-9?supportCaseId=case-1#order-support' : '/app/orders/order-9?supportCaseId=case-1#order-support');
   });
 
   it.each([
