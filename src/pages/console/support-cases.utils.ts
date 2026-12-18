@@ -1,4 +1,4 @@
-import type { SupportCaseStatus, SupportCaseType, SupportCaseSummary, TechnicianReportReasonCode } from '../../api/support-cases.api';
+import type { ManagerOpenableCaseType, SupportCaseContactSource, SupportCaseStatus, SupportCaseType, SupportCaseSummary, TechnicianReportReasonCode } from '../../api/support-cases.api';
 import { userFacingError } from '../../utils/user-facing-error';
 import { vnDateTimeString } from '../../utils/vn-time';
 
@@ -116,6 +116,27 @@ export function isResponseOverdue(
  * Who the case waits for, read only from fields the list already returns. It never claims a customer or a
  * technician is the one to act: the list carries no such signal (the case detail's workbench does).
  */
+/** B1: case types a manager may open from an order, in the manager's words. */
+export const MANAGER_CASE_TYPE_LABELS: Record<ManagerOpenableCaseType, string> = {
+  arrival_abnormal: 'Thợ đến không đúng hẹn',
+  cancellation_review: 'Xem lại việc huỷ đơn',
+  parts_dispute: 'Tranh chấp linh kiện',
+  warranty_dispute: 'Tranh chấp bảo hành',
+  property_damage: 'Hư hại tài sản',
+  quality: 'Chất lượng sửa chữa',
+  pricing_dispute: 'Tranh chấp giá',
+  conduct: 'Thái độ, ứng xử',
+  other: 'Khác',
+};
+
+/** B1: how a manager-opened case came in. */
+export const CONTACT_SOURCE_LABELS: Record<SupportCaseContactSource, string> = {
+  customer_call: 'Khách gọi',
+  technician_call: 'Thợ gọi',
+  manager_initiated: 'Quản lý tự phát hiện',
+  other: 'Khác',
+};
+
 export function supportWaitingLabel(row: Pick<SupportCaseSummary, 'status' | 'assignedManagerId' | 'nextActor' | 'resolutionExecutionKind' | 'caseType'>, viewerId: string | null | undefined): string {
   if (row.status === 'resolved' || row.status === 'rejected') return 'Đã đóng';
   if (row.nextActor === 'admin' || row.resolutionExecutionKind === 'ESCALATED_ADMIN') return 'Chờ quản trị viên';

@@ -71,6 +71,7 @@ import {
   delayDecisionLabel,
   delayReasonLabel,
   supportExecutionLabel,
+  CONTACT_SOURCE_LABELS,
 } from './support-cases.utils';
 
 const route = useRoute();
@@ -974,6 +975,14 @@ watch([caseId, principal], ([id]) => {
                   <span>Người gửi yêu cầu</span>
                 </dt>
                 <dd class="font-medium text-slate-800">{{ openerLabel }}</dd>
+              </div>
+
+              <div v-if="supportCase.contactSource" class="flex items-center justify-between gap-3" data-testid="case-contact-source">
+                <dt class="flex items-center gap-2 text-slate-500">
+                  <Headset :size="16" class="text-slate-400" />
+                  <span>Nguồn</span>
+                </dt>
+                <dd class="font-medium text-slate-800">{{ CONTACT_SOURCE_LABELS[supportCase.contactSource] }}</dd>
               </div>
 
               <div class="flex items-center justify-between gap-3">

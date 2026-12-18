@@ -25,6 +25,7 @@ import {
   supportExecutionLabel,
   supportOwnerLabel,
   supportWaitingLabel,
+  CONTACT_SOURCE_LABELS,
 } from './support-cases.utils';
 import { useRoute, useRouter } from 'vue-router';
 import { useQueryChoice } from '../../composables/useQueryState';
@@ -285,6 +286,7 @@ watch(page, (nextPage, previousPage) => {
         <template #cell-type="{ row }">
           <span class="font-medium text-ink-900">{{ displayCaseTypeLabel(row) }}</span>
           <span class="mt-1 line-clamp-2 max-w-96 text-xs text-ink-700 [overflow-wrap:anywhere]" :title="row.description || row.reason">{{ row.reason }}</span>
+          <span v-if="row.contactSource" class="mt-1 block text-xs text-ink-600" data-testid="support-row-contact-source">Nguồn: {{ CONTACT_SOURCE_LABELS[row.contactSource] }}</span>
           <!-- Below md the waiting column is hidden: who holds the case and who it waits for stay on the row. -->
           <span class="mt-1 block text-xs text-ink-700 md:hidden" data-testid="support-row-waiting-compact">{{ supportOwnerLabel(row, auth.user?.id) }} · {{ supportWaitingLabel(row, auth.user?.id) }}</span>
           <span class="mt-1 flex flex-wrap gap-1.5 lg:hidden">
