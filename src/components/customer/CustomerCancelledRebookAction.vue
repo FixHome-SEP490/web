@@ -12,6 +12,7 @@ const emit = defineEmits<{ legacy: [] }>();
 const router = useRouter();
 const kind = ref<Kind>(null);
 const sourceIds = ref<string[]>([]);
+const rebookBookingId = ref<string | null>(null);
 const loading = ref(false);
 const failed = ref(false);
 const retryToken = ref(0);
@@ -21,6 +22,7 @@ async function classify() {
   const request = ++generation;
   kind.value = null;
   sourceIds.value = [];
+  rebookBookingId.value = null;
   failed.value = false;
   if (!props.bookingId || !props.orderId || String(props.status).toUpperCase() !== 'CANCELLED') {
     loading.value = false;
@@ -35,19 +37,18 @@ async function classify() {
       kind.value = 'repair-failure';
       return;
     }
-    // B02: the server's nextStep says the case waits for the customer's new booking. The resolution code is not
-    // read here: a case opened by the technician may come without it. The case must belong to this order, and to
-    // this booking when it names one.
+    // B02: the server says the case waits for the customer's new booking (nextStep) and names the booking whose
+    // interruption draft opens (rebookBookingId). Neither the resolution code nor the order's booking is used here.
     const result = await supportCasesApi.listMine({ serviceOrderId: props.orderId, limit: 50 });
     if (request !== generation) return;
     const interruptionTypes = ['mid_job_interruption', 'technician_replacement'];
     const waiting = result.data.filter(item => item.nextStep === 'CONFIRM_REBOOK');
-    const interrupted = waiting.some(item =>
-      item.serviceOrderId === props.orderId
-      // Only a technician replacement may come without the customer's booking; it is tied by the order.
-      && (item.bookingId === props.bookingId || (item.bookingId === null && item.caseType === 'technician_replacement'))
+    const ready = waiting.find(item => item.serviceOrderId === props.orderId && !!item.rebookBookingId
       && interruptionTypes.includes(item.caseType));
-    // An interruption still being handled, or a waiting case that does not match: no action until it is clear.
+    const interrupted = !!ready;
+    if (ready) rebookBookingId.value = ready.rebookBookingId;
+    // Waiting without a draft the server can open, an interruption still being handled, or a case that does not
+    // match: no action until it is clear (never the ordinary rebook).
     const undecided = result.data.some(item => interruptionTypes.includes(item.caseType)
       && (item.status === 'open' || item.status === 'in_review'));
     if ((waiting.length && !interrupted) || (!interrupted && undecided)) throw new Error('Interruption source case is not settled.');
@@ -62,7 +63,7 @@ async function classify() {
 function open() {
   if (loading.value || failed.value) return;
   if (kind.value === 'repair-failure') void router.push(repairFailureWizardLocation(sourceIds.value));
-  else if (kind.value === 'interrupted') void router.push({ path: '/app/bookings/new', query: { interruptionRebook: props.bookingId } });
+  else if (kind.value === 'interrupted' && rebookBookingId.value) void router.push({ path: '/app/bookings/new', query: { interruptionRebook: rebookBookingId.value } });
   else if (kind.value === 'ordinary') emit('legacy');
 }
 

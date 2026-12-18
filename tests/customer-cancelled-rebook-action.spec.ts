@@ -10,7 +10,7 @@ import CustomerCancelledRebookAction from '../src/components/customer/CustomerCa
 
 const makeCase = (caseType = 'mid_job_interruption', overrides = {}) => ({
   id: 'case-1', caseType, status: 'resolved', bookingId: 'booking-1', serviceOrderId: 'order-1',
-  resolutionCode: 'interrupted_for_rebook', nextStep: 'CONFIRM_REBOOK', ...overrides,
+  resolutionCode: 'interrupted_for_rebook', nextStep: 'CONFIRM_REBOOK', rebookBookingId: 'booking-1', ...overrides,
 });
 const mountAction = () => mount(CustomerCancelledRebookAction, { props: { bookingId: 'booking-1', orderId: 'order-1', status: 'CANCELLED' } });
 
@@ -61,14 +61,14 @@ describe('CustomerCancelledRebookAction', () => {
   });
 
   it('hides the legacy action for mismatched, unresolved, or unrelated cases', async () => {
-    listMine.mockResolvedValueOnce({ data: [makeCase('technician_replacement', { bookingId: 'other' })] });
+    listMine.mockResolvedValueOnce({ data: [makeCase('technician_replacement', { serviceOrderId: 'order-other' })] });
     const wrongLink = mountAction();
     await flushPromises();
     expect(wrongLink.find('[data-testid="cancelled-rebook-legacy"]').exists()).toBe(false);
     expect(wrongLink.find('[data-testid="cancelled-rebook-error"]').exists()).toBe(true);
     wrongLink.unmount();
 
-    listMine.mockResolvedValueOnce({ data: [makeCase('mid_job_interruption', { bookingId: null })] });
+    listMine.mockResolvedValueOnce({ data: [makeCase('mid_job_interruption', { rebookBookingId: null })] });
     const missingCustomerBooking = mountAction();
     await flushPromises();
     expect(missingCustomerBooking.find('[data-testid="cancelled-rebook-interrupted"]').exists()).toBe(false);
@@ -90,11 +90,12 @@ describe('CustomerCancelledRebookAction', () => {
     unresolved.unmount();
   });
 
-  it('B02: follows nextStep, not the resolution code', async () => {
-    listMine.mockResolvedValueOnce({ data: [makeCase('technician_replacement', { bookingId: null, resolutionCode: null })] });
+  it('B02: follows nextStep and the server booking, not the resolution code or the order booking', async () => {
+    listMine.mockResolvedValueOnce({ data: [makeCase('technician_replacement', { bookingId: null, resolutionCode: null, rebookBookingId: 'booking-src' })] });
     const noCode = mountAction();
     await flushPromises();
-    expect(noCode.find('[data-testid="cancelled-rebook-interrupted"]').exists()).toBe(true);
+    await noCode.get('[data-testid="cancelled-rebook-interrupted"]').trigger('click');
+    expect(push).toHaveBeenCalledWith({ path: '/app/bookings/new', query: { interruptionRebook: 'booking-src' } });
     noCode.unmount();
 
     listMine.mockResolvedValueOnce({ data: [makeCase('mid_job_interruption', { nextStep: 'VIEW_RESULT' })] });

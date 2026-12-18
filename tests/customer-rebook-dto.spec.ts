@@ -31,6 +31,7 @@ const technicianOpenedCase = {
   updatedAt: '2026-12-18T08:00:00.000Z',
   waitingOn: 'customer',
   nextStep: 'CONFIRM_REBOOK',
+  rebookBookingId: '66666666-6666-4666-8666-666666666666',
 };
 
 describe('CustomerCancelledRebookAction with the real mine DTO (B02)', () => {
@@ -49,6 +50,21 @@ describe('CustomerCancelledRebookAction with the real mine DTO (B02)', () => {
     expect(apiClientMock.get).toHaveBeenCalledWith('/support/cases/mine', { params: { serviceOrderId: technicianOpenedCase.serviceOrderId, limit: 50 } });
     expect(wrapper.find('[data-testid="cancelled-rebook-legacy"]').exists()).toBe(false);
     await wrapper.get('[data-testid="cancelled-rebook-interrupted"]').trigger('click');
-    expect(push).toHaveBeenCalledWith({ path: '/app/bookings/new', query: { interruptionRebook: 'booking-1' } });
+    // The draft of the server's booking, never the order's own booking.
+    expect(push).toHaveBeenCalledWith({ path: '/app/bookings/new', query: { interruptionRebook: technicianOpenedCase.rebookBookingId } });
+  });
+
+  it('shows no rebook action while the server names no booking (older server or no draft yet)', async () => {
+    const olderServer: Record<string, unknown> = { ...technicianOpenedCase };
+    delete olderServer.rebookBookingId;
+    apiClientMock.get.mockResolvedValueOnce({ data: { success: true, statusCode: 200, message: 'OK',
+      data: [olderServer], meta: { page: 1, limit: 50, total: 1, totalPages: 1 } } });
+    const wrapper = mount(CustomerCancelledRebookAction, { props: {
+      bookingId: 'booking-1', orderId: technicianOpenedCase.serviceOrderId, status: 'CANCELLED',
+    } });
+    await flushPromises();
+    expect(wrapper.find('[data-testid="cancelled-rebook-interrupted"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="cancelled-rebook-legacy"]').exists()).toBe(false);
+    expect(push).not.toHaveBeenCalled();
   });
 });

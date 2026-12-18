@@ -125,6 +125,11 @@ export interface MySupportCase {
   /** From the server when it sends it (B2); otherwise derived from the status. */
   waitingOn: MyCaseWaitingOn;
   nextStep: MyCaseNextStep;
+  /**
+   * B02 (Backend d069f23): the booking whose interruption draft the customer opens. Only with CONFIRM_REBOOK and only
+   * when the server could build that draft now; null otherwise and on older servers.
+   */
+  rebookBookingId: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -533,6 +538,12 @@ function mineProgress(payload: unknown, status: SupportCaseStatus): { waitingOn:
   return { waitingOn: 'none', nextStep: 'VIEW_RESULT' };
 }
 
+function readRebookBookingId(payload: unknown): string | null {
+  if (!isRecord(payload) || payload.nextStep !== 'CONFIRM_REBOOK') return null;
+  const value = payload.rebookBookingId;
+  return typeof value === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(value) ? value : null;
+}
+
 function normalizeMine(payload: unknown): MySupportCase {
   const base = normalizeSummary(payload);
   const closed = base.status === 'resolved' || base.status === 'rejected';
@@ -555,6 +566,7 @@ function normalizeMine(payload: unknown): MySupportCase {
     responsibility: base.responsibility ?? null,
     resolvedAt: base.resolvedAt ?? null,
     ...mineProgress(payload, base.status),
+    rebookBookingId: readRebookBookingId(payload),
     createdAt: base.createdAt,
     updatedAt: base.updatedAt,
   };
