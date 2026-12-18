@@ -105,6 +105,20 @@ export function getNotificationCategory(item: NotificationItem): NotificationCat
       iconName: visit ? 'alert' : 'clock',
     };
   }
+  // Travel reminders (same kinds as mobile). Checked by type before any title guess: the check-in reminder's title
+  // ("Bạn đã đến nơi?") would otherwise read as "Kỹ thuật viên đã đến".
+  if (t === 'TECHNICIAN_NEARBY') {
+    return {
+      category: 'TECHNICIAN', severity: 'info', label: 'Kỹ thuật viên', eventLabel: 'Kỹ thuật viên sắp đến',
+      badgeClass: 'bg-ink-100 text-ink-600 border-ink-200', ...toneOf('info'), iconName: 'truck',
+    };
+  }
+  if (t === 'CHECKIN_REMINDER') {
+    return {
+      category: 'SYSTEM', severity: 'warning', label: 'Thông báo', eventLabel: 'Nhắc check-in',
+      badgeClass: 'bg-ink-100 text-ink-600 border-ink-200', ...toneOf('warning'), iconName: 'clock',
+    };
+  }
   // Every chosen technician declined or let the invitation lapse: the customer
   // has to pick others, so it needs the reader.
   if (t === 'BOOKING_MATCHING_EXHAUSTED') {
