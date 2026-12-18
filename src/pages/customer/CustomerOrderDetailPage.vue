@@ -43,6 +43,7 @@ import type { VoucherCheckoutPreview } from '../../api/vouchers.api';
 import { userFacingError } from '../../utils/user-facing-error';
 import { pendingPaymentCashNotice } from '../../utils/pending-payment-cash-notice';
 import { canDecideOfficialQuotation } from '../../utils/quotation-decision';
+import { extraCostPriceLabel, extraCostScopeText, legacyPartSourceLabel } from '../../utils/extra-cost-label';
 import { reviewsApi, type Review } from '../../api/reviews.api';
 import { useChatStore } from '../../stores/chat.store';
 import OrderComplaintPanel from '../../components/customer/OrderComplaintPanel.vue';
@@ -1665,8 +1666,9 @@ const parsedReview = computed(() => {
               <span class="min-w-0 text-ink-700">
                 {{ item.description }}
                 <span class="text-ink-500 font-num whitespace-nowrap">· {{ item.quantity }} × <FhMoney :amount="item.unitPrice" /></span>
-                <span v-if="item.partSource === 'external'" class="ml-1 text-xs font-medium text-warning-800 whitespace-nowrap">Linh kiện ngoài</span>
-                <span v-else-if="item.partSource === 'fixhome'" class="ml-1 text-xs font-medium text-brand-700 whitespace-nowrap">Linh kiện FixHome</span>
+                <span v-if="extraCostPriceLabel(item)" data-testid="extra-cost-price-source" class="ml-1 text-xs font-medium text-brand-700 whitespace-nowrap">{{ extraCostPriceLabel(item) }}</span>
+                <span v-else-if="legacyPartSourceLabel(item)" class="ml-1 text-xs font-medium text-warning-800 whitespace-nowrap">{{ legacyPartSourceLabel(item) }}</span>
+                <span v-if="extraCostScopeText(item)" class="block text-xs text-ink-500 text-pretty">{{ extraCostScopeText(item) }}</span>
               </span>
               <span class="font-num text-ink-900 whitespace-nowrap"><FhMoney :amount="item.lineTotal" /></span>
             </li>
@@ -2013,8 +2015,8 @@ const parsedReview = computed(() => {
                         <li v-for="item in cost.items" :key="item.id" class="flex items-center justify-between gap-3">
                           <span class="min-w-0">
                             {{ item.description }} <span class="font-num whitespace-nowrap">· {{ item.quantity }} × <FhMoney :amount="item.unitPrice" /></span>
-                            <span v-if="item.partSource === 'external'" class="whitespace-nowrap"> · Linh kiện ngoài</span>
-                            <span v-else-if="item.partSource === 'fixhome'" class="whitespace-nowrap"> · Linh kiện FixHome</span>
+                            <span v-if="extraCostPriceLabel(item)" class="whitespace-nowrap"> · {{ extraCostPriceLabel(item) }}</span>
+                            <span v-else-if="legacyPartSourceLabel(item)" class="whitespace-nowrap"> · {{ legacyPartSourceLabel(item) }}</span>
                           </span>
                           <span class="font-num whitespace-nowrap"><FhMoney :amount="item.lineTotal" /></span>
                         </li>
