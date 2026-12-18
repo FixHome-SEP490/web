@@ -57,11 +57,12 @@ describe('support case thread', () => {
     const sending = thread.send();
     await nextTick();
     expect(thread.pending.value).toHaveLength(1);
-    emitSocket('onSupportChatMessage', { caseId: CASE, channel: 'customer', message: message('m-1', { content: 'Tôi đang liên hệ thợ.', clientMessageId: 'cid-1' }) });
+    const id = thread.pending.value[0].clientMessageId;
+    emitSocket('onSupportChatMessage', { caseId: CASE, channel: 'customer', message: message('m-1', { content: 'Tôi đang liên hệ thợ.', clientMessageId: id }) });
     expect(thread.pending.value).toHaveLength(0);
     // mine is always false on the staff room: it is computed from senderId.
     expect(thread.messages.value[0].mine).toBe(true);
-    answer({ message: message('m-1', { mine: true, clientMessageId: 'cid-1' }), duplicate: false });
+    answer({ message: message('m-1', { mine: true, clientMessageId: id }), duplicate: false });
     await sending;
     expect(thread.messages.value).toHaveLength(1);
     scope.stop();
@@ -74,9 +75,11 @@ describe('support case thread', () => {
     thread.setDraft('Anh chị giữ máy giúp.');
     await thread.send();
     expect(thread.pending.value[0]).toMatchObject({ state: 'failed', content: 'Anh chị giữ máy giúp.' });
-    api.send.mockResolvedValueOnce({ message: message('m-2', { mine: true, clientMessageId: 'cid-1' }), duplicate: true });
-    await thread.retry('cid-1');
-    expect(api.send.mock.calls.map((call) => call[3])).toEqual(['cid-1', 'cid-1']);
+    // The mocked id generator counts across tests: read the id the first send used.
+    const id = thread.pending.value[0].clientMessageId;
+    api.send.mockResolvedValueOnce({ message: message('m-2', { mine: true, clientMessageId: id }), duplicate: true });
+    await thread.retry(id);
+    expect(api.send.mock.calls.map((call) => call[3])).toEqual([id, id]);
     expect(thread.pending.value).toHaveLength(0);
     scope.stop();
   });

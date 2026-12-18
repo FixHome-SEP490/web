@@ -911,19 +911,6 @@ watch([caseId, principal], ([id]) => {
         <p v-if="readOnly && workbench?.nextAction !== 'READ_ONLY'" class="mt-2 text-sm text-ink-600">Chỉ xem. Hồ sơ đã có người phụ trách.</p>
       </div>
 
-      <!-- B7: "Liên hệ", the manager's threads with the customer and the technician of this case -->
-      <SupportCaseContactPanel
-        v-if="canReadChat"
-        ref="contactPanel"
-        :key="supportCase.id"
-        :case-id="supportCase.id"
-        :case-version="`${supportCase.status}:${supportCase.assignedManagerId ?? ''}:${supportCase.updatedAt}`"
-        :can-claim="canClaim && writeReady && !replacementLocked && !responsibilitySubmitting"
-        :claiming="actionBusy"
-        @claim="startReview"
-        @availability="contactAvailable = $event"
-      />
-
       <!-- Feedback Alerts -->
       <Transition name="fh-fade-slide">
         <div v-if="error" class="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800" role="alert">
@@ -937,6 +924,19 @@ watch([caseId, principal], ([id]) => {
           {{ successMessage }}
         </div>
       </Transition>
+
+      <!-- B7, below the page's own alerts so a chat error never comes before them: "Liên hệ", the manager's threads with the customer and the technician of this case -->
+      <SupportCaseContactPanel
+        v-if="canReadChat"
+        ref="contactPanel"
+        :key="supportCase.id"
+        :case-id="supportCase.id"
+        :case-version="`${supportCase.status}:${supportCase.assignedManagerId ?? ''}:${supportCase.updatedAt}`"
+        :can-claim="canClaim && writeReady && !replacementLocked && !responsibilitySubmitting"
+        :claiming="actionBusy"
+        @claim="startReview"
+        @availability="contactAvailable = $event"
+      />
 
       <!-- Replacement Action Panel -->
       <div v-if="showReplacementPanel" id="case-replacement" tabindex="-1" class="scroll-mt-24 focus:outline-none">
