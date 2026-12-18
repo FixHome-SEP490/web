@@ -104,13 +104,15 @@ describe('Service Manager console order timeline', () => {
     wrapper.unmount();
   });
 
-  it('says the order has no case only after the read succeeded, and names what is missing', async () => {
+  it('says the order has no case only after the read succeeded, and points a manager to opening one', async () => {
     mocks.authStore.userRole = 'SERVICE_MANAGER';
     const wrapper = mountPage();
     await flushPromises();
     const empty = wrapper.get('[data-testid="order-support-empty"]');
     expect(empty.text()).toContain('Đơn này chưa có hồ sơ hỗ trợ');
-    expect(empty.text()).toContain('chưa tạo được hồ sơ');
+    // B1: a manager with support:resolve opens the case from the order.
+    expect(empty.text()).toContain('Bấm Tạo hồ sơ');
+    expect(wrapper.find('[data-testid="order-support-create"]').exists()).toBe(true);
     expect(wrapper.find('[data-testid="order-support-load-error"]').exists()).toBe(false);
     wrapper.unmount();
   });
