@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useOrderSupportAnchor } from '../../composables/useOrderSupportAnchor';
 import OrderWarrantyLinks from '../../components/common/OrderWarrantyLinks.vue';
 import { getServiceArtworkUrl } from '../../utils/service-presentation';
 import TechnicianPrivateNote from '../../components/technician/TechnicianPrivateNote.vue';
@@ -75,6 +76,7 @@ import { mediaApi } from '../../api/media.api';
 import { reviewsApi, type Review } from '../../api/reviews.api';
 import { useChatStore } from '../../stores/chat.store';
 import OrderComplaintPanel from '../../components/customer/OrderComplaintPanel.vue';
+import PartySupportChat from '../../components/support/PartySupportChat.vue';
 import AiSummaryDialog from '../../components/technician/AiSummaryDialog.vue';
 import CameraCapture from '../../components/technician/CameraCapture.vue';
 import TechnicianVisitDeviceNavigator from '../../components/technician/TechnicianVisitDeviceNavigator.vue';
@@ -102,6 +104,7 @@ const queryClient = useQueryClient();
 
 const actionLoading = ref(false);
 const job = ref<ServiceOrderItem | null>(null);
+useOrderSupportAnchor(job);
 const cannotContinuePort = createCannotContinuePort();
 const groupStopPort = createGroupStopPort();
 const cannotContinueOpen = ref(false);
@@ -3260,16 +3263,19 @@ const toggleMore = async () => {
         </div>
       </FhCard>
 
-      <!-- Reports already sent; the form opens from the "Thêm" menu -->
-      <div class="order-5 lg:col-start-1">
+      <!-- "Hỗ trợ đơn này": every status, right after what to do now; the form also opens from the "Thêm" menu -->
+      <div id="order-support" tabindex="-1" class="order-2 lg:col-start-1 scroll-mt-24 focus:outline-none">
         <OrderComplaintPanel
           ref="complaintPanel"
           :order-id="job.id"
           :order-status="workStopped ? 'CANCELLED' : job.status"
           :completed-at="job.completedAt"
           role="technician"
-          inline
-        />
+        >
+          <template #case-extra="{ item }">
+            <PartySupportChat :case-id="item.id" :case-open="item.status === 'open' || item.status === 'in_review'" />
+          </template>
+        </OrderComplaintPanel>
       </div>
       </div>
     </template>

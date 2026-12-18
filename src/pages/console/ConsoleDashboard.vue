@@ -10,6 +10,8 @@ import {
   ArrowRight,
   Calendar,
   AlertCircle,
+  Headphones,
+  Search,
 } from 'lucide-vue-next';
 import { FhSkeleton, FhStatusPill } from '../../components';
 import ConsoleLoadError from '../../components/console/ConsoleLoadError.vue';
@@ -28,6 +30,10 @@ import { useAuthStore } from '../../stores/auth';
 
 const authStore = useAuthStore();
 const canReadMatchingQueue = computed(() => authStore.hasPermission('booking:read_all'));
+// SM Support Desk P0: two daily entry points. The support queue link follows the same
+// support:read_all permission as the console navigation item.
+const isServiceManager = computed(() => authStore.hasRole('SERVICE_MANAGER'));
+const canOpenSupportDesk = computed(() => isServiceManager.value && authStore.hasPermission('support:read_all'));
 
 const queryClient = useQueryClient();
 const dashboardKey = computed(() => toValue(sharedQueries.consoleDashboard.key));
@@ -444,6 +450,33 @@ function formatAppointmentTime(row: DashboardRecentOrder): string {
       <!-- Illustration on top right -->
       <AdminDashboardIllustration class="self-end sm:self-center" />
     </header>
+
+    <nav
+      v-if="isServiceManager"
+      aria-label="Việc hằng ngày"
+      class="grid grid-cols-1 gap-3 sm:grid-cols-2"
+      data-testid="dashboard-sm-entry"
+    >
+      <router-link
+        v-if="canOpenSupportDesk"
+        to="/console/support"
+        class="flex min-h-11 items-center gap-3 rounded-2xl border border-ink-100 bg-white px-4 py-3 text-sm font-semibold text-ink-900 shadow-xs transition-colors hover:border-brand-200 hover:bg-brand-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+        data-testid="dashboard-entry-support"
+      >
+        <Headphones class="size-5 shrink-0 text-brand-600" aria-hidden="true" />
+        <span class="flex-1">Xử lý yêu cầu</span>
+        <ArrowRight class="size-4 shrink-0 text-ink-400" aria-hidden="true" />
+      </router-link>
+      <router-link
+        to="/console/orders"
+        class="flex min-h-11 items-center gap-3 rounded-2xl border border-ink-100 bg-white px-4 py-3 text-sm font-semibold text-ink-900 shadow-xs transition-colors hover:border-brand-200 hover:bg-brand-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+        data-testid="dashboard-entry-orders"
+      >
+        <Search class="size-5 shrink-0 text-brand-600" aria-hidden="true" />
+        <span class="flex-1">Tìm đơn sửa chữa</span>
+        <ArrowRight class="size-4 shrink-0 text-ink-400" aria-hidden="true" />
+      </router-link>
+    </nav>
 
     <!-- Loading Skeleton State -->
     <template v-if="loading && !ops">
