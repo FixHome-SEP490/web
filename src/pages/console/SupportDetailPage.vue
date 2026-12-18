@@ -389,13 +389,18 @@ const showReplacementPanel = computed(() => isReplacementCase.value && !isTermin
 const canReadChat = computed(() => ['SERVICE_MANAGER', 'ADMIN'].includes(String(auth.userRole ?? '').toUpperCase())
   && auth.hasPermission('support:read_all'));
 const contactPanel = ref<{ focusChannel: (channel: 'customer' | 'technician') => void } | null>(null);
+/** Null until the panel knows; false when the case has no thread (404, e.g. a technician delay). */
+const contactAvailable = ref<boolean | null>(null);
+watch(() => supportCase.value?.id, () => { contactAvailable.value = null; });
 const nextStepCta = computed<'claim' | 'resolve' | 'replacement' | 'escalate' | 'contact' | null>(() => {
   const action = workbench.value?.nextAction;
   if (action === 'CLAIM') return canClaim.value ? 'claim' : null;
   if (action === 'REVIEW') return canResolveNormally.value ? 'resolve' : canEscalateIncident.value ? 'escalate' : null;
   if (action === 'CHECK_REPLACEMENT') return showReplacementPanel.value ? 'replacement' : null;
   if (action === 'ESCALATE') return canEscalateIncident.value ? 'escalate' : null;
-  if (action === 'CONTACT_CUSTOMER') return canReadChat.value ? 'contact' : null;
+  // No thread to open: no primary button, like ADMIN_REVIEW.
+  if (action === 'CONTACT_CUSTOMER') return canReadChat.value && contactAvailable.value === true
+    && supportCase.value?.caseType !== 'technician_delay' ? 'contact' : null;
   return null;
 });
 const nextStepLinkClass = 'inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-brand-600 px-4 font-medium text-white hover:bg-brand-700 focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2 sm:w-auto';
@@ -916,6 +921,7 @@ watch([caseId, principal], ([id]) => {
         :can-claim="canClaim && writeReady && !replacementLocked && !responsibilitySubmitting"
         :claiming="actionBusy"
         @claim="startReview"
+        @availability="contactAvailable = $event"
       />
 
       <!-- Feedback Alerts -->

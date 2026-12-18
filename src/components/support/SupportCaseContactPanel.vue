@@ -17,7 +17,11 @@ const props = defineProps<{
   canClaim: boolean;
   claiming: boolean;
 }>();
-const emit = defineEmits<{ (e: 'claim'): void }>();
+const emit = defineEmits<{
+  (e: 'claim'): void;
+  /** True once the case is known to have a thread, false when it has none (404); the next step hides its button. */
+  (e: 'availability', available: boolean): void;
+}>();
 
 const auth = useAuthStore();
 const channels = ref<SupportChatChannelState[]>([]);
@@ -49,6 +53,7 @@ async function loadChannels(pickUnread: boolean) {
     if (run !== generation) return;
     channels.value = list;
     hidden.value = list.length === 0;
+    emit('availability', !hidden.value);
     if (pickUnread || !list.some((item) => item.channel === selected.value)) {
       selected.value = list.find((item) => item.unreadCount > 0)?.channel ?? list[0]?.channel ?? 'customer';
     }
@@ -56,7 +61,7 @@ async function loadChannels(pickUnread: boolean) {
     if (run !== generation) return;
     const kind = supportChatFailure(failure);
     // L3: no thread on this case is not an error for the manager.
-    if (kind === 'not_found') hidden.value = true;
+    if (kind === 'not_found') { hidden.value = true; emit('availability', false); }
     else listError.value = kind === 'forbidden' || kind === 'unauthorized' ? 'Bạn không còn quyền xem cuộc trò chuyện này.' : 'Không tải được tin nhắn.';
   } finally {
     if (run === generation) loaded.value = true;

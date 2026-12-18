@@ -22,6 +22,7 @@ vi.mock('../src/api/client', async (importOriginal) => ({
 }));
 
 import { supportCasesApi, type SupportCaseDetail, type SupportWorkbench } from '../src/api/support-cases.api';
+import { supportChatApi } from '../src/api/support-chat.api';
 import SupportDetailPage from '../src/pages/console/SupportDetailPage.vue';
 import SupportQueuePage from '../src/pages/console/SupportQueuePage.vue';
 
@@ -615,6 +616,26 @@ describe('SupportDetailPage for a complaint', () => {
       expect(wrapper.text()).not.toContain('Hồ sơ đã rời đi');
       expect(wrapper.text()).not.toContain('Bạn đã nhận xử lý yêu cầu này.');
     } finally { wrapper.unmount(); }
+  });
+
+  it('offers "Nhắn khách hàng" only when the case has a thread to open', async () => {
+    const channels = vi.spyOn(supportChatApi, 'channels');
+    vi.spyOn(supportChatApi, 'messages').mockResolvedValue({ data: [], nextBefore: null });
+    // A technician delay case has no thread (404): no primary button, like ADMIN_REVIEW.
+    channels.mockRejectedValue({ response: { status: 404, data: {} } });
+    const hidden = await mountPage(claimedCase({ caseType: 'technician_delay' }));
+    expect(hidden.find('[data-testid="next-step"]').exists()).toBe(true);
+    expect(hidden.find('[data-testid="next-step-contact"]').exists()).toBe(false);
+    expect(hidden.find('[data-testid="case-contact-panel"]').exists()).toBe(false);
+    hidden.unmount();
+    adviceSpy?.mockRestore();
+
+    channels.mockResolvedValue([{ caseId: 'case-1', channel: 'customer', canSend: true, readOnlyReason: null, counterpart: null,
+      unreadCount: 0, lastMessage: null, lastReadAt: null, counterpartLastReadAt: null }]);
+    adviceSpy = vi.spyOn(supportCasesApi, 'getWorkbench').mockImplementation(async row => ({ ...serverAdvice(row), nextAction: 'CONTACT_CUSTOMER' }));
+    const shown = await mountPage(claimedCase(), { advise: false });
+    expect(shown.find('[data-testid="next-step-contact"]').exists()).toBe(true);
+    channels.mockRestore();
   });
 
   it('shows urgency, the overdue response time and the intervention tools', async () => {
