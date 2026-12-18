@@ -35,15 +35,22 @@ async function classify() {
       kind.value = 'repair-failure';
       return;
     }
-    const result = await supportCasesApi.listMine({ serviceOrderId: props.orderId, status: 'resolved', limit: 50 });
+    // B02: the server's nextStep says the case waits for the customer's new booking. The resolution code is not
+    // read here: a case opened by the technician may come without it. The case must belong to this order, and to
+    // this booking when it names one.
+    const result = await supportCasesApi.listMine({ serviceOrderId: props.orderId, limit: 50 });
     if (request !== generation) return;
-    const interruptionResults = result.data.filter(item => item.resolutionCode === 'interrupted_for_rebook');
-    const interrupted = interruptionResults.some(item =>
-      (item.bookingId === props.bookingId || (item.bookingId === null && item.caseType === 'technician_replacement'))
-      && item.serviceOrderId === props.orderId
-      && ['mid_job_interruption', 'technician_replacement'].includes(item.caseType)
-      && item.status === 'resolved' && item.resolutionCode === 'interrupted_for_rebook');
-    if (interruptionResults.length && !interrupted) throw new Error('Mismatched interruption source case.');
+    const interruptionTypes = ['mid_job_interruption', 'technician_replacement'];
+    const waiting = result.data.filter(item => item.nextStep === 'CONFIRM_REBOOK');
+    const interrupted = waiting.some(item =>
+      item.serviceOrderId === props.orderId
+      // Only a technician replacement may come without the customer's booking; it is tied by the order.
+      && (item.bookingId === props.bookingId || (item.bookingId === null && item.caseType === 'technician_replacement'))
+      && interruptionTypes.includes(item.caseType));
+    // An interruption still being handled, or a waiting case that does not match: no action until it is clear.
+    const undecided = result.data.some(item => interruptionTypes.includes(item.caseType)
+      && (item.status === 'open' || item.status === 'in_review'));
+    if ((waiting.length && !interrupted) || (!interrupted && undecided)) throw new Error('Interruption source case is not settled.');
     kind.value = interrupted ? 'interrupted' : 'ordinary';
   } catch {
     if (request === generation) failed.value = true;

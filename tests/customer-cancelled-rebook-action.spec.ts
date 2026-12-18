@@ -10,7 +10,7 @@ import CustomerCancelledRebookAction from '../src/components/customer/CustomerCa
 
 const makeCase = (caseType = 'mid_job_interruption', overrides = {}) => ({
   id: 'case-1', caseType, status: 'resolved', bookingId: 'booking-1', serviceOrderId: 'order-1',
-  resolutionCode: 'interrupted_for_rebook', ...overrides,
+  resolutionCode: 'interrupted_for_rebook', nextStep: 'CONFIRM_REBOOK', ...overrides,
 });
 const mountAction = () => mount(CustomerCancelledRebookAction, { props: { bookingId: 'booking-1', orderId: 'order-1', status: 'CANCELLED' } });
 
@@ -82,12 +82,26 @@ describe('CustomerCancelledRebookAction', () => {
     expect(wrongType.find('[data-testid="cancelled-rebook-legacy"]').exists()).toBe(false);
     wrongType.unmount();
 
-    listMine.mockResolvedValueOnce({ data: [makeCase('technician_replacement', { status: 'open' })] });
+    listMine.mockResolvedValueOnce({ data: [makeCase('technician_replacement', { status: 'open', nextStep: 'BEING_HANDLED' })] });
     const unresolved = mountAction();
     await flushPromises();
     expect(unresolved.find('[data-testid="cancelled-rebook-interrupted"]').exists()).toBe(false);
     expect(unresolved.find('[data-testid="cancelled-rebook-legacy"]').exists()).toBe(false);
     unresolved.unmount();
+  });
+
+  it('B02: follows nextStep, not the resolution code', async () => {
+    listMine.mockResolvedValueOnce({ data: [makeCase('technician_replacement', { bookingId: null, resolutionCode: null })] });
+    const noCode = mountAction();
+    await flushPromises();
+    expect(noCode.find('[data-testid="cancelled-rebook-interrupted"]').exists()).toBe(true);
+    noCode.unmount();
+
+    listMine.mockResolvedValueOnce({ data: [makeCase('mid_job_interruption', { nextStep: 'VIEW_RESULT' })] });
+    const codeOnly = mountAction();
+    await flushPromises();
+    expect(codeOnly.find('[data-testid="cancelled-rebook-interrupted"]').exists()).toBe(false);
+    codeOnly.unmount();
   });
 
   it('fails closed on classification errors and retries before offering any action', async () => {
