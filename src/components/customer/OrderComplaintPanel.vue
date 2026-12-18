@@ -2,7 +2,9 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { getActivePinia } from 'pinia';
 import { useAuthStore } from '../../stores/auth';
+import { RouterLink } from 'vue-router';
 import SupportCaseCode from '../support/SupportCaseCode.vue';
+import CustomerRebookProposalCard from './CustomerRebookProposalCard.vue';
 import { Camera, X } from 'lucide-vue-next';
 import FhButton from '../FhButton.vue';
 import FhCard from '../FhCard.vue';
@@ -42,6 +44,11 @@ const props = withDefaults(
   }>(),
   { role: 'customer', completedAt: null, inline: false, focusCaseId: null, readOnly: false },
 );
+
+const emit = defineEmits<{
+  /** B01: the customer agreed to book again, so the order stopped: the page reads the order again. */
+  'order-changed': [];
+}>();
 
 defineSlots<{
   /** Customer page: the existing rebook action, shown on a case that waits for the customer's new booking. */
@@ -253,6 +260,16 @@ async function submit() {
   }
 }
 
+/** B01: the server answered with the case as it is now; show it, then read the list again for the rest. */
+function onProposalAnswered(row: MySupportCase, kind: 'accepted' | 'declined') {
+  cases.value = cases.value.map(item => item.id === row.id ? row : item);
+  notice.value = { type: 'success', text: kind === 'accepted'
+    ? 'Bạn đã đồng ý. Đơn hiện tại đã dừng; hãy chọn lịch hẹn và kỹ thuật viên mới.'
+    : 'Đã gửi câu trả lời. Đơn hiện tại giữ nguyên, FixHome sẽ liên hệ lại với bạn.' };
+  if (kind === 'accepted') emit('order-changed');
+  void loadCases();
+}
+
 defineExpose({ openForm, reload: loadCases, showReceipt });
 
 onMounted(loadCases);
@@ -314,6 +331,20 @@ watch(viewKey, () => {
           <p v-if="isOpenCase(item) && item.respondBy" class="text-xs text-ink-500">
             Quản lý dịch vụ dự kiến phản hồi trước {{ formatDateTimeVN(item.respondBy) }}
           </p>
+          <CustomerRebookProposalCard
+            v-if="role === 'customer' && !readOnly && item.nextStep === 'CONFIRM_PROPOSAL'"
+            :item="item"
+            @updated="onProposalAnswered"
+            @conflict="loadCases"
+          />
+          <RouterLink
+            v-if="role === 'customer' && item.nextStep === 'VIEW_NEW_ORDER' && item.rebookServiceOrderId"
+            :to="`/app/orders/${encodeURIComponent(item.rebookServiceOrderId)}`"
+            class="inline-flex min-h-11 items-center text-sm font-semibold text-brand-700 underline"
+            data-testid="support-case-new-order"
+          >
+            Xem đơn sửa chữa mới
+          </RouterLink>
           <div v-if="item.nextStep === 'CONFIRM_REBOOK' && $slots.rebook" class="pt-1" data-testid="support-case-rebook">
             <slot name="rebook" />
           </div>

@@ -114,4 +114,18 @@ describe('CustomerCancelledRebookAction', () => {
     await flushPromises();
     expect(wrapper.find('[data-testid="cancelled-rebook-legacy"]').exists()).toBe(true);
   });
+  it('B03: a consented case of any type opens its draft; once booked again there is nothing to book', async () => {
+    listMine.mockResolvedValueOnce({ data: [makeCase('other', { status: 'in_review', resolutionCode: null, rebookProposal: { status: 'ACCEPTED' } })] });
+    const wrapper = mountAction();
+    await flushPromises();
+    await wrapper.get('[data-testid="cancelled-rebook-interrupted"]').trigger('click');
+    expect(push).toHaveBeenCalledWith({ path: '/app/bookings/new', query: { interruptionRebook: 'booking-1' } });
+
+    listMine.mockResolvedValueOnce({ data: [makeCase('other', { status: 'in_review', resolutionCode: null, nextStep: 'WAIT_FOR_TECHNICIAN',
+      rebookBookingId: null, rebookProposal: { status: 'ACCEPTED' } })] });
+    const done = mountAction();
+    await flushPromises();
+    expect(done.find('[data-testid="cancelled-rebook-done"]').exists()).toBe(true);
+    expect(done.find('[data-testid="cancelled-rebook-legacy"]').exists()).toBe(false);
+  });
 });

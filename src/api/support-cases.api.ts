@@ -136,8 +136,51 @@ export interface MySupportCase {
   canFollowUp: boolean;
   /** C06: the closed case this one follows up, when it is a follow-up. */
   parentCaseId: string | null;
+  /** B01 (Backend 41d1b22), customer only: the rebook proposal still in force on this case. */
+  rebookProposal: MyRebookProposal | null;
+  /** B03: the new order, only when nextStep is VIEW_NEW_ORDER. */
+  rebookServiceOrderId: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export type RebookProposalStatus = 'PENDING' | 'ACCEPTED' | 'DECLINED';
+
+/** What the customer sees of a rebook proposal (never the manager's notes or the decline note). */
+export interface MyRebookProposal {
+  id: string;
+  status: RebookProposalStatus;
+  /** Sent back as expectedVersion with accept/decline. */
+  version: number;
+  publicReason: string;
+  proposedAt: string;
+  decidedAt: string | null;
+  canAccept: boolean;
+  canDecline: boolean;
+}
+
+/** The manager's view of the latest proposal of a case (an invalidated one is history). */
+export interface WorkbenchRebookProposal {
+  id: string;
+  status: RebookProposalStatus | 'INVALIDATED';
+  version: number;
+  proposedAt: string;
+  decidedAt: string | null;
+  invalidatedReason: string | null;
+  declineNote: string | null;
+}
+
+export type CloseRebookOutcome = 'REBOOKED' | 'NOT_REBOOKED';
+
+export interface SupportCommandBase {
+  /** UUID v4, one per command; the same id on a retry of the same content. */
+  commandId: string;
+  expectedVersion: number;
+}
+
+export interface MySupportCommandResult {
+  receipt: SupportCommandReceipt;
+  case: MySupportCase;
 }
 
 export interface OpenCaseFromOrderPayload {
@@ -254,6 +297,12 @@ export interface SupportWorkbench {
   nextAction: typeof NEXT_ACTIONS[number];
   reason: string;
   canEscalate: boolean;
+  /** B01 (Backend 41d1b22). Missing on older servers: no proposal and no capability. */
+  rebookProposal: WorkbenchRebookProposal | null;
+  rebookServiceOrderId: string | null;
+  canProposeRebook: boolean;
+  canWithdrawProposal: boolean;
+  canCloseRebook: boolean;
   rebook: {
     state: typeof REBOOK_STATES[number];
     targetServiceOrderId: string | null;
@@ -612,6 +661,38 @@ function readRebookBookingId(payload: unknown): string | null {
   return typeof value === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(value) ? value : null;
 }
 
+const SAFE_ID = /^[A-Za-z0-9_-]{1,64}$/;
+const PROPOSAL_STATUSES = ['PENDING', 'ACCEPTED', 'DECLINED'] as const;
+const validDate = (value: unknown): value is string => typeof value === 'string' && Number.isFinite(Date.parse(value));
+const versionOf = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+
+/** A proposal this build cannot read is no proposal: no button is offered from a guess. */
+function readMyRebookProposal(payload: unknown): MyRebookProposal | null {
+  const raw = isRecord(payload) ? payload.rebookProposal : null;
+  if (!isRecord(raw) || typeof raw.id !== 'string' || !SAFE_ID.test(raw.id)
+    || !(PROPOSAL_STATUSES as readonly unknown[]).includes(raw.status) || !versionOf(raw.version)
+    || typeof raw.publicReason !== 'string' || !validDate(raw.proposedAt)) return null;
+  const pending = raw.status === 'PENDING';
+  return {
+    id: raw.id, status: raw.status as RebookProposalStatus, version: raw.version,
+    publicReason: raw.publicReason.trim(), proposedAt: raw.proposedAt,
+    decidedAt: validDate(raw.decidedAt) ? raw.decidedAt : null,
+    canAccept: pending && raw.canAccept === true, canDecline: pending && raw.canDecline === true,
+  };
+}
+
+function readWorkbenchRebookProposal(raw: unknown): WorkbenchRebookProposal | null {
+  if (!isRecord(raw) || typeof raw.id !== 'string' || !SAFE_ID.test(raw.id)
+    || !([...PROPOSAL_STATUSES, 'INVALIDATED'] as readonly unknown[]).includes(raw.status)
+    || !versionOf(raw.version) || !validDate(raw.proposedAt)) return null;
+  const text = (value: unknown) => typeof value === 'string' && value.trim() ? value.trim() : null;
+  return {
+    id: raw.id, status: raw.status as WorkbenchRebookProposal['status'], version: raw.version, proposedAt: raw.proposedAt,
+    decidedAt: validDate(raw.decidedAt) ? raw.decidedAt : null,
+    invalidatedReason: text(raw.invalidatedReason), declineNote: text(raw.declineNote),
+  };
+}
+
 function normalizeMine(payload: unknown): MySupportCase {
   const base = normalizeSummary(payload);
   const closed = base.status === 'resolved' || base.status === 'rejected';
@@ -638,6 +719,10 @@ function normalizeMine(payload: unknown): MySupportCase {
     canFollowUp: isRecord(payload) && payload.canFollowUp === true,
     parentCaseId: isRecord(payload) && typeof payload.parentCaseId === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(payload.parentCaseId)
       ? payload.parentCaseId : null,
+    rebookProposal: readMyRebookProposal(payload),
+    rebookServiceOrderId: isRecord(payload) && payload.nextStep === 'VIEW_NEW_ORDER'
+      && typeof payload.rebookServiceOrderId === 'string' && SAFE_ID.test(payload.rebookServiceOrderId)
+      ? payload.rebookServiceOrderId : null,
     createdAt: base.createdAt,
     updatedAt: base.updatedAt,
   };
@@ -787,8 +872,50 @@ function normalizeWorkbench(payload: unknown, row: SupportCaseDetail): SupportWo
       && payload.etaSeconds >= 0 ? payload.etaSeconds : null,
     evidenceCount: payload.evidenceCount, stopState, verifiedStop: payload.verifiedStop,
     nextAction, reason: requiredString(payload.reason, message), canEscalate: payload.canEscalate,
+    ...workbenchRebookConsent(payload),
     rebook: { state, bookingId, visitGroupId, status, targetServiceOrderId },
   };
+}
+
+/** B01: capabilities hold only with a proposal that fits them, so a half-read answer offers nothing. */
+function workbenchRebookConsent(payload: Record<string, unknown>) {
+  const proposal = readWorkbenchRebookProposal(payload.rebookProposal);
+  const status = proposal?.status;
+  return {
+    rebookProposal: proposal,
+    rebookServiceOrderId: typeof payload.rebookServiceOrderId === 'string' && SAFE_ID.test(payload.rebookServiceOrderId)
+      ? payload.rebookServiceOrderId : null,
+    canProposeRebook: payload.canProposeRebook === true && (!proposal || status === 'INVALIDATED'),
+    canWithdrawProposal: payload.canWithdrawProposal === true && status === 'PENDING',
+    canCloseRebook: payload.canCloseRebook === true && (status === 'ACCEPTED' || status === 'DECLINED'),
+  };
+}
+
+function assertCommandBase(command: SupportCommandBase): void {
+  if (!isUuidV4(command?.commandId) || !versionOf(command.expectedVersion) || command.expectedVersion >= 2147483647) {
+    invalid('Invalid support command.');
+  }
+}
+
+function assertPublicText(value: unknown, min: number): string {
+  const text = typeof value === 'string' ? value.trim() : '';
+  if (text.length < min || text.length > 500) invalid('Invalid support command text.');
+  return text;
+}
+
+async function postStaffCommand(path: string, body: SupportCommandBase & Record<string, unknown>): Promise<SupportCommandReceipt> {
+  const response = await apiClient.post<unknown>(path, body);
+  const envelope = unwrapEnvelope(response.data, 'Backend returned an invalid command receipt.');
+  return normalizeSupportReceipt(envelope.data, body.commandId, envelope.meta);
+}
+
+async function postMineCommand(path: string, caseId: string, body: SupportCommandBase & Record<string, unknown>): Promise<MySupportCommandResult> {
+  const response = await apiClient.post<unknown>(path, body);
+  const envelope = unwrapEnvelope(response.data, 'Backend returned an invalid command receipt.');
+  const receipt = normalizeSupportReceipt(envelope.data, body.commandId, envelope.meta);
+  const row = normalizeMine((envelope.data as Record<string, unknown>).case);
+  if (receipt.caseId !== caseId || row.id !== caseId) invalid('Backend returned a receipt for another case.');
+  return { receipt, case: row };
 }
 
 function normalizeReplacementOptions(payload: unknown): ReplacementOptions {
@@ -1022,6 +1149,48 @@ export const supportCasesApi = {
   async getWorkbench(row: SupportCaseDetail): Promise<SupportWorkbench> {
     const response = await apiClient.get<unknown>(`/support/cases/${encodeURIComponent(assertId(row.id))}/workbench`);
     return normalizeWorkbench(unwrapEnvelope(response.data, 'Invalid case workbench.').data, row);
+  },
+
+  /** B01: the case owner proposes a rebook to the customer; the order does not change until the customer agrees. */
+  async proposeRebook(id: string, command: SupportCommandBase & { publicReason: string }): Promise<SupportCommandReceipt> {
+    assertCommandBase(command);
+    const publicReason = assertPublicText(command.publicReason, 10);
+    return postStaffCommand(`/support/cases/${encodeURIComponent(assertId(id))}/rebook-proposals`,
+      { commandId: command.commandId, expectedVersion: command.expectedVersion, publicReason });
+  },
+
+  async withdrawRebookProposal(id: string, proposalId: string, command: SupportCommandBase): Promise<SupportCommandReceipt> {
+    assertCommandBase(command);
+    return postStaffCommand(
+      `/support/cases/${encodeURIComponent(assertId(id))}/rebook-proposals/${encodeURIComponent(assertId(proposalId))}/withdraw`,
+      { commandId: command.commandId, expectedVersion: command.expectedVersion });
+  },
+
+  async closeRebook(id: string, command: SupportCommandBase & { outcome: CloseRebookOutcome; publicNote: string }): Promise<SupportCommandReceipt> {
+    assertCommandBase(command);
+    if (command.outcome !== 'REBOOKED' && command.outcome !== 'NOT_REBOOKED') invalid('Invalid close-rebook outcome.');
+    const publicNote = assertPublicText(command.publicNote, 10);
+    return postStaffCommand(`/support/cases/${encodeURIComponent(assertId(id))}/close-rebook`,
+      { commandId: command.commandId, expectedVersion: command.expectedVersion, outcome: command.outcome, publicNote });
+  },
+
+  /** B01: expectedVersion is the proposal's version. */
+  async acceptRebookProposal(id: string, proposalId: string, command: SupportCommandBase): Promise<MySupportCommandResult> {
+    assertCommandBase(command);
+    const caseId = assertId(id);
+    return postMineCommand(
+      `/support/cases/mine/${encodeURIComponent(caseId)}/rebook-proposals/${encodeURIComponent(assertId(proposalId))}/accept`,
+      caseId, { commandId: command.commandId, expectedVersion: command.expectedVersion });
+  },
+
+  async declineRebookProposal(id: string, proposalId: string, command: SupportCommandBase & { note?: string }): Promise<MySupportCommandResult> {
+    assertCommandBase(command);
+    const caseId = assertId(id);
+    const note = typeof command.note === 'string' ? command.note.trim() : '';
+    if (note.length > 500) invalid('Invalid decline note.');
+    return postMineCommand(
+      `/support/cases/mine/${encodeURIComponent(caseId)}/rebook-proposals/${encodeURIComponent(assertId(proposalId))}/decline`,
+      caseId, { commandId: command.commandId, expectedVersion: command.expectedVersion, ...(note ? { note } : {}) });
   },
 
   async replacementOptions(id: string): Promise<ReplacementOptions> {

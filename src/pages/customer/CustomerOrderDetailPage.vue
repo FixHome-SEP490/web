@@ -1553,6 +1553,7 @@ const parsedReview = computed(() => {
         <OrderComplaintPanel
           ref="complaintPanel"
           :focus-case-id="linkedSupportCaseId"
+          @order-changed="loadOrder(true)"
           :order-id="orderId"
           :order-status="order.status"
           :completed-at="order.completedAt"

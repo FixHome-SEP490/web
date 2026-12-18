@@ -26,6 +26,7 @@ import SupportCaseContactPanel from '../../components/support/SupportCaseContact
 import SupportCaseCode from '../../components/support/SupportCaseCode.vue';
 import SupportEvidenceGallery from '../../components/support/SupportEvidenceGallery.vue';
 import TechnicianReplacementPanel from '../../components/console/TechnicianReplacementPanel.vue';
+import RebookProposalPanel from '../../components/console/RebookProposalPanel.vue';
 import GroupStopIncidentsPanel from '../../components/console/GroupStopIncidentsPanel.vue';
 import StoppedWorkFinancePanel from '../../components/console/StoppedWorkFinancePanel.vue';
 import ConsolePageHeader from '../../components/console/ConsolePageHeader.vue';
@@ -417,7 +418,9 @@ const contactPanel = ref<{ focusChannel: (channel: 'customer' | 'technician') =>
 /** Null until the panel knows; false when the case has no thread (404, e.g. a technician delay). */
 const contactAvailable = ref<boolean | null>(null);
 watch(() => supportCase.value?.id, () => { contactAvailable.value = null; });
-const nextStepCta = computed<'claim' | 'resolve' | 'replacement' | 'escalate' | 'contact' | null>(() => {
+const hasRebookConsent = computed(() => !!workbench.value && (!!workbench.value.rebookProposal || workbench.value.canProposeRebook
+  || workbench.value.canWithdrawProposal || workbench.value.canCloseRebook));
+const nextStepCta = computed<'claim' | 'resolve' | 'replacement' | 'escalate' | 'contact' | 'rebook' | null>(() => {
   const action = workbench.value?.nextAction;
   if (action === 'CLAIM') return canClaim.value ? 'claim' : null;
   if (action === 'REVIEW') return canResolveNormally.value ? 'resolve' : canEscalateIncident.value ? 'escalate' : null;
@@ -426,6 +429,10 @@ const nextStepCta = computed<'claim' | 'resolve' | 'replacement' | 'escalate' | 
   // No thread to open: no primary button, like ADMIN_REVIEW.
   if (action === 'CONTACT_CUSTOMER') return canReadChat.value && contactAvailable.value === true
     && supportCase.value?.caseType !== 'technician_delay' ? 'contact' : null;
+  // B01/B03: waiting on the customer has no button; after a decline the customer is called first.
+  if (action === 'CONTACT_AFTER_DECLINE') return canReadChat.value && contactAvailable.value === true ? 'contact'
+    : hasRebookConsent.value ? 'rebook' : null;
+  if (action === 'FOLLOW_UP_REBOOK' || action === 'CONFIRM_AND_CLOSE') return workbench.value?.canCloseRebook ? 'rebook' : null;
   return null;
 });
 const nextStepLinkClass = 'inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-brand-600 px-4 font-medium text-white hover:bg-brand-700 focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2 sm:w-auto';
@@ -433,6 +440,15 @@ async function onReplacementDone(message: string) {
   const id = supportCase.value?.id;
   if (!id) return;
   await loadCase(id);
+  if (supportCase.value?.id === id && caseId.value === id) successMessage.value = message;
+}
+
+/** B01/B03: the command wrote; read the case again on screen, then say what happened. */
+async function onRebookDone(message: string) {
+  const id = supportCase.value?.id;
+  if (!id) return;
+  conflictNotice.value = '';
+  await loadCase(id, false, true);
   if (supportCase.value?.id === id && caseId.value === id) successMessage.value = message;
 }
 
@@ -927,6 +943,7 @@ watch([caseId, principal], ([id]) => {
             <a v-else-if="nextStepCta === 'resolve'" href="#case-resolve" data-testid="next-step-resolve" :class="nextStepLinkClass">Ghi nhận kết quả</a>
             <a v-else-if="nextStepCta === 'replacement'" href="#case-replacement" data-testid="next-step-replacement" :class="nextStepLinkClass">Xem phương án dừng sửa / đổi thợ</a>
             <a v-else-if="nextStepCta === 'escalate'" href="#case-escalate" data-testid="next-step-escalate" :class="nextStepLinkClass">Chuyển quản trị viên</a>
+            <a v-else-if="nextStepCta === 'rebook'" href="#case-rebook" data-testid="next-step-rebook" :class="nextStepLinkClass">{{ workbench?.nextAction === 'CONFIRM_AND_CLOSE' ? 'Xác nhận và đóng hồ sơ' : 'Xem phương án đặt lại' }}</a>
             <a v-else-if="nextStepCta === 'contact'" href="#case-contact" data-testid="next-step-contact" :class="nextStepLinkClass" @click="contactPanel?.focusChannel('customer')">Nhắn khách hàng</a>
           </template>
         </SupportWorkbenchPanel>
@@ -987,6 +1004,15 @@ watch([caseId, principal], ([id]) => {
         @done="onReplacementDone"
       />
       </div>
+
+      <RebookProposalPanel
+        v-if="canManage && workbench && hasRebookConsent"
+        :workbench="workbench"
+        :service-order-id="supportCase.serviceOrderId"
+        :disabled="!writeReady || resolutionNeedsReload || workbenchPending || actionBusy || responsibilitySubmitting || submitting || showConfirm || !!resolutionRetry || replacementLocked"
+        @conflict="onWriteConflict(supportCase.id)"
+        @done="onRebookDone"
+      />
 
       <form v-if="canEscalateIncident" id="case-escalate" tabindex="-1" class="scroll-mt-24 space-y-3 rounded-2xl border border-ink-100 bg-white p-4 shadow-xs sm:p-6"
         data-testid="escalate-incident" @submit.prevent="submitIncidentEscalation">
