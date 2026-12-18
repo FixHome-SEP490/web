@@ -80,6 +80,8 @@ import OrderComplaintPanel from '../../components/customer/OrderComplaintPanel.v
 import AiSummaryDialog from '../../components/technician/AiSummaryDialog.vue';
 import CameraCapture from '../../components/technician/CameraCapture.vue';
 import TechnicianVisitDeviceNavigator from '../../components/technician/TechnicianVisitDeviceNavigator.vue';
+import RoutePreviewCard from '../../components/technician/RoutePreviewCard.vue';
+import TravelRouteSection from '../../components/common/TravelRouteSection.vue';
 import { getBestPosition } from '../../utils/best-position';
 import { useQueryClient } from '@tanstack/vue-query';
 import { useCacheUpdates, useCachedQuery } from '../../composables/useCachedQuery';
@@ -663,6 +665,9 @@ const googleMapsUrl = computed(() => {
 });
 
 const statusUpper = computed(() => workStopped.value ? 'STOPPED' : String(job.value?.status ?? '').toUpperCase());
+// Before arrival the preview card carries the Google Maps hand-off, so the plain link steps aside.
+const showRoutePreview = computed(() =>
+  !!googleMapsUrl.value && !job.value?.assignmentReleased && (statusUpper.value === 'ACCEPTED' || statusUpper.value === 'EN_ROUTE'));
 const isCancelled = computed(() => statusUpper.value === 'CANCELLED');
 const isPaid = computed(() => String(job.value?.paymentStatus ?? '').toUpperCase() === 'PAID');
 const visitDeviceFailed = computed(() => !!job.value && visitCheckout.value?.devices.some((device) =>
@@ -2868,7 +2873,7 @@ const toggleMore = async () => {
               <MessageSquare :size="16" class="shrink-0 text-ink-500 hidden min-[380px]:block" /> Nhắn tin
             </button>
             <a
-              v-if="googleMapsUrl"
+              v-if="googleMapsUrl && !showRoutePreview"
               :href="googleMapsUrl"
               target="_blank"
               rel="noopener noreferrer"
@@ -2877,6 +2882,12 @@ const toggleMore = async () => {
               <Navigation :size="16" class="shrink-0 text-ink-500 hidden min-[380px]:block" /> Chỉ đường
             </a>
           </div>
+          <RoutePreviewCard
+            v-if="showRoutePreview && googleMapsUrl"
+            :order-id="job.id"
+            :maps-url="googleMapsUrl"
+            :destination="job.destination ?? null"
+          />
           <p v-if="bookingDescription" class="text-sm text-ink-700 whitespace-pre-line text-pretty" data-testid="booking-description">
             <span class="text-ink-500">Khách mô tả:</span> {{ bookingDescription }}
           </p>
@@ -2920,6 +2931,13 @@ const toggleMore = async () => {
           </div>
         </div>
       </FhCard>
+
+      <TravelRouteSection
+        v-if="job.travelSummary"
+        class="animate-slide-up-delay-1 order-3 lg:col-start-1"
+        :order="job"
+        role="technician"
+      />
 
       <!-- 4. Details needed only sometimes: one surface, collapsed rows -->
       <FhCard v-if="!isCancelled || visitDeviceFailed" padding="none" data-testid="job-details" class="animate-slide-up-delay-2 order-4 lg:col-start-1">

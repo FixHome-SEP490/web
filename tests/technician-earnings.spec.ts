@@ -9,6 +9,11 @@ const { getMyEarnings, getMyWallet, push } = vi.hoisted(() => ({
 vi.mock('../src/api/technician-earnings.api', () => ({ technicianEarningsApi: { getMyEarnings } }));
 vi.mock('../src/api/wallet.api', () => ({ walletApi: { getMyWallet } }));
 vi.mock('vue-router', () => ({ useRouter: () => ({ push }) }));
+// The page also reads the distance driven; keep it off the network here (covered in technician-travel.spec.ts).
+vi.mock('../src/api/orders.api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/api/orders.api')>()),
+  ordersApi: { getTravelStats: vi.fn().mockResolvedValue({ trips: 0, distanceMeters: 0, durationSeconds: 0 }) },
+}));
 
 import TechnicianEarningsPage from '../src/pages/technician/TechnicianEarningsPage.vue';
 import { periodContaining, periodLabel, reachesToday, shiftPeriod } from '../src/utils/earnings-period';

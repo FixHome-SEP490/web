@@ -161,6 +161,10 @@ export interface DelayNoticeView {
 /** `source: 'estimate'` is a straight-line guess used when MapTiler could not answer: show it as "khoảng". */
 export interface OrderEta { seconds: number; distanceMeters: number | null; source: 'maptiler' | 'estimate'; updatedAt: string }
 export interface TravelSummary { distanceMeters: number; durationSeconds: number }
+/** `points` are [lng, lat]; a customer gets only the stretch near their address. */
+export interface OrderRoute { points: [number, number][]; plannedGeometry: string | null; travelSummary: TravelSummary | null }
+export interface RoutePreview { distanceMeters: number; durationSeconds: number; geometry: string | null; source: 'maptiler' | 'estimate' }
+export interface TravelStats { trips: number; distanceMeters: number; durationSeconds: number }
 /** Where the technician stood at the valid check-in; `distanceMeters` is the server's measure to the address, null when it had none. */
 export interface ArrivalCheckIn { lat: number; lng: number; accuracyMeters: number | null; distanceMeters: number | null; checkedInAt: string | null }
 export interface ServiceOrderItem {
@@ -613,6 +617,33 @@ function readTravelSummary(value: unknown): TravelSummary | null {
   const row = value as Record<string, unknown>;
   return finiteNumber(row.distanceMeters) && finiteNumber(row.durationSeconds)
     ? { distanceMeters: row.distanceMeters, durationSeconds: row.durationSeconds } : null;
+}
+export function normalizeOrderRoute(value: unknown): OrderRoute {
+  const row = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
+  return {
+    points: (Array.isArray(row.points) ? row.points : [])
+      .filter((p): p is [number, number] => Array.isArray(p) && finiteNumber(p[0]) && finiteNumber(p[1]))
+      .map(([lng, lat]) => [lng, lat] as [number, number]),
+    plannedGeometry: typeof row.plannedGeometry === 'string' && row.plannedGeometry ? row.plannedGeometry : null,
+    travelSummary: readTravelSummary(row.travelSummary),
+  };
+}
+/** Null when the server answered without usable numbers: the card then keeps only the Maps link. */
+export function normalizeRoutePreview(value: unknown): RoutePreview | null {
+  if (!value || typeof value !== 'object') return null;
+  const row = value as Record<string, unknown>;
+  if (!finiteNumber(row.distanceMeters) || !finiteNumber(row.durationSeconds)) return null;
+  return {
+    distanceMeters: row.distanceMeters,
+    durationSeconds: row.durationSeconds,
+    geometry: typeof row.geometry === 'string' && row.geometry ? row.geometry : null,
+    source: row.source === 'maptiler' ? 'maptiler' : 'estimate',
+  };
+}
+export function normalizeTravelStats(value: unknown): TravelStats {
+  const row = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
+  const count = (v: unknown) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : 0; };
+  return { trips: count(row.trips), distanceMeters: count(row.distanceMeters), durationSeconds: count(row.durationSeconds) };
 }
 export function readArrivalCheckIn(value: unknown): ArrivalCheckIn | null {
   if (!value || typeof value !== 'object') return null;
@@ -1085,6 +1116,24 @@ export const ordersApi = {
     const body = options.inspectionFeeAcknowledged ? { action: 'REJECT', inspectionFeeAcknowledged: true } : { action: 'REJECT' };
     const res = await apiClient.post<{data: Record<string,unknown>}>(`/quotations/${quotationId}/decision`, body);
     return res.data.data;
+  },
+
+  /** Points driven (thinned), planned road while EN_ROUTE and the trip summary; a customer gets only the stretch near the address. */
+  async getOrderRoute(orderId: string): Promise<OrderRoute> {
+    const res = await apiClient.get<{ data: unknown }>(`/service-orders/${encodeURIComponent(orderId)}/route`);
+    return normalizeOrderRoute(res.data?.data);
+  },
+
+  /** Technician, ACCEPTED or EN_ROUTE: road, distance and time from `from` to the customer's address. */
+  async getRoutePreview(orderId: string, from: { lat: number; lng: number }): Promise<RoutePreview | null> {
+    const res = await apiClient.post<{ data: unknown }>(`/service-orders/${encodeURIComponent(orderId)}/route-preview`, { lat: from.lat, lng: from.lng });
+    return normalizeRoutePreview(res.data?.data);
+  },
+
+  /** Technician: trips and distance driven in a period of Vietnam dates (YYYY-MM-DD, both included). */
+  async getTravelStats(period: { from: string; to: string }): Promise<TravelStats> {
+    const res = await apiClient.get<{ data: unknown }>('/service-orders/my/travel-stats', { params: { from: period.from, to: period.to } });
+    return normalizeTravelStats(res.data?.data);
   },
 
   // ── Chi phí phát sinh (Additional Cost) ──

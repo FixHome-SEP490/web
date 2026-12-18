@@ -56,6 +56,7 @@ import WarrantyClaimModal, { type ClaimableCoverage } from '../../components/cus
 import CustomerDelayNoticeCard from '../../components/customer/CustomerDelayNoticeCard.vue';
 import LiveArrivalCard from '../../components/customer/LiveArrivalCard.vue';
 import ArrivalCheckInMap from '../../components/customer/ArrivalCheckInMap.vue';
+import TravelRouteSection from '../../components/common/TravelRouteSection.vue';
 import { getServiceArtworkUrl } from '../../utils/service-presentation';
 import { isOpenClaim } from '../../utils/warranty-claim';
 import { vnDateString, vnDateTimeString, vnTimeString } from '../../utils/vn-time';
@@ -1419,6 +1420,12 @@ const parsedReview = computed(() => {
         :destination="order.destination ?? null"
         :check-in="order.arrivalCheckIn"
         :radius-meters="order.geofenceRadiusMeters"
+      />
+      <TravelRouteSection
+        v-if="order.travelSummary"
+        class="order-0 lg:col-start-1"
+        :order="order"
+        role="customer"
       />
       <!-- 1. Summary: what, where, when, who -->
       <section class="overflow-hidden order-0 lg:col-start-1 rounded-2xl bg-white border border-ink-200/75 shadow-(--shadow-e1) animate-slide-up-delay-1">
