@@ -1,6 +1,6 @@
 # Context repo web — FixHome
 
-> Cập nhật lần cuối: 2026-12-18 23:39 (UTC+7) · Người cập nhật (git): hoangtruong01 · Nhánh: hoang_sm_ux
+> Cập nhật lần cuối: 2026-12-18 23:40 (UTC+7) · Người cập nhật (git): hoangtruong01 · Nhánh: hoang_sm_ux
 ## 0. Quy tắc cập nhật file này (bắt buộc)
 
 File này là nguồn ngữ cảnh chung của repo cho cả dev lẫn AI agent. Đọc trước khi làm bất kỳ việc gì trong repo. Bốn repo `ai-service`, `backend`, `web`, `mobile` dùng chung một bộ quy tắc này; test `tests/context-doc.spec.ts` kiểm tra định dạng mỗi lần chạy `npm test` và trong CI, sai quy tắc là CI đỏ.
@@ -627,7 +627,9 @@ Console Service Manager: hàng đợi matching và màn hồ sơ/đơn giữ ph�
 - SM R2 D02 trên Web (Backend dc52e63): Admin mở hồ sơ đang `escalate_admin` (`in_review`) thấy form "Trả kết quả cho quản lý" (kết luận: Đồng ý hướng xử lý của quản lý / Từ chối yêu cầu / Cần thêm thông tin, ghi chú nội bộ 10–2.000, có hộp xác nhận); trả xong đọc lại chi tiết ca vì response chỉ có receipt. Lưu ý: `hasPermission` của web luôn đúng với vai ADMIN, nên web không phân biệt Admin thiếu `support:admin_respond`; server trả 403 và form báo "không có quyền". SM chủ ca thấy khối "Admin đã trả kết quả" (kết luận, ghi chú, tên, giờ) trong "Bước tiếp theo"; nút chính đi tới lệnh đóng đúng loại ca, vẫn chuyển Admin lần nữa được khi `canEscalate`. Không thêm `admin_responded` vào danh sách mã kết quả của form.
 - Rủi ro release SM giai đoạn 2 (đã sửa ở 3af0ac3, CHƯA lên DEV): trước 3af0ac3, Web gặp `nextAction` lạ trong workbench hoặc `readOnlyReason` lạ trong chat thì báo lỗi định dạng cho cả khối, nên Console SM vỡ nếu Backend phát giá trị giai đoạn 2 trước. Đã sửa: `src/api/support-cases.api.ts:760` (`nextAction` lạ đọc thành `READ_ONLY`, không nút), `src/api/support-chat.api.ts:122` (lý do lạ thành `other`, vẫn chỉ đọc); `nextStep`/`waitingOn` lạ của khách vẫn suy theo status. Thứ tự bắt buộc: bản Web có 3af0ac3 lên DEV trước khi Backend phát giá trị mới (`CONFIRM_PROPOSAL`, `WAIT_FOR_TECHNICIAN`, `VIEW_NEW_ORDER`, `waitingOn: technician`, các `nextAction` của luồng đồng ý, `technician_replaced`). Mobile cần kiểm tương tự (Backend đang kiểm).
 - Rủi ro còn mở, bộ lọc lỗi Backend (hoãn, sẽ làm lát riêng sau vòng R2): `http-exception.filter.ts` bỏ `details` của lỗi nghiệp vụ, nên `details.draftPath` của 409 `ORDER_INVALID_TRANSITION` khi đặt lại thường không tới client. Cách tạm trên Web (34baa83): hộp "Đặt lại thợ" gặp 409 này thì hỏi server `repair-failure-draft` rồi `interruption-draft` của đúng booking, có bản nháp thì dẫn sang, không có thì hiện lỗi như cũ. Đổi bộ lọc chạm hợp đồng lỗi của mọi client (Web, Mobile), cần review riêng.
+- Rủi ro còn mở, quyền trả kết quả của Admin (D02, giữ nguyên theo quyết định 18/12): Web ẩn/hiện form trả kết quả theo vai ADMIN, không theo đúng grant (`hasPermission` của `auth.store.ts` luôn đúng với ADMIN). Nếu sau này thu hồi `support:admin_respond` khỏi một Admin cụ thể, form vẫn hiện nhưng server trả 403 và form báo "không có quyền".
 ## 9. Nhật ký cập nhật context
+- 2026-12-18 23:40 (UTC+7) | hoangtruong01 | hoang_sm_ux | Ghi rủi ro còn mở: form trả kết quả của Admin hiện theo vai ADMIN, không theo đúng grant support:admin_respond.
 - 2026-12-18 23:39 (UTC+7) | hoangtruong01 | hoang_sm_ux | Ghi lát Web D02 (Admin trả kết quả, SM chốt) và giới hạn hasPermission của vai ADMIN.
 - 2026-12-18 23:35 (UTC+7) | hoangtruong01 | hoang_sm_ux | Ghi lát Web D01 (tạm dừng an toàn, chặn đóng ca khi đang pause); chờ cổng test PostgreSQL của Backend mới merge.
 - 2026-12-18 23:32 (UTC+7) | hoangtruong01 | hoang_sm_ux | Ghi lát Web C06 (ca tiếp nối) và link "Mở đơn để gọi" của C05; nút Gọi nằm ở trang đơn Console.
@@ -667,4 +669,3 @@ Console Service Manager: hàng đợi matching và màn hồ sơ/đơn giữ ph�
 - 2026-12-12 21:11 (UTC+7) | Nguyen Hoai Anh | fixhome-sm-r5-orders-web | Gắn bảng SM vào API lọc đơn và đồng bộ bộ lọc, trang với URL.
 - 2026-12-12 16:31 (UTC+7) | Nguyen Hoai Anh | fixhome-sm-r4-matching-web | Thêm hàng đợi điều phối chỉ đọc, chi tiết lời mời và liên kết Dashboard cho SM.
 - 2026-12-12 16:11 (UTC+7) | Nguyen Hoai Anh | fixhome-sm-r3-directory-web | Thêm hai trang tra cứu R3 và kiểm thử thay đổi quyền giữa phiên.
-- 2026-12-12 16:05 (UTC+7) | Nguyen Hoai Anh | fixhome-sm-dashboard-kyc-web | Đồng bộ context R0–R2 với luồng đăng ký, cam kết và giới hạn kinh nghiệm kỹ thuật viên đã vào dev.
