@@ -22,7 +22,6 @@ import {
   MessageSquare,
   ZoomIn,
   Star,
-  AlertTriangle,
   Camera,
 } from 'lucide-vue-next';
 import { extractConsoleOrderDetails } from '../../components/console/console-order-fields';
@@ -96,6 +95,8 @@ const isQuotationCollapsed = ref(false);
 const selectedFallbackImage = ref<string | null>(null);
 const orderSupportCases = ref<SupportCaseSummary[]>([]);
 const supportReadFailed = ref(false);
+// The block says "no case" only after a read succeeded; a failed read never reads as an empty list.
+const supportLoaded = ref(false);
 const supportTotal = ref(0);
 const partialSupport = computed(() => supportTotal.value > orderSupportCases.value.length);
 const orderAdditionalCosts = ref<AdditionalCostRecord[]>([]);
@@ -170,6 +171,12 @@ const additionalCostStatusLabels: Record<AdditionalCostRecord['status'], string>
   CANCELLED: 'Đã huỷ',
 };
 
+function retrySupportCases() {
+  supportReadFailed.value = false;
+  supportLoaded.value = false;
+  void loadOrder(orderId, true);
+}
+
 function supportCaseTitle(item: SupportCaseSummary): string {
   return item.requestIntent === 'stop_or_replace'
     ? 'Khách yêu cầu dừng sửa / Đổi thợ'
@@ -207,6 +214,7 @@ const loadOrder = async (requestedOrderId = orderId, quiet = false) => {
   if (!quiet) loading.value = true;
   if (!quiet) {
     supportReadFailed.value = false;
+    supportLoaded.value = false;
     supportTotal.value = 0;
     loadError.value = false;
     bookingForMedia.value = null;
@@ -237,6 +245,7 @@ const loadOrder = async (requestedOrderId = orderId, quiet = false) => {
           orderSupportCases.value = result.data;
           supportTotal.value = result.meta.total;
           supportReadFailed.value = false;
+          supportLoaded.value = true;
         }
       }).catch(() => {
         if (!isCurrent()) return;
@@ -746,9 +755,6 @@ function scrollToAudit() {
         <p v-if="cancelGuidance" class="text-sm text-ink-700" data-testid="order-cancel-guidance">
           {{ cancelGuidance }}
         </p>
-        <p v-if="canReadSupportEvidence && supportReadFailed" role="status" class="text-sm text-warning-800" data-testid="order-support-load-error">
-          Chưa tải được các yêu cầu của đơn này. Mở danh sách yêu cầu hỗ trợ để kiểm tra.
-        </p>
         <Transition name="fh-fade-slide">
           <p
             v-if="cancelDone"
@@ -775,6 +781,84 @@ function scrollToAudit() {
           {{ delayNoticeText }}
         </p>
       </header>
+
+      <!-- Handoff 18/12: the cases of this order sit right under its header, so a call that starts from an order code reaches its case. -->
+      <section
+        v-if="canReadSupportEvidence"
+        class="rounded-2xl border border-ink-200/90 bg-white p-4 shadow-(--shadow-e1) space-y-3 sm:p-5"
+        data-testid="order-support-block"
+        aria-labelledby="order-support-title"
+      >
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-ink-100 pb-3">
+          <div class="flex items-center gap-2">
+            <Headphones :size="18" class="text-brand-600 shrink-0" aria-hidden="true" />
+            <h2 id="order-support-title" class="text-base font-bold text-ink-950">Hồ sơ của đơn</h2>
+            <span v-if="supportLoaded" class="rounded-full bg-ink-100 px-2 py-0.5 font-num text-xs font-semibold text-ink-700">{{ supportTotal }}</span>
+          </div>
+          <router-link
+            v-if="supportLoaded && supportTotal > 0"
+            :to="{ path: '/console/support', query: { serviceOrderId: order.id } }"
+            class="inline-flex min-h-11 items-center text-sm font-semibold text-brand-700 hover:text-brand-800 hover:underline"
+          >
+            Mở danh sách hỗ trợ
+          </router-link>
+        </div>
+
+        <div v-if="supportReadFailed" role="alert" class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-warning-800" data-testid="order-support-load-error">
+          <span>Chưa tải được các hồ sơ của đơn này. Chưa thể kết luận đơn có hồ sơ hay không.</span>
+          <button type="button" class="min-h-11 cursor-pointer font-semibold text-brand-700 hover:underline focus-visible:ring-2 focus-visible:ring-brand-500" data-testid="order-support-retry" @click="retrySupportCases">Thử lại</button>
+        </div>
+        <p v-else-if="!supportLoaded" role="status" class="text-sm text-ink-600">Đang tải hồ sơ…</p>
+        <div v-else-if="orderSupportCases.length === 0" class="space-y-1 text-sm text-ink-700" data-testid="order-support-empty">
+          <p class="font-medium text-ink-900">Đơn này chưa có hồ sơ hỗ trợ.</p>
+          <!-- BLOCKED: no endpoint lets a service manager open a case from an order (POST /support/cases is customer/technician only). -->
+          <p>Quản lý dịch vụ chưa tạo được hồ sơ từ đơn. Khách hàng hoặc kỹ thuật viên gửi yêu cầu từ đơn của họ; hồ sơ sẽ hiện tại đây.</p>
+        </div>
+        <template v-else>
+          <p v-if="partialSupport" class="text-sm text-ink-700" data-testid="order-support-preview">
+            Đang hiển thị {{ orderSupportCases.length }}/{{ supportTotal }} hồ sơ. Mở danh sách hỗ trợ để xem tất cả.
+          </p>
+        <ul class="divide-y divide-ink-100" data-testid="order-support-cases-panel">
+          <li
+            v-for="item in orderSupportCases"
+            :key="item.id"
+            class="flex flex-col gap-2 py-3 first:pt-1 last:pb-0 sm:flex-row sm:items-start sm:justify-between"
+          >
+            <div class="min-w-0 space-y-1">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="font-semibold text-sm text-ink-950">{{ supportCaseTitle(item) }}</span>
+                <FhStatusPill :status="item.status" :label="supportCaseStatusLabels[item.status]" />
+                <span
+                  v-if="item.isUrgent && (item.status === 'open' || item.status === 'in_review')"
+                  class="rounded-full border border-danger-200 bg-danger-50 px-2 py-0.5 text-[11px] font-medium text-danger-700"
+                >
+                  Cần xử lý ngay
+                </span>
+                <span
+                  v-if="item.holdCompletion"
+                  class="rounded-full bg-info-50 px-2 py-0.5 text-[11px] font-medium text-info-600"
+                >
+                  Đang giữ đơn
+                </span>
+              </div>
+              <p class="text-xs sm:text-sm text-ink-700 whitespace-pre-line">{{ item.reason }}</p>
+              <p v-if="item.resolutionReason" class="rounded-lg bg-ink-50 px-2.5 py-1.5 text-xs text-ink-700">
+                <span class="font-semibold">Kết quả xử lý:</span> {{ item.resolutionReason }}
+              </p>
+              <p class="font-num text-xs text-ink-500">
+                Gửi lúc {{ vnDateTimeString(item.createdAt) }}
+              </p>
+            </div>
+            <router-link
+              :to="`/console/support/${encodeURIComponent(item.id)}`"
+              class="inline-flex shrink-0 items-center self-start rounded-lg border border-brand-200 bg-brand-50/70 px-3 py-1.5 text-xs font-semibold text-brand-700 hover:bg-brand-100/80 transition-colors"
+            >
+              {{ isServiceManager && (item.status === 'open' || item.status === 'in_review') ? 'Mở hồ sơ' : 'Xem hồ sơ' }}
+            </router-link>
+          </li>
+        </ul>
+        </template>
+      </section>
 
       <OrderWarrantyLinks v-if="order" :order-id="order.id" base-path="/console/warranty" />
 
@@ -997,73 +1081,6 @@ function scrollToAudit() {
           </section>
         </div>
       </Transition>
-
-      <!-- Incident & Stopped Work Panels (Audits/Disputes) -->
-      <section
-        v-if="orderSupportCases.length > 0"
-        class="rounded-2xl border border-ink-200/90 bg-white p-5 shadow-(--shadow-e1) space-y-3"
-        data-testid="order-support-cases-panel"
-        aria-label="Khiếu nại, đổi thợ và yêu cầu hỗ trợ"
-      >
-        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-ink-100 pb-3">
-          <div class="flex items-center gap-2">
-            <AlertTriangle :size="18" class="text-warning-600 shrink-0" aria-hidden="true" />
-            <h2 class="text-base font-bold text-ink-950">Khiếu nại, đổi thợ &amp; báo cáo của đơn này</h2>
-            <span class="rounded-full bg-ink-100 px-2 py-0.5 font-num text-xs font-semibold text-ink-700">
-              {{ orderSupportCases.length }}
-            </span>
-          </div>
-          <router-link
-            :to="{ path: '/console/support', query: { serviceOrderId: order.id } }"
-            class="text-xs sm:text-sm font-semibold text-brand-700 hover:text-brand-800 hover:underline"
-          >
-            Mở danh sách hỗ trợ
-          </router-link>
-        </div>
-
-        <p v-if="partialSupport" class="text-sm text-ink-700" data-testid="order-support-preview">
-          Đang hiển thị {{ orderSupportCases.length }}/{{ supportTotal }} yêu cầu. Mở danh sách hỗ trợ để xem tất cả.
-        </p>
-        <ul class="divide-y divide-ink-100">
-          <li
-            v-for="item in orderSupportCases"
-            :key="item.id"
-            class="flex flex-col gap-2 py-3 first:pt-1 last:pb-0 sm:flex-row sm:items-start sm:justify-between"
-          >
-            <div class="min-w-0 space-y-1">
-              <div class="flex flex-wrap items-center gap-2">
-                <span class="font-semibold text-sm text-ink-950">{{ supportCaseTitle(item) }}</span>
-                <FhStatusPill :status="item.status" :label="supportCaseStatusLabels[item.status]" />
-                <span
-                  v-if="item.isUrgent && (item.status === 'open' || item.status === 'in_review')"
-                  class="rounded-full border border-danger-200 bg-danger-50 px-2 py-0.5 text-[11px] font-medium text-danger-700"
-                >
-                  Cần xử lý ngay
-                </span>
-                <span
-                  v-if="item.holdCompletion"
-                  class="rounded-full bg-info-50 px-2 py-0.5 text-[11px] font-medium text-info-600"
-                >
-                  Đang giữ đơn
-                </span>
-              </div>
-              <p class="text-xs sm:text-sm text-ink-700 whitespace-pre-line">{{ item.reason }}</p>
-              <p v-if="item.resolutionReason" class="rounded-lg bg-ink-50 px-2.5 py-1.5 text-xs text-ink-700">
-                <span class="font-semibold">Kết quả xử lý:</span> {{ item.resolutionReason }}
-              </p>
-              <p class="font-num text-xs text-ink-500">
-                Gửi lúc {{ vnDateTimeString(item.createdAt) }}
-              </p>
-            </div>
-            <router-link
-              :to="`/console/support/${encodeURIComponent(item.id)}`"
-              class="inline-flex shrink-0 items-center self-start rounded-lg border border-brand-200 bg-brand-50/70 px-3 py-1.5 text-xs font-semibold text-brand-700 hover:bg-brand-100/80 transition-colors"
-            >
-              {{ isServiceManager ? 'Xem & xử lý' : 'Xem chi tiết' }}
-            </router-link>
-          </li>
-        </ul>
-      </section>
 
       <GroupStopIncidentsPanel :key="`group:${order.id}`" :order-id="order.id" :group-id="order.visitGroupId ?? null" />
       <div id="staff-finance-audit-panel">

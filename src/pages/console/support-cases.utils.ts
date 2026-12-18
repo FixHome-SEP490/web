@@ -112,6 +112,24 @@ export function isResponseOverdue(
   return !Number.isNaN(deadline) && deadline < now.getTime();
 }
 
+/**
+ * Who the case waits for, read only from fields the list already returns. It never claims a customer or a
+ * technician is the one to act: the list carries no such signal (the case detail's workbench does).
+ */
+export function supportWaitingLabel(row: Pick<SupportCaseSummary, 'status' | 'assignedManagerId' | 'nextActor' | 'resolutionExecutionKind' | 'caseType'>, viewerId: string | null | undefined): string {
+  if (row.status === 'resolved' || row.status === 'rejected') return 'Đã đóng';
+  if (row.nextActor === 'admin' || row.resolutionExecutionKind === 'ESCALATED_ADMIN') return 'Chờ quản trị viên';
+  if (row.caseType === 'technician_delay') return 'Theo dõi báo trễ, chỉ xem';
+  if (!row.assignedManagerId) return 'Chờ quản lý nhận';
+  return row.assignedManagerId === viewerId ? 'Chờ bạn xử lý' : 'Quản lý khác đang xử lý';
+}
+
+/** Who holds the case, without naming another manager (the list carries no name). */
+export function supportOwnerLabel(row: Pick<SupportCaseSummary, 'assignedManagerId'>, viewerId: string | null | undefined): string {
+  if (!row.assignedManagerId) return 'Chưa có người nhận';
+  return row.assignedManagerId === viewerId ? 'Bạn phụ trách' : 'Quản lý khác phụ trách';
+}
+
 export function isCashCase(caseType: SupportCaseType): boolean {
   return caseType === 'cash_non_response' || caseType === 'cash_mismatch';
 }

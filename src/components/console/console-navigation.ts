@@ -76,10 +76,19 @@ export function consoleNavigation(
     // BUG 261: with the account permissions given, a page whose permission the admin
     // turned off for this account (or for the role) is not listed.
     const allowed = (i: ConsoleNavItem) => !permissions || !i.permission || permissions.includes(i.permission);
+    // Handoff 18/12: the two daily ways in (a case to handle, an order code read on the phone) come first.
     const groups: ConsoleNavGroup[] = [
       {
+        group: 'Việc hằng ngày',
+        items: [
+          overview,
+          item('Xử lý yêu cầu', support.path, support.icon, 'support:read_all'),
+          item('Tìm đơn sửa chữa', orders.path, orders.icon),
+        ],
+      },
+      {
         group: 'Vận hành',
-        items: [overview, matchingQueue, orders, checkinFaces, payouts, serviceAreas],
+        items: [matchingQueue, checkinFaces, payouts, serviceAreas],
       },
       {
         group: 'Kỹ thuật viên',
@@ -92,7 +101,6 @@ export function consoleNavigation(
       {
         group: 'Hỗ trợ',
         items: [
-          item(support.label, support.path, support.icon, 'support:read_all'),
           item(warranty.label, warranty.path, warranty.icon, 'support:read_all'),
           item('Huỷ đơn', '/console/cancellations', Ban),
           item('Điểm uy tín', '/console/reputation', Gauge, 'strike:read_all'),

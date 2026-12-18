@@ -1186,7 +1186,7 @@ describe('SupportQueuePage', () => {
     await wrapper.get('[data-testid="console-load-error"] button').trigger('click');
     await flushPromises();
     expect(wrapper.find('[role="alert"]').exists()).toBe(false);
-    expect(wrapper.find('button[aria-label^="Mở chi tiết"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="support-open-case"]').exists()).toBe(true);
     wrapper.unmount();
   });
 
@@ -1215,7 +1215,7 @@ describe('SupportQueuePage', () => {
     const wrapper = mount({ template: '<router-view />' }, { global: { plugins: [router] } });
     await flushPromises();
     expect(wrapper.text()).toContain('Chỉ xem');
-    await wrapper.get('button[aria-label^="Mở chi tiết"]').trigger('click');
+    await wrapper.get('[data-testid="support-open-case"]').trigger('click');
     await flushPromises();
     expect(router.currentRoute.value.path).toBe('/console/support/case-1');
     wrapper.unmount();

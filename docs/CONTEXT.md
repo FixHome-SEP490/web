@@ -1,6 +1,6 @@
 # Context repo web — FixHome
 
-> Cập nhật lần cuối: 2026-12-17 16:57 (UTC+7) · Người cập nhật (git): Codex · Nhánh: foxonworld/fixhome-sm-v2-1712-web
+> Cập nhật lần cuối: 2026-12-18 12:35 (UTC+7) · Người cập nhật (git): hoangtruong01 · Nhánh: hoang_sm_ux
 ## 0. Quy tắc cập nhật file này (bắt buộc)
 
 File này là nguồn ngữ cảnh chung của repo cho cả dev lẫn AI agent. Đọc trước khi làm bất kỳ việc gì trong repo. Bốn repo `ai-service`, `backend`, `web`, `mobile` dùng chung một bộ quy tắc này; test `tests/context-doc.spec.ts` kiểm tra định dạng mỗi lần chạy `npm test` và trong CI, sai quy tắc là CI đỏ.
@@ -601,7 +601,9 @@ Console Service Manager: hàng đợi matching và màn hồ sơ/đơn giữ ph�
 - Thay đổi ngày 07/10/2026 đã qua gate nhưng CHƯA KIỂM CHỨNG bằng mắt trên trình duyệt từng trang.
 - Admin voucher DRAFT/PUBLISHED/PAUSED/ARCHIVED và Web tương ứng vẫn cần migration Backend mới, review RLS/quyền truy cập và kiểm thử thật. Không bỏ guard để mở tính năng. Vẫn chưa xác minh checkout voucher bằng tài khoản thật, ảnh riêng tư trên DEV hay E2E toàn VisitGroup.
 - Tích hợp Web T4b + T3c trên nhánh `foxonworld/fixhome-platform-first-web-integration-20261029` giữ cả luồng gián đoạn/đặt lại điền sẵn T4b và nhóm linh kiện lịch sử chỉ đọc T3c; conflict chỉ ở `docs/CONTEXT.md`. Focused và full gate đã chạy; chưa push, chưa release, signed-in E2E, Browser và Backend DEV CHƯA KIỂM CHỨNG. Chi tiết `docs/PLATFORM-FIRST-WEB-INTEGRATION-REVIEW.md`.
+- SM Support Desk P0, phần sắp xếp lại (nhánh `hoang_sm_ux`, typecheck/lint, CHƯA UAT): menu SM có nhóm "Việc hằng ngày" với "Xử lý yêu cầu" và "Tìm đơn sửa chữa"; trang Tổng quan của SM có hai lối vào này. Hàng đợi `/console/support` ghi người phụ trách, đang chờ ai và hạn, mỗi dòng một nút vào hồ sơ. Chi tiết đơn có khối "Hồ sơ của đơn" (đang tải, lỗi kèm tải lại, trống, danh sách). Chưa làm, chờ duyệt bản nháp: khối "Bước tiếp theo" ở đầu hồ sơ, thẻ "Hỗ trợ đơn này" cho khách và kỹ thuật viên, form SM tạo hồ sơ từ đơn (`POST /support/cases/from-order` mới có ở nhánh backend, chưa triển khai). Hàng đợi chưa có mã đơn và mã hồ sơ vì Backend chưa trả.
 ## 9. Nhật ký cập nhật context
+- 2026-12-18 12:35 (UTC+7) | hoangtruong01 | hoang_sm_ux | Thêm lối vào hằng ngày cho SM, hàng đợi hỗ trợ ghi người chờ và một nút vào hồ sơ, khối hồ sơ của đơn; chưa UAT.
 - 2026-12-17 16:57 (UTC+7) | Codex | foxonworld/fixhome-sm-v2-1712-web | Hàng đợi matching và màn hồ sơ/đơn quản lý chặn gửi trùng khi trạng thái đổi.
 - 2026-12-16 18:46 (UTC+7) | hoangtruong01 | hoang_help | Khách trả lời báo trễ trên web: đợi thêm, chọn thợ khác, huỷ không mất phí, huỷ cả lượt nhiều thiết bị; chưa chạy test, chưa UAT.
 - 2026-12-16 18:41 (UTC+7) | hoangtruong01 | hoang_help | Hiện báo trễ và giờ khách đợi cho SM, ẩn nhả đơn lẻ trong lượt nhiều thiết bị, nhãn thông báo lượt cần kiểm tra; chưa UAT.
@@ -641,4 +643,3 @@ Console Service Manager: hàng đợi matching và màn hồ sơ/đơn giữ ph�
 - 2026-11-30 14:17 (UTC+7) | Lạc Vỹ | LacVy | Tinh gọn UI chi tiết bảo hành Console sang bố cục 2 cột, bỏ lặp chữ và sửa lỗi timeline khi SM từ chối trên cả Console lẫn Khách hàng
 - 2026-11-30 10:14 (UTC+7) | Lạc Vỹ | LacVy | Sửa skeleton bảng không khớp cột ở Bảo hành Console, sửa skeleton bị giật khi đổi tab ở Linh kiện cần trả của thợ và bổ sung unit test
 - 2026-11-30 09:12 (UTC+7) | Lạc Vỹ | LacVy | Đồng bộ và thu gọn UI chi tiết bảo hành Khách hàng & Kỹ thuật viên, thêm ảnh badge bảo hành 3D và làm gọn cột tiến trình
-- 2026-11-29 23:20 (UTC+7) | Lạc Vỹ | LacVy | Thiết kế lại giao diện modal thanh toán đơn hàng và hộp thoại chọn voucher cho Khách hàng
