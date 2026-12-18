@@ -1,7 +1,9 @@
 import { nextTick, watch, type Ref } from 'vue';
 import { useRoute } from 'vue-router';
 
-export const ORDER_SUPPORT_HASH = '#order-support';
+import { ORDER_SUPPORT_HASH } from '../utils/support-link';
+
+export { ORDER_SUPPORT_HASH, orderSupportPath, readSupportCaseIdQuery } from '../utils/support-link';
 
 /**
  * A support notification opens the order page at "Hỗ trợ đơn này". The router's own hash scroll runs before the
@@ -25,3 +27,4 @@ export function useOrderSupportAnchor(ready: Ref<unknown>): void {
     { immediate: true },
   );
 }
+

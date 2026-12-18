@@ -25,6 +25,7 @@ import { supportCasesApi, type SupportCaseDetail, type SupportWorkbench } from '
 import { supportChatApi } from '../src/api/support-chat.api';
 import SupportDetailPage from '../src/pages/console/SupportDetailPage.vue';
 import SupportQueuePage from '../src/pages/console/SupportQueuePage.vue';
+import { supportQueueHref } from '../src/pages/console/support-cases.utils';
 
 const envelope = (data: unknown, meta?: unknown, statusCode = 200) => ({
   data: { success: true, statusCode, message: 'OK', data, ...(meta ? { meta } : {}) },
@@ -195,7 +196,9 @@ describe('SupportDetailPage for a complaint', () => {
       expect(wrapper.text()).toContain(label);
     }
     expect(wrapper.find('[data-testid="replacement-panel"]').exists()).toBe(false);
-    expect(wrapper.find('select').exists()).toBe(false);
+    // After a recorded stop only the versioned escalation is offered: no ordinary result form and its selects.
+    expect(wrapper.find('#case-resolve').exists()).toBe(false);
+    expect(wrapper.find('#case-resolve select').exists()).toBe(false);
     expect(wrapper.find('a[href="/console/orders/order-1"]').exists()).toBe(true);
     const form = wrapper.get('[data-testid="escalate-incident"]');
     const reason = 'Chuyển quản trị viên kiểm tra biên nhận.';
@@ -530,6 +533,89 @@ describe('SupportDetailPage for a complaint', () => {
     wrapper.unmount();
   });
 
+  describe('D02 Admin response', () => {
+    const escalated = (changes: Record<string, unknown> = {}) => baseCase({ status: 'in_review', assignedManagerId: 'sm-1', workflowVersion: 6,
+      resolutionCode: 'escalate_admin', resolutionExecutionKind: 'ESCALATED_ADMIN', needsManualAction: true, nextActor: 'admin', ...changes });
+    const asAdmin = (permissions = ['support:read_all', 'support:admin_respond']) => {
+      useAuthStore().user!.role = UserRole.ADMIN;
+      useAuthStore().user!.permissions = permissions;
+    };
+    const answer = async (wrapper: Awaited<ReturnType<typeof mountPage>>) => {
+      await wrapper.get('[data-testid="admin-conclusion-SUPPORT_MANAGER_PLAN"]').setValue(true);
+      await wrapper.get('[data-testid="admin-response-note"]').setValue('Đồng ý với hướng xử lý, chốt theo đề xuất của SM.');
+      await wrapper.get('[data-testid="admin-response-form"]').trigger('submit');
+      await flushPromises();
+      const confirm = Array.from(document.body.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Trả kết quả' && b.closest('[role="dialog"]'));
+      confirm!.click();
+      await flushPromises();
+    };
+
+    it('an Admin with support:admin_respond answers, then the case is read again', async () => {
+      asAdmin();
+      const wrapper = await mountPage(escalated());
+      expect(wrapper.text()).toContain('Đồng ý hướng xử lý của quản lý');
+      apiClientMock.post.mockImplementationOnce(async (_url: string, body: { commandId: string }) => ({ data: { success: true, statusCode: 201, message: 'OK',
+        data: { receipt: { commandId: body.commandId, kind: 'ADMIN_RESPONDED', caseId: 'case-1', outcome: 'RESPONDED', caseVersion: 7,
+          at: '2026-12-18T10:00:00.000Z', responseId: 'r-1' } }, meta: { replayed: false } } }));
+      const reads = apiClientMock.get.mock.calls.length;
+      apiClientMock.get.mockResolvedValueOnce(envelope(escalated({ resolutionCode: 'admin_responded', workflowVersion: 7, nextActor: 'service_manager',
+        resolutionExecutionKind: 'NOT_RECORDED' })));
+      await answer(wrapper);
+      const [url, body] = apiClientMock.post.mock.calls[0];
+      expect(url).toBe('/support/cases/case-1/admin-response');
+      expect(body).toMatchObject({ expectedVersion: 6, conclusion: 'SUPPORT_MANAGER_PLAN', note: 'Đồng ý với hướng xử lý, chốt theo đề xuất của SM.' });
+      expect(apiClientMock.get.mock.calls.length).toBeGreaterThan(reads);
+      expect(wrapper.find('[data-testid="admin-response-form"]').exists()).toBe(false);
+      expect(wrapper.text()).toContain('Đã trả kết quả cho quản lý dịch vụ');
+    });
+
+    it('no form for a manager without support:admin_respond, nor when the case is not escalated', async () => {
+      // The web's hasPermission grants every permission to the ADMIN role; the server checks the real grant (403).
+      expect((await mountPage(escalated())).find('[data-testid="admin-response-form"]').exists()).toBe(false);
+      asAdmin();
+      expect((await mountPage(escalated({ resolutionCode: 'admin_responded' }))).find('[data-testid="admin-response-form"]').exists()).toBe(false);
+      expect((await mountPage(escalated({ status: 'resolved' }))).find('[data-testid="admin-response-form"]').exists()).toBe(false);
+    });
+
+    it('403 from the server: says the account has no right to answer', async () => {
+      asAdmin();
+      const wrapper = await mountPage(escalated());
+      apiClientMock.post.mockRejectedValueOnce({ response: { status: 403, data: { error: { code: 'FORBIDDEN' } } } });
+      await answer(wrapper);
+      expect(wrapper.get('[data-testid="admin-response-error"]').text()).toContain('không có quyền');
+    });
+
+    it.each(['SUPPORT_CASE_VERSION_CHANGED', 'SUPPORT_ACTION_UNAVAILABLE'])('409 %s: notice and a fresh read, no second send', async code => {
+      asAdmin();
+      const wrapper = await mountPage(escalated());
+      apiClientMock.post.mockRejectedValueOnce({ response: { status: 409, data: { error: { code } } } });
+      apiClientMock.get.mockResolvedValueOnce(envelope(escalated({ resolutionCode: 'admin_responded', workflowVersion: 7 })));
+      await answer(wrapper);
+      expect(wrapper.get('[data-testid="case-conflict-notice"]').text()).toContain('Hồ sơ vừa được cập nhật');
+      expect(apiClientMock.post).toHaveBeenCalledTimes(1);
+    });
+
+    it('409 SUPPORT_COMMAND_REUSED asks to change the content', async () => {
+      asAdmin();
+      const wrapper = await mountPage(escalated());
+      apiClientMock.post.mockRejectedValueOnce({ response: { status: 409, data: { error: { code: 'SUPPORT_COMMAND_REUSED' } } } });
+      await answer(wrapper);
+      expect(wrapper.get('[data-testid="admin-response-error"]').text()).toContain('Sửa nội dung');
+    });
+
+    it('the manager sees the answer and closes with the fitting command', async () => {
+      adviceSpy = vi.spyOn(supportCasesApi, 'getWorkbench').mockImplementation(async row => ({ ...serverAdvice(row),
+        nextAction: 'ADMIN_RESPONDED', canEscalate: true,
+        adminResponse: { conclusion: 'REJECT_REQUEST', note: 'Không đủ căn cứ, từ chối yêu cầu.', respondedAt: '2026-12-18T10:00:00.000Z', adminName: 'Admin B' } }));
+      const wrapper = await mountPage(claimedCase({ resolutionCode: 'admin_responded' }), { advise: false });
+      const block = wrapper.get('[data-testid="admin-response"]');
+      expect(block.text()).toContain('Admin đã trả kết quả: Từ chối yêu cầu');
+      expect(block.text()).toContain('Không đủ căn cứ, từ chối yêu cầu.');
+      expect(block.text()).toContain('Admin B');
+      expect(wrapper.find('[data-testid="next-step-resolve"]').exists()).toBe(true);
+    });
+  });
+
   it('does not offer manager operations without support resolve permission', async () => {
     useAuthStore().user!.permissions = ['support:read_all'];
     const wrapper = await mountPage();
@@ -654,6 +740,44 @@ describe('SupportDetailPage for a complaint', () => {
     claimed.unmount();
   });
 
+  it('C06: links the closed parent and its follow-ups by case code, keeping the queue', async () => {
+    const parent = '11111111-1111-4111-8111-111111111111';
+    const later = '33333333-3333-4333-8333-333333333333';
+    const wrapper = await mountPage(baseCase({ parentCaseId: parent, followUpCaseIds: [later, 'not an id'] }));
+    const links = wrapper.get('[data-testid="case-follow-up-links"]');
+    expect(links.get('[data-testid="case-parent-link"]').text()).toBe('#11111111');
+    expect(links.get('[data-testid="case-parent-link"]').attributes('href')).toBe(`/console/support/${parent}`);
+    const follow = links.findAll('[data-testid="case-follow-up-link"]');
+    expect(follow.map(link => link.text())).toEqual(['#33333333']);
+  });
+
+  it('C06: no links without a parent or follow-ups', async () => {
+    const wrapper = await mountPage(baseCase());
+    expect(wrapper.find('[data-testid="case-follow-up-links"]').exists()).toBe(false);
+  });
+
+  it('A05: a 409 turns writing off, reads the case again by itself and never sends the command again', async () => {
+    const wrapper = await mountPage(claimedCase({ workflowVersion: 0 }));
+    let finishRead: (value: unknown) => void = () => undefined;
+    apiClientMock.get.mockImplementationOnce(() => new Promise(resolve => { finishRead = resolve; }));
+    await wrapper.get('button[aria-haspopup="menu"]').trigger('click');
+    apiClientMock.post.mockRejectedValueOnce({ response: { status: 409 } });
+    await button(wrapper, 'Giữ đơn không tự hoàn tất')!.trigger('click');
+    await flushPromises();
+    expect(apiClientMock.post).toHaveBeenCalledWith('/support/cases/case-1/hold', { hold: true, expectedVersion: 0 });
+    expect(wrapper.get('[data-testid="case-conflict-notice"]').text()).toBe('Hồ sơ vừa được cập nhật. Xem lại trước khi tiếp tục.');
+    expect(apiClientMock.get).toHaveBeenLastCalledWith('/support/cases/case-1');
+    // While the fresh copy is on its way the case stays visible and the command stays locked.
+    expect(wrapper.text()).toContain('Thợ làm vỡ gạch');
+    expect(button(wrapper, 'Giữ đơn không tự hoàn tất')!.attributes('disabled')).toBeDefined();
+    await button(wrapper, 'Giữ đơn không tự hoàn tất')!.trigger('click');
+    finishRead(envelope(claimedCase({ holdCompletion: true, workflowVersion: 2 })));
+    await flushPromises();
+    expect(wrapper.text()).toContain('Đang giữ đơn');
+    expect(wrapper.get('[data-testid="case-conflict-notice"]').exists()).toBe(true);
+    expect(apiClientMock.post).toHaveBeenCalledTimes(1);
+  });
+
   it('locks the hold command on conflict and waits for a fresh read', async () => {
     const wrapper = await mountPage(claimedCase({ workflowVersion: 0 }));
     await wrapper.get('button[aria-haspopup="menu"]').trigger('click');
@@ -748,6 +872,19 @@ describe('SupportDetailPage for a complaint', () => {
     expect(wrapper.text()).not.toContain('Đơn đã được hoàn tất.');
     finishCurrent(envelope(claimedCase({ id: 'case-2', serviceOrderId: 'order-2', holdCompletion: true })));
     await flushPromises();
+  });
+
+  it('D01: a safety pause blocks closing the case and points to the release first', async () => {
+    adviceSpy = vi.spyOn(supportCasesApi, 'getWorkbench').mockImplementation(async row => ({ ...serverAdvice(row),
+      safetyPause: { id: 'pause-1', pausedAt: '2026-12-18T10:00:00.000Z', reason: 'Kiểm tra an toàn điện', pausedByName: 'Quản lý A' },
+      canSafetyPause: false, canReleaseSafetyPause: true }));
+    const wrapper = await mountPage(claimedCase(), { advise: false });
+    expect(wrapper.get('[data-testid="safety-pause-active"]').text()).toContain('Kiểm tra an toàn điện');
+    expect(wrapper.get('[data-testid="resolve-safety-pause-hint"]').text()).toBe('Gỡ tạm dừng trước khi đóng ca.');
+    await wrapper.get('#case-resolve form').trigger('submit');
+    await flushPromises();
+    expect(apiClientMock.post).not.toHaveBeenCalled();
+    expect(Array.from(document.body.querySelectorAll('button')).some(b => b.textContent?.includes('Gửi kết quả'))).toBe(false);
   });
 
   it('resolves with a standard outcome, the liable party and the amount', async () => {
@@ -851,7 +988,7 @@ describe('SupportDetailPage for a complaint', () => {
       apiClientMock.post.mockRejectedValueOnce({ response: { status: 409 } });
       await form().trigger('submit');
       await flushPromises();
-      expect(form().text()).toContain('Tải lại hồ sơ trước khi gửi kết luận');
+      expect(wrapper.get('[data-testid="case-conflict-notice"]').text()).toContain('Hồ sơ vừa được cập nhật. Xem lại trước khi tiếp tục');
       await form().trigger('submit');
       expect(apiClientMock.post).toHaveBeenCalledTimes(1);
 
@@ -1102,6 +1239,75 @@ describe('SupportDetailPage for a complaint', () => {
 });
 
 describe('SupportQueuePage', () => {
+  it('A03: reads filters and page from the address, shows a copyable case code and carries the filters to the case', async () => {
+    const caseId = '1a2b3c4d-0000-4000-8000-000000000001';
+    const router = createRouter({ history: createMemoryHistory(), routes: [
+      { path: '/console/support', component: SupportQueuePage },
+      { path: '/console/support/:id', component: { template: '<div />' } },
+      { path: '/console/orders/:id', component: { template: '<div />' } },
+    ] });
+    apiClientMock.get.mockResolvedValue(envelope([baseCase({ id: caseId })], { page: 2, limit: 10, total: 11, totalPages: 2 }));
+    await router.push('/console/support?scope=overdue&status=open&q=g%E1%BA%A1ch&page=2&evil=https://x.test');
+    const wrapper = mount({ template: '<router-view />' }, { global: { plugins: [router] } });
+    await flushPromises();
+    expect(apiClientMock.get).toHaveBeenCalledTimes(1);
+    expect(apiClientMock.get).toHaveBeenLastCalledWith('/support/cases', { params: {
+      page: 2, limit: 10, status: 'open', overdue: true, search: 'gạch', sort: 'priority',
+    } });
+    expect((wrapper.get('input').element as HTMLInputElement).value).toBe('gạch');
+    expect(wrapper.get('[data-testid="support-case-code"]').text()).toContain('#1A2B3C4D');
+    expect(wrapper.get('[data-testid="support-case-code-copy"]').attributes('aria-label')).toContain('#1A2B3C4D');
+    expect(wrapper.find('input').attributes('placeholder')).toContain('Mã yêu cầu');
+    // Older servers send no serviceOrderCode: the row still links the order.
+    expect(wrapper.get('[data-testid="support-row-order"]').text()).toBe('Xem đơn');
+
+    await wrapper.get('[data-testid="support-open-case"]').trigger('click');
+    await flushPromises();
+    expect(router.currentRoute.value.path).toBe(`/console/support/${caseId}`);
+    const queue = String(router.currentRoute.value.query.queue);
+    expect(supportQueueHref(queue)).toBe('/console/support?scope=overdue&status=open&q=g%E1%BA%A1ch&page=2');
+    wrapper.unmount();
+  });
+
+  it('A03: a case or order code goes to the server code filter and the row shows the real order code', async () => {
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/console/support', component: SupportQueuePage }] });
+    apiClientMock.get.mockResolvedValue(envelope([baseCase({ serviceOrderCode: 'FH2612180001' })], { page: 1, limit: 10, total: 1, totalPages: 1 }));
+    await router.push('/console/support');
+    const wrapper = mount({ template: '<router-view />' }, { global: { plugins: [router] } });
+    await flushPromises();
+    expect(wrapper.get('[data-testid="support-row-order"]').text()).toBe('FH2612180001');
+    for (const [typed, params] of [
+      ['#1A2B3C4D', { code: '#1A2B3C4D' }],
+      ['FH2612180001', { code: 'FH2612180001' }],
+      ['1a2b3c4d-0000-4000-8000-000000000001', { code: '1a2b3c4d-0000-4000-8000-000000000001' }],
+      ['vỡ gạch', { search: 'vỡ gạch' }],
+    ] as const) {
+      await wrapper.get('input').setValue(typed);
+      await wrapper.get('form[role="search"]').trigger('submit');
+      await flushPromises();
+      expect(apiClientMock.get).toHaveBeenLastCalledWith('/support/cases', { params: { page: 1, limit: 10, sort: 'priority', ...params } });
+    }
+    wrapper.unmount();
+  });
+
+  it('A03: a filter picked on screen goes back to page 1, and the way back never leaves the queue path', async () => {
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/console/support', component: SupportQueuePage }] });
+    apiClientMock.get.mockResolvedValue(envelope([baseCase()], { page: 3, limit: 10, total: 30, totalPages: 3 }));
+    await router.push('/console/support?page=3');
+    const wrapper = mount({ template: '<router-view />' }, { global: { plugins: [router] } });
+    await flushPromises();
+    apiClientMock.get.mockClear();
+    await wrapper.findAll('select')[1].setValue('in_review');
+    await flushPromises();
+    expect(apiClientMock.get).toHaveBeenCalledTimes(1);
+    expect(apiClientMock.get).toHaveBeenLastCalledWith('/support/cases', { params: { page: 1, limit: 10, status: 'in_review', sort: 'priority' } });
+    expect(router.currentRoute.value.query).toEqual({ status: 'in_review' });
+    expect(supportQueueHref('//evil.test/?scope=mine')).toBe('/console/support');
+    expect(supportQueueHref('scope=nope&status=open&page=-2&caseType=x')).toBe('/console/support?status=open');
+    expect(supportQueueHref(undefined)).toBe('/console/support');
+    wrapper.unmount();
+  });
+
   it('queries mine, unassigned and overdue on the server, not just this page', async () => {
     const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/console/support', component: SupportQueuePage }] });
     apiClientMock.get.mockResolvedValue(envelope([], { page: 1, limit: 10, total: 0, totalPages: 0 }));

@@ -18,7 +18,7 @@ const props = defineProps<{
   devices?: Array<{ id: string; label: string }>;
   evidence?: Array<{ url: string; label: string }>;
 }>();
-const emit = defineEmits<{ close: []; recorded: [result: CustomerContinuation]; supported: []; device: [id: string]; groupRecorded: [result: GroupStopResult] }>();
+const emit = defineEmits<{ close: []; recorded: [result: CustomerContinuation]; supported: [caseId: string]; device: [id: string]; groupRecorded: [result: GroupStopResult] }>();
 const groupPending = props.visitGroupId ? props.groupPort?.pending(props.visitGroupId) : null;
 const groupCommandPending = ref(!!groupPending);
 const pending = groupPending ?? props.port.pending(props.orderId);
@@ -151,7 +151,7 @@ async function submit() {
       });
       if (current()) {
         if (result.serviceOrderId !== sourceOrderId) throw new Error('Mismatched support report source');
-        emit('supported');
+        emit('supported', result.id);
       }
       return;
     }

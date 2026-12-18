@@ -23,7 +23,13 @@ import { ordersApi } from '../../api/orders.api';
 import { getHttpStatus } from '../../api/client';
 import SupportWorkbenchPanel from '../../components/console/SupportWorkbenchPanel.vue';
 import SupportCaseContactPanel from '../../components/support/SupportCaseContactPanel.vue';
+import SupportCaseCode from '../../components/support/SupportCaseCode.vue';
+import SupportEvidenceGallery from '../../components/support/SupportEvidenceGallery.vue';
 import TechnicianReplacementPanel from '../../components/console/TechnicianReplacementPanel.vue';
+import RebookProposalPanel from '../../components/console/RebookProposalPanel.vue';
+import ContactAttemptsPanel from '../../components/console/ContactAttemptsPanel.vue';
+import SafetyPausePanel from '../../components/console/SafetyPausePanel.vue';
+import AdminResponsePanel from '../../components/console/AdminResponsePanel.vue';
 import GroupStopIncidentsPanel from '../../components/console/GroupStopIncidentsPanel.vue';
 import StoppedWorkFinancePanel from '../../components/console/StoppedWorkFinancePanel.vue';
 import ConsolePageHeader from '../../components/console/ConsolePageHeader.vue';
@@ -57,6 +63,7 @@ import {
 } from '../../api/support-cases.api';
 import {
   formatSupportDate,
+  supportQueueHref,
   getSupportErrorMessage,
   isCashCase,
   isSafeEvidenceLink,
@@ -73,9 +80,13 @@ import {
   delayReasonLabel,
   supportExecutionLabel,
   CONTACT_SOURCE_LABELS,
+  supportCaseRef,
 } from './support-cases.utils';
 
 const route = useRoute();
+// "Yêu cầu hỗ trợ" goes back to the filters and page the case was opened from (A03); deep links go to the plain queue.
+const queueBackTo = computed(() => supportQueueHref(route.query.queue));
+const queueCarry = computed(() => typeof route.query.queue === 'string' ? { queue: route.query.queue } : {});
 const router = useRouter();
 const auth = useAuthStore();
 // Admin's global permission shortcut must never grant manager operations here.
@@ -96,6 +107,8 @@ const workbenchPending = ref(false);
 const workbenchFailed = ref(false);
 const workbenchOutdated = ref(false);
 const resolutionNeedsReload = ref(false);
+/** A05: a write came back 409. Writes stay off, the case is read again, and nothing is sent again by itself. */
+const conflictNotice = ref('');
 // Reading a case is not permission to act on it: writes need this case's own advice, freshly read.
 const canWrite = computed(() => canManage.value && !!workbench.value);
 const writeReady = computed(() => canWrite.value && !workbenchPending.value && !resolutionNeedsReload.value);
@@ -322,14 +335,26 @@ function statusDotClasses(status: string): string {
   }
 }
 
-async function loadCase(id: string, refreshingDelay = false) {
+function onWriteConflict(id: string | undefined) {
+  resolutionNeedsReload.value = true;
+  conflictNotice.value = 'Hồ sơ vừa được cập nhật. Xem lại trước khi tiếp tục.';
+  // Read again only while the same case is open; the person then chooses the next step on the fresh data.
+  if (id && id === caseId.value) void loadCase(id, false, true);
+}
+
+/**
+ * `quiet` (after a 409): the case stays on screen while it is read again, with every write kept off until the
+ * fresh copy arrives; if that read fails, writes stay off and "Tải lại hồ sơ" is offered.
+ */
+async function loadCase(id: string, refreshingDelay = false, quiet = false) {
   const requestId = ++latestRequest;
   resetActionForms();
+  if (quiet) resolutionNeedsReload.value = true;
   actionBusy.value = false;
   responsibilitySubmitting.value = false;
   delayRefreshing.value = refreshingDelay;
-  if (!refreshingDelay) supportCase.value = null;
-  loading.value = !refreshingDelay;
+  if (!refreshingDelay && !quiet) supportCase.value = null;
+  loading.value = !refreshingDelay && !quiet;
   error.value = '';
   successMessage.value = '';
   try {
@@ -337,8 +362,13 @@ async function loadCase(id: string, refreshingDelay = false) {
     if (detail.id !== id || (refreshingDelay && detail.caseType !== 'technician_delay')) throw new Error('Unexpected support case');
     if (requestId !== latestRequest) return;
     supportCase.value = detail;
+    if (quiet) resolutionNeedsReload.value = false;
   } catch {
     if (requestId !== latestRequest) return;
+    if (quiet && supportCase.value?.id === id) {
+      error.value = 'Chưa tải lại được hồ sơ. Các thao tác đang tạm khóa.';
+      return;
+    }
     supportCase.value = null;
     // A failed load shows one plain sentence and a retry, never the server's text.
     error.value = 'load';
@@ -392,7 +422,21 @@ const contactPanel = ref<{ focusChannel: (channel: 'customer' | 'technician') =>
 /** Null until the panel knows; false when the case has no thread (404, e.g. a technician delay). */
 const contactAvailable = ref<boolean | null>(null);
 watch(() => supportCase.value?.id, () => { contactAvailable.value = null; });
-const nextStepCta = computed<'claim' | 'resolve' | 'replacement' | 'escalate' | 'contact' | null>(() => {
+const hasRebookConsent = computed(() => !!workbench.value && (!!workbench.value.rebookProposal || workbench.value.canProposeRebook
+  || workbench.value.canWithdrawProposal || workbench.value.canCloseRebook));
+/** D02: an Admin with support:admin_respond answers an escalated case that is still open. */
+const canAdminRespond = computed(() => auth.hasPermission('support:admin_respond')
+  && supportCase.value?.status === 'in_review' && supportCase.value.resolutionCode === 'escalate_admin'
+  && Number.isSafeInteger(supportCase.value.workflowVersion));
+async function onAdminResponded(message: string) {
+  const id = supportCase.value?.id;
+  if (!id) return;
+  conflictNotice.value = '';
+  // The answer comes back as a receipt only: read the case again.
+  await loadCase(id, false, true);
+  if (supportCase.value?.id === id && caseId.value === id) successMessage.value = message;
+}
+const nextStepCta = computed<'claim' | 'resolve' | 'replacement' | 'escalate' | 'contact' | 'rebook' | null>(() => {
   const action = workbench.value?.nextAction;
   if (action === 'CLAIM') return canClaim.value ? 'claim' : null;
   if (action === 'REVIEW') return canResolveNormally.value ? 'resolve' : canEscalateIncident.value ? 'escalate' : null;
@@ -401,6 +445,17 @@ const nextStepCta = computed<'claim' | 'resolve' | 'replacement' | 'escalate' | 
   // No thread to open: no primary button, like ADMIN_REVIEW.
   if (action === 'CONTACT_CUSTOMER') return canReadChat.value && contactAvailable.value === true
     && supportCase.value?.caseType !== 'technician_delay' ? 'contact' : null;
+  // B01/B03: waiting on the customer has no button; after a decline the customer is called first.
+  if (action === 'CONTACT_AFTER_DECLINE') return canReadChat.value && contactAvailable.value === true ? 'contact'
+    : hasRebookConsent.value ? 'rebook' : null;
+  if (action === 'FOLLOW_UP_REBOOK' || action === 'CONFIRM_AND_CLOSE') return workbench.value?.canCloseRebook ? 'rebook' : null;
+  // D02: after the Admin's answer the owner closes the case with the command that fits its type.
+  if (action === 'ADMIN_RESPONDED') {
+    if (workbench.value?.canCloseRebook) return 'rebook';
+    if (showReplacementPanel.value) return 'replacement';
+    if (canResolveNormally.value) return 'resolve';
+    return canEscalateIncident.value ? 'escalate' : null;
+  }
   return null;
 });
 const nextStepLinkClass = 'inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-brand-600 px-4 font-medium text-white hover:bg-brand-700 focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2 sm:w-auto';
@@ -411,12 +466,33 @@ async function onReplacementDone(message: string) {
   if (supportCase.value?.id === id && caseId.value === id) successMessage.value = message;
 }
 
+/** C05: the owner of an open case notes calls; the server checks ownership again. */
+const canRecordContact = computed(() => canManage.value && !isTerminal.value && !!auth.user?.id
+  && supportCase.value?.assignedManagerId === auth.user.id && !!workbench.value);
+/** C05: the case version did not move; only the workbench (log and reminder) is read again. */
+async function onContactRecorded(message: string) {
+  const row = supportCase.value;
+  if (!row) return;
+  await loadWorkbench(row, true);
+  if (supportCase.value === row) successMessage.value = message;
+}
+
+/** B01/B03, D01: the command wrote; read the case again on screen, then say what happened. */
+async function onCaseCommandDone(message: string) {
+  const id = supportCase.value?.id;
+  if (!id) return;
+  conflictNotice.value = '';
+  await loadCase(id, false, true);
+  if (supportCase.value?.id === id && caseId.value === id) successMessage.value = message;
+}
+
 async function runAction(action: () => Promise<SupportCaseDetail>, success: string) {
   if (!writeReady.value || actionBusy.value || resolutionRetry.value) return;
   const requestId = latestRequest;
   actionBusy.value = true;
   error.value = '';
   successMessage.value = '';
+  conflictNotice.value = '';
   try {
     const detail = await action();
     if (requestId !== latestRequest || !canManage.value) return;
@@ -425,7 +501,10 @@ async function runAction(action: () => Promise<SupportCaseDetail>, success: stri
     successMessage.value = success;
   } catch (reason) {
     if (requestId !== latestRequest || !canManage.value) return;
-    if (getHttpStatus(reason) === 409) resolutionNeedsReload.value = true;
+    if (getHttpStatus(reason) === 409) {
+      onWriteConflict(supportCase.value?.id);
+      return;
+    }
     error.value = getSupportErrorMessage(reason, 'Chưa xác nhận được kết quả. Vui lòng tải lại trước khi thực hiện lại.');
   } finally {
     if (requestId === latestRequest) actionBusy.value = false;
@@ -476,8 +555,8 @@ async function submitResponsibilityDecision() {
   } catch (reasonError) {
     if (requestId !== latestRequest || !canManage.value) return;
     if (getHttpStatus(reasonError) === 409) {
-      resolutionNeedsReload.value = true;
-      responsibilityError.value = 'Hồ sơ đã thay đổi. Tải lại hồ sơ trước khi gửi kết luận.';
+      responsibilityCommandId.value = null;
+      onWriteConflict(current.id);
     } else {
       responsibilityError.value = getSupportErrorMessage(reasonError, 'Chưa lưu được kết luận. Có thể thử lại với cùng mã thao tác.');
     }
@@ -614,7 +693,16 @@ function submitIncidentEscalation() {
   submitResolution();
 }
 
+/** D01: while a safety pause holds the order, no command closes the case (escalation to Admin keeps it open). */
+const safetyPaused = computed(() => !!workbench.value?.safetyPause);
+const SAFETY_PAUSE_CLOSE_HINT = 'Gỡ tạm dừng trước khi đóng ca.';
+const resolutionBlockedByPause = computed(() => safetyPaused.value && resolutionCode.value !== 'escalate_admin');
+
 function submitResolution() {
+  if (resolutionBlockedByPause.value) {
+    formError.value = SAFETY_PAUSE_CLOSE_HINT;
+    return;
+  }
   if (!writeReady.value || !supportCase.value || isTerminal.value || submitting.value || resolutionNeedsReload.value
     || awaitingAdmin.value || replacementLocked.value || workbenchPending.value || workbench.value?.nextAction === 'CLAIM') return;
   formError.value = '';
@@ -659,8 +747,9 @@ async function confirmResolution() {
     error.value = getSupportErrorMessage(reason, 'Chưa lưu được kết quả, vui lòng thử lại.');
     const status = getHttpStatus(reason);
     if (status === 409) {
-      resolutionNeedsReload.value = true;
-      error.value = 'Chưa thể xác nhận kết quả. Kiểm tra lại trạng thái và người phụ trách trước khi tiếp tục.';
+      showConfirm.value = false;
+      onWriteConflict(supportCase.value?.id);
+      return;
     } else if (resolutionRetry.value) {
       if (status === 400 || status === 422) resolutionRetry.value = null;
       else if (status !== undefined && status < 500 && status !== 408) resolutionNeedsReload.value = true;
@@ -691,6 +780,7 @@ function openEvidence(refValue: string) {
 }
 
 watch([caseId, principal], ([id]) => {
+  conflictNotice.value = '';
   if (id && auth.user && auth.hasPermission('support:read_all')) void loadCase(id);
   else {
     ++latestRequest;
@@ -728,7 +818,7 @@ watch([caseId, principal], ([id]) => {
 
     <!-- Error State -->
     <template v-else-if="error && !supportCase">
-      <ConsolePageHeader title="Chi tiết yêu cầu hỗ trợ" back-to="/console/support" back-label="Yêu cầu hỗ trợ" />
+      <ConsolePageHeader title="Chi tiết yêu cầu hỗ trợ" :back-to="queueBackTo" back-label="Yêu cầu hỗ trợ" />
       <ConsoleLoadError @retry="loadCase(caseId)" />
     </template>
 
@@ -770,7 +860,7 @@ watch([caseId, principal], ([id]) => {
       <!-- Breadcrumb -->
       <nav class="flex items-center gap-1.5 text-xs text-slate-500" aria-label="Breadcrumb">
         <router-link
-          to="/console/support"
+          :to="queueBackTo"
           class="flex items-center gap-1 font-medium text-slate-500 transition-colors hover:text-slate-900"
         >
           <ChevronLeft :size="14" />
@@ -795,6 +885,7 @@ watch([caseId, principal], ([id]) => {
                 <h1 class="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
                   {{ supportCase.requestIntent === 'stop_or_replace' ? 'Khách yêu cầu dừng sửa / Đổi thợ' : (supportCaseTypeLabels[supportCase.caseType] || 'Yêu cầu hỗ trợ') }}
                 </h1>
+                <SupportCaseCode :case-id="supportCase.id" class="text-sm" />
 
                 <!-- Status Badge -->
                 <span
@@ -832,6 +923,21 @@ watch([caseId, principal], ([id]) => {
                   Cần xử lý ngay
                 </span>
               </div>
+
+              <!-- C06: a follow-up points back at its closed case; a closed case lists its follow-ups (oldest first). -->
+              <p v-if="supportCase.parentCaseId || supportCase.followUpCaseIds?.length" class="mb-1.5 flex flex-wrap items-center gap-x-2 text-sm text-slate-600" data-testid="case-follow-up-links">
+                <template v-if="supportCase.parentCaseId">
+                  <span>Tiếp nối yêu cầu</span>
+                  <router-link :to="{ path: `/console/support/${encodeURIComponent(supportCase.parentCaseId)}`, query: queueCarry }"
+                    class="font-medium text-brand-700 underline" data-testid="case-parent-link">{{ supportCaseRef(supportCase.parentCaseId) }}</router-link>
+                </template>
+                <template v-if="supportCase.followUpCaseIds?.length">
+                  <span>Yêu cầu tiếp nối:</span>
+                  <router-link v-for="followUpId in supportCase.followUpCaseIds" :key="followUpId"
+                    :to="{ path: `/console/support/${encodeURIComponent(followUpId)}`, query: queueCarry }"
+                    class="font-medium text-brand-700 underline" data-testid="case-follow-up-link">{{ supportCaseRef(followUpId) }}</router-link>
+                </template>
+              </p>
 
               <!-- Subtitle / Reason -->
               <p class="mb-3 text-sm text-slate-500">
@@ -876,7 +982,7 @@ watch([caseId, principal], ([id]) => {
               </ConsoleMenuItem>
               <ConsoleMenuItem
                 v-if="canManage && isCashCase(supportCase.caseType)"
-                @click="router.push(`/console/support/cash/${encodeURIComponent(supportCase.id)}`)"
+                @click="router.push({ path: `/console/support/cash/${encodeURIComponent(supportCase.id)}`, query: queueCarry })"
               >
                 Xem đối soát tiền mặt
               </ConsoleMenuItem>
@@ -895,6 +1001,7 @@ watch([caseId, principal], ([id]) => {
             <a v-else-if="nextStepCta === 'resolve'" href="#case-resolve" data-testid="next-step-resolve" :class="nextStepLinkClass">Ghi nhận kết quả</a>
             <a v-else-if="nextStepCta === 'replacement'" href="#case-replacement" data-testid="next-step-replacement" :class="nextStepLinkClass">Xem phương án dừng sửa / đổi thợ</a>
             <a v-else-if="nextStepCta === 'escalate'" href="#case-escalate" data-testid="next-step-escalate" :class="nextStepLinkClass">Chuyển quản trị viên</a>
+            <a v-else-if="nextStepCta === 'rebook'" href="#case-rebook" data-testid="next-step-rebook" :class="nextStepLinkClass">{{ workbench?.nextAction === 'CONFIRM_AND_CLOSE' || workbench?.nextAction === 'ADMIN_RESPONDED' ? 'Xác nhận và đóng hồ sơ' : 'Xem phương án đặt lại' }}</a>
             <a v-else-if="nextStepCta === 'contact'" href="#case-contact" data-testid="next-step-contact" :class="nextStepLinkClass" @click="contactPanel?.focusChannel('customer')">Nhắn khách hàng</a>
           </template>
         </SupportWorkbenchPanel>
@@ -919,11 +1026,26 @@ watch([caseId, principal], ([id]) => {
         </div>
       </Transition>
       <Transition name="fh-fade-slide">
+        <div v-if="conflictNotice" class="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900" role="alert" data-testid="case-conflict-notice">
+          {{ conflictNotice }}
+        </div>
+      </Transition>
+      <Transition name="fh-fade-slide">
         <div v-if="successMessage" class="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800" role="status">
           <CheckCircle2 :size="16" aria-hidden="true" />
           {{ successMessage }}
         </div>
       </Transition>
+
+      <AdminResponsePanel
+        v-if="canAdminRespond"
+        :key="`admin-response-${supportCase.id}`"
+        :case-id="supportCase.id"
+        :workflow-version="supportCase.workflowVersion!"
+        :disabled="loading || resolutionNeedsReload"
+        @conflict="onWriteConflict(supportCase.id)"
+        @done="onAdminResponded"
+      />
 
       <!-- B7, below the page's own alerts so a chat error never comes before them: "Liên hệ", the manager's threads with the customer and the technician of this case -->
       <SupportCaseContactPanel
@@ -933,6 +1055,7 @@ watch([caseId, principal], ([id]) => {
         :case-id="supportCase.id"
         :case-version="`${supportCase.status}:${supportCase.assignedManagerId ?? ''}:${supportCase.updatedAt}`"
         :can-claim="canClaim && writeReady && !replacementLocked && !responsibilitySubmitting"
+        :case-closed="isTerminal"
         :claiming="actionBusy"
         @claim="startReview"
         @availability="contactAvailable = $event"
@@ -940,15 +1063,36 @@ watch([caseId, principal], ([id]) => {
 
       <!-- Replacement Action Panel -->
       <div v-if="showReplacementPanel" id="case-replacement" tabindex="-1" class="scroll-mt-24 focus:outline-none">
+      <p v-if="safetyPaused" class="mb-2 rounded-xl border border-warning-200 bg-warning-50 px-4 py-3 text-sm text-warning-800" data-testid="replacement-safety-pause-hint">
+        <a href="#case-safety-pause" class="underline">{{ SAFETY_PAUSE_CLOSE_HINT }}</a>
+      </p>
       <TechnicianReplacementPanel
         :key="supportCase.id"
         :support-case="supportCase"
-        :disabled="resolutionNeedsReload || workbenchPending || actionBusy || responsibilitySubmitting || submitting || showConfirm || !!resolutionRetry"
+        :disabled="safetyPaused || resolutionNeedsReload || workbenchPending || actionBusy || responsibilitySubmitting || submitting || showConfirm || !!resolutionRetry"
         @locked="replacementLocked = $event"
         @refresh="loadCase(caseId)"
         @done="onReplacementDone"
       />
       </div>
+
+      <SafetyPausePanel
+        v-if="canManage && workbench"
+        :workbench="workbench"
+        :disabled="!writeReady || resolutionNeedsReload || workbenchPending || actionBusy || responsibilitySubmitting || submitting || showConfirm || !!resolutionRetry"
+        @conflict="onWriteConflict(supportCase.id)"
+        @done="onCaseCommandDone"
+      />
+
+      <RebookProposalPanel
+        v-if="canManage && workbench && hasRebookConsent"
+        :workbench="workbench"
+        :close-blocked="safetyPaused"
+        :service-order-id="supportCase.serviceOrderId"
+        :disabled="!writeReady || resolutionNeedsReload || workbenchPending || actionBusy || responsibilitySubmitting || submitting || showConfirm || !!resolutionRetry || replacementLocked"
+        @conflict="onWriteConflict(supportCase.id)"
+        @done="onCaseCommandDone"
+      />
 
       <form v-if="canEscalateIncident" id="case-escalate" tabindex="-1" class="scroll-mt-24 space-y-3 rounded-2xl border border-ink-100 bg-white p-4 shadow-xs sm:p-6"
         data-testid="escalate-incident" @submit.prevent="submitIncidentEscalation">
@@ -1327,37 +1471,8 @@ watch([caseId, principal], ([id]) => {
           <h2 class="text-base font-semibold text-slate-900">Bằng chứng</h2>
         </div>
 
-        <div v-if="supportCase.evidenceRefs?.length" class="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3">
-          <div
-            v-for="(refValue, idx) in supportCase.evidenceRefs"
-            :key="refValue"
-            class="flex items-center gap-3 rounded-xl border border-slate-100 bg-slate-50/60 p-3.5 transition-colors hover:bg-slate-50"
-          >
-            <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
-              <ImageIcon :size="16" />
-            </div>
-            <div class="min-w-0 flex-1">
-              <a
-                v-if="isSafeEvidenceLink(refValue)"
-                :href="refValue"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="inline-flex max-w-full items-center gap-1 truncate text-sm font-medium text-blue-600 hover:text-blue-800 hover:underline"
-                :title="refValue"
-                @click.prevent="openEvidence(refValue)"
-              >
-                <span>Bằng chứng <span class="font-num">{{ idx + 1 }}</span></span>
-                <ExternalLink :size="13" class="shrink-0" />
-              </a>
-              <span v-else class="break-all font-mono text-xs text-slate-700">{{ refValue }}</span>
-            </div>
-          </div>
-        </div>
-
-        <div v-else class="flex items-center justify-center gap-2 py-6 text-sm text-slate-400">
-          <ImageIcon :size="18" class="text-slate-400" />
-          <span>Chưa có bằng chứng.</span>
-        </div>
+        <!-- A07: stored evidence ids open through the case reader; old https links keep opening as before. -->
+        <SupportEvidenceGallery :case-id="supportCase.id" :refs="supportCase.evidenceRefs ?? []" />
       </div>
 
       <!-- Section F: Kết quả xử lý (nếu đã có kết luận) -->
@@ -1487,10 +1602,26 @@ watch([caseId, principal], ([id]) => {
 
           <div class="flex justify-end">
             <FhButton v-if="resolutionNeedsReload" type="button" variant="secondary" @click="loadCase(caseId)">Tải lại hồ sơ</FhButton>
-            <FhButton v-else type="submit" :disabled="!writeReady || submitting">{{ resolutionRetry ? 'Thử lại cùng lệnh' : 'Kiểm tra và xác nhận' }}</FhButton>
+            <FhButton v-else type="submit" :disabled="!writeReady || submitting || resolutionBlockedByPause">{{ resolutionRetry ? 'Thử lại cùng lệnh' : 'Kiểm tra và xác nhận' }}</FhButton>
           </div>
+          <p v-if="resolutionBlockedByPause" class="text-right text-sm text-warning-800" data-testid="resolve-safety-pause-hint">
+            <a href="#case-safety-pause" class="underline">{{ SAFETY_PAUSE_CLOSE_HINT }}</a>
+          </p>
         </form>
       </div>
+
+      <!-- C05: the case owner's call log and callback reminder (internal). -->
+      <ContactAttemptsPanel
+        v-if="canReadWorkbench && workbench"
+        :workbench="workbench"
+        :has-technician="!!supportCase.technicianId"
+        :can-record="canRecordContact && !resolutionNeedsReload"
+        :current-user-id="auth.user?.id ?? null"
+        :service-order-id="supportCase.serviceOrderId ?? null"
+        :disabled="workbenchPending || resolutionNeedsReload || actionBusy"
+        @conflict="onWriteConflict(supportCase.id)"
+        @done="onContactRecorded"
+      />
 
       <!-- Confirm Dialog -->
       <FhConfirmDialog

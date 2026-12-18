@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { useOrderSupportAnchor } from '../../composables/useOrderSupportAnchor';
+import { readSupportCaseIdQuery, useOrderSupportAnchor } from '../../composables/useOrderSupportAnchor';
 import { useAuthStore } from '../../stores/auth';
 import VoucherCheckoutChooser from '../../components/vouchers/VoucherCheckoutChooser.vue';
 import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue';
@@ -74,6 +74,8 @@ import { cancelledInspectionInvoice, inspectionFeeError } from '../../utils/insp
 import { getCustomerOrderDisplayStatus } from '../../utils/customer-order-display-status';
 
 const route = useRoute();
+/** A04: the support case a notification points to; the card reads that exact case. */
+const linkedSupportCaseId = computed(() => readSupportCaseIdQuery(route.query?.supportCaseId));
 const showRebook = ref(false);
 const router = useRouter();
 const chatStore = useChatStore();
@@ -1550,6 +1552,8 @@ const parsedReview = computed(() => {
         <CustomerStopReplaceRequest v-if="!workStopped" :order-id="order.id" :order-status="order.status" />
         <OrderComplaintPanel
           ref="complaintPanel"
+          :focus-case-id="linkedSupportCaseId"
+          @order-changed="loadOrder(true)"
           :order-id="orderId"
           :order-status="order.status"
           :completed-at="order.completedAt"

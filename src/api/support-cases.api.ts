@@ -44,8 +44,10 @@ export const MANAGER_OPENABLE_CASE_TYPES = [
 ] as const satisfies readonly SupportCaseType[];
 export type ManagerOpenableCaseType = (typeof MANAGER_OPENABLE_CASE_TYPES)[number];
 /** Who a customer's or technician's case waits for (B2). */
-export type MyCaseWaitingOn = 'fixhome' | 'customer' | 'none';
-export type MyCaseNextStep = 'WAIT_FOR_REVIEW' | 'BEING_HANDLED' | 'CONFIRM_REBOOK' | 'VIEW_RESULT';
+export type MyCaseWaitingOn = 'fixhome' | 'customer' | 'technician' | 'none';
+/** Phase 2 (contract SM-R2 giai đoạn 2 §0) adds CONFIRM_PROPOSAL, WAIT_FOR_TECHNICIAN, VIEW_NEW_ORDER. */
+export type MyCaseNextStep = 'WAIT_FOR_REVIEW' | 'BEING_HANDLED' | 'CONFIRM_REBOOK' | 'VIEW_RESULT'
+  | 'CONFIRM_PROPOSAL' | 'WAIT_FOR_TECHNICIAN' | 'VIEW_NEW_ORDER';
 
 export interface TechnicianReportPayload {
   serviceOrderId: string;
@@ -72,6 +74,8 @@ export interface SupportCaseSummary {
   status: SupportCaseStatus;
   bookingId?: string | null;
   serviceOrderId?: string | null;
+  /** A03 (Backend bff54fe): the order's real code on Console reads; null without an order, missing on older servers. */
+  serviceOrderCode?: string | null;
   customerId?: string | null;
   technicianId?: string | null;
   createdByUserId?: string | null;
@@ -123,8 +127,105 @@ export interface MySupportCase {
   /** From the server when it sends it (B2); otherwise derived from the status. */
   waitingOn: MyCaseWaitingOn;
   nextStep: MyCaseNextStep;
+  /**
+   * B02 (Backend d069f23): the booking whose interruption draft the customer opens. Only with CONFIRM_REBOOK and only
+   * when the server could build that draft now; null otherwise and on older servers.
+   */
+  rebookBookingId: string | null;
+  /** C06 (Backend f37a752): the server allows "Gửi yêu cầu tiếp nối" on this case. Missing means no. */
+  canFollowUp: boolean;
+  /** C06: the closed case this one follows up, when it is a follow-up. */
+  parentCaseId: string | null;
+  /** B01 (Backend 41d1b22), customer only: the rebook proposal still in force on this case. */
+  rebookProposal: MyRebookProposal | null;
+  /** B03: the new order, only when nextStep is VIEW_NEW_ORDER. */
+  rebookServiceOrderId: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export type RebookProposalStatus = 'PENDING' | 'ACCEPTED' | 'DECLINED';
+
+/** What the customer sees of a rebook proposal (never the manager's notes or the decline note). */
+export interface MyRebookProposal {
+  id: string;
+  status: RebookProposalStatus;
+  /** Sent back as expectedVersion with accept/decline. */
+  version: number;
+  publicReason: string;
+  proposedAt: string;
+  decidedAt: string | null;
+  canAccept: boolean;
+  canDecline: boolean;
+}
+
+/** The manager's view of the latest proposal of a case (an invalidated one is history). */
+export interface WorkbenchRebookProposal {
+  id: string;
+  status: RebookProposalStatus | 'INVALIDATED';
+  version: number;
+  proposedAt: string;
+  decidedAt: string | null;
+  invalidatedReason: string | null;
+  declineNote: string | null;
+}
+
+export type CloseRebookOutcome = 'REBOOKED' | 'NOT_REBOOKED';
+
+export const CONTACT_PARTIES = ['customer', 'technician'] as const;
+export type ContactParty = typeof CONTACT_PARTIES[number];
+export const CONTACT_OUTCOMES = ['REACHED', 'NO_ANSWER', 'BUSY', 'WRONG_NUMBER', 'CALLBACK_REQUESTED'] as const;
+export type ContactOutcome = typeof CONTACT_OUTCOMES[number];
+
+/** C05 (Backend bf750fe): one call the case owner noted. Internal: the customer and the technician never see it. */
+export interface SupportContactAttempt {
+  id: string;
+  party: ContactParty;
+  outcome: ContactOutcome;
+  callbackAt: string | null;
+  note: string | null;
+  /** User id of the manager who noted it. */
+  recordedBy: string;
+  recordedAt: string;
+}
+
+export const ADMIN_CONCLUSIONS = ['SUPPORT_MANAGER_PLAN', 'REJECT_REQUEST', 'NEED_MORE_INFO'] as const;
+export type AdminConclusion = typeof ADMIN_CONCLUSIONS[number];
+
+/** D02 (Backend dc52e63): the Admin's answer to the latest escalation. Internal to the manager and the Admin. */
+export interface SupportAdminResponse {
+  conclusion: AdminConclusion;
+  note: string;
+  respondedAt: string;
+  adminName: string | null;
+}
+
+/** D01 (Backend 88d827f): the order's completion is held while this pause is in force. Internal to staff. */
+export interface SupportSafetyPause {
+  id: string;
+  pausedAt: string;
+  reason: string;
+  pausedByName: string | null;
+}
+
+export interface RecordContactAttemptPayload {
+  commandId: string;
+  party: ContactParty;
+  outcome: ContactOutcome;
+  /** Required exactly with CALLBACK_REQUESTED: in the future, at most 14 days ahead (the server checks). */
+  callbackAt?: string;
+  note?: string;
+}
+
+export interface SupportCommandBase {
+  /** UUID v4, one per command; the same id on a retry of the same content. */
+  commandId: string;
+  expectedVersion: number;
+}
+
+export interface MySupportCommandResult {
+  receipt: SupportCommandReceipt;
+  case: MySupportCase;
 }
 
 export interface OpenCaseFromOrderPayload {
@@ -215,10 +316,32 @@ export interface SupportCaseDetail extends SupportCaseSummary {
   serviceOrder?: SupportServiceOrderContext | null;
   invoice?: SupportInvoiceContext | null;
   cashSettlement?: SupportCashSettlementContext | null;
+  /** C06 (Backend cca89af): the closed case this one follows up. */
+  parentCaseId?: string | null;
+  /** C06: follow-up cases of this closed case, oldest first. Only on GET /support/cases/:id. */
+  followUpCaseIds?: string[];
+}
+
+export interface FollowUpPayload {
+  /** UUID v4, one per intent; the same id on a retry of the same content. */
+  commandId: string;
+  caseType: SupportCaseType;
+  reason: string;
+  description?: string;
+}
+
+export interface FollowUpResult {
+  case: MySupportCase;
+  /** The person already had a follow-up open for this case: that one is returned, nothing new was made. */
+  reused: boolean;
+  /** The server answered an earlier send of the same command. */
+  replayed: boolean;
 }
 
 const NEXT_ACTIONS = ['CLAIM', 'REVIEW', 'CONTACT_CUSTOMER', 'CHECK_REPLACEMENT', 'ESCALATE',
-  'ADMIN_REVIEW', 'TRACK_REBOOK', 'CLOSED', 'READ_ONLY'] as const;
+  'ADMIN_REVIEW', 'TRACK_REBOOK', 'CLOSED', 'READ_ONLY',
+  // Phase 2 rebook with the customer's consent (contract §1.5).
+  'WAIT_CUSTOMER_DECISION', 'CONTACT_AFTER_DECLINE', 'FOLLOW_UP_REBOOK', 'CONFIRM_AND_CLOSE', 'ADMIN_RESPONDED'] as const;
 const STOP_STATES = ['NONE', 'RECORDED', 'STOPPED', 'UNVERIFIED'] as const;
 const REBOOK_STATES = ['NOT_APPLICABLE', 'AWAITING_CUSTOMER', 'CONFIRMED', 'UNAVAILABLE'] as const;
 
@@ -239,6 +362,24 @@ export interface SupportWorkbench {
   nextAction: typeof NEXT_ACTIONS[number];
   reason: string;
   canEscalate: boolean;
+  /** B01 (Backend 41d1b22). Missing on older servers: no proposal and no capability. */
+  rebookProposal: WorkbenchRebookProposal | null;
+  rebookServiceOrderId: string | null;
+  canProposeRebook: boolean;
+  canWithdrawProposal: boolean;
+  canCloseRebook: boolean;
+  /** C05: the 20 latest calls, newest first. Missing on older servers: none. */
+  contactAttempts: SupportContactAttempt[];
+  /** C05: the earliest promised callback still in force; null once closed. */
+  nextCallbackAt: string | null;
+  /** C05: a reminder label only, nothing happens on its own. */
+  callbackOverdue: boolean;
+  /** D01: the safety pause in force on this case's order, or null. Missing on older servers: none. */
+  safetyPause: SupportSafetyPause | null;
+  canSafetyPause: boolean;
+  canReleaseSafetyPause: boolean;
+  /** D02: the Admin's answer to the latest escalation, or null. */
+  adminResponse: SupportAdminResponse | null;
   rebook: {
     state: typeof REBOOK_STATES[number];
     targetServiceOrderId: string | null;
@@ -246,6 +387,73 @@ export interface SupportWorkbench {
     visitGroupId: string | null;
     status: string | null;
   };
+}
+
+/**
+ * Phase 2 command receipt (contract SM-R2 giai đoạn 2 §0): `data = { receipt, case }`. `case` is the caller's own DTO
+ * (workbench for staff, mine for the parties) and is read by the slice that sends the command. Slice-specific ids
+ * (proposalId, pauseId, attemptId, …) stay in `extra` until that slice reads them.
+ */
+export interface SupportCommandReceipt {
+  commandId: string;
+  kind: string;
+  caseId: string;
+  outcome: string;
+  caseVersion: number | null;
+  at: string;
+  /** The server answered an earlier send of the same command (`meta.replayed`). */
+  replayed: boolean;
+  extra: Record<string, unknown>;
+}
+
+export function normalizeSupportReceipt(payload: unknown, expectedCommandId: string, meta?: unknown): SupportCommandReceipt {
+  const message = 'Backend returned an invalid command receipt.';
+  if (!isRecord(payload) || !isRecord(payload.receipt)) invalid(message);
+  const raw = payload.receipt;
+  const { commandId, kind, caseId, outcome, caseVersion, at, ...extra } = raw;
+  if (commandId !== expectedCommandId || typeof kind !== 'string' || !kind || typeof caseId !== 'string' || !caseId
+    || typeof outcome !== 'string' || typeof at !== 'string' || Number.isNaN(Date.parse(at))) invalid(message);
+  if (caseVersion !== undefined && caseVersion !== null
+    && (typeof caseVersion !== 'number' || !Number.isSafeInteger(caseVersion) || caseVersion < 0)) invalid(message);
+  return {
+    commandId, kind, caseId, outcome, at,
+    caseVersion: typeof caseVersion === 'number' ? caseVersion : null,
+    replayed: isRecord(meta) && meta.replayed === true,
+    extra,
+  };
+}
+
+/** What the screen does after a phase 2 command failed (contract §0 error table). */
+export type SupportCommandFailure =
+  | 'version_changed' | 'not_owner' | 'unavailable' | 'command_reused'
+  | 'forbidden' | 'not_found' | 'invalid' | 'retryable';
+
+/**
+ * Reads `response.data.error.code` (Backend f37a752; never the message or details). A 409 without a known code is treated as a
+ * changed case. No answer or a server error may have been saved: the same command may be sent again by the person.
+ */
+export function supportCommandFailure(failure: unknown): SupportCommandFailure {
+  const response = isRecord(failure) && isRecord(failure.response) ? failure.response : null;
+  const status = response && typeof response.status === 'number' ? response.status : undefined;
+  const data = response && isRecord(response.data) ? response.data : {};
+  const code = isRecord(data.error) && typeof data.error.code === 'string' ? data.error.code : '';
+  if (code === 'SUPPORT_CASE_VERSION_CHANGED') return 'version_changed';
+  if (code === 'SUPPORT_CASE_NOT_OWNER') return 'not_owner';
+  if (code === 'SUPPORT_ACTION_UNAVAILABLE') return 'unavailable';
+  if (code === 'SUPPORT_COMMAND_REUSED') return 'command_reused';
+  if (status === 409) return 'version_changed';
+  if (status === 401 || status === 403) return 'forbidden';
+  if (status === 404) return 'not_found';
+  if (status === 400 || status === 422) return 'invalid';
+  return 'retryable';
+}
+
+export interface SupportCaseEvidenceLink {
+  caseId: string;
+  evidenceId: string;
+  /** Private, about 5 minutes. Show it, then drop it. */
+  url: string;
+  mimeType: string;
 }
 
 export interface SupportCaseQuery {
@@ -260,6 +468,8 @@ export interface SupportCaseQuery {
   serviceOrderId?: string;
   assignedManagerId?: string;
   search?: string;
+  /** A03: exact case id/order id, #8-hex case code, or order code. Filtered on the server before paging. */
+  code?: string;
   sort?: 'newest' | 'priority';
 }
 
@@ -497,13 +707,15 @@ function normalizeSummary(payload: unknown): SupportCaseSummary {
     amount: optionalNumber(payload, 'amount', 'Backend returned an invalid support case response.'),
     voucherGrossRefundVnd: optionalNumber(payload, 'voucherGrossRefundVnd', 'Invalid voucher refund source.'),
     contactSource: optionalEnum(payload, 'contactSource', SUPPORT_CASE_CONTACT_SOURCES, 'Backend returned an unsupported support case contact source.'),
+    serviceOrderCode: typeof payload.serviceOrderCode === 'string' && payload.serviceOrderCode.trim() ? payload.serviceOrderCode.trim() : null,
     createdAt: requiredString(payload.createdAt, 'Backend returned an invalid support case response.'),
     updatedAt: requiredString(payload.updatedAt, 'Backend returned an invalid support case response.'),
   };
 }
 
-const MY_WAITING_ON: readonly MyCaseWaitingOn[] = ['fixhome', 'customer', 'none'];
-const MY_NEXT_STEPS: readonly MyCaseNextStep[] = ['WAIT_FOR_REVIEW', 'BEING_HANDLED', 'CONFIRM_REBOOK', 'VIEW_RESULT'];
+const MY_WAITING_ON: readonly MyCaseWaitingOn[] = ['fixhome', 'customer', 'technician', 'none'];
+const MY_NEXT_STEPS: readonly MyCaseNextStep[] = ['WAIT_FOR_REVIEW', 'BEING_HANDLED', 'CONFIRM_REBOOK', 'VIEW_RESULT',
+  'CONFIRM_PROPOSAL', 'WAIT_FOR_TECHNICIAN', 'VIEW_NEW_ORDER'];
 
 /**
  * B2 progress. An older backend sends neither field: derive it from the status. CONFIRM_REBOOK needs the server's
@@ -518,6 +730,44 @@ function mineProgress(payload: unknown, status: SupportCaseStatus): { waitingOn:
   if (status === 'open') return { waitingOn: 'fixhome', nextStep: 'WAIT_FOR_REVIEW' };
   if (status === 'in_review') return { waitingOn: 'fixhome', nextStep: 'BEING_HANDLED' };
   return { waitingOn: 'none', nextStep: 'VIEW_RESULT' };
+}
+
+function readRebookBookingId(payload: unknown): string | null {
+  if (!isRecord(payload) || payload.nextStep !== 'CONFIRM_REBOOK') return null;
+  const value = payload.rebookBookingId;
+  return typeof value === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(value) ? value : null;
+}
+
+const SAFE_ID = /^[A-Za-z0-9_-]{1,64}$/;
+const PROPOSAL_STATUSES = ['PENDING', 'ACCEPTED', 'DECLINED'] as const;
+const validDate = (value: unknown): value is string => typeof value === 'string' && Number.isFinite(Date.parse(value));
+const versionOf = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+
+/** A proposal this build cannot read is no proposal: no button is offered from a guess. */
+function readMyRebookProposal(payload: unknown): MyRebookProposal | null {
+  const raw = isRecord(payload) ? payload.rebookProposal : null;
+  if (!isRecord(raw) || typeof raw.id !== 'string' || !SAFE_ID.test(raw.id)
+    || !(PROPOSAL_STATUSES as readonly unknown[]).includes(raw.status) || !versionOf(raw.version)
+    || typeof raw.publicReason !== 'string' || !validDate(raw.proposedAt)) return null;
+  const pending = raw.status === 'PENDING';
+  return {
+    id: raw.id, status: raw.status as RebookProposalStatus, version: raw.version,
+    publicReason: raw.publicReason.trim(), proposedAt: raw.proposedAt,
+    decidedAt: validDate(raw.decidedAt) ? raw.decidedAt : null,
+    canAccept: pending && raw.canAccept === true, canDecline: pending && raw.canDecline === true,
+  };
+}
+
+function readWorkbenchRebookProposal(raw: unknown): WorkbenchRebookProposal | null {
+  if (!isRecord(raw) || typeof raw.id !== 'string' || !SAFE_ID.test(raw.id)
+    || !([...PROPOSAL_STATUSES, 'INVALIDATED'] as readonly unknown[]).includes(raw.status)
+    || !versionOf(raw.version) || !validDate(raw.proposedAt)) return null;
+  const text = (value: unknown) => typeof value === 'string' && value.trim() ? value.trim() : null;
+  return {
+    id: raw.id, status: raw.status as WorkbenchRebookProposal['status'], version: raw.version, proposedAt: raw.proposedAt,
+    decidedAt: validDate(raw.decidedAt) ? raw.decidedAt : null,
+    invalidatedReason: text(raw.invalidatedReason), declineNote: text(raw.declineNote),
+  };
 }
 
 function normalizeMine(payload: unknown): MySupportCase {
@@ -542,6 +792,14 @@ function normalizeMine(payload: unknown): MySupportCase {
     responsibility: base.responsibility ?? null,
     resolvedAt: base.resolvedAt ?? null,
     ...mineProgress(payload, base.status),
+    rebookBookingId: readRebookBookingId(payload),
+    canFollowUp: isRecord(payload) && payload.canFollowUp === true,
+    parentCaseId: isRecord(payload) && typeof payload.parentCaseId === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(payload.parentCaseId)
+      ? payload.parentCaseId : null,
+    rebookProposal: readMyRebookProposal(payload),
+    rebookServiceOrderId: isRecord(payload) && payload.nextStep === 'VIEW_NEW_ORDER'
+      && typeof payload.rebookServiceOrderId === 'string' && SAFE_ID.test(payload.rebookServiceOrderId)
+      ? payload.rebookServiceOrderId : null,
     createdAt: base.createdAt,
     updatedAt: base.updatedAt,
   };
@@ -648,6 +906,9 @@ function normalizeDetail(payload: unknown): SupportCaseDetail {
     invoice: normalizeNullableContext(payload, 'invoice', normalizeInvoiceContext),
     cashSettlement: normalizeNullableContext(payload, 'cashSettlement', normalizeCashSettlementContext),
     technicianDelay: normalizeNullableContext(payload, 'technicianDelay', normalizeTechnicianDelay),
+    parentCaseId: typeof payload.parentCaseId === 'string' && SAFE_ID.test(payload.parentCaseId) ? payload.parentCaseId : null,
+    followUpCaseIds: Array.isArray(payload.followUpCaseIds)
+      ? payload.followUpCaseIds.filter((id): id is string => typeof id === 'string' && SAFE_ID.test(id)) : [],
   };
 }
 
@@ -661,7 +922,10 @@ function normalizeWorkbench(payload: unknown, row: SupportCaseDetail): SupportWo
     || typeof payload.evidenceCount !== 'number' || !Number.isSafeInteger(payload.evidenceCount) || payload.evidenceCount < 0) {
     invalid(message);
   }
-  const nextAction = optionalEnum(payload, 'nextAction', NEXT_ACTIONS, message);
+  // A value this build does not know (a newer server) reads as READ_ONLY: no action is offered from a guess.
+  const rawAction = payload.nextAction;
+  const nextAction = typeof rawAction === 'string' && !(NEXT_ACTIONS as readonly string[]).includes(rawAction)
+    ? 'READ_ONLY' as const : optionalEnum(payload, 'nextAction', NEXT_ACTIONS, message);
   const stopState = optionalEnum(payload, 'stopState', STOP_STATES, message);
   const state = optionalEnum(payload.rebook, 'state', REBOOK_STATES, message);
   const bookingId = optionalString(payload.rebook, 'bookingId', message) ?? null;
@@ -688,8 +952,97 @@ function normalizeWorkbench(payload: unknown, row: SupportCaseDetail): SupportWo
       && payload.etaSeconds >= 0 ? payload.etaSeconds : null,
     evidenceCount: payload.evidenceCount, stopState, verifiedStop: payload.verifiedStop,
     nextAction, reason: requiredString(payload.reason, message), canEscalate: payload.canEscalate,
+    ...workbenchRebookConsent(payload),
+    ...workbenchContacts(payload),
+    ...workbenchSafetyPause(payload),
+    adminResponse: readAdminResponse(payload.adminResponse),
     rebook: { state, bookingId, visitGroupId, status, targetServiceOrderId },
   };
+}
+
+/** B01: capabilities hold only with a proposal that fits them, so a half-read answer offers nothing. */
+function workbenchRebookConsent(payload: Record<string, unknown>) {
+  const proposal = readWorkbenchRebookProposal(payload.rebookProposal);
+  const status = proposal?.status;
+  return {
+    rebookProposal: proposal,
+    rebookServiceOrderId: typeof payload.rebookServiceOrderId === 'string' && SAFE_ID.test(payload.rebookServiceOrderId)
+      ? payload.rebookServiceOrderId : null,
+    canProposeRebook: payload.canProposeRebook === true && (!proposal || status === 'INVALIDATED'),
+    canWithdrawProposal: payload.canWithdrawProposal === true && status === 'PENDING',
+    canCloseRebook: payload.canCloseRebook === true && (status === 'ACCEPTED' || status === 'DECLINED'),
+  };
+}
+
+/** C05: rows this build cannot read are left out instead of failing the whole workbench. */
+function workbenchContacts(payload: Record<string, unknown>) {
+  const rows = Array.isArray(payload.contactAttempts) ? payload.contactAttempts : [];
+  const contactAttempts: SupportContactAttempt[] = [];
+  for (const raw of rows.slice(0, 20)) {
+    if (!isRecord(raw) || typeof raw.id !== 'string' || !SAFE_ID.test(raw.id)
+      || !(CONTACT_PARTIES as readonly unknown[]).includes(raw.party) || !(CONTACT_OUTCOMES as readonly unknown[]).includes(raw.outcome)
+      || typeof raw.recordedBy !== 'string' || !validDate(raw.recordedAt)) continue;
+    contactAttempts.push({
+      id: raw.id, party: raw.party as ContactParty, outcome: raw.outcome as ContactOutcome,
+      callbackAt: raw.outcome === 'CALLBACK_REQUESTED' && validDate(raw.callbackAt) ? raw.callbackAt : null,
+      note: typeof raw.note === 'string' && raw.note.trim() ? raw.note.trim() : null,
+      recordedBy: raw.recordedBy, recordedAt: raw.recordedAt,
+    });
+  }
+  const nextCallbackAt = validDate(payload.nextCallbackAt) ? payload.nextCallbackAt : null;
+  return { contactAttempts, nextCallbackAt, callbackOverdue: !!nextCallbackAt && payload.callbackOverdue === true };
+}
+
+/** D02: an answer this build cannot read is left out rather than shown half. */
+function readAdminResponse(raw: unknown): SupportAdminResponse | null {
+  if (!isRecord(raw) || !(ADMIN_CONCLUSIONS as readonly unknown[]).includes(raw.conclusion)
+    || typeof raw.note !== 'string' || !validDate(raw.respondedAt)) return null;
+  return {
+    conclusion: raw.conclusion as AdminConclusion, note: raw.note.trim(), respondedAt: raw.respondedAt,
+    adminName: typeof raw.adminName === 'string' && raw.adminName.trim() ? raw.adminName.trim() : null,
+  };
+}
+
+/** D01: a pause this build cannot read is treated as none, and then no release is offered either. */
+function workbenchSafetyPause(payload: Record<string, unknown>) {
+  const raw = payload.safetyPause;
+  const safetyPause: SupportSafetyPause | null = isRecord(raw) && typeof raw.id === 'string' && SAFE_ID.test(raw.id)
+    && validDate(raw.pausedAt) && typeof raw.reason === 'string'
+    ? { id: raw.id, pausedAt: raw.pausedAt, reason: raw.reason.trim(),
+      pausedByName: typeof raw.pausedByName === 'string' && raw.pausedByName.trim() ? raw.pausedByName.trim() : null }
+    : null;
+  return {
+    safetyPause,
+    canSafetyPause: payload.canSafetyPause === true && !safetyPause,
+    canReleaseSafetyPause: payload.canReleaseSafetyPause === true && !!safetyPause,
+  };
+}
+
+function assertCommandBase(command: SupportCommandBase): void {
+  if (!isUuidV4(command?.commandId) || !versionOf(command.expectedVersion) || command.expectedVersion >= 2147483647) {
+    invalid('Invalid support command.');
+  }
+}
+
+function assertPublicText(value: unknown, min: number): string {
+  const text = typeof value === 'string' ? value.trim() : '';
+  if (text.length < min || text.length > 500) invalid('Invalid support command text.');
+  return text;
+}
+
+async function postStaffCommand(path: string, body: SupportCommandBase & Record<string, unknown>): Promise<SupportCommandReceipt> {
+  const response = await apiClient.post<unknown>(path, body);
+  const envelope = unwrapEnvelope(response.data, 'Backend returned an invalid command receipt.');
+  return normalizeSupportReceipt(envelope.data, body.commandId, envelope.meta);
+}
+
+async function postMineCommand(path: string, caseId: string, body: SupportCommandBase & Record<string, unknown>): Promise<MySupportCommandResult> {
+  const response = await apiClient.post<unknown>(path, body);
+  const envelope = unwrapEnvelope(response.data, 'Backend returned an invalid command receipt.');
+  const receipt = normalizeSupportReceipt(envelope.data, body.commandId, envelope.meta);
+  const row = normalizeMine((envelope.data as Record<string, unknown>).case);
+  if (receipt.caseId !== caseId || row.id !== caseId) invalid('Backend returned a receipt for another case.');
+  return { receipt, case: row };
 }
 
 function normalizeReplacementOptions(payload: unknown): ReplacementOptions {
@@ -803,6 +1156,7 @@ function normalizeQuery(query: SupportCaseQuery): Record<string, unknown> {
     'serviceOrderId',
     'assignedManagerId',
     'search',
+    'code',
     'sort',
   ] as const) {
     const value = query[key];
@@ -892,9 +1246,147 @@ export const supportCasesApi = {
     return normalizeDetail(envelope.data);
   },
 
+  /**
+   * A07 (Backend 9b4fe32): a short-lived private link to one evidence image of this case. The link is used once to
+   * show the image and is never stored, cached or logged; ask again when it has expired or failed to load.
+   */
+  async getEvidence(caseId: string, evidenceId: string): Promise<SupportCaseEvidenceLink> {
+    const id = assertId(caseId);
+    const ref = assertId(evidenceId);
+    const response = await apiClient.get<unknown>(`/support/cases/${encodeURIComponent(id)}/evidence/${encodeURIComponent(ref)}`);
+    const data = unwrapEnvelope(response.data, 'Backend returned an invalid evidence response.').data;
+    if (!isRecord(data) || data.caseId !== id || data.evidenceId !== ref || typeof data.url !== 'string') {
+      invalid('Backend returned an invalid evidence response.');
+    }
+    let protocol = '';
+    try {
+      protocol = new URL(data.url).protocol;
+    } catch {
+      invalid('Backend returned an invalid evidence link.');
+    }
+    if (protocol !== 'https:' && protocol !== 'http:') invalid('Backend returned an invalid evidence link.');
+    return {
+      caseId: id,
+      evidenceId: ref,
+      url: data.url,
+      mimeType: typeof data.mimeType === 'string' ? data.mimeType : '',
+    };
+  },
+
   async getWorkbench(row: SupportCaseDetail): Promise<SupportWorkbench> {
     const response = await apiClient.get<unknown>(`/support/cases/${encodeURIComponent(assertId(row.id))}/workbench`);
     return normalizeWorkbench(unwrapEnvelope(response.data, 'Invalid case workbench.').data, row);
+  },
+
+  /** B01: the case owner proposes a rebook to the customer; the order does not change until the customer agrees. */
+  async proposeRebook(id: string, command: SupportCommandBase & { publicReason: string }): Promise<SupportCommandReceipt> {
+    assertCommandBase(command);
+    const publicReason = assertPublicText(command.publicReason, 10);
+    return postStaffCommand(`/support/cases/${encodeURIComponent(assertId(id))}/rebook-proposals`,
+      { commandId: command.commandId, expectedVersion: command.expectedVersion, publicReason });
+  },
+
+  async withdrawRebookProposal(id: string, proposalId: string, command: SupportCommandBase): Promise<SupportCommandReceipt> {
+    assertCommandBase(command);
+    return postStaffCommand(
+      `/support/cases/${encodeURIComponent(assertId(id))}/rebook-proposals/${encodeURIComponent(assertId(proposalId))}/withdraw`,
+      { commandId: command.commandId, expectedVersion: command.expectedVersion });
+  },
+
+  async closeRebook(id: string, command: SupportCommandBase & { outcome: CloseRebookOutcome; publicNote: string }): Promise<SupportCommandReceipt> {
+    assertCommandBase(command);
+    if (command.outcome !== 'REBOOKED' && command.outcome !== 'NOT_REBOOKED') invalid('Invalid close-rebook outcome.');
+    const publicNote = assertPublicText(command.publicNote, 10);
+    return postStaffCommand(`/support/cases/${encodeURIComponent(assertId(id))}/close-rebook`,
+      { commandId: command.commandId, expectedVersion: command.expectedVersion, outcome: command.outcome, publicNote });
+  },
+
+  /**
+   * C05: the case owner notes one call. No expectedVersion: the case version does not move, so other open forms keep
+   * working. The same commandId with the same content answers the first receipt.
+   */
+  async recordContactAttempt(id: string, payload: RecordContactAttemptPayload): Promise<SupportCommandReceipt> {
+    const note = typeof payload?.note === 'string' ? payload.note.trim() : '';
+    const callback = payload?.outcome === 'CALLBACK_REQUESTED';
+    if (!isUuidV4(payload?.commandId) || !CONTACT_PARTIES.includes(payload.party) || !CONTACT_OUTCOMES.includes(payload.outcome)
+      || note.length > 500 || (callback ? !validDate(payload.callbackAt) : payload.callbackAt !== undefined)) {
+      invalid('Invalid contact attempt.');
+    }
+    const body = { commandId: payload.commandId, party: payload.party, outcome: payload.outcome,
+      ...(callback ? { callbackAt: new Date(payload.callbackAt!).toISOString() } : {}), ...(note ? { note } : {}) };
+    const response = await apiClient.post<unknown>(`/support/cases/${encodeURIComponent(assertId(id))}/contact-attempts`, body);
+    const envelope = unwrapEnvelope(response.data, 'Backend returned an invalid command receipt.');
+    return normalizeSupportReceipt(envelope.data, payload.commandId, envelope.meta);
+  },
+
+  /**
+   * C06: a party of a closed case asks again about it. The new case points back with parentCaseId. With a follow-up
+   * already open for this person, the server returns that one (`reused`) and makes nothing new.
+   */
+  async followUp(id: string, payload: FollowUpPayload): Promise<FollowUpResult> {
+    const caseId = assertId(id);
+    const reason = typeof payload?.reason === 'string' ? payload.reason.trim() : '';
+    const description = typeof payload?.description === 'string' ? payload.description.trim() : '';
+    if (!isUuidV4(payload?.commandId) || typeof payload.caseType !== 'string' || !payload.caseType
+      || reason.length < 10 || reason.length > 2000 || description.length > 5000) invalid('Invalid follow-up request.');
+    const response = await apiClient.post<unknown>(`/support/cases/mine/${encodeURIComponent(caseId)}/follow-up`, {
+      commandId: payload.commandId, caseType: payload.caseType, reason, ...(description ? { description } : {}),
+    });
+    const envelope = unwrapEnvelope(response.data, 'Backend returned an invalid follow-up response.');
+    const row = normalizeMine(envelope.data);
+    const reused = isRecord(envelope.data) && envelope.data.reused === true;
+    // A new or reused follow-up always points back at this case.
+    if (row.parentCaseId !== caseId) invalid('Backend returned a follow-up of another case.');
+    return { case: row, reused, replayed: isRecord(envelope.meta) && envelope.meta.replayed === true };
+  },
+
+  /**
+   * D01: hold the order's completion while something is checked. Nothing else changes: no cancel, no new technician,
+   * no change to payments. Releasing does not complete the order by itself.
+   */
+  async safetyPause(id: string, command: SupportCommandBase & { reason: string }): Promise<SupportCommandReceipt> {
+    assertCommandBase(command);
+    const reason = assertPublicText(command.reason, 10);
+    return postStaffCommand(`/support/cases/${encodeURIComponent(assertId(id))}/safety-pause`,
+      { commandId: command.commandId, expectedVersion: command.expectedVersion, reason });
+  },
+
+  async releaseSafetyPause(id: string, command: SupportCommandBase & { reason: string }): Promise<SupportCommandReceipt> {
+    assertCommandBase(command);
+    const reason = assertPublicText(command.reason, 10);
+    return postStaffCommand(`/support/cases/${encodeURIComponent(assertId(id))}/safety-pause/release`,
+      { commandId: command.commandId, expectedVersion: command.expectedVersion, reason });
+  },
+
+  /**
+   * D02: an Admin answers the manager's escalation on the same case. The case stays open with its owner; the answer
+   * comes back as a receipt only, so the caller reads the case again.
+   */
+  async respondAsAdmin(id: string, command: SupportCommandBase & { conclusion: AdminConclusion; note: string }): Promise<SupportCommandReceipt> {
+    assertCommandBase(command);
+    const note = typeof command.note === 'string' ? command.note.trim() : '';
+    if (!ADMIN_CONCLUSIONS.includes(command.conclusion) || note.length < 10 || note.length > 2000) invalid('Invalid admin response.');
+    return postStaffCommand(`/support/cases/${encodeURIComponent(assertId(id))}/admin-response`,
+      { commandId: command.commandId, expectedVersion: command.expectedVersion, conclusion: command.conclusion, note });
+  },
+
+  /** B01: expectedVersion is the proposal's version. */
+  async acceptRebookProposal(id: string, proposalId: string, command: SupportCommandBase): Promise<MySupportCommandResult> {
+    assertCommandBase(command);
+    const caseId = assertId(id);
+    return postMineCommand(
+      `/support/cases/mine/${encodeURIComponent(caseId)}/rebook-proposals/${encodeURIComponent(assertId(proposalId))}/accept`,
+      caseId, { commandId: command.commandId, expectedVersion: command.expectedVersion });
+  },
+
+  async declineRebookProposal(id: string, proposalId: string, command: SupportCommandBase & { note?: string }): Promise<MySupportCommandResult> {
+    assertCommandBase(command);
+    const caseId = assertId(id);
+    const note = typeof command.note === 'string' ? command.note.trim() : '';
+    if (note.length > 500) invalid('Invalid decline note.');
+    return postMineCommand(
+      `/support/cases/mine/${encodeURIComponent(caseId)}/rebook-proposals/${encodeURIComponent(assertId(proposalId))}/decline`,
+      caseId, { commandId: command.commandId, expectedVersion: command.expectedVersion, ...(note ? { note } : {}) });
   },
 
   async replacementOptions(id: string): Promise<ReplacementOptions> {
