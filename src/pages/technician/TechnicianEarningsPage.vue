@@ -4,11 +4,12 @@
 // the completed orders; the wallet balance stays one tap from the wallet.
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue';
 import { useRouter } from 'vue-router';
-import { ChevronLeft, ChevronRight, RefreshCw } from 'lucide-vue-next';
+import { ChevronLeft, ChevronRight, Navigation, RefreshCw } from 'lucide-vue-next';
 
 import { FhButton, FhMoney, FhPagination, FhSkeleton, FhStatusPill } from '../../components';
 import { technicianEarningsApi, type EarningsPayout, type EarningsSummary } from '../../api/technician-earnings.api';
 import type { PageResult } from '../../api/paging';
+import { ordersApi, type TravelStats } from '../../api/orders.api';
 import { usePagedList } from '../../composables/usePagedList';
 import { useCachedQuery } from '../../composables/useCachedQuery';
 import { queryKeys } from '../../lib/query-keys';
@@ -24,6 +25,7 @@ import {
 } from '../../utils/earnings-period';
 import { userFacingError } from '../../utils/user-facing-error';
 import { parseDayKey, vnDateString } from '../../utils/vn-time';
+import { formatDistance } from '../../utils/geo-route';
 
 const PAGE_SIZE = 20;
 const router = useRouter();
@@ -73,6 +75,26 @@ const {
 });
 const summary = computed(() => result.value?.summary ?? null);
 
+// PO 14/12/2026: distance driven to customers in the same period. "Tất cả" has no dates for the
+// server to total, and a failure just hides the line.
+const travelKey = computed(() => (period.value.from && period.value.to ? `${period.value.from}|${period.value.to}` : null));
+const travelRead = ref<{ key: string; stats: TravelStats } | null>(null);
+async function loadTravel() {
+  const key = travelKey.value;
+  const { from, to } = period.value;
+  if (!key || !from || !to) return;
+  try {
+    const stats = await ordersApi.getTravelStats({ from, to });
+    // The period changed while this was on the way: its answer belongs to another period.
+    if (key === travelKey.value) travelRead.value = { key, stats };
+  } catch {
+    if (key === travelKey.value) travelRead.value = null;
+  }
+}
+watch(travelKey, () => { void loadTravel(); }, { immediate: true });
+// A reading of another period is never shown while the new one loads.
+const travel = computed(() => (travelRead.value && travelRead.value.key === travelKey.value ? travelRead.value.stats : null));
+
 const {
   data: walletData,
   loading: walletLoading,
@@ -97,6 +119,7 @@ function step(delta: number) {
 function reload() {
   void load();
   void refetchWallet();
+  void loadTravel();
 }
 
 const emptyText = computed(() => {
@@ -288,6 +311,15 @@ onUnmounted(() => {
             <div v-else class="whitespace-nowrap" data-testid="earnings-order-value"><FhMoney :amount="summary.totalOrderValue" emphasis /></div>
           </div>
         </div>
+
+        <p
+          v-if="travel && travel.trips > 0"
+          class="px-5 py-3 border-t border-ink-100 flex items-center gap-2 text-sm font-semibold font-num text-brand-700 bg-brand-50/40"
+          data-testid="earnings-travel"
+        >
+          <Navigation :size="14" class="shrink-0" aria-hidden="true" />
+          Đã di chuyển {{ formatDistance(travel.distanceMeters) }} · {{ travel.trips }} chuyến
+        </p>
 
         <!-- Platform fees and withdrawals live in the wallet: one way there -->
         <button

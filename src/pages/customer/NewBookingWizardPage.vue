@@ -56,6 +56,7 @@ import { queryKeys } from '../../lib/query-keys';
 import { profileApi, type UserAddress } from '../../api/profile.api';
 import { bookingsApi } from '../../api/bookings.api';
 import { VISIT_DEVICE_LIMIT as MAX_VISIT_DEVICE_LIMIT, visitGroupsApi, type CreateVisitDto, type VisitDeviceInput } from '../../api/visit-groups.api';
+import { bookingPhotoUploadExpiry, renewExpiredBookingPhotos } from '../../utils/booking-photo-expiry';
 import { bookingDraftsApi, type BookingDraft, type BookingDraftSubmitRequest, type SafeDraftItem, type SafeDraftSnapshot } from '../../api/booking-drafts.api';
 import { catalogPricingApi } from '../../api/catalog-pricing.api';
 import { photosByAppliance, setAiVisitDraft, takeAiVisitDraft, type AiVisitDevice } from '../../composables/aiVisitDraft';
@@ -224,13 +225,15 @@ const userModifiedDescription = ref(false);
  * server has the feature on.
  */
 const visitEnabled = ref(false);
-// Keep the legacy creation cap until Backend advertises the coordinated release.
-const visitDeviceLimit = ref(3);
+// Same as mobile and the backend's VISIT_GROUP_DEVICE_LIMIT when the contact read fails or is malformed.
+const visitDeviceLimit = ref(MAX_VISIT_DEVICE_LIMIT);
 const visitGrouping = ref(false);
 interface BookingPhotoDraft {
   localId: number;
   previewUrl: string;
   uploadId: string | null;
+  /** When the server drops this upload if it is still not in a booking; unknown for photos from a saved draft. */
+  uploadExpiresAt?: number | null;
   /** Saved group photos may be re-edited after their original File is released. */
   file: File | null;
 }
@@ -1851,7 +1854,7 @@ onMounted(() => {
   visitGroupsApi.contact().then((contact) => {
     visitEnabled.value = contact.enabled;
     visitDeviceLimit.value = Number.isInteger(contact.deviceLimit) && contact.deviceLimit >= 1
-      && contact.deviceLimit <= MAX_VISIT_DEVICE_LIMIT ? contact.deviceLimit : 3;
+      && contact.deviceLimit <= MAX_VISIT_DEVICE_LIMIT ? contact.deviceLimit : MAX_VISIT_DEVICE_LIMIT;
     visitHotline.value = contact.hotline;
   }).catch(() => undefined).finally(() => {
     visitContactLoaded.value = true;
@@ -2019,7 +2022,10 @@ const handlePhotoFiles = async (files: File[]) => {
         const uploaded = await mediaApi.uploadBookingPhoto(file);
         if (isPhotoFlowDisposed.value) return;
         const currentPhoto = uploadedPhotos.value.find((item) => item.localId === photo.localId);
-        if (currentPhoto) currentPhoto.uploadId = uploaded.uploadId;
+        if (currentPhoto) {
+          currentPhoto.uploadId = uploaded.uploadId;
+          currentPhoto.uploadExpiresAt = bookingPhotoUploadExpiry();
+        }
       } catch (err) {
         console.error(`[NewBookingWizardPage] Upload booking photo failed for "${file.name}":`, err);
         const photoStillSelected = removePhotoByLocalId(photo.localId);
@@ -2458,6 +2464,29 @@ async function sendVisitConsultation() {
   }
 }
 
+/** Uploads again the photos whose upload has expired (current device and saved devices); false when one cannot be. */
+async function renewExpiredPhotosBeforeSend(): Promise<boolean> {
+  try {
+    const current = await renewExpiredBookingPhotos(uploadedPhotos.value, (file) => mediaApi.uploadBookingPhoto(file));
+    let missingFile = current.missingFile;
+    for (const device of extraDevices.value) {
+      const saved = await renewExpiredBookingPhotos(device.photos, (file) => mediaApi.uploadBookingPhoto(file));
+      missingFile ||= saved.missingFile;
+      if (saved.renamed.size && device.input.photoUploadIds) {
+        device.input = { ...device.input, photoUploadIds: device.input.photoUploadIds.map((id) => saved.renamed.get(id) ?? id) };
+      }
+    }
+    if (missingFile) {
+      toast.warning('Có ảnh đã tải lên quá 2 giờ và hết hạn. Vui lòng xoá rồi chọn lại ảnh đó.');
+      return false;
+    }
+    return true;
+  } catch {
+    toast.error('Chưa tải lại được ảnh đã hết hạn. Vui lòng thử lại.');
+    return false;
+  }
+}
+
 async function createAndFindTech() {
   if (inspectionBlocksSubmit.value) {
     toast.warning(inspectionPolicyFailed.value ? 'Chưa tải được phí kiểm tra. Bấm Thử lại rồi gửi yêu cầu.' : 'Vui lòng đọc và đồng ý phí kiểm tra trước khi gửi yêu cầu.');
@@ -2468,6 +2497,7 @@ async function createAndFindTech() {
     step.value = 1;
     return;
   }
+  if (!uploadingPhoto.value && !(await renewExpiredPhotosBeforeSend())) return;
   if (onlySavedDeviceFallback.value) {
     if (!restoreOnlySavedDeviceAsSingleBooking()) {
       toast.warning('Dịch vụ của thiết bị đã lưu không còn khả dụng. Hãy chọn lại dịch vụ.');

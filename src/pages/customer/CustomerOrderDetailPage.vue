@@ -43,7 +43,9 @@ import type { FundedReservation, FundedTerminalReceipt } from '../../api/funded-
 import type { VoucherCheckoutPreview } from '../../api/vouchers.api';
 import { userFacingError } from '../../utils/user-facing-error';
 import { pendingPaymentCashNotice } from '../../utils/pending-payment-cash-notice';
+import { recoverVoucherHold } from '../../utils/voucher-hold-recovery';
 import { canDecideOfficialQuotation } from '../../utils/quotation-decision';
+import { extraCostPriceLabel, extraCostScopeText, legacyPartSourceLabel } from '../../utils/extra-cost-label';
 import { reviewsApi, type Review } from '../../api/reviews.api';
 import { useChatStore } from '../../stores/chat.store';
 import OrderComplaintPanel from '../../components/customer/OrderComplaintPanel.vue';
@@ -55,6 +57,8 @@ import WarrantyClaimLink from '../../components/customer/WarrantyClaimLink.vue';
 import WarrantyClaimModal, { type ClaimableCoverage } from '../../components/customer/WarrantyClaimModal.vue';
 import CustomerDelayNoticeCard from '../../components/customer/CustomerDelayNoticeCard.vue';
 import LiveArrivalCard from '../../components/customer/LiveArrivalCard.vue';
+import ArrivalCheckInMap from '../../components/customer/ArrivalCheckInMap.vue';
+import TravelRouteSection from '../../components/common/TravelRouteSection.vue';
 import { getServiceArtworkUrl } from '../../utils/service-presentation';
 import { isOpenClaim } from '../../utils/warranty-claim';
 import { vnDateString, vnDateTimeString, vnTimeString } from '../../utils/vn-time';
@@ -353,6 +357,14 @@ const showLiveArrival = computed(() =>
   && !order.value.arrivalVerified,
 );
 
+// As on Mobile: once the technician has checked in and until the repair starts, the customer sees where the check-in happened.
+const showArrivalCheckIn = computed(() =>
+  !workStopped.value
+  && !!order.value?.arrivalCheckIn
+  && order.value.arrivalVerified === true
+  && String(order.value.status).toUpperCase() === 'EN_ROUTE',
+);
+
 // PO 18/10/2026: the technician's position arrives live over the socket and
 // moves the marker directly; the order is read every 15 s only while the socket
 // is down.
@@ -375,6 +387,17 @@ const startTrackingPoll = () => {
 const stopLiveLocation = onOrderLocation(orderId, (event) => {
   if (!order.value || workStopped.value) return;
   order.value.technicianLocation = { ...(order.value.technicianLocation ?? {}), lat: event.lat, lng: event.lng, updatedAt: event.updatedAt } as typeof order.value.technicianLocation;
+  // An older server sends no ETA fields: keep the ETA from the last order read.
+  if (event.etaSeconds !== undefined) {
+    order.value.eta = typeof event.etaSeconds === 'number' && Number.isFinite(event.etaSeconds)
+      ? {
+        seconds: event.etaSeconds,
+        distanceMeters: typeof event.remainingMeters === 'number' && Number.isFinite(event.remainingMeters) ? event.remainingMeters : null,
+        source: event.etaSource === 'maptiler' ? 'maptiler' : 'estimate',
+        updatedAt: event.updatedAt ?? '',
+      }
+      : null;
+  }
 });
 
 watch(() => [order.value?.status, workStopped.value] as const, ([status, stopped]) => {
@@ -775,7 +798,8 @@ const handleConfirmCashPayment = async () => {
       };
     }
   } catch (err) {
-    actionMessage.value = { type: 'error', text: userFacingError(err, 'Chưa xác nhận được tiền mặt. Vui lòng thử lại.') };
+    const holdMessage = await recoverVoucherHold(err, queryClient, auth.user?.id, order.value?.id);
+    actionMessage.value = { type: 'error', text: holdMessage ?? userFacingError(err, 'Chưa xác nhận được tiền mặt. Vui lòng thử lại.') };
   } finally {
     actionLoading.value = false;
   }
@@ -875,7 +899,8 @@ async function confirmZeroCheckout() {
     await loadOrder(true);
     actionMessage.value = { type: 'success', text: 'Máy chủ đã xác nhận tất toán voucher với số tiền khách hàng cần trả là 0 ₫.' };
   } catch (err) {
-    actionMessage.value = { type: 'error', text: userFacingError(err, 'Máy chủ chưa xác nhận được tất toán 0 ₫. Voucher vẫn giữ chỗ đến khi hết hạn; chưa ghi nhận thanh toán.') };
+    const holdMessage = await recoverVoucherHold(err, queryClient, auth.user?.id, order.value?.id);
+    actionMessage.value = { type: 'error', text: holdMessage ?? userFacingError(err, 'Máy chủ chưa xác nhận được tất toán 0 ₫. Voucher vẫn giữ chỗ đến khi hết hạn; chưa ghi nhận thanh toán.') };
   } finally {
     actionLoading.value = false;
   }
@@ -957,6 +982,7 @@ async function createCashIntent() {
     await refreshCashIntent();
     const pendingNotice = pendingPaymentCashNotice(error);
     const text = pendingNotice
+      ?? await recoverVoucherHold(error, queryClient, auth.user?.id, order.value?.id)
       ?? userFacingError(error, 'Chưa tạo được yêu cầu tiền mặt. Hãy kiểm tra trạng thái trước khi thử lại.');
     actionMessage.value = { type: 'error', text };
     if (showPaymentModal.value) paymentDialogError.value = text;
@@ -1005,7 +1031,8 @@ const payWithWallet = async () => {
     if (held) clearFundedVoucher();
     await loadOrder(true);
   } catch (err) {
-    actionMessage.value = { type: 'error', text: userFacingError(err, 'Chưa thanh toán được bằng ví.') };
+    const holdMessage = await recoverVoucherHold(err, queryClient, auth.user?.id, order.value?.id);
+    actionMessage.value = { type: 'error', text: holdMessage ?? userFacingError(err, 'Chưa thanh toán được bằng ví.') };
   } finally {
     walletPaying.value = false;
   }
@@ -1026,7 +1053,8 @@ const confirmPayment = async () => {
       : await ordersApi.createVnpayUrl(invoice.value.id);
     window.location.href = paymentUrl;
   } catch (err) {
-    actionMessage.value = { type: 'error', text: userFacingError(err, 'Chưa mở được trang thanh toán VNPay. Vui lòng thử lại.') };
+    const holdMessage = await recoverVoucherHold(err, queryClient, auth.user?.id, order.value?.id);
+    actionMessage.value = { type: 'error', text: holdMessage ?? userFacingError(err, 'Chưa mở được trang thanh toán VNPay. Vui lòng thử lại.') };
     actionLoading.value = false;
   }
 };
@@ -1389,6 +1417,19 @@ const parsedReview = computed(() => {
         @expand="showTrackingModal = true"
         @chat="handleChatWithTech"
       />
+      <ArrivalCheckInMap
+        v-if="showArrivalCheckIn && order.arrivalCheckIn"
+        class="order-0 lg:col-start-1"
+        :destination="order.destination ?? null"
+        :check-in="order.arrivalCheckIn"
+        :radius-meters="order.geofenceRadiusMeters"
+      />
+      <TravelRouteSection
+        v-if="order.travelSummary"
+        class="order-0 lg:col-start-1"
+        :order="order"
+        role="customer"
+      />
       <!-- 1. Summary: what, where, when, who -->
       <section class="overflow-hidden order-0 lg:col-start-1 rounded-2xl bg-white border border-ink-200/75 shadow-(--shadow-e1) animate-slide-up-delay-1">
         <div class="relative overflow-hidden border-b border-ink-100/80 bg-gradient-to-r from-white via-white to-brand-50/85 px-5 py-4 sm:px-6 sm:py-5">
@@ -1696,8 +1737,9 @@ const parsedReview = computed(() => {
               <span class="min-w-0 text-ink-700">
                 {{ item.description }}
                 <span class="text-ink-500 font-num whitespace-nowrap">· {{ item.quantity }} × <FhMoney :amount="item.unitPrice" /></span>
-                <span v-if="item.partSource === 'external'" class="ml-1 text-xs font-medium text-warning-800 whitespace-nowrap">Linh kiện ngoài</span>
-                <span v-else-if="item.partSource === 'fixhome'" class="ml-1 text-xs font-medium text-brand-700 whitespace-nowrap">Linh kiện FixHome</span>
+                <span v-if="extraCostPriceLabel(item)" data-testid="extra-cost-price-source" class="ml-1 text-xs font-medium text-brand-700 whitespace-nowrap">{{ extraCostPriceLabel(item) }}</span>
+                <span v-else-if="legacyPartSourceLabel(item)" class="ml-1 text-xs font-medium text-warning-800 whitespace-nowrap">{{ legacyPartSourceLabel(item) }}</span>
+                <span v-if="extraCostScopeText(item)" class="block text-xs text-ink-500 text-pretty">{{ extraCostScopeText(item) }}</span>
               </span>
               <span class="font-num text-ink-900 whitespace-nowrap"><FhMoney :amount="item.lineTotal" /></span>
             </li>
@@ -2044,8 +2086,8 @@ const parsedReview = computed(() => {
                         <li v-for="item in cost.items" :key="item.id" class="flex items-center justify-between gap-3">
                           <span class="min-w-0">
                             {{ item.description }} <span class="font-num whitespace-nowrap">· {{ item.quantity }} × <FhMoney :amount="item.unitPrice" /></span>
-                            <span v-if="item.partSource === 'external'" class="whitespace-nowrap"> · Linh kiện ngoài</span>
-                            <span v-else-if="item.partSource === 'fixhome'" class="whitespace-nowrap"> · Linh kiện FixHome</span>
+                            <span v-if="extraCostPriceLabel(item)" class="whitespace-nowrap"> · {{ extraCostPriceLabel(item) }}</span>
+                            <span v-else-if="legacyPartSourceLabel(item)" class="whitespace-nowrap"> · {{ legacyPartSourceLabel(item) }}</span>
                           </span>
                           <span class="font-num whitespace-nowrap"><FhMoney :amount="item.lineTotal" /></span>
                         </li>

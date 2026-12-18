@@ -11,6 +11,8 @@ import {
   Check,
   Plus,
   ShieldCheck,
+  Clock,
+  List,
 } from 'lucide-vue-next';
 import {
   FhBackLink,
@@ -20,9 +22,11 @@ import {
   TechnicianProfileModal,
 } from '../../components';
 import TechnicianRadarLoader from '../../components/customer/TechnicianRadarLoader.vue';
+import NearbyTechniciansMap from '../../components/customer/NearbyTechniciansMap.vue';
 import { bookingsApi, type TechnicianCandidate, type CandidateEmptyReason } from '../../api/bookings.api';
 import { visitGroupsApi } from '../../api/visit-groups.api';
 import { hasRating, ratingLabel } from '../../utils/formatters';
+import { formatDuration } from '../../utils/geo-route';
 
 const route = useRoute();
 // Set by "Đặt lại thợ" when the former technician is not free for the chosen session.
@@ -44,7 +48,19 @@ const sending = ref(false);
 const sendError = ref('');
 const candidates = ref<TechnicianCandidate[]>([]);
 const emptyReason = ref<CandidateEmptyReason | null>(null);
+const customerLocation = ref<{ lat: number; lng: number } | null>(null);
 let latestLoadId = 0;
+
+// PO 14/12/2026, as on Mobile: a map of technicians near the address, for one device only; the list always stays.
+const viewMode = ref<'list' | 'map'>('list');
+const nearbyMapFailed = ref(false);
+const showMapToggle = computed(() => !isVisit && !nearbyMapFailed.value && candidates.value.some(c => !!c.approxLocation));
+const onNearbyMapFailed = () => {
+  nearbyMapFailed.value = true;
+  viewMode.value = 'list';
+};
+const etaLabel = (tech: TechnicianCandidate) =>
+  tech.etaSeconds != null && Number.isFinite(tech.etaSeconds) && tech.etaSeconds >= 0 ? `khoảng ${formatDuration(tech.etaSeconds)}` : null;
 
 // A visit reads the same reasons as one booking (bug 41); only the words naming it differ.
 const requestWord = isVisit ? 'lượt sửa' : 'yêu cầu';
@@ -171,6 +187,7 @@ const loadCandidates = async () => {
     }
     if (pageUnmounted || loadId !== latestLoadId) return;
     candidates.value = result.candidates;
+    customerLocation.value = result.customerLocation ?? null;
     emptyReason.value = result.candidates.length ? null : result.emptyReason;
     // The customer may choose one or two technicians; selection order is invitation priority.
     selectedIds.value = [];
@@ -385,7 +402,7 @@ const selectedTechs = computed(() => {
     <!-- Candidates Section -->
     <div v-else class="space-y-3 animate-slide-up-delay-2">
       <!-- Filter / Sort Toolbar (Only when multiple candidates) -->
-      <div v-if="candidates.length > 1" class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-1">
+      <div v-if="candidates.length > 1 && viewMode === 'list'" class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-1">
         <span class="text-xs font-semibold text-ink-500 uppercase tracking-wider">
           {{ candidates.length }} kỹ thuật viên phù hợp
         </span>
@@ -403,7 +420,47 @@ const selectedTechs = computed(() => {
         </div>
       </div>
 
+      <div
+        v-if="showMapToggle"
+        class="grid grid-cols-2 gap-1 rounded-xl border border-ink-200/90 bg-white p-1"
+        role="group"
+        aria-label="Cách xem thợ"
+      >
+        <button
+          v-for="mode in (['list', 'map'] as const)"
+          :key="mode"
+          type="button"
+          :data-testid="`candidates-toggle-${mode}`"
+          :aria-pressed="viewMode === mode"
+          class="inline-flex items-center justify-center gap-1.5 h-9 rounded-lg text-sm font-semibold cursor-pointer transition-colors"
+          :class="viewMode === mode ? 'bg-brand-50 text-brand-700' : 'text-ink-600 hover:bg-ink-50'"
+          @click="viewMode = mode"
+        >
+          <List v-if="mode === 'list'" :size="15" aria-hidden="true" />
+          <MapPin v-else :size="15" aria-hidden="true" />
+          <span class="font-num">{{ mode === 'list' ? `Danh sách (${candidates.length})` : 'Bản đồ gần bạn' }}</span>
+        </button>
+      </div>
+      <p
+        v-if="nearbyMapFailed && !isVisit"
+        data-testid="nearby-map-unavailable"
+        class="rounded-xl bg-ink-50/80 border border-ink-200/80 px-3 py-2.5 text-xs sm:text-sm text-ink-600 text-pretty"
+      >
+        Chưa hiển thị được bản đồ. Bạn vẫn chọn được thợ ở danh sách bên dưới.
+      </p>
+
+      <NearbyTechniciansMap
+        v-if="showMapToggle && viewMode === 'map'"
+        :candidates="candidates"
+        :customer-location="customerLocation"
+        :selected-ids="selectedIds"
+        @pick="toggleSelect"
+        @open-details="openProfileModal"
+        @failed="onNearbyMapFailed"
+      />
+
       <!-- Candidate Cards (Compact height, direct profile trigger on name/avatar) -->
+      <template v-if="viewMode === 'list' || !showMapToggle">
       <div
         v-for="tech in sortedCandidates"
         :key="tech.id"
@@ -497,6 +554,13 @@ const selectedTechs = computed(() => {
                       <span>Cách {{ tech.distanceKm }} km</span>
                     </span>
                   </template>
+                  <template v-if="!isVisit && etaLabel(tech)">
+                    <span class="text-ink-300" aria-hidden="true">·</span>
+                    <span class="flex items-center gap-1 whitespace-nowrap font-num font-semibold text-brand-700" data-testid="candidate-eta">
+                      <Clock :size="11" class="shrink-0" aria-hidden="true" />
+                      <span>{{ etaLabel(tech) }}</span>
+                    </span>
+                  </template>
                 </div>
               </div>
             </button>
@@ -537,6 +601,7 @@ const selectedTechs = computed(() => {
           </span>
         </div>
       </div>
+      </template>
     </div>
 
     <!-- Technician Profile Modal -->

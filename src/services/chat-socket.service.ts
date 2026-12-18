@@ -84,6 +84,11 @@ export interface OrderLocationEvent {
   lat: number;
   lng: number;
   updatedAt: string | null;
+  /** Missing from an older server; null until the server has worked out an ETA. */
+  etaSeconds?: number | null;
+  remainingMeters?: number | null;
+  /** 'estimate' is a straight-line guess used when MapTiler could not answer. */
+  etaSource?: 'maptiler' | 'estimate' | null;
 }
 
 /** The technician moved on the way to a warranty visit; only the customer gets it. */

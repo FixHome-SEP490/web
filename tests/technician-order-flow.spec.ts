@@ -161,7 +161,7 @@ describe('Technician Order Receiving & Execution Workspace', () => {
     expect(form.text()).toContain('*');
     await form.findAll('button').find(button => button.text().includes('Gửi cho khách duyệt'))!.trigger('click');
     await flushPromises();
-    expect(form.get('[data-testid="additional-cost-reason-error"]').text()).toContain('Vui lòng ghi lý do phát sinh.');
+    expect(form.get('[data-testid="additional-cost-reason-error"]').text()).toContain('Nhập lý do phát sinh để khách hàng hiểu vì sao cần thêm chi phí.');
     expect(reason.attributes('aria-invalid')).toBe('true');
     expect(document.activeElement).toBe(reason.element);
     expect(mockPost).not.toHaveBeenCalled();
@@ -184,8 +184,8 @@ describe('Technician Order Receiving & Execution Workspace', () => {
     for (let n = 0; n < 3; n++) {
       await wrapper.get('[data-testid="repair-additional-quote"]').trigger('click');
       await wrapper.get('[data-testid="additional-cost-form"] textarea').setValue('Cần sửa thêm');
-      await wrapper.get('[data-testid="additional-cost-form"] input[aria-label="Mô tả công việc phát sinh"]').setValue('Công phát sinh');
-      await wrapper.get('[data-testid="additional-cost-form"] input[aria-label="Đơn giá"]').setValue(50000);
+      await wrapper.get('[data-testid="additional-cost-form"] input[aria-label="Nội dung công việc"]').setValue('Công phát sinh');
+      await wrapper.get('[data-testid="additional-cost-form"] input[aria-label="Đơn giá"]').setValue('50000');
       await wrapper.findAll('button').find(b => b.text().includes('Gửi cho khách duyệt'))!.trigger('click');
       await flushPromises();
     }
