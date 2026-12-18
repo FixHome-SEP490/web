@@ -29,6 +29,7 @@ import TechnicianReplacementPanel from '../../components/console/TechnicianRepla
 import RebookProposalPanel from '../../components/console/RebookProposalPanel.vue';
 import ContactAttemptsPanel from '../../components/console/ContactAttemptsPanel.vue';
 import SafetyPausePanel from '../../components/console/SafetyPausePanel.vue';
+import AdminResponsePanel from '../../components/console/AdminResponsePanel.vue';
 import GroupStopIncidentsPanel from '../../components/console/GroupStopIncidentsPanel.vue';
 import StoppedWorkFinancePanel from '../../components/console/StoppedWorkFinancePanel.vue';
 import ConsolePageHeader from '../../components/console/ConsolePageHeader.vue';
@@ -423,6 +424,18 @@ const contactAvailable = ref<boolean | null>(null);
 watch(() => supportCase.value?.id, () => { contactAvailable.value = null; });
 const hasRebookConsent = computed(() => !!workbench.value && (!!workbench.value.rebookProposal || workbench.value.canProposeRebook
   || workbench.value.canWithdrawProposal || workbench.value.canCloseRebook));
+/** D02: an Admin with support:admin_respond answers an escalated case that is still open. */
+const canAdminRespond = computed(() => auth.hasPermission('support:admin_respond')
+  && supportCase.value?.status === 'in_review' && supportCase.value.resolutionCode === 'escalate_admin'
+  && Number.isSafeInteger(supportCase.value.workflowVersion));
+async function onAdminResponded(message: string) {
+  const id = supportCase.value?.id;
+  if (!id) return;
+  conflictNotice.value = '';
+  // The answer comes back as a receipt only: read the case again.
+  await loadCase(id, false, true);
+  if (supportCase.value?.id === id && caseId.value === id) successMessage.value = message;
+}
 const nextStepCta = computed<'claim' | 'resolve' | 'replacement' | 'escalate' | 'contact' | 'rebook' | null>(() => {
   const action = workbench.value?.nextAction;
   if (action === 'CLAIM') return canClaim.value ? 'claim' : null;
@@ -436,6 +449,13 @@ const nextStepCta = computed<'claim' | 'resolve' | 'replacement' | 'escalate' | 
   if (action === 'CONTACT_AFTER_DECLINE') return canReadChat.value && contactAvailable.value === true ? 'contact'
     : hasRebookConsent.value ? 'rebook' : null;
   if (action === 'FOLLOW_UP_REBOOK' || action === 'CONFIRM_AND_CLOSE') return workbench.value?.canCloseRebook ? 'rebook' : null;
+  // D02: after the Admin's answer the owner closes the case with the command that fits its type.
+  if (action === 'ADMIN_RESPONDED') {
+    if (workbench.value?.canCloseRebook) return 'rebook';
+    if (showReplacementPanel.value) return 'replacement';
+    if (canResolveNormally.value) return 'resolve';
+    return canEscalateIncident.value ? 'escalate' : null;
+  }
   return null;
 });
 const nextStepLinkClass = 'inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-brand-600 px-4 font-medium text-white hover:bg-brand-700 focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2 sm:w-auto';
@@ -981,7 +1001,7 @@ watch([caseId, principal], ([id]) => {
             <a v-else-if="nextStepCta === 'resolve'" href="#case-resolve" data-testid="next-step-resolve" :class="nextStepLinkClass">Ghi nhận kết quả</a>
             <a v-else-if="nextStepCta === 'replacement'" href="#case-replacement" data-testid="next-step-replacement" :class="nextStepLinkClass">Xem phương án dừng sửa / đổi thợ</a>
             <a v-else-if="nextStepCta === 'escalate'" href="#case-escalate" data-testid="next-step-escalate" :class="nextStepLinkClass">Chuyển quản trị viên</a>
-            <a v-else-if="nextStepCta === 'rebook'" href="#case-rebook" data-testid="next-step-rebook" :class="nextStepLinkClass">{{ workbench?.nextAction === 'CONFIRM_AND_CLOSE' ? 'Xác nhận và đóng hồ sơ' : 'Xem phương án đặt lại' }}</a>
+            <a v-else-if="nextStepCta === 'rebook'" href="#case-rebook" data-testid="next-step-rebook" :class="nextStepLinkClass">{{ workbench?.nextAction === 'CONFIRM_AND_CLOSE' || workbench?.nextAction === 'ADMIN_RESPONDED' ? 'Xác nhận và đóng hồ sơ' : 'Xem phương án đặt lại' }}</a>
             <a v-else-if="nextStepCta === 'contact'" href="#case-contact" data-testid="next-step-contact" :class="nextStepLinkClass" @click="contactPanel?.focusChannel('customer')">Nhắn khách hàng</a>
           </template>
         </SupportWorkbenchPanel>
@@ -1016,6 +1036,16 @@ watch([caseId, principal], ([id]) => {
           {{ successMessage }}
         </div>
       </Transition>
+
+      <AdminResponsePanel
+        v-if="canAdminRespond"
+        :key="`admin-response-${supportCase.id}`"
+        :case-id="supportCase.id"
+        :workflow-version="supportCase.workflowVersion!"
+        :disabled="loading || resolutionNeedsReload"
+        @conflict="onWriteConflict(supportCase.id)"
+        @done="onAdminResponded"
+      />
 
       <!-- B7, below the page's own alerts so a chat error never comes before them: "Liên hệ", the manager's threads with the customer and the technician of this case -->
       <SupportCaseContactPanel

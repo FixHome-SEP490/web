@@ -533,6 +533,89 @@ describe('SupportDetailPage for a complaint', () => {
     wrapper.unmount();
   });
 
+  describe('D02 Admin response', () => {
+    const escalated = (changes: Record<string, unknown> = {}) => baseCase({ status: 'in_review', assignedManagerId: 'sm-1', workflowVersion: 6,
+      resolutionCode: 'escalate_admin', resolutionExecutionKind: 'ESCALATED_ADMIN', needsManualAction: true, nextActor: 'admin', ...changes });
+    const asAdmin = (permissions = ['support:read_all', 'support:admin_respond']) => {
+      useAuthStore().user!.role = UserRole.ADMIN;
+      useAuthStore().user!.permissions = permissions;
+    };
+    const answer = async (wrapper: Awaited<ReturnType<typeof mountPage>>) => {
+      await wrapper.get('[data-testid="admin-conclusion-SUPPORT_MANAGER_PLAN"]').setValue(true);
+      await wrapper.get('[data-testid="admin-response-note"]').setValue('Đồng ý với hướng xử lý, chốt theo đề xuất của SM.');
+      await wrapper.get('[data-testid="admin-response-form"]').trigger('submit');
+      await flushPromises();
+      const confirm = Array.from(document.body.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Trả kết quả' && b.closest('[role="dialog"]'));
+      confirm!.click();
+      await flushPromises();
+    };
+
+    it('an Admin with support:admin_respond answers, then the case is read again', async () => {
+      asAdmin();
+      const wrapper = await mountPage(escalated());
+      expect(wrapper.text()).toContain('Đồng ý hướng xử lý của quản lý');
+      apiClientMock.post.mockImplementationOnce(async (_url: string, body: { commandId: string }) => ({ data: { success: true, statusCode: 201, message: 'OK',
+        data: { receipt: { commandId: body.commandId, kind: 'ADMIN_RESPONDED', caseId: 'case-1', outcome: 'RESPONDED', caseVersion: 7,
+          at: '2026-12-18T10:00:00.000Z', responseId: 'r-1' } }, meta: { replayed: false } } }));
+      const reads = apiClientMock.get.mock.calls.length;
+      apiClientMock.get.mockResolvedValueOnce(envelope(escalated({ resolutionCode: 'admin_responded', workflowVersion: 7, nextActor: 'service_manager',
+        resolutionExecutionKind: 'NOT_RECORDED' })));
+      await answer(wrapper);
+      const [url, body] = apiClientMock.post.mock.calls[0];
+      expect(url).toBe('/support/cases/case-1/admin-response');
+      expect(body).toMatchObject({ expectedVersion: 6, conclusion: 'SUPPORT_MANAGER_PLAN', note: 'Đồng ý với hướng xử lý, chốt theo đề xuất của SM.' });
+      expect(apiClientMock.get.mock.calls.length).toBeGreaterThan(reads);
+      expect(wrapper.find('[data-testid="admin-response-form"]').exists()).toBe(false);
+      expect(wrapper.text()).toContain('Đã trả kết quả cho quản lý dịch vụ');
+    });
+
+    it('no form for a manager without support:admin_respond, nor when the case is not escalated', async () => {
+      // The web's hasPermission grants every permission to the ADMIN role; the server checks the real grant (403).
+      expect((await mountPage(escalated())).find('[data-testid="admin-response-form"]').exists()).toBe(false);
+      asAdmin();
+      expect((await mountPage(escalated({ resolutionCode: 'admin_responded' }))).find('[data-testid="admin-response-form"]').exists()).toBe(false);
+      expect((await mountPage(escalated({ status: 'resolved' }))).find('[data-testid="admin-response-form"]').exists()).toBe(false);
+    });
+
+    it('403 from the server: says the account has no right to answer', async () => {
+      asAdmin();
+      const wrapper = await mountPage(escalated());
+      apiClientMock.post.mockRejectedValueOnce({ response: { status: 403, data: { error: { code: 'FORBIDDEN' } } } });
+      await answer(wrapper);
+      expect(wrapper.get('[data-testid="admin-response-error"]').text()).toContain('không có quyền');
+    });
+
+    it.each(['SUPPORT_CASE_VERSION_CHANGED', 'SUPPORT_ACTION_UNAVAILABLE'])('409 %s: notice and a fresh read, no second send', async code => {
+      asAdmin();
+      const wrapper = await mountPage(escalated());
+      apiClientMock.post.mockRejectedValueOnce({ response: { status: 409, data: { error: { code } } } });
+      apiClientMock.get.mockResolvedValueOnce(envelope(escalated({ resolutionCode: 'admin_responded', workflowVersion: 7 })));
+      await answer(wrapper);
+      expect(wrapper.get('[data-testid="case-conflict-notice"]').text()).toContain('Hồ sơ vừa được cập nhật');
+      expect(apiClientMock.post).toHaveBeenCalledTimes(1);
+    });
+
+    it('409 SUPPORT_COMMAND_REUSED asks to change the content', async () => {
+      asAdmin();
+      const wrapper = await mountPage(escalated());
+      apiClientMock.post.mockRejectedValueOnce({ response: { status: 409, data: { error: { code: 'SUPPORT_COMMAND_REUSED' } } } });
+      await answer(wrapper);
+      expect(wrapper.get('[data-testid="admin-response-error"]').text()).toContain('Sửa nội dung');
+    });
+
+    it('the manager sees the answer and closes with the fitting command', async () => {
+      adviceSpy = vi.spyOn(supportCasesApi, 'getWorkbench').mockImplementation(async row => ({ ...serverAdvice(row),
+        nextAction: 'ADMIN_RESPONDED', canEscalate: true,
+        adminResponse: { conclusion: 'REJECT_REQUEST', note: 'Không đủ căn cứ, từ chối yêu cầu.', respondedAt: '2026-12-18T10:00:00.000Z', adminName: 'Admin B' } }));
+      const wrapper = await mountPage(claimedCase({ resolutionCode: 'admin_responded' }), { advise: false });
+      const block = wrapper.get('[data-testid="admin-response"]');
+      expect(block.text()).toContain('Admin đã trả kết quả: Từ chối yêu cầu');
+      expect(block.text()).toContain('Không đủ căn cứ, từ chối yêu cầu.');
+      expect(block.text()).toContain('Admin B');
+      expect(wrapper.find('[data-testid="next-step-resolve"]').exists()).toBe(true);
+    });
+  });
+
   it('does not offer manager operations without support resolve permission', async () => {
     useAuthStore().user!.permissions = ['support:read_all'];
     const wrapper = await mountPage();

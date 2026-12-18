@@ -189,6 +189,17 @@ export interface SupportContactAttempt {
   recordedAt: string;
 }
 
+export const ADMIN_CONCLUSIONS = ['SUPPORT_MANAGER_PLAN', 'REJECT_REQUEST', 'NEED_MORE_INFO'] as const;
+export type AdminConclusion = typeof ADMIN_CONCLUSIONS[number];
+
+/** D02 (Backend dc52e63): the Admin's answer to the latest escalation. Internal to the manager and the Admin. */
+export interface SupportAdminResponse {
+  conclusion: AdminConclusion;
+  note: string;
+  respondedAt: string;
+  adminName: string | null;
+}
+
 /** D01 (Backend 88d827f): the order's completion is held while this pause is in force. Internal to staff. */
 export interface SupportSafetyPause {
   id: string;
@@ -330,7 +341,7 @@ export interface FollowUpResult {
 const NEXT_ACTIONS = ['CLAIM', 'REVIEW', 'CONTACT_CUSTOMER', 'CHECK_REPLACEMENT', 'ESCALATE',
   'ADMIN_REVIEW', 'TRACK_REBOOK', 'CLOSED', 'READ_ONLY',
   // Phase 2 rebook with the customer's consent (contract §1.5).
-  'WAIT_CUSTOMER_DECISION', 'CONTACT_AFTER_DECLINE', 'FOLLOW_UP_REBOOK', 'CONFIRM_AND_CLOSE'] as const;
+  'WAIT_CUSTOMER_DECISION', 'CONTACT_AFTER_DECLINE', 'FOLLOW_UP_REBOOK', 'CONFIRM_AND_CLOSE', 'ADMIN_RESPONDED'] as const;
 const STOP_STATES = ['NONE', 'RECORDED', 'STOPPED', 'UNVERIFIED'] as const;
 const REBOOK_STATES = ['NOT_APPLICABLE', 'AWAITING_CUSTOMER', 'CONFIRMED', 'UNAVAILABLE'] as const;
 
@@ -367,6 +378,8 @@ export interface SupportWorkbench {
   safetyPause: SupportSafetyPause | null;
   canSafetyPause: boolean;
   canReleaseSafetyPause: boolean;
+  /** D02: the Admin's answer to the latest escalation, or null. */
+  adminResponse: SupportAdminResponse | null;
   rebook: {
     state: typeof REBOOK_STATES[number];
     targetServiceOrderId: string | null;
@@ -942,6 +955,7 @@ function normalizeWorkbench(payload: unknown, row: SupportCaseDetail): SupportWo
     ...workbenchRebookConsent(payload),
     ...workbenchContacts(payload),
     ...workbenchSafetyPause(payload),
+    adminResponse: readAdminResponse(payload.adminResponse),
     rebook: { state, bookingId, visitGroupId, status, targetServiceOrderId },
   };
 }
@@ -977,6 +991,16 @@ function workbenchContacts(payload: Record<string, unknown>) {
   }
   const nextCallbackAt = validDate(payload.nextCallbackAt) ? payload.nextCallbackAt : null;
   return { contactAttempts, nextCallbackAt, callbackOverdue: !!nextCallbackAt && payload.callbackOverdue === true };
+}
+
+/** D02: an answer this build cannot read is left out rather than shown half. */
+function readAdminResponse(raw: unknown): SupportAdminResponse | null {
+  if (!isRecord(raw) || !(ADMIN_CONCLUSIONS as readonly unknown[]).includes(raw.conclusion)
+    || typeof raw.note !== 'string' || !validDate(raw.respondedAt)) return null;
+  return {
+    conclusion: raw.conclusion as AdminConclusion, note: raw.note.trim(), respondedAt: raw.respondedAt,
+    adminName: typeof raw.adminName === 'string' && raw.adminName.trim() ? raw.adminName.trim() : null,
+  };
 }
 
 /** D01: a pause this build cannot read is treated as none, and then no release is offered either. */
@@ -1332,6 +1356,18 @@ export const supportCasesApi = {
     const reason = assertPublicText(command.reason, 10);
     return postStaffCommand(`/support/cases/${encodeURIComponent(assertId(id))}/safety-pause/release`,
       { commandId: command.commandId, expectedVersion: command.expectedVersion, reason });
+  },
+
+  /**
+   * D02: an Admin answers the manager's escalation on the same case. The case stays open with its owner; the answer
+   * comes back as a receipt only, so the caller reads the case again.
+   */
+  async respondAsAdmin(id: string, command: SupportCommandBase & { conclusion: AdminConclusion; note: string }): Promise<SupportCommandReceipt> {
+    assertCommandBase(command);
+    const note = typeof command.note === 'string' ? command.note.trim() : '';
+    if (!ADMIN_CONCLUSIONS.includes(command.conclusion) || note.length < 10 || note.length > 2000) invalid('Invalid admin response.');
+    return postStaffCommand(`/support/cases/${encodeURIComponent(assertId(id))}/admin-response`,
+      { commandId: command.commandId, expectedVersion: command.expectedVersion, conclusion: command.conclusion, note });
   },
 
   /** B01: expectedVersion is the proposal's version. */

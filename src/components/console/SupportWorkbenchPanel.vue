@@ -4,7 +4,7 @@ import { ArrowRight, Calendar, Clock, FileText, RotateCw, User, Wrench } from 'l
 import { useAuthStore } from '../../stores/auth';
 import type { SupportCaseDetail, SupportWorkbench } from '../../api/support-cases.api';
 import { bookingStatusLabel } from './console-labels';
-import { formatSupportDate } from '../../pages/console/support-cases.utils';
+import { adminConclusionLabels, formatSupportDate } from '../../pages/console/support-cases.utils';
 
 const props = defineProps<{ row: SupportCaseDetail; workbench: SupportWorkbench; refreshing?: boolean }>();
 const emit = defineEmits<{ (e: 'refresh'): void }>();
@@ -29,6 +29,7 @@ const headings: Record<SupportWorkbench['nextAction'], string> = {
   CONTACT_AFTER_DECLINE: 'Khách chưa đồng ý: liên hệ lại khách',
   FOLLOW_UP_REBOOK: 'Theo dõi khách đặt lịch mới',
   CONFIRM_AND_CLOSE: 'Đã có đơn mới: xác nhận và đóng hồ sơ',
+  ADMIN_RESPONDED: 'Quản trị viên đã trả kết quả: chốt hồ sơ',
 };
 const stopLabels = {
   NONE: '', STOPPED: 'Đã xác minh dừng việc',
@@ -107,6 +108,12 @@ const milestones = computed(() => [
         <p v-if="workbench.rebook.state === 'AWAITING_CUSTOMER'" class="mt-1">Chờ khách xác nhận lịch và giá mới. Chưa gửi lời mời cho kỹ thuật viên.</p>
         <p v-else-if="workbench.rebook.state === 'UNAVAILABLE'" class="mt-1">Chưa xác minh được lịch mới. Không điều phối từ đơn cũ.</p>
         <p v-else-if="rebookNote" class="mt-1" data-testid="rebook-note">{{ rebookNote }}</p>
+        <!-- D02: the Admin's answer to the latest escalation (internal). The manager still closes the case. -->
+        <div v-if="workbench.adminResponse" class="mt-2 space-y-1 rounded-lg border border-brand-100 bg-white px-3 py-2" data-testid="admin-response">
+          <p class="font-semibold text-ink-900">Admin đã trả kết quả: {{ adminConclusionLabels[workbench.adminResponse.conclusion] }}</p>
+          <p class="whitespace-pre-line text-ink-800">{{ workbench.adminResponse.note }}</p>
+          <p class="text-xs text-ink-500">{{ workbench.adminResponse.adminName ?? 'Quản trị viên' }} · {{ formatSupportDate(workbench.adminResponse.respondedAt) }}</p>
+        </div>
       </div>
       <div v-if="slots.cta || target || targetOrder || tracksRebook" class="flex w-full flex-wrap items-center gap-2 sm:w-auto">
       <slot name="cta" />

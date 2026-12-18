@@ -54,6 +54,13 @@ export const resolutionCodeLabels: Record<string, string> = {
 };
 
 export const RESOLUTION_CODES = Object.keys(resolutionCodeLabels);
+
+/** D02: the Admin's conclusion on an escalated case, as the manager and the Admin read it. */
+export const adminConclusionLabels: Record<string, string> = {
+  SUPPORT_MANAGER_PLAN: 'Đồng ý hướng xử lý của quản lý',
+  REJECT_REQUEST: 'Từ chối yêu cầu',
+  NEED_MORE_INFO: 'Cần thêm thông tin',
+};
 export function supportExecutionLabel(row: SupportCaseSummary): string {
   switch (row.resolutionExecutionKind) {
     case 'NOT_RECORDED': return 'Chưa ghi nhận kết luận';
