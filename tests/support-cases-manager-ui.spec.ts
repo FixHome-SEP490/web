@@ -134,6 +134,8 @@ describe('SupportDetailPage for a complaint', () => {
   beforeEach(() => {
     vi.resetAllMocks();
     document.body.replaceChildren();
+    // The case chat has its own reads; by default the case has no thread, so the page's own GET sequence stays intact.
+    vi.spyOn(supportChatApi, 'channels').mockRejectedValue({ response: { status: 404, data: {} } });
   });
   afterEach(() => {
     for (const w of mounted.splice(0)) w.unmount();
