@@ -22,6 +22,7 @@ vi.mock('../src/api/client', async (importOriginal) => ({
 }));
 
 import { supportCasesApi, type SupportCaseDetail, type SupportWorkbench } from '../src/api/support-cases.api';
+import { supportChatApi } from '../src/api/support-chat.api';
 import SupportDetailPage from '../src/pages/console/SupportDetailPage.vue';
 import SupportQueuePage from '../src/pages/console/SupportQueuePage.vue';
 
@@ -70,9 +71,11 @@ describe('supportCasesApi manager additions', () => {
   it('takes a case, toggles the hold and sorts the queue by priority', async () => {
     apiClientMock.post.mockResolvedValue(envelope(baseCase({ status: 'in_review' })));
     await supportCasesApi.startReview('case-1');
-    await supportCasesApi.setHold('case-1', true);
+    await supportCasesApi.setHold('case-1', true, 0);
     expect(apiClientMock.post).toHaveBeenNthCalledWith(1, '/support/cases/case-1/review');
-    expect(apiClientMock.post).toHaveBeenNthCalledWith(2, '/support/cases/case-1/hold', { hold: true });
+    expect(apiClientMock.post).toHaveBeenNthCalledWith(2, '/support/cases/case-1/hold', { hold: true, expectedVersion: 0 });
+    await expect(supportCasesApi.setHold('case-1', false, -1)).rejects.toThrow('Invalid support case workflow version.');
+    expect(apiClientMock.post).toHaveBeenCalledTimes(2);
 
     apiClientMock.get.mockResolvedValueOnce(envelope([baseCase()], { page: 1, limit: 10, total: 1, totalPages: 1 }));
     await supportCasesApi.listCases({ sort: 'priority' });
@@ -131,6 +134,8 @@ describe('SupportDetailPage for a complaint', () => {
   beforeEach(() => {
     vi.resetAllMocks();
     document.body.replaceChildren();
+    // The case chat has its own reads; by default the case has no thread, so the page's own GET sequence stays intact.
+    vi.spyOn(supportChatApi, 'channels').mockRejectedValue({ response: { status: 404, data: {} } });
   });
   afterEach(() => {
     for (const w of mounted.splice(0)) w.unmount();
@@ -324,7 +329,7 @@ describe('SupportDetailPage for a complaint', () => {
     expect(wrapper.text()).toContain('Nhận xử lý để phụ trách hồ sơ.');
     expect(wrapper.find('[data-testid="replacement-panel"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="escalate-incident"]').exists()).toBe(false);
-    expect(button(wrapper, 'Nhận xử lý yêu cầu này')).toBeDefined();
+    expect(button(wrapper, 'Nhận phụ trách')).toBeDefined();
     expect(apiClientMock.post).not.toHaveBeenCalled();
   });
 
@@ -393,6 +398,88 @@ describe('SupportDetailPage for a complaint', () => {
     expect(apiClientMock.get.mock.calls.length).toBe(calls);
   });
 
+  const delayCase = (decision: string | null) => baseCase({
+    caseType: 'technician_delay', technicianDelay: {
+      noticedAt: '2026-12-15T03:00:00.000Z', delayMinutes: 60, reasonCode: 'repair_longer', decision,
+    },
+  });
+
+  it('refreshes the customer response exactly once on focus + visibility and allows a manual refresh', async () => {
+    const wrapper = await mountPage(delayCase(null));
+    expect(wrapper.get('[data-testid="technician-delay"]').text()).toContain('Chưa trả lời');
+    let finish!: (value: unknown) => void;
+    apiClientMock.get.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    window.dispatchEvent(new Event('focus'));
+    document.dispatchEvent(new Event('visibilitychange'));
+    await flushPromises();
+    expect(apiClientMock.get).toHaveBeenCalledTimes(2);
+    expect(apiClientMock.get).toHaveBeenLastCalledWith('/support/cases/case-1');
+    expect(wrapper.get('[data-testid="delay-refresh"]').attributes('disabled')).toBeDefined();
+    expect(wrapper.find('[data-testid="technician-delay"]').exists()).toBe(false);
+    finish(envelope(delayCase('wait')));
+    await flushPromises();
+    expect(wrapper.get('[data-testid="technician-delay"]').text()).toContain('Đồng ý chờ');
+    apiClientMock.get.mockResolvedValueOnce(envelope(delayCase('switch')));
+    await wrapper.get('[data-testid="delay-refresh"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.get('[data-testid="technician-delay"]').text()).toContain('Muốn đổi kỹ thuật viên');
+    expect(wrapper.find('form').exists()).toBe(false);
+    expect(apiClientMock.post).not.toHaveBeenCalled();
+  });
+
+  it('discards an older delay response when moving to another case with a draft', async () => {
+    const wrapper = await mountPage(delayCase(null));
+    let finish!: (value: unknown) => void;
+    apiClientMock.get.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    await wrapper.get('[data-testid="delay-refresh"]').trigger('click');
+    apiClientMock.get.mockResolvedValueOnce(envelope(claimedCase({ id: 'case-2' })));
+    await wrapper.getComponent(SupportDetailPage).vm.$router.push('/console/support/case-2');
+    await flushPromises();
+    await wrapper.get('textarea').setValue('Nội dung của yêu cầu thứ hai.');
+    finish(envelope(delayCase('cancel')));
+    await flushPromises();
+    expect(wrapper.find('[data-testid="technician-delay"]').exists()).toBe(false);
+    expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe('Nội dung của yêu cầu thứ hai.');
+    expect(apiClientMock.post).not.toHaveBeenCalled();
+  });
+
+  it('clears stale delay decisions on a failed refresh, then recovers by explicit retry', async () => {
+    const wrapper = await mountPage(delayCase('wait'));
+    apiClientMock.get.mockRejectedValueOnce(new Error('private failure'));
+    await wrapper.get('[data-testid="delay-refresh"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.text()).not.toContain('Đồng ý chờ');
+    expect(wrapper.text()).not.toContain('private failure');
+    apiClientMock.get.mockResolvedValueOnce(envelope(delayCase('cancel')));
+    wrapper.getComponent({ name: 'ConsoleLoadError' }).vm.$emit('retry');
+    await flushPromises();
+    expect(wrapper.get('[data-testid="technician-delay"]').text()).toContain('Huỷ đơn');
+    expect(apiClientMock.post).not.toHaveBeenCalled();
+  });
+
+  it('keeps a version zero decision and closes writing after 409 until a manager reloads', async () => {
+    const wrapper = await mountPage(claimedCase({ workflowVersion: 0 }));
+    await wrapper.findAll('select')[1].setValue('warning_issued');
+    await wrapper.get('textarea').setValue('Đã kiểm tra bằng chứng và ghi nhận kết quả.');
+    await wrapper.get('form').trigger('submit');
+    apiClientMock.post.mockRejectedValueOnce({ response: { status: 409 } });
+    wrapper.getComponent(FhConfirmDialog).vm.$emit('confirm');
+    await flushPromises();
+    expect(apiClientMock.post).toHaveBeenCalledWith('/support/cases/case-1/resolve',
+      expect.objectContaining({ expectedVersion: 0 }));
+    expect(wrapper.get('[role="alert"]').text()).toContain('Tải lại hồ sơ');
+    expect(wrapper.find('button[type="submit"]').exists()).toBe(false);
+    await wrapper.get('form').trigger('submit');
+    wrapper.getComponent(FhConfirmDialog).vm.$emit('confirm');
+    await flushPromises();
+    expect(apiClientMock.post).toHaveBeenCalledTimes(1);
+    apiClientMock.get.mockResolvedValueOnce(envelope(claimedCase({ workflowVersion: 1, assignedManagerId: 'sm-2' })));
+    await wrapper.get('[role="alert"] button').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('form').exists()).toBe(false);
+    expect(apiClientMock.post).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps system technician_delay read-only even for a manager with resolve permission', async () => {
     const wrapper = await mountPage(baseCase({ caseType: 'technician_delay' }));
     expect(wrapper.text()).toContain('Kỹ thuật viên đến trễ');
@@ -417,7 +504,7 @@ describe('SupportDetailPage for a complaint', () => {
         expect(wrapper.text()).toContain('Chỉ xem');
         expect(wrapper.find('a[href="https://example.test/evidence.jpg"]').exists()).toBe(true);
         expect(wrapper.findAll('form, textarea, input, select')).toHaveLength(0);
-        for (const label of ['Nhận xử lý yêu cầu này', 'Giữ đơn không tự hoàn tất', 'Kiểm tra lại hoàn tất đơn', 'Xem đối soát tiền mặt']) {
+        for (const label of ['Nhận phụ trách', 'Giữ đơn không tự hoàn tất', 'Kiểm tra lại hoàn tất đơn', 'Xem đối soát tiền mặt']) {
           expect(button(wrapper, label)).toBeUndefined();
         }
         expect(wrapper.find('[data-testid="replacement-panel"]').exists()).toBe(false);
@@ -449,7 +536,7 @@ describe('SupportDetailPage for a complaint', () => {
     try {
       expect(wrapper.text()).toContain('Thợ làm vỡ gạch');
       expect(wrapper.find('form').exists()).toBe(false);
-      expect(button(wrapper, 'Nhận xử lý yêu cầu này')).toBeUndefined();
+      expect(button(wrapper, 'Nhận phụ trách')).toBeUndefined();
       expect(button(wrapper, 'Giữ đơn không tự hoàn tất')).toBeUndefined();
       expect(apiClientMock.post).not.toHaveBeenCalled();
     } finally { wrapper.unmount(); }
@@ -520,7 +607,7 @@ describe('SupportDetailPage for a complaint', () => {
     const wrapper = await mountPage();
     let resolveClaim!: (value: unknown) => void;
     apiClientMock.post.mockImplementationOnce(() => new Promise(resolve => { resolveClaim = resolve; }));
-    await button(wrapper, 'Nhận xử lý yêu cầu này')!.trigger('click');
+    await button(wrapper, 'Nhận phụ trách')!.trigger('click');
     apiClientMock.get.mockResolvedValueOnce(envelope(baseCase({ id: 'case-2', reason: 'Hồ sơ đang xem' })));
     await wrapper.getComponent(SupportDetailPage).vm.$router.push('/console/support/case-2');
     await flushPromises();
@@ -533,12 +620,32 @@ describe('SupportDetailPage for a complaint', () => {
     } finally { wrapper.unmount(); }
   });
 
+  it('offers "Nhắn khách hàng" only when the case has a thread to open', async () => {
+    const channels = vi.spyOn(supportChatApi, 'channels');
+    vi.spyOn(supportChatApi, 'messages').mockResolvedValue({ data: [], nextBefore: null });
+    // A technician delay case has no thread (404): no primary button, like ADMIN_REVIEW.
+    channels.mockRejectedValue({ response: { status: 404, data: {} } });
+    const hidden = await mountPage(claimedCase({ caseType: 'technician_delay' }));
+    expect(hidden.find('[data-testid="next-step"]').exists()).toBe(true);
+    expect(hidden.find('[data-testid="next-step-contact"]').exists()).toBe(false);
+    expect(hidden.find('[data-testid="case-contact-panel"]').exists()).toBe(false);
+    hidden.unmount();
+    adviceSpy?.mockRestore();
+
+    channels.mockResolvedValue([{ caseId: 'case-1', channel: 'customer', canSend: true, readOnlyReason: null, counterpart: null,
+      unreadCount: 0, lastMessage: null, lastReadAt: null, counterpartLastReadAt: null }]);
+    adviceSpy = vi.spyOn(supportCasesApi, 'getWorkbench').mockImplementation(async row => ({ ...serverAdvice(row), nextAction: 'CONTACT_CUSTOMER' }));
+    const shown = await mountPage(claimedCase(), { advise: false });
+    expect(shown.find('[data-testid="next-step-contact"]').exists()).toBe(true);
+    channels.mockRestore();
+  });
+
   it('shows urgency, the overdue response time and the intervention tools', async () => {
     const wrapper = await mountPage();
     const text = wrapper.text();
     expect(text).toContain('Cần xử lý ngay');
     expect(text).toContain('Quá hạn phản hồi');
-    expect(text).toContain('Nhận xử lý yêu cầu này');
+    expect(text).toContain('Nhận phụ trách');
     expect(text).not.toContain('Giữ đơn không tự hoàn tất');
     wrapper.unmount();
     const claimed = await mountPage(claimedCase());
@@ -547,20 +654,37 @@ describe('SupportDetailPage for a complaint', () => {
     claimed.unmount();
   });
 
+  it('locks the hold command on conflict and waits for a fresh read', async () => {
+    const wrapper = await mountPage(claimedCase({ workflowVersion: 0 }));
+    await wrapper.get('button[aria-haspopup="menu"]').trigger('click');
+    apiClientMock.post.mockRejectedValueOnce({ response: { status: 409 } });
+    await button(wrapper, 'Giữ đơn không tự hoàn tất')!.trigger('click');
+    await flushPromises();
+    expect(button(wrapper, 'Giữ đơn không tự hoàn tất')!.attributes('disabled')).toBeDefined();
+    expect(apiClientMock.post).toHaveBeenCalledWith('/support/cases/case-1/hold', { hold: true, expectedVersion: 0 });
+    await button(wrapper, 'Giữ đơn không tự hoàn tất')!.trigger('click');
+    expect(apiClientMock.post).toHaveBeenCalledTimes(1);
+    apiClientMock.get.mockResolvedValueOnce(envelope(claimedCase({ holdCompletion: true, workflowVersion: 2 })));
+    await wrapper.get('[role="alert"] button').trigger('click');
+    await flushPromises();
+    expect(wrapper.text()).toContain('Đang giữ đơn');
+    expect(apiClientMock.post).toHaveBeenCalledTimes(1);
+  });
+
   it('takes the case and toggles the hold through the Backend', async () => {
     const wrapper = await mountPage();
     apiClientMock.post.mockResolvedValueOnce(envelope(baseCase({ status: 'in_review', assignedManagerId: 'sm-1' })));
-    await button(wrapper, 'Nhận xử lý yêu cầu này')!.trigger('click');
+    await button(wrapper, 'Nhận phụ trách')!.trigger('click');
     await flushPromises();
     expect(apiClientMock.post).toHaveBeenCalledWith('/support/cases/case-1/review');
     expect(wrapper.text()).toContain('Bạn đã nhận xử lý yêu cầu này');
-    expect(button(wrapper, 'Nhận xử lý yêu cầu này')).toBeUndefined();
+    expect(button(wrapper, 'Nhận phụ trách')).toBeUndefined();
 
     await wrapper.get('button[aria-haspopup="menu"]').trigger('click');
     apiClientMock.post.mockResolvedValueOnce(envelope(claimedCase({ holdCompletion: true })));
     await button(wrapper, 'Giữ đơn không tự hoàn tất')!.trigger('click');
     await flushPromises();
-    expect(apiClientMock.post).toHaveBeenLastCalledWith('/support/cases/case-1/hold', { hold: true });
+    expect(apiClientMock.post).toHaveBeenLastCalledWith('/support/cases/case-1/hold', { hold: true, expectedVersion: 1 });
     expect(document.body.textContent).toContain('Bỏ giữ hoàn tất đơn');
     expect(button(wrapper, 'Kiểm tra lại hoàn tất đơn')).toBeUndefined();
     wrapper.unmount();
@@ -602,6 +726,30 @@ describe('SupportDetailPage for a complaint', () => {
     wrapper.unmount();
   });
 
+  it('keeps the current case write locked when the previous case completion check settles', async () => {
+    const wrapper = await mountPage(claimedCase());
+    let finishOld!: (value: unknown) => void;
+    let finishCurrent!: (value: unknown) => void;
+    apiClientMock.post.mockImplementationOnce(() => new Promise(resolve => { finishOld = resolve; }));
+    await wrapper.get('button[aria-haspopup="menu"]').trigger('click');
+    await button(wrapper, 'Kiểm tra lại hoàn tất đơn')!.trigger('click');
+    apiClientMock.get.mockResolvedValueOnce(envelope(claimedCase({ id: 'case-2', serviceOrderId: 'order-2' })));
+    await wrapper.getComponent(SupportDetailPage).vm.$router.push('/console/support/case-2');
+    await flushPromises();
+    apiClientMock.post.mockImplementationOnce(() => new Promise(resolve => { finishCurrent = resolve; }));
+    const hold = () => button(wrapper, 'Giữ đơn không tự hoàn tất')!;
+    if (!hold()) await wrapper.get('button[aria-haspopup="menu"]').trigger('click');
+    await hold().trigger('click');
+    expect(apiClientMock.post).toHaveBeenCalledTimes(2);
+
+    finishOld(envelope({ completed: true, status: 'completed' }));
+    await flushPromises();
+    expect(hold().attributes('disabled')).toBeDefined();
+    expect(wrapper.text()).not.toContain('Đơn đã được hoàn tất.');
+    finishCurrent(envelope(claimedCase({ id: 'case-2', serviceOrderId: 'order-2', holdCompletion: true })));
+    await flushPromises();
+  });
+
   it('resolves with a standard outcome, the liable party and the amount', async () => {
     const wrapper = await mountPage(claimedCase());
     const options = wrapper.findAll('select option').map((o) => o.text());
@@ -624,6 +772,7 @@ describe('SupportDetailPage for a complaint', () => {
 
     expect(apiClientMock.post).toHaveBeenCalledWith('/support/cases/case-1/resolve', {
       finalStatus: 'resolved',
+      expectedVersion: 1,
       resolutionCode: 'warning_issued',
       reason: 'Đã nhắc nhở kỹ thuật viên và ghi nhận vào hồ sơ.',
       liableParty: 'technician',
@@ -679,10 +828,44 @@ describe('SupportDetailPage for a complaint', () => {
     await flushPromises();
     expect(apiClientMock.post).toHaveBeenCalledWith('/support/cases/case-1/resolve', {
       finalStatus: 'resolved',
+      expectedVersion: 1,
       resolutionCode: 'CASH_SETTLEMENT_CONFIRMED_BY_MANAGER',
       reason: 'Đã gọi khách, khách xác nhận trả đủ tiền mặt.',
     });
     wrapper.unmount();
+  });
+
+  it('requires a fresh case read before another responsibility decision after 409', async () => {
+    const typed = claimedCase({
+      caseType: 'technician_replacement', reasonClass: 'technician_skill_gap', reasonCode: 'skill_gap',
+      responsibility: 'pending', workflowVersion: 0,
+    });
+    const wrapper = await mountPage(typed);
+    try {
+      const form = () => wrapper.get('[data-testid="responsibility-form"]');
+      const fill = async () => {
+        await wrapper.get('[data-testid="responsibility-decision"]').setValue('technician_fault');
+        await wrapper.get('[data-testid="responsibility-reason"]').setValue('Ảnh kiểm tra cho thấy thao tác sai quy trình.');
+      };
+      await fill();
+      apiClientMock.post.mockRejectedValueOnce({ response: { status: 409 } });
+      await form().trigger('submit');
+      await flushPromises();
+      expect(form().text()).toContain('Tải lại hồ sơ trước khi gửi kết luận');
+      await form().trigger('submit');
+      expect(apiClientMock.post).toHaveBeenCalledTimes(1);
+
+      apiClientMock.get.mockResolvedValueOnce(envelope({ ...typed, workflowVersion: 1 }));
+      await wrapper.get('[data-testid="responsibility-reload"]').trigger('click');
+      await flushPromises();
+      expect(apiClientMock.post).toHaveBeenCalledTimes(1);
+      await fill();
+      apiClientMock.post.mockResolvedValueOnce(envelope({ ...typed, workflowVersion: 2, responsibility: 'technician_fault' }));
+      await form().trigger('submit');
+      await flushPromises();
+      expect(apiClientMock.post).toHaveBeenCalledTimes(2);
+      expect(apiClientMock.post).toHaveBeenLastCalledWith('/support/cases/case-1/responsibility', expect.objectContaining({ workflowVersion: 1 }));
+    } finally { wrapper.unmount(); }
   });
 
   it('shows the typed technician report and posts a versioned manager responsibility decision', async () => {
@@ -822,7 +1005,7 @@ describe('SupportDetailPage for a complaint', () => {
     await flushPromises();
 
     expect(apiClientMock.post).toHaveBeenCalledWith('/support/cases/case-1/resolve',
-      expect.objectContaining({ resolutionCode: 'refund_to_wallet', amount: 0, grossRefundVnd: 150000, liableParty: 'platform' }));
+      expect.objectContaining({ expectedVersion: 1, resolutionCode: 'refund_to_wallet', amount: 0, grossRefundVnd: 150000, liableParty: 'platform' }));
     wrapper.unmount();
   });
 
@@ -1026,7 +1209,7 @@ describe('SupportQueuePage', () => {
     await wrapper.get('[data-testid="console-load-error"] button').trigger('click');
     await flushPromises();
     expect(wrapper.find('[role="alert"]').exists()).toBe(false);
-    expect(wrapper.find('button[aria-label^="Mở chi tiết"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="support-open-case"]').exists()).toBe(true);
     wrapper.unmount();
   });
 
@@ -1055,7 +1238,7 @@ describe('SupportQueuePage', () => {
     const wrapper = mount({ template: '<router-view />' }, { global: { plugins: [router] } });
     await flushPromises();
     expect(wrapper.text()).toContain('Chỉ xem');
-    await wrapper.get('button[aria-label^="Mở chi tiết"]').trigger('click');
+    await wrapper.get('[data-testid="support-open-case"]').trigger('click');
     await flushPromises();
     expect(router.currentRoute.value.path).toBe('/console/support/case-1');
     wrapper.unmount();

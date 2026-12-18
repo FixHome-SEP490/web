@@ -11,6 +11,10 @@ const mocks = vi.hoisted(() => ({
   cancelOrder: vi.fn(),
   route: { params: { id: 'order-1' } },
 }));
+vi.mock('../src/api/client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/api/client')>()),
+  default: { get: vi.fn().mockRejectedValue(new Error('No live requests in console tests')) },
+}));
 vi.mock('../src/api/console-order-context.api', () => ({
   consoleOrderContextApi: { getConsoleOrderContext: mocks.getConsoleOrderContext },
 }));
@@ -180,11 +184,28 @@ describe('Service Manager cancels an order', () => {
     expect(wrapper.find('[data-testid="order-cancel-open"]').exists()).toBe(false);
   });
 
+  it.each([
+    ['accepted', 'visit-1', 'Không thể huỷ riêng'],
+    ['under_repair', null, 'Đơn đang sửa chữa'],
+  ] as const)('explains the unavailable action on %s without requiring the support permission', async (status, visitGroupId, line) => {
+    mocks.getConsoleOrderContext.mockResolvedValue({ ...order(status), visitGroupId });
+    const wrapper = await mountPage();
+    expect(wrapper.get('[data-testid="order-cancel-guidance"]').text()).toContain(line);
+    expect(wrapper.find('[data-testid="order-cancel-open"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="order-support-link"]').exists()).toBe(false);
+    expect(wrapper.text()).not.toContain('Mở yêu cầu hỗ trợ');
+    expect(wrapper.text()).toContain('Xem huỷ đơn');
+    expect(mocks.cancelOrder).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
   it('offers no cancel to the admin on this page', async () => {
     useAuthStore().setAuth('staff-test-token', {
       id: 'staff-test-user', fullName: 'Staff Test', email: 'staff@example.test', role: UserRole.ADMIN, status: 'active',
     });
     const wrapper = await mountPage();
     expect(wrapper.find('[data-testid="order-cancel-open"]').exists()).toBe(false);
+    expect(wrapper.text()).not.toContain('Xem huỷ đơn');
+    expect(wrapper.find('[data-testid="order-cancel-guidance"]').exists()).toBe(false);
   });
 });

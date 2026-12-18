@@ -91,6 +91,44 @@ describe('Service Manager console order timeline', () => {
     mocks.getAdditionalCosts.mockResolvedValue([]);
   });
 
+  it('keeps the order visible but distinguishes a failed support read from an empty list', async () => {
+    mocks.authStore.userRole = 'SERVICE_MANAGER';
+    mocks.listCases.mockRejectedValueOnce(new Error('private failure'));
+    const wrapper = mountPage();
+    await flushPromises();
+    expect(wrapper.get('[data-testid="order-support-load-error"]').text()).toContain('Chưa tải được');
+    expect(wrapper.text()).not.toContain('private failure');
+    expect(wrapper.get('[data-testid="order-support-link"]').attributes('data-to')).toContain('order-1');
+    expect(wrapper.find('[data-testid="order-support-cases-panel"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="order-support-empty"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it('says the order has no case only after the read succeeded, and points a manager to opening one', async () => {
+    mocks.authStore.userRole = 'SERVICE_MANAGER';
+    const wrapper = mountPage();
+    await flushPromises();
+    const empty = wrapper.get('[data-testid="order-support-empty"]');
+    expect(empty.text()).toContain('Đơn này chưa có hồ sơ hỗ trợ');
+    // B1: a manager with support:resolve opens the case from the order.
+    expect(empty.text()).toContain('Bấm Tạo hồ sơ');
+    expect(wrapper.find('[data-testid="order-support-create"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="order-support-load-error"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it('reports a partial support preview instead of presenting it as a complete count', async () => {
+    mocks.listCases.mockResolvedValueOnce({
+      data: [{ id: 'case-1', caseType: 'property_damage', status: 'open' }],
+      meta: { page: 1, limit: 1, total: 21, totalPages: 21 },
+    });
+    const wrapper = mountPage();
+    await flushPromises();
+    expect(wrapper.get('[data-testid="order-support-preview"]').text()).toContain('1/21');
+    expect(wrapper.find('[data-testid="order-support-open-count"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
   it.each(['ADMIN', 'SERVICE_MANAGER'])('%s sees localized primary statuses and preserves entry order, actor, and time', async (role) => {
     mocks.authStore.userRole = role;
     mocks.getConsoleOrderContext.mockResolvedValue(order([
@@ -331,7 +369,7 @@ describe('Service Manager console order timeline', () => {
     const supportPanel = wrapper.get('[data-testid="order-support-cases-panel"]');
     expect(supportPanel.text()).toContain('Khách yêu cầu dừng sửa / Đổi thợ');
     expect(supportPanel.text()).toContain('Khách yêu cầu đổi kỹ thuật viên khác');
-    expect(supportPanel.text()).toContain(role === 'SERVICE_MANAGER' ? 'Xem & xử lý' : 'Xem chi tiết');
+    expect(supportPanel.text()).toContain(role === 'SERVICE_MANAGER' ? 'Mở hồ sơ' : 'Xem hồ sơ');
 
     const additionalPanel = wrapper.get('[data-testid="order-additional-costs-panel"]');
     expect(additionalPanel.text()).toContain('Thay tụ điện máy lạnh bị phồng');

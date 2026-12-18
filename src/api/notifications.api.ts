@@ -105,6 +105,20 @@ export function getNotificationCategory(item: NotificationItem): NotificationCat
       iconName: visit ? 'alert' : 'clock',
     };
   }
+  // Travel reminders (same kinds as mobile). Checked by type before any title guess: the check-in reminder's title
+  // ("Bạn đã đến nơi?") would otherwise read as "Kỹ thuật viên đã đến".
+  if (t === 'TECHNICIAN_NEARBY') {
+    return {
+      category: 'TECHNICIAN', severity: 'info', label: 'Kỹ thuật viên', eventLabel: 'Kỹ thuật viên sắp đến',
+      badgeClass: 'bg-ink-100 text-ink-600 border-ink-200', ...toneOf('info'), iconName: 'truck',
+    };
+  }
+  if (t === 'CHECKIN_REMINDER') {
+    return {
+      category: 'SYSTEM', severity: 'warning', label: 'Thông báo', eventLabel: 'Nhắc check-in',
+      badgeClass: 'bg-ink-100 text-ink-600 border-ink-200', ...toneOf('warning'), iconName: 'clock',
+    };
+  }
   // Every chosen technician declined or let the invitation lapse: the customer
   // has to pick others, so it needs the reader.
   if (t === 'BOOKING_MATCHING_EXHAUSTED') {
@@ -311,8 +325,24 @@ export async function resolveCustomerNotificationPath(item: NotificationItem): P
   try {
     const found = await supportCasesApi.getMine(item.referenceId);
     if (found.id !== item.referenceId) return null;
-    if (found.serviceOrderId) return `/app/orders/${encodeURIComponent(found.serviceOrderId)}`;
+    // Opens "Hỗ trợ đơn này" on the order (see useOrderSupportAnchor).
+    if (found.serviceOrderId) return `/app/orders/${encodeURIComponent(found.serviceOrderId)}#order-support`;
     return found.bookingId ? `/app/bookings/${encodeURIComponent(found.bookingId)}` : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A technician's support notification opens the job at "Hỗ trợ đơn này". Null when the case cannot be read
+ * (404/403: not, or no longer, this technician's) or has no order: the caller keeps the job list.
+ */
+export async function resolveTechnicianSupportPath(item: NotificationItem): Promise<string | null> {
+  if ((item.referenceType || '').toUpperCase() !== 'SUPPORT_CASE' || !item.referenceId) return null;
+  try {
+    const found = await supportCasesApi.getMine(item.referenceId);
+    if (found.id !== item.referenceId || !found.serviceOrderId) return null;
+    return `/tech/jobs/${encodeURIComponent(found.serviceOrderId)}#order-support`;
   } catch {
     return null;
   }

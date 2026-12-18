@@ -84,6 +84,11 @@ export interface OrderLocationEvent {
   lat: number;
   lng: number;
   updatedAt: string | null;
+  /** Missing from an older server; null until the server has worked out an ETA. */
+  etaSeconds?: number | null;
+  remainingMeters?: number | null;
+  /** 'estimate' is a straight-line guess used when MapTiler could not answer. */
+  etaSource?: 'maptiler' | 'estimate' | null;
 }
 
 /** The technician moved on the way to a warranty visit; only the customer gets it. */
@@ -121,6 +126,21 @@ export interface NotificationNewEvent {
   createdAt: string;
 }
 
+/** B7: a message on a support case thread. On the staff room `mine` is always false: compare senderId. */
+export interface SupportChatMessageEvent {
+  caseId: string;
+  channel: 'customer' | 'technician';
+  message: unknown;
+}
+
+/** B7: someone read a support case thread up to lastReadAt. */
+export interface SupportChatReadEvent {
+  caseId: string;
+  channel: 'customer' | 'technician';
+  side: 'manager' | 'party';
+  lastReadAt: string;
+}
+
 export interface ChatSocketHandlers {
   onOrderUpdated?: (event: OrderUpdatedEvent) => void;
   onOrderLocation?: (event: OrderLocationEvent) => void;
@@ -138,6 +158,10 @@ export interface ChatSocketHandlers {
   onTyping?: (event: TypingEvent) => void;
   onStatusChange?: (connected: boolean) => void;
   onReconnected?: () => void;
+  /** The server finished its handshake (connect:ready), on the first connect and after every reconnect. */
+  onReady?: () => void;
+  onSupportChatMessage?: (event: SupportChatMessageEvent) => void;
+  onSupportChatRead?: (event: SupportChatReadEvent) => void;
   onCallIncoming?: (event: IncomingCallEvent) => void;
   onCallRinging?: (event: CallRingingEvent) => void;
   onCallAccepted?: (event: CallAcceptedEvent) => void;
@@ -283,8 +307,11 @@ class ChatSocketService {
         (payload: { iceServers?: RTCIceServer[] }) => {
           this.ice = payload?.iceServers ?? [];
           this.authRetries = 0;
+          this.emitToHandlers('onReady');
         },
       );
+      socket.on('support-chat:message', (e: SupportChatMessageEvent) => this.emitToHandlers('onSupportChatMessage', e));
+      socket.on('support-chat:read', (e: SupportChatReadEvent) => this.emitToHandlers('onSupportChatRead', e));
 
       // Call signalling. The server addresses every one of these from the call
       // it stored, so anything arriving here is genuinely for this account.
@@ -329,6 +356,30 @@ class ChatSocketService {
   forgetConversation(conversationId: string): void {
     this.joined.delete(conversationId);
     this.socket?.emit('conversation:leave', { conversationId });
+  }
+
+  /**
+   * B7, staff only: live updates of one support case. The server keeps no room across a reconnect, so callers
+   * join again on every onReady. Resolves false when the socket is down or the server refused (lost access).
+   */
+  supportChatJoin(caseId: string): Promise<boolean> {
+    const socket = this.socket;
+    if (!socket?.connected) return Promise.resolve(false);
+    return new Promise<boolean>((resolve) => {
+      let settled = false;
+      const done = (value: boolean) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(value);
+      };
+      const timer = setTimeout(() => done(false), ACK_TIMEOUT_MS);
+      socket.emit('support-chat:join', { caseId }, (ack: { joined?: unknown } | undefined) => done(ack?.joined === true));
+    });
+  }
+
+  supportChatLeave(caseId: string): void {
+    this.socket?.emit('support-chat:leave', { caseId });
   }
 
   sendTyping(conversationId: string, isTyping: boolean): void {

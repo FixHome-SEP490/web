@@ -839,6 +839,13 @@ describe('ConsoleMatchingQueuePage behavior', () => {
         },
         {
           ...groupDetail.invitations[0],
+          id: 'inv-manual-closed',
+          status: 'declined' as const,
+          manualAcceptOnly: true,
+          source: 'staff_manual' as const,
+        },
+        {
+          ...groupDetail.invitations[0],
           id: 'inv-manual-accepted',
           status: 'accepted' as const,
           manualAcceptOnly: true,
@@ -868,9 +875,31 @@ describe('ConsoleMatchingQueuePage behavior', () => {
     expect(text).toContain('SM mời thủ công');
     expect(text).toContain('Tự động');
     expect(text).toContain('Chưa xác định nguồn');
-    expect(text).toContain('Đang chờ kỹ thuật viên nhận việc · chưa tạo đơn sửa chữa.');
-    expect(text).toContain('Kỹ thuật viên đã nhận việc · đơn sửa chữa đã được tạo.');
+    expect(text).toContain('Đang chờ kỹ thuật viên phản hồi lời mời này.');
+    // A declined or old invitation cannot establish whether a different invitation led to an order.
+    expect(text).not.toContain('chưa tạo đơn sửa chữa');
+    expect(text).not.toContain('Chưa tạo đơn sửa chữa');
+    expect(text).toContain('Lời mời này không còn chờ phản hồi.');
+    expect(text).toContain('Kỹ thuật viên đã nhận việc. Xem đơn sửa chữa liên quan bên dưới.');
     expect(text).toContain('Hạn:');
+  });
+
+  it('does not promise an order on an accepted invitation with no linked order returned', async () => {
+    getUnitDetail.mockResolvedValueOnce({
+      ...groupDetail, linkedOrders: [],
+      invitations: [
+        { ...groupDetail.invitations[0], status: 'accepted' as const, source: 'staff_manual', manualAcceptOnly: true },
+        { ...groupDetail.invitations[0], id: 'inv-late', status: 'pending' as const, isExpiredAtRead: true, source: 'staff_manual', manualAcceptOnly: true },
+      ],
+    });
+    const { wrapper } = await mountPage();
+    await flushPromises();
+    await openGroupDetail(wrapper);
+    const text = wrapper.get('[data-testid="matching-drawer"]').text();
+    expect(text).toContain('Kỹ thuật viên đã nhận việc · đang cập nhật đơn sửa chữa.');
+    expect(text).toContain('Lời mời này đã hết hạn.');
+    expect(text).not.toContain('đơn sửa chữa đã được tạo');
+    expect(text).not.toContain('Xem đơn sửa chữa liên quan');
   });
 
   it('validates the invitation reason in Vietnamese and never posts an invalid intent', async () => {
@@ -1227,12 +1256,39 @@ describe('ConsoleMatchingQueuePage behavior', () => {
     await flushPromises();
 
     expect(wrapper.get('[data-testid="matching-invite-error"]').text()).toContain(
-      'Không thể gửi lời mời vì trạng thái đơn vị vừa thay đổi. Đang tải lại dữ liệu mới nhất.',
+      'Trạng thái đơn vị vừa thay đổi. Kiểm tra dữ liệu mới trước khi gửi lại.',
     );
     expect(listQueue).toHaveBeenCalledTimes(2);
     expect(getUnitDetail).toHaveBeenCalledTimes(2);
     expect(getCandidateDiagnostics).toHaveBeenCalledTimes(2);
+    expect(sendInvitation).toHaveBeenCalledTimes(1);
+    expect(wrapper.get('[data-testid="matching-invite-confirm"]').attributes('disabled')).toBeUndefined();
   });
+
+  it.each(['list', 'detail', 'diagnostics', 'candidate removed'])(
+    'blocks stale confirmation when the 409 refresh misses %s',
+    async (missing) => {
+      const { wrapper } = await mountPage();
+      await flushPromises();
+      await openGroupDetail(wrapper);
+      const failure = new Error('offline');
+      if (missing === 'list') listQueue.mockRejectedValueOnce(failure);
+      if (missing === 'detail') getUnitDetail.mockRejectedValueOnce(failure);
+      if (missing === 'diagnostics') getCandidateDiagnostics.mockRejectedValueOnce(failure);
+      if (missing === 'candidate removed') {
+        getCandidateDiagnostics.mockResolvedValueOnce({ ...diagnosticsPayload, candidates: [] });
+      }
+      sendInvitation.mockRejectedValueOnce({ response: { status: 409 } });
+      await wrapper.get('[data-testid="matching-invite-t2"]').trigger('click');
+      await wrapper.get('[data-testid="matching-invite-reason"]').setValue('Kỹ thuật viên phù hợp khu vực và tay nghề');
+      const confirm = () => wrapper.get('[data-testid="matching-invite-confirm"]');
+      await confirm().trigger('click');
+      await flushPromises();
+      expect(confirm().attributes('disabled')).toBeDefined();
+      await confirm().trigger('click');
+      expect(sendInvitation).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it('closes the dialog and hides write data on a 403 without replaying the invitation', async () => {
     sendInvitation.mockRejectedValueOnce({ response: { status: 403 } });

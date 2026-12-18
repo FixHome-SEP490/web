@@ -7,6 +7,7 @@ import type { AdditionalCostRecord, EvidenceType } from '../../api/orders.api';
 import type { VisitOrderDetails } from '../../composables/useVisitOrderDetails';
 import { orderBilling, billingAmount } from '../../utils/order-billing';
 import { canDecideOfficialQuotation } from '../../utils/quotation-decision';
+import { extraCostPriceLabel, extraCostScopeText } from '../../utils/extra-cost-label';
 
 const props = defineProps<{ details: VisitOrderDetails; disabled: boolean; stopped?: boolean }>();
 const emit = defineEmits<{
@@ -81,7 +82,7 @@ const costTotal = (cost: AdditionalCostRecord) => {
         <p class="text-sm" :class="cost.status === 'PENDING_APPROVAL' ? 'font-medium text-warning-800' : 'text-ink-600'">{{ labels[cost.status] || 'Trạng thái chưa xác định' }}</p>
         <ul class="space-y-2 text-sm text-ink-700">
           <li v-for="item in cost.items" :key="item.id" class="flex flex-wrap justify-between gap-2">
-            <span class="min-w-0 flex-1 basis-40 break-words">{{ item.description }}<span class="block text-xs text-ink-600">{{ item.quantity }} × <FhMoney :amount="item.unitPrice" /><template v-if="item.partSource === 'fixhome'"> · FixHome</template></span></span><FhMoney :amount="item.lineTotal" />
+            <span class="min-w-0 flex-1 basis-40 break-words">{{ item.description }}<span class="block text-xs text-ink-600">{{ item.quantity }} × <FhMoney :amount="item.unitPrice" /><template v-if="extraCostPriceLabel(item)"> · {{ extraCostPriceLabel(item) }}</template><template v-else-if="item.partSource === 'fixhome'"> · FixHome</template><template v-if="extraCostScopeText(item)"><br>{{ extraCostScopeText(item) }}</template></span></span><FhMoney :amount="item.lineTotal" />
           </li>
         </ul>
         <div v-if="cost.evidenceUrls?.length" class="flex flex-wrap gap-2"><img v-for="url in cost.evidenceUrls" :key="url" :src="url" alt="Ảnh chi phí phát sinh của máy này" loading="lazy" class="h-20 w-20 rounded-lg object-cover" /></div>

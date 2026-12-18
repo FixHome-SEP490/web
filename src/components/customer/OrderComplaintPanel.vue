@@ -35,11 +35,18 @@ const props = withDefaults(
   { role: 'customer', completedAt: null, inline: false },
 );
 
+defineSlots<{
+  /** Customer page: the existing rebook action, shown on a case that waits for the customer's new booking. */
+  rebook?: () => unknown;
+  /** Extra content under one case (the case chat). */
+  'case-extra'?: (scope: { item: MySupportCase }) => unknown;
+}>();
+
 const isTechnician = computed(() => props.role === 'technician');
 const copy = computed(() =>
   isTechnician.value
     ? {
-        title: 'Báo cáo vấn đề về đơn này',
+        title: 'Hỗ trợ đơn này',
         empty: 'Bạn chưa báo cáo vấn đề nào cho đơn này.',
         hint: 'Có vấn đề với khách hàng hoặc đơn này? Báo cho quản lý dịch vụ.',
         closed: 'Đơn này không còn nhận báo cáo vấn đề.',
@@ -49,7 +56,7 @@ const copy = computed(() =>
         loadError: 'Không thể tải danh sách báo cáo. Vui lòng thử lại.',
       }
     : {
-        title: 'Khiếu nại về đơn này',
+        title: 'Hỗ trợ đơn này',
         empty: 'Bạn chưa gửi khiếu nại nào cho đơn này.',
         hint: 'Có vấn đề với kỹ thuật viên hoặc đơn này? Gửi khiếu nại để FixHome xử lý.',
         closed: 'Đơn này không còn nhận khiếu nại. Nếu còn hạn bảo hành, hãy gửi yêu cầu bảo hành.',
@@ -84,6 +91,13 @@ const typeOptions = computed(() =>
 const canComplain = computed(() => typeOptions.value.length > 0);
 const canMarkUrgent = computed(() => ACTIVE_ORDER_STATUSES.includes(props.orderStatus.toUpperCase()));
 const isOpenCase = (item: MySupportCase) => item.status === 'open' || item.status === 'in_review';
+/** B2: who the case waits for, in the party's words. The manager behind it is always "FixHome". */
+function progressLabel(item: MySupportCase): string {
+  if (item.nextStep === 'CONFIRM_REBOOK') return 'Đang chờ bạn chọn lịch hẹn mới';
+  if (item.nextStep === 'WAIT_FOR_REVIEW') return 'Đang chờ FixHome tiếp nhận';
+  if (item.nextStep === 'BEING_HANDLED') return 'FixHome đang xử lý';
+  return item.status === 'rejected' ? 'Đã đóng, không chấp nhận yêu cầu' : 'Đã có kết quả';
+}
 
 async function loadCases() {
   loading.value = true;
@@ -145,7 +159,7 @@ async function submit() {
   }
 }
 
-defineExpose({ openForm });
+defineExpose({ openForm, reload: loadCases });
 
 onMounted(loadCases);
 watch(() => props.orderId, loadCases);
@@ -182,14 +196,21 @@ watch(() => props.orderId, loadCases);
               Cần hỗ trợ ngay
             </span>
           </div>
+          <p class="text-xs font-medium" :class="item.waitingOn === 'customer' ? 'text-warning-800' : 'text-ink-700'" data-testid="support-case-progress">
+            {{ progressLabel(item) }}
+          </p>
           <p class="text-xs text-ink-700 whitespace-pre-line">{{ item.reason }}</p>
           <p v-if="isOpenCase(item) && item.respondBy" class="text-xs text-ink-500">
             Quản lý dịch vụ dự kiến phản hồi trước {{ formatDateTimeVN(item.respondBy) }}
           </p>
-          <p v-if="item.resolutionReason" class="text-xs text-ink-800 bg-ink-50 p-2 rounded-[var(--radius-sm)]">
+          <div v-if="item.nextStep === 'CONFIRM_REBOOK' && $slots.rebook" class="pt-1" data-testid="support-case-rebook">
+            <slot name="rebook" />
+          </div>
+          <p v-if="!isOpenCase(item) && item.resolutionReason" class="text-xs text-ink-800 bg-ink-50 p-2 rounded-[var(--radius-sm)]">
             <span class="font-semibold">Kết quả xử lý:</span> {{ item.resolutionReason }}
           </p>
           <p class="text-xs text-ink-500 font-num">Gửi lúc {{ formatDateTimeVN(item.createdAt) }}</p>
+          <slot name="case-extra" :item="item" />
         </li>
       </ul>
 
