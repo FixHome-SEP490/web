@@ -158,6 +158,9 @@ export interface DelayNoticeView {
   reasonCode: DelayReasonCode | null;
   waitUntil?: string | null;
 }
+/** `source: 'estimate'` is a straight-line guess used when MapTiler could not answer: show it as "khoảng". */
+export interface OrderEta { seconds: number; distanceMeters: number | null; source: 'maptiler' | 'estimate'; updatedAt: string }
+export interface TravelSummary { distanceMeters: number; durationSeconds: number }
 export interface ServiceOrderItem {
   /** Only on the reported order, also inside a visit; null when an earlier technician sent it. */
   delayNotice?: DelayNoticeView | null;
@@ -197,6 +200,12 @@ export interface ServiceOrderItem {
   scheduledAt: string;
   destination?: { lat: number; lng: number } | null;
   technicianLocation?: { lat: number; lng: number; updatedAt: string | null } | null;
+  /** PO 14/12/2026: ETA while EN_ROUTE, from MapTiler or a straight-line estimate. */
+  eta?: OrderEta | null;
+  /** Planned road as a precision-6 polyline (decode with `decodePolyline6`); only while EN_ROUTE and only when MapTiler answered. */
+  routeGeometry?: string | null;
+  /** Fixed at the valid check-in: distance driven and time from setting out. */
+  travelSummary?: TravelSummary | null;
   technician?: {
     id: string;
     fullName: string;
@@ -581,12 +590,34 @@ export interface QuotationItemPayload {
 }
 
 
+const finiteNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
+export function readOrderEta(value: unknown): OrderEta | null {
+  if (!value || typeof value !== 'object') return null;
+  const row = value as Record<string, unknown>;
+  if (!finiteNumber(row.seconds)) return null;
+  return {
+    seconds: row.seconds,
+    distanceMeters: finiteNumber(row.distanceMeters) ? row.distanceMeters : null,
+    source: row.source === 'maptiler' ? 'maptiler' : 'estimate',
+    updatedAt: typeof row.updatedAt === 'string' ? row.updatedAt : '',
+  };
+}
+function readTravelSummary(value: unknown): TravelSummary | null {
+  if (!value || typeof value !== 'object') return null;
+  const row = value as Record<string, unknown>;
+  return finiteNumber(row.distanceMeters) && finiteNumber(row.durationSeconds)
+    ? { distanceMeters: row.distanceMeters, durationSeconds: row.durationSeconds } : null;
+}
+
 function normalizeOrder(order: ServiceOrderItem): ServiceOrderItem {
   return { ...order, status: order.status.toUpperCase() as CanonicalOrderStatus,
     ...(order.failedWorkFinance !== undefined ? { failedWorkFinance: readFailedWorkFinance(order.failedWorkFinance) } : {}),
     paymentStatus: order.paymentStatus.toUpperCase() as ServiceOrderItem['paymentStatus'],
     laborTotal: Number(order.laborTotal), partsTotal: Number(order.partsTotal), grandTotal: Number(order.grandTotal),
     laborWarrantyDays: order.laborWarrantyDays == null ? null : Number(order.laborWarrantyDays),
+    eta: readOrderEta(order.eta),
+    routeGeometry: typeof order.routeGeometry === 'string' && order.routeGeometry ? order.routeGeometry : null,
+    travelSummary: readTravelSummary(order.travelSummary),
     quotation: order.quotation ? { ...order.quotation,
       items: order.quotation.items.map(item => ({ ...item,
         type: String(item.type).toLowerCase() === 'labor' ? 'LABOR' : 'PARTS',

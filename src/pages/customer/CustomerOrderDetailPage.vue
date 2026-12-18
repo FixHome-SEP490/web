@@ -374,6 +374,17 @@ const startTrackingPoll = () => {
 const stopLiveLocation = onOrderLocation(orderId, (event) => {
   if (!order.value || workStopped.value) return;
   order.value.technicianLocation = { ...(order.value.technicianLocation ?? {}), lat: event.lat, lng: event.lng, updatedAt: event.updatedAt } as typeof order.value.technicianLocation;
+  // An older server sends no ETA fields: keep the ETA from the last order read.
+  if (event.etaSeconds !== undefined) {
+    order.value.eta = typeof event.etaSeconds === 'number' && Number.isFinite(event.etaSeconds)
+      ? {
+        seconds: event.etaSeconds,
+        distanceMeters: typeof event.remainingMeters === 'number' && Number.isFinite(event.remainingMeters) ? event.remainingMeters : null,
+        source: event.etaSource === 'maptiler' ? 'maptiler' : 'estimate',
+        updatedAt: event.updatedAt ?? '',
+      }
+      : null;
+  }
 });
 
 watch(() => [order.value?.status, workStopped.value] as const, ([status, stopped]) => {
