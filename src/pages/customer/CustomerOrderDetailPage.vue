@@ -42,6 +42,7 @@ import type { FundedReservation, FundedTerminalReceipt } from '../../api/funded-
 import type { VoucherCheckoutPreview } from '../../api/vouchers.api';
 import { userFacingError } from '../../utils/user-facing-error';
 import { pendingPaymentCashNotice } from '../../utils/pending-payment-cash-notice';
+import { recoverVoucherHold } from '../../utils/voucher-hold-recovery';
 import { canDecideOfficialQuotation } from '../../utils/quotation-decision';
 import { extraCostPriceLabel, extraCostScopeText, legacyPartSourceLabel } from '../../utils/extra-cost-label';
 import { reviewsApi, type Review } from '../../api/reviews.api';
@@ -773,7 +774,8 @@ const handleConfirmCashPayment = async () => {
       };
     }
   } catch (err) {
-    actionMessage.value = { type: 'error', text: userFacingError(err, 'Chưa xác nhận được tiền mặt. Vui lòng thử lại.') };
+    const holdMessage = await recoverVoucherHold(err, queryClient, auth.user?.id, order.value?.id);
+    actionMessage.value = { type: 'error', text: holdMessage ?? userFacingError(err, 'Chưa xác nhận được tiền mặt. Vui lòng thử lại.') };
   } finally {
     actionLoading.value = false;
   }
@@ -873,7 +875,8 @@ async function confirmZeroCheckout() {
     await loadOrder(true);
     actionMessage.value = { type: 'success', text: 'Máy chủ đã xác nhận tất toán voucher với số tiền khách hàng cần trả là 0 ₫.' };
   } catch (err) {
-    actionMessage.value = { type: 'error', text: userFacingError(err, 'Máy chủ chưa xác nhận được tất toán 0 ₫. Voucher vẫn giữ chỗ đến khi hết hạn; chưa ghi nhận thanh toán.') };
+    const holdMessage = await recoverVoucherHold(err, queryClient, auth.user?.id, order.value?.id);
+    actionMessage.value = { type: 'error', text: holdMessage ?? userFacingError(err, 'Máy chủ chưa xác nhận được tất toán 0 ₫. Voucher vẫn giữ chỗ đến khi hết hạn; chưa ghi nhận thanh toán.') };
   } finally {
     actionLoading.value = false;
   }
@@ -955,6 +958,7 @@ async function createCashIntent() {
     await refreshCashIntent();
     const pendingNotice = pendingPaymentCashNotice(error);
     const text = pendingNotice
+      ?? await recoverVoucherHold(error, queryClient, auth.user?.id, order.value?.id)
       ?? userFacingError(error, 'Chưa tạo được yêu cầu tiền mặt. Hãy kiểm tra trạng thái trước khi thử lại.');
     actionMessage.value = { type: 'error', text };
     if (showPaymentModal.value) paymentDialogError.value = text;
@@ -1003,7 +1007,8 @@ const payWithWallet = async () => {
     if (held) clearFundedVoucher();
     await loadOrder(true);
   } catch (err) {
-    actionMessage.value = { type: 'error', text: userFacingError(err, 'Chưa thanh toán được bằng ví.') };
+    const holdMessage = await recoverVoucherHold(err, queryClient, auth.user?.id, order.value?.id);
+    actionMessage.value = { type: 'error', text: holdMessage ?? userFacingError(err, 'Chưa thanh toán được bằng ví.') };
   } finally {
     walletPaying.value = false;
   }
@@ -1024,7 +1029,8 @@ const confirmPayment = async () => {
       : await ordersApi.createVnpayUrl(invoice.value.id);
     window.location.href = paymentUrl;
   } catch (err) {
-    actionMessage.value = { type: 'error', text: userFacingError(err, 'Chưa mở được trang thanh toán VNPay. Vui lòng thử lại.') };
+    const holdMessage = await recoverVoucherHold(err, queryClient, auth.user?.id, order.value?.id);
+    actionMessage.value = { type: 'error', text: holdMessage ?? userFacingError(err, 'Chưa mở được trang thanh toán VNPay. Vui lòng thử lại.') };
     actionLoading.value = false;
   }
 };
