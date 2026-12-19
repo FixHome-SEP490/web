@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { useOrderSupportAnchor } from '../../composables/useOrderSupportAnchor';
+import { readSupportCaseIdQuery, useOrderSupportAnchor } from '../../composables/useOrderSupportAnchor';
 import OrderWarrantyLinks from '../../components/common/OrderWarrantyLinks.vue';
 import { getServiceArtworkUrl } from '../../utils/service-presentation';
 import TechnicianPrivateNote from '../../components/technician/TechnicianPrivateNote.vue';
@@ -99,6 +99,8 @@ import { projectTechnicianVisitDeviceStatus, type TechnicianVisitDeviceStatus } 
 import { summarizeTechnicianVisitInvoices } from '../../utils/technician-visit-invoice';
 
 const route = useRoute();
+/** A04: the support case a notification or receipt points to; only an id-shaped value is passed on. */
+const linkedSupportCaseId = computed(() => readSupportCaseIdQuery(route.query?.supportCaseId));
 const router = useRouter();
 const chatStore = useChatStore();
 let jobId = String(route.params.id ?? '');
@@ -108,7 +110,6 @@ const queryClient = useQueryClient();
 
 const actionLoading = ref(false);
 const job = ref<ServiceOrderItem | null>(null);
-useOrderSupportAnchor(job);
 const cannotContinuePort = createCannotContinuePort();
 const groupStopPort = createGroupStopPort();
 const cannotContinueOpen = ref(false);
@@ -276,6 +277,8 @@ const fixedPriceTotal = computed(() => {
   return unit * Math.max(1, Number(job.value?.quantity ?? 1));
 });
 const historicalJob = ref<HistoricalOrderItem | null>(null);
+// A06: a support link also lands on the card when the order is already in the technician's history.
+useOrderSupportAnchor(computed(() => job.value ?? historicalJob.value));
 
 // ── Inspection fee to collect after the customer refused this technician's quote ──
 // Backend allows the reads/declaration only to the quoting technician while unpaid; 403 means nothing to collect.
@@ -525,7 +528,7 @@ const openDepartureChoice = async () => {
 
 // Rare actions live in one "Thêm" menu instead of separate cards.
 const moreOpen = ref(false);
-const complaintPanel = ref<{ openForm: () => void } | null>(null);
+const complaintPanel = ref<{ openForm: () => void; showReceipt: (caseId: string) => void } | null>(null);
 const sections = reactive({ photos: false, extra: false, costLines: false });
 const expandedAcIds = reactive<Record<string, boolean>>({});
 // Cancel the order (the technician's "Huỷ đơn"; same cancel API and reasons as before).
@@ -1888,10 +1891,12 @@ watch([() => job.value?.id, canCreateTypedTechnicianReport], () => {
     cannotContinueOpen.value = true;
   }
 });
-function technicianSupportReported() {
+function technicianSupportReported(caseId: string) {
   technicianReportSent.value = true;
   cannotContinueOpen.value = false;
   notifySuccess('Đã gửi báo cáo hỗ trợ. Công việc vẫn tiếp tục; báo cáo này không dừng hoặc hủy đơn.');
+  // A04: the card keeps "Đã gửi yêu cầu #…" and reads that exact case, not the first rows of the list.
+  complaintPanel.value?.showReceipt(caseId);
 }
 
 async function loadCashIntent(data: ServiceOrderItem | null = job.value) {
@@ -2312,6 +2317,21 @@ const toggleMore = async () => {
         <FhButton v-for="sibling in historicalSiblingLinks" :key="sibling.id" size="md" :data-testid="`historical-sibling-${sibling.sequence}`" @click="router.push({ path: `/tech/jobs/${sibling.id}` })">Tiếp tục máy {{ sibling.sequence }}</FhButton>
         <FhButton variant="secondary" size="md" data-testid="historical-jobs" @click="router.push({ path: '/tech/jobs' })">Danh sách công việc</FhButton>
       </nav>
+      <!-- A06: support cases this technician sent stay readable after the order moved to history; nothing new is sent here. -->
+      <div id="order-support" tabindex="-1" class="scroll-mt-24 focus:outline-none" data-testid="historical-support">
+        <OrderComplaintPanel
+          :order-id="historicalJob.id"
+          order-status="CANCELLED"
+          role="technician"
+          inline
+          read-only
+          :focus-case-id="linkedSupportCaseId"
+        >
+          <template #case-extra="{ item }">
+            <PartySupportChat :case-id="item.id" :case-open="item.status === 'open' || item.status === 'in_review'" />
+          </template>
+        </OrderComplaintPanel>
+      </div>
     </div>
 
     <!-- Could not load at all: one friendly line and a retry -->
@@ -3130,6 +3150,7 @@ const toggleMore = async () => {
           :order-id="job.id"
           :order-status="workStopped ? 'CANCELLED' : job.status"
           :completed-at="job.completedAt"
+          :focus-case-id="linkedSupportCaseId"
           role="technician"
         >
           <template #case-extra="{ item }">

@@ -1,5 +1,6 @@
 // src/api/notifications.api.ts
 import { supportCasesApi } from './support-cases.api';
+import { orderSupportPath } from '../utils/support-link';
 import apiClient from './client';
 import { readPage } from './paging';
 
@@ -325,8 +326,8 @@ export async function resolveCustomerNotificationPath(item: NotificationItem): P
   try {
     const found = await supportCasesApi.getMine(item.referenceId);
     if (found.id !== item.referenceId) return null;
-    // Opens "Hỗ trợ đơn này" on the order (see useOrderSupportAnchor).
-    if (found.serviceOrderId) return `/app/orders/${encodeURIComponent(found.serviceOrderId)}#order-support`;
+    // Opens "Hỗ trợ đơn này" on the order at this exact case (A04, see useOrderSupportAnchor).
+    if (found.serviceOrderId) return orderSupportPath(`/app/orders/${encodeURIComponent(found.serviceOrderId)}`, found.id);
     return found.bookingId ? `/app/bookings/${encodeURIComponent(found.bookingId)}` : null;
   } catch {
     return null;
@@ -342,7 +343,7 @@ export async function resolveTechnicianSupportPath(item: NotificationItem): Prom
   try {
     const found = await supportCasesApi.getMine(item.referenceId);
     if (found.id !== item.referenceId || !found.serviceOrderId) return null;
-    return `/tech/jobs/${encodeURIComponent(found.serviceOrderId)}#order-support`;
+    return orderSupportPath(`/tech/jobs/${encodeURIComponent(found.serviceOrderId)}`, found.id);
   } catch {
     return null;
   }

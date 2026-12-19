@@ -26,13 +26,16 @@ const counterId = `support-chat-count-${useId()}`;
 const list = ref<HTMLElement | null>(null);
 
 const t = computed(() => props.thread);
-const readOnlyReason = computed<SupportChatReadOnlyReason | null>(() => t.value.state.value?.readOnlyReason ?? null);
+// C04: the composable folds in a case the parent already saw closed.
+const readOnlyReason = computed<SupportChatReadOnlyReason | null>(() => t.value.readOnlyReason.value);
 const readOnlyText = computed(() => {
   switch (readOnlyReason.value) {
     case 'case_closed': return 'Yêu cầu đã đóng, chỉ xem lại tin nhắn.';
     case 'unclaimed': return 'Nhận phụ trách để nhắn khách hàng và kỹ thuật viên.';
     case 'not_your_case': return 'Chỉ người phụ trách hồ sơ được nhắn.';
     case 'admin_read_only': return 'Quản trị viên chỉ xem cuộc trò chuyện.';
+    case 'technician_replaced': return 'Công việc đã chuyển sang kỹ thuật viên khác, chỉ xem lại tin nhắn.';
+    case 'other': return 'Cuộc trò chuyện chỉ còn xem.';
     default: return '';
   }
 });

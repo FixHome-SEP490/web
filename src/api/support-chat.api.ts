@@ -6,7 +6,9 @@ import apiClient, { getHttpStatus } from './client';
  */
 export type SupportChatChannel = 'customer' | 'technician';
 export type SupportChatSenderRole = 'manager' | 'customer' | 'technician';
-export type SupportChatReadOnlyReason = 'case_closed' | 'unclaimed' | 'not_your_case' | 'admin_read_only';
+/** `technician_replaced` comes with phase 2; `other` is a reason this build does not know (still read-only). */
+export type SupportChatReadOnlyReason = 'case_closed' | 'unclaimed' | 'not_your_case' | 'admin_read_only'
+  | 'technician_replaced' | 'other';
 
 export const SUPPORT_CHAT_MAX_LENGTH = 2000;
 export const SUPPORT_CHAT_PAGE_SIZE = 30;
@@ -55,7 +57,8 @@ export class SupportChatContractError extends Error {}
 
 const CHANNELS: readonly SupportChatChannel[] = ['customer', 'technician'];
 const SENDER_ROLES: readonly SupportChatSenderRole[] = ['manager', 'customer', 'technician'];
-const READ_ONLY_REASONS: readonly SupportChatReadOnlyReason[] = ['case_closed', 'unclaimed', 'not_your_case', 'admin_read_only'];
+const READ_ONLY_REASONS: readonly SupportChatReadOnlyReason[] = ['case_closed', 'unclaimed', 'not_your_case', 'admin_read_only',
+  'technician_replaced'];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CLIENT_MESSAGE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
@@ -116,8 +119,10 @@ export function normalizeSupportChatChannel(payload: unknown): SupportChatChanne
   const counterpart = payload.counterpart;
   const last = payload.lastMessage;
   const unread = payload.unreadCount;
-  const readOnlyReason = payload.readOnlyReason === null || payload.readOnlyReason === undefined
-    ? null : oneOf(payload.readOnlyReason, READ_ONLY_REASONS);
+  // An unknown reason from a newer server still means read-only; it never breaks the thread.
+  const readOnlyReason: SupportChatReadOnlyReason | null = payload.readOnlyReason === null || payload.readOnlyReason === undefined
+    ? null : (READ_ONLY_REASONS as readonly unknown[]).includes(payload.readOnlyReason)
+      ? payload.readOnlyReason as SupportChatReadOnlyReason : 'other';
   return {
     caseId: text(payload.caseId),
     channel: oneOf(payload.channel, CHANNELS),

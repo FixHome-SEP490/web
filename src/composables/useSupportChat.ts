@@ -36,6 +36,41 @@ export interface SupportChatThreadOptions {
   active?: Ref<boolean>;
   /** Initial channel state when the caller already read it (staff channel list). */
   initialState?: Ref<SupportChatChannelState | null>;
+  /**
+   * C04: the case is closed on the parent's fresh read. Writing stops at once (composer and "Gửi lại"); history
+   * stays readable. The server still decides; this never opens writing the server did not allow.
+   */
+  closed?: Ref<boolean>;
+  /** C01: while inactive (collapsed), read only the thread state for the unread badge; never mark read. */
+  peekWhenInactive?: boolean;
+  /**
+   * C02: reload on every socket handshake. The staff panel turns this off and reloads after its room join is
+   * acknowledged, so the newest page is read once the live updates are flowing again.
+   */
+  reloadOnReady?: boolean;
+}
+
+/**
+ * C03: drafts and unsent bubbles of this browser session, per account + case + thread. Kept in memory only;
+ * another account clears them all.
+ */
+const sessionDrafts = new Map<string, string>();
+const sessionPending = new Map<string, PendingSupportMessage[]>();
+let sessionOwner: string | null | undefined;
+
+function claimSession(userId: string | null | undefined) {
+  if (sessionOwner !== undefined && sessionOwner !== (userId ?? null)) {
+    sessionDrafts.clear();
+    sessionPending.clear();
+  }
+  sessionOwner = userId ?? null;
+}
+
+/** Test helper: forget every kept draft and bubble. */
+export function resetSupportChatSession() {
+  sessionDrafts.clear();
+  sessionPending.clear();
+  sessionOwner = undefined;
 }
 
 function byTime(left: SupportChatMessage, right: SupportChatMessage): number {
@@ -66,9 +101,12 @@ export function useSupportChatThread(options: SupportChatThreadOptions) {
   let rateTimer: ReturnType<typeof setTimeout> | null = null;
 
   const active = computed(() => options.active?.value ?? true);
-  const channel = computed<SupportChatChannel | null>(() => options.channel?.value ?? state.value?.channel ?? null);
+  // A party has one thread per case; deriving it from the state read would reset the view each time it is read.
+  const channel = computed<SupportChatChannel | null>(() => options.side === 'party' ? null : options.channel?.value ?? state.value?.channel ?? null);
   const messages = computed(() => [...byId.value.values()].sort(byTime));
-  const canSend = computed(() => !!state.value?.canSend && !lostAccess.value);
+  const closed = computed(() => options.closed?.value === true);
+  const canSend = computed(() => !!state.value?.canSend && !lostAccess.value && !closed.value);
+  const readOnlyReason = computed(() => closed.value ? 'case_closed' as const : state.value?.readOnlyReason ?? null);
   const rateLimited = computed(() => rateLimitedUntil.value > now.value);
   const draftLength = computed(() => draft.value.trim().length);
   const draftTooLong = computed(() => draftLength.value > SUPPORT_CHAT_MAX_LENGTH);
@@ -77,9 +115,27 @@ export function useSupportChatThread(options: SupportChatThreadOptions) {
     return `${options.caseId.value ?? ''}:${channel.value ?? ''}`;
   }
 
+  /** C03: where this thread's draft and unsent bubbles are kept. */
+  function draftKey(): string {
+    return `${options.userId.value ?? ''}|${key()}`;
+  }
+
+  function stash(at: string) {
+    // No case shown (key "user|:"): nothing to keep.
+    if (at.includes('|:')) return;
+    if (draft.value) sessionDrafts.set(at, draft.value);
+    else sessionDrafts.delete(at);
+    if (pending.value.length) sessionPending.set(at, pending.value);
+    else sessionPending.delete(at);
+  }
+
+  function restore(at: string) {
+    draft.value = sessionDrafts.get(at) ?? '';
+    pending.value = sessionPending.get(at) ?? [];
+  }
+
   function resetView() {
     byId.value = new Map();
-    pending.value = [];
     nextBefore.value = null;
     loadError.value = '';
     notFound.value = false;
@@ -118,10 +174,20 @@ export function useSupportChatThread(options: SupportChatThreadOptions) {
     return supportChatApi.messages(id, channel.value!, { before });
   }
 
+  function dropAccess() {
+    resetView();
+    lostAccess.value = true;
+    // Access is gone: this thread's draft and unsent bubbles go too.
+    draft.value = '';
+    pending.value = [];
+    sessionDrafts.delete(draftKey());
+    sessionPending.delete(draftKey());
+  }
+
   function onLoadFailure(failure: unknown) {
     const kind = supportChatFailure(failure);
     if (kind === 'not_found') { notFound.value = true; return; }
-    if (kind === 'forbidden' || kind === 'unauthorized') { resetView(); lostAccess.value = true; return; }
+    if (kind === 'forbidden' || kind === 'unauthorized') { dropAccess(); return; }
     loadError.value = 'Không tải được tin nhắn.';
   }
 
@@ -147,6 +213,26 @@ export function useSupportChatThread(options: SupportChatThreadOptions) {
     } finally {
       if (run === generation) loading.value = false;
     }
+  }
+
+  /** C01: the thread state only (unread count), for a collapsed thread. Nothing is marked read. */
+  let peekRun = 0;
+  async function peek() {
+    if (active.value || !options.peekWhenInactive || !options.caseId.value) return;
+    const run = ++peekRun;
+    const owner = key();
+    try {
+      const next = await readState();
+      if (run !== peekRun || owner !== key() || active.value) return;
+      if (next) state.value = next;
+    } catch (failure) {
+      if (run === peekRun && owner === key() && supportChatFailure(failure) === 'not_found') notFound.value = true;
+    }
+  }
+  let peekTimer: ReturnType<typeof setTimeout> | null = null;
+  function schedulePeek() {
+    if (peekTimer) clearTimeout(peekTimer);
+    peekTimer = setTimeout(() => { peekTimer = null; void peek(); }, 300);
   }
 
   async function loadOlder() {
@@ -199,11 +285,23 @@ export function useSupportChatThread(options: SupportChatThreadOptions) {
       const result = options.side === 'party'
         ? await supportChatApi.mineSend(id, item.content, item.clientMessageId)
         : await supportChatApi.send(id, channel.value!, item.content, item.clientMessageId);
-      if (owner !== key()) return;
+      if (owner !== key()) {
+        // Sent while another thread is shown: drop the bubble from its own thread; the history has the message.
+        const at = `${options.userId.value ?? ''}|${owner}`;
+        const kept = (sessionPending.get(at) ?? []).filter((entry) => entry.clientMessageId !== item.clientMessageId);
+        if (kept.length) sessionPending.set(at, kept);
+        else sessionPending.delete(at);
+        return;
+      }
       merge([{ ...result.message, mine: true, clientMessageId: result.message.clientMessageId ?? item.clientMessageId }]);
       pending.value = pending.value.filter((entry) => entry.clientMessageId !== item.clientMessageId);
     } catch (failure) {
-      if (owner !== key()) return;
+      if (owner !== key()) {
+        // The bubble stays in its own thread as failed; the person retries it there. Never sent again by itself.
+        item.state = 'failed';
+        item.error = 'Chưa gửi được. Bấm Gửi lại.';
+        return;
+      }
       const kind = supportChatFailure(failure);
       item.state = 'failed';
       if (kind === 'rate_limited') {
@@ -219,8 +317,7 @@ export function useSupportChatThread(options: SupportChatThreadOptions) {
         notFound.value = true;
         item.error = 'Chưa gửi được.';
       } else if (kind === 'forbidden' || kind === 'unauthorized') {
-        resetView();
-        lostAccess.value = true;
+        dropAccess();
         return;
       } else if (kind === 'invalid') {
         item.error = `Tin nhắn cần 1–${SUPPORT_CHAT_MAX_LENGTH} ký tự.`;
@@ -259,7 +356,12 @@ export function useSupportChatThread(options: SupportChatThreadOptions) {
   }
 
   function onSocketMessage(event: SupportChatMessageEvent) {
-    if (!active.value || event.caseId !== options.caseId.value) return;
+    if (event.caseId !== options.caseId.value) return;
+    if (!active.value) {
+      // C01: a collapsed thread refreshes its unread count from the server, without the message itself.
+      if (options.peekWhenInactive) schedulePeek();
+      return;
+    }
     if (options.side === 'staff' && event.channel !== channel.value) return;
     let message: SupportChatMessage;
     try {
@@ -286,27 +388,48 @@ export function useSupportChatThread(options: SupportChatThreadOptions) {
     onSupportChatMessage: onSocketMessage,
     onSupportChatRead: onSocketRead,
     // Anything said while the socket was down is read again; pending bubbles and the draft stay.
-    onReady: () => { if (active.value) void load(true); },
+    onReady: () => {
+      if (options.reloadOnReady === false) return;
+      if (active.value) void load(true);
+      else void peek();
+    },
   });
+  claimSession(options.userId.value);
+  let currentDraftKey = draftKey();
+  restore(currentDraftKey);
   onScopeDispose(() => {
+    stash(currentDraftKey);
     unsubscribe();
     if (rateTimer) clearTimeout(rateTimer);
+    if (peekTimer) clearTimeout(peekTimer);
     generation += 1;
+    peekRun += 1;
   });
 
-  watch([() => options.caseId.value, channel], () => {
+  watch([() => options.caseId.value, channel, () => options.userId.value], (_next, previous) => {
     generation += 1;
+    peekRun += 1;
+    const userChanged = previous && previous[2] !== options.userId.value;
+    if (userChanged) {
+      claimSession(options.userId.value);
+      draft.value = '';
+      pending.value = [];
+    } else {
+      stash(currentDraftKey);
+    }
+    currentDraftKey = draftKey();
     resetView();
     state.value = options.initialState?.value ?? null;
-    draft.value = '';
-    void load(true);
+    restore(currentDraftKey);
+    if (active.value) void load(true);
+    else void peek();
   });
-  watch(active, (on) => { if (on) void load(true); }, { immediate: true });
+  watch(active, (on) => { if (on) void load(true); else void peek(); }, { immediate: true });
 
   return {
     state, messages, pending, nextBefore, loading, loadingOlder, loadError, notFound, lostAccess,
-    draft, draftLength, draftTooLong, canSend, rateLimited,
-    load, loadOlder, send, retry, discard, markRead, setDraft,
+    draft, draftLength, draftTooLong, canSend, rateLimited, readOnlyReason,
+    load, loadOlder, send, retry, discard, markRead, setDraft, peek,
   };
 }
 

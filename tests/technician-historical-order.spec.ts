@@ -59,6 +59,8 @@ describe('historical ServiceOrder Web adapter keeps private-free summary separat
   });
   it('shows historical detail without requesting live job financial, GPS or customer data', async () => {
     mockGet.mockImplementation(async (path: string) => {
+      // A06: the technician's own support cases for this order stay readable from history.
+      if (path === '/support/cases/mine') return { data: { data: [], meta: { page: 1, limit: 20, total: 0, totalPages: 0 } } };
       if (path !== '/service-orders/synthetic-old-order') throw new Error('Unexpected private endpoint ' + path);
       return { data: { data: historical } };
     });
@@ -69,7 +71,9 @@ describe('historical ServiceOrder Web adapter keeps private-free summary separat
     expect(history.text()).toContain('SO-OLD');
     expect(wrapper.text()).not.toContain('Nhắn tin cho khách');
     expect(wrapper.text()).not.toContain('Khai báo đã thu tiền mặt');
-    expect(mockGet.mock.calls.map(([path]) => path).sort()).toEqual(['/service-orders/synthetic-old-order']);
+    expect(mockGet.mock.calls.map(([path]) => path).sort()).toEqual(['/service-orders/synthetic-old-order', '/support/cases/mine']);
+    expect(mockGet).toHaveBeenCalledWith('/support/cases/mine', { params: { serviceOrderId: 'synthetic-old-order', limit: 20 } });
+    expect(history.find('[data-testid="historical-support"]').exists()).toBe(true);
     wrapper.unmount();
   });  it('reads historical detail without manufacturing full order fields', async () => {
     mockGet.mockResolvedValue({ data: { data: historical } });

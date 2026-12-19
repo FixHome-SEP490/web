@@ -206,7 +206,7 @@ describe('Departure warning and matching exhausted notifications', () => {
     const read = vi.spyOn(supportCasesApi, 'getMine');
     const found = (change: object) => read.mockResolvedValueOnce({ id: 'case-1', serviceOrderId: 'order-9', bookingId: 'booking-9', ...change } as MySupportCase);
     found({});
-    await expect(resolveCustomerNotificationPath(item)).resolves.toBe('/app/orders/order-9#order-support');
+    await expect(resolveCustomerNotificationPath(item)).resolves.toBe('/app/orders/order-9?supportCaseId=case-1#order-support');
     found({ serviceOrderId: null });
     await expect(resolveCustomerNotificationPath(item)).resolves.toBe('/app/bookings/booking-9');
     found({ id: 'another-case' });

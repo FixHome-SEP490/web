@@ -16,6 +16,8 @@ const props = defineProps<{
   caseVersion: string;
   canClaim: boolean;
   claiming: boolean;
+  /** C04: the case is closed on the page's fresh read; writing stops at once. */
+  caseClosed?: boolean;
 }>();
 const emit = defineEmits<{
   (e: 'claim'): void;
@@ -43,6 +45,9 @@ const thread = useSupportChatThread({
   userId: computed(() => auth.user?.id),
   active: computed(() => loaded.value && !hidden.value && !!current.value),
   initialState: current,
+  closed: computed(() => props.caseClosed === true),
+  // C02: the panel reloads after the room join is acknowledged, not in parallel with it.
+  reloadOnReady: false,
 });
 
 async function loadChannels(pickUnread: boolean) {
@@ -68,13 +73,44 @@ async function loadChannels(pickUnread: boolean) {
   }
 }
 
-async function join() {
-  if (hidden.value) return;
-  liveFailed.value = !(await chatSocketService.supportChatJoin(props.caseId)) && chatSocketService.connected;
+/** Joins this case's room; true when the server acknowledged it for the case still shown. */
+async function join(): Promise<boolean> {
+  if (hidden.value) return false;
+  const caseId = props.caseId;
+  const joined = await chatSocketService.supportChatJoin(caseId);
+  if (caseId !== props.caseId) {
+    // The page moved to another case meanwhile: leave the old room, ignore this answer.
+    if (joined) chatSocketService.supportChatLeave(caseId);
+    return false;
+  }
+  liveFailed.value = !joined && chatSocketService.connected;
+  return joined;
+}
+
+/**
+ * C02: after a (re)connect, join first, then read the channel list and the newest page over REST, so nothing
+ * said while offline is missed and nothing is shown twice (messages merge by id). Nothing is sent again.
+ */
+async function rejoinAndReconcile() {
+  const caseId = props.caseId;
+  await join();
+  if (caseId !== props.caseId) return;
+  await loadChannels(false);
+  if (caseId === props.caseId) void thread.load(true);
+}
+
+// C01: a message on the thread that is not shown refreshes the badges from the server (debounced).
+let badgeTimer: ReturnType<typeof setTimeout> | null = null;
+function refreshBadges() {
+  if (badgeTimer) clearTimeout(badgeTimer);
+  badgeTimer = setTimeout(() => { badgeTimer = null; void loadChannels(false); }, 400);
 }
 
 const unsubscribe = chatSocketService.subscribe({
-  onReady: () => { void join(); void loadChannels(false); },
+  onReady: () => { void rejoinAndReconcile(); },
+  onSupportChatMessage: (event) => {
+    if (event.caseId === props.caseId && event.channel !== selected.value) refreshBadges();
+  },
 });
 
 onMounted(async () => {
@@ -83,19 +119,25 @@ onMounted(async () => {
 });
 onBeforeUnmount(() => {
   unsubscribe();
+  if (badgeTimer) clearTimeout(badgeTimer);
   generation += 1;
   chatSocketService.supportChatLeave(props.caseId);
 });
 
 watch(() => props.caseId, async (_next, previous) => {
   if (previous) chatSocketService.supportChatLeave(previous);
+  if (badgeTimer) clearTimeout(badgeTimer);
   loaded.value = false;
   hidden.value = false;
   channels.value = [];
   await loadChannels(true);
   await join();
 });
-watch(() => props.caseVersion, () => { void loadChannels(false); });
+// The case changed (claim, close): read the threads and the shown thread's capability again.
+watch(() => props.caseVersion, async () => {
+  await loadChannels(false);
+  void thread.load(true);
+});
 
 function selectChannel(channel: SupportChatChannel) {
   selected.value = channel;

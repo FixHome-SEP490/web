@@ -26,9 +26,15 @@ import {
   supportOwnerLabel,
   supportWaitingLabel,
   CONTACT_SOURCE_LABELS,
+  SUPPORT_QUEUE_CASE_TYPES,
+  SUPPORT_QUEUE_SCOPES,
+  SUPPORT_QUEUE_STATUSES,
+  encodeSupportQueueQuery,
+  supportQueueSearchParams,
 } from './support-cases.utils';
+import SupportCaseCode from '../../components/support/SupportCaseCode.vue';
 import { useRoute, useRouter } from 'vue-router';
-import { useQueryChoice } from '../../composables/useQueryState';
+import { SEARCH_MAX_LENGTH, useQueryChoice, useQueryPage, useQueryState } from '../../composables/useQueryState';
 import { useAuthStore } from '../../stores/auth';
 import { getHttpStatus } from '../../api/client';
 import { userFacingError } from '../../utils/user-facing-error';
@@ -37,7 +43,8 @@ const router = useRouter();
 const route = useRoute();
 const auth = useAuthStore();
 const isAdmin = computed(() => auth.userRole === 'ADMIN');
-const scope = useQueryChoice('scope', ['all', 'mine', 'unassigned', 'overdue'] as const, 'all');
+// Scope, type, status, search and page live in the address bar (A03), so going back from a case keeps them.
+const scope = useQueryChoice('scope', SUPPORT_QUEUE_SCOPES, 'all');
 const allScopes = { all: 'Tất cả', mine: 'Tôi phụ trách', unassigned: 'Chưa có người nhận', overdue: 'Quá hạn' } as const;
 // Admin only reads the queue and is never the assigned manager, so "mine" would always be empty.
 const scopes = computed(() => isAdmin.value
@@ -56,39 +63,42 @@ const columns: ConsoleColumn[] = [
 const isClosed = (row: SupportCaseSummary) => row.status === 'resolved' || row.status === 'rejected';
 const openLabel = (row: SupportCaseSummary) => isAdmin.value || isClosed(row) ? 'Xem hồ sơ' : 'Xử lý hồ sơ';
 
-const caseTypes: SupportCaseType[] = [
-  'matching_exhausted',
-  'arrival_abnormal',
-  'technician_delay',
-  'cash_non_response',
-  'cash_mismatch',
-  'cancellation_review',
-  'parts_dispute',
-  'warranty_dispute',
-  'mid_job_interruption',
-  'property_damage',
-  'quality',
-  'pricing_dispute',
-  'conduct',
-  'other',
-  'technician_replacement',
-];
+const caseTypes = SUPPORT_QUEUE_CASE_TYPES;
 const STOP_OR_REPLACE_FILTER = '__stop_or_replace__';
-const statuses: SupportCaseStatus[] = ['open', 'in_review', 'resolved', 'rejected'];
+const statuses = SUPPORT_QUEUE_STATUSES;
 const cases = ref<SupportCaseSummary[]>([]);
-const searchQuery = ref('');
 // A link may open the queue already filtered, e.g. the overview's "Cần thay đổi thợ" count.
-const queryValue = <T extends string>(value: unknown, allowed: readonly T[]): T | '' =>
-  typeof value === 'string' && (allowed as readonly string[]).includes(value) ? (value as T) : '';
 const isStopOrReplaceQuery = (value: unknown): boolean => value === '1' || value === 'true';
-const caseTypeFilter = ref<SupportCaseType | typeof STOP_OR_REPLACE_FILTER | ''>(
-  isStopOrReplaceQuery(route?.query?.stopOrReplace)
-    ? STOP_OR_REPLACE_FILTER
-    : queryValue(route?.query?.caseType, caseTypes),
+const caseTypeQuery = useQueryState<SupportCaseType | ''>(
+  'caseType',
+  raw => (caseTypes as readonly string[]).includes(raw ?? '') ? raw as SupportCaseType : '',
+  value => value || undefined,
 );
-const statusFilter = ref<SupportCaseStatus | ''>(queryValue(route?.query?.status, statuses));
+const stopOrReplaceQuery = useQueryState<boolean>('stopOrReplace', isStopOrReplaceQuery, value => value ? '1' : undefined);
+const caseTypeFilter = computed<SupportCaseType | typeof STOP_OR_REPLACE_FILTER | ''>({
+  get: () => stopOrReplaceQuery.value ? STOP_OR_REPLACE_FILTER : caseTypeQuery.value,
+  set: value => {
+    stopOrReplaceQuery.value = value === STOP_OR_REPLACE_FILTER;
+    caseTypeQuery.value = value === STOP_OR_REPLACE_FILTER ? '' : value;
+  },
+});
+const statusFilter = useQueryState<SupportCaseStatus | ''>(
+  'status',
+  raw => (statuses as readonly string[]).includes(raw ?? '') ? raw as SupportCaseStatus : '',
+  value => value || undefined,
+);
+// The box shows what is typed; the search sent to the server changes only on "Tìm".
+const committedSearch = useQueryState<string>(
+  'q',
+  raw => (raw ?? '').trim().slice(0, SEARCH_MAX_LENGTH),
+  value => value.trim() || undefined,
+);
+const searchQuery = ref(committedSearch.value);
+watch(committedSearch, value => {
+  if (value !== searchQuery.value.trim()) searchQuery.value = value;
+});
 const serviceOrderIdFilter = computed(() => typeof route.query.serviceOrderId === 'string' ? route.query.serviceOrderId.trim() : '');
-const page = ref(1);
+const page = useQueryPage();
 const pageSize = 10;
 const total = ref(0);
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)));
@@ -124,12 +134,15 @@ async function loadCases() {
       unassigned: scope.value === 'unassigned' || undefined,
       overdue: scope.value === 'overdue' || undefined,
       serviceOrderId: serviceOrderIdFilter.value || undefined,
-      search: searchQuery.value.trim() || undefined,
+      ...supportQueueSearchParams(committedSearch.value),
       sort: 'priority',
     });
     if (requestId !== latestRequest) return;
     cases.value = response.data;
     total.value = response.meta.total;
+    // A page kept in the address can be past the end after cases were closed or claimed: go to the last one.
+    const lastPage = Math.max(1, Math.ceil(response.meta.total / pageSize));
+    if (response.data.length === 0 && page.value > lastPage) page.value = lastPage;
   } catch (failure) {
     if (requestId !== latestRequest) return;
     cases.value = [];
@@ -169,20 +182,30 @@ watch(principal, () => {
 }, { flush: 'sync' });
 
 function applySearch() {
-  if (page.value !== 1) {
-    page.value = 1;
-  } else {
-    requestReload();
-  }
+  committedSearch.value = searchQuery.value.trim().slice(0, SEARCH_MAX_LENGTH);
+  page.value = 1;
+  // "Tìm" with the same text still reads again; the watcher below coalesces this with any change.
+  requestReload();
+}
+
+// A filter picked in the screen starts from page 1; one read covers the change.
+function onFilterChanged() {
+  page.value = 1;
+}
+
+function selectScope(key: string) {
+  scope.value = key as typeof scope.value;
+  page.value = 1;
 }
 
 const hasFilters = computed(
-  () => scope.value !== 'all' || !!(searchQuery.value.trim() || caseTypeFilter.value || statusFilter.value || serviceOrderIdFilter.value),
+  () => scope.value !== 'all' || !!(searchQuery.value.trim() || committedSearch.value || caseTypeFilter.value || statusFilter.value || serviceOrderIdFilter.value),
 );
 
 function resetFilters() {
   scope.value = 'all';
   searchQuery.value = '';
+  committedSearch.value = '';
   caseTypeFilter.value = '';
   statusFilter.value = '';
   page.value = 1;
@@ -193,29 +216,36 @@ function resetFilters() {
   }
 }
 
+// The filters in use right now, carried to the case so its "Yêu cầu hỗ trợ" link comes back to them.
+function currentQueueQuery(): Record<string, unknown> {
+  return {
+    scope: scope.value,
+    caseType: caseTypeQuery.value,
+    stopOrReplace: stopOrReplaceQuery.value ? '1' : undefined,
+    status: statusFilter.value,
+    q: committedSearch.value,
+    page: String(page.value),
+    serviceOrderId: serviceOrderIdFilter.value,
+  };
+}
+
 function openCase(item: SupportCaseSummary) {
   const path = !isAdmin.value && isCashCase(item.caseType)
     ? `/console/support/cash/${encodeURIComponent(item.id)}`
     : `/console/support/${encodeURIComponent(item.id)}`;
-  void router.push(path);
+  const queue = encodeSupportQueueQuery(currentQueueQuery());
+  void router.push(queue ? { path, query: { queue } } : path);
 }
 
 onMounted(() => {
   void loadCases();
 });
 
-watch([caseTypeFilter, statusFilter, scope, () => auth.user?.id], () => {
-  if (page.value !== 1) {
-    page.value = 1;
-  } else {
-    requestReload();
-  }
-});
-watch(serviceOrderIdFilter, applySearch);
-
-watch(page, (nextPage, previousPage) => {
-  if (nextPage !== previousPage) requestReload();
-});
+// Any change of what is asked (from the screen, back/forward or a link) reads the queue once.
+watch(
+  () => [scope.value, caseTypeFilter.value, statusFilter.value, committedSearch.value, serviceOrderIdFilter.value, page.value].join('|'),
+  () => requestReload(),
+);
 </script>
 
 <template>
@@ -243,19 +273,19 @@ watch(page, (nextPage, previousPage) => {
         :data-testid="`support-scope-${key}`" :aria-pressed="scope === key"
         :class="scope === key ? 'border-brand-200 bg-brand-50 text-brand-800' : 'border-ink-200 bg-white text-ink-700 hover:bg-ink-50'"
         class="min-h-11 cursor-pointer rounded-full border px-3 text-sm font-medium focus-visible:ring-2 focus-visible:ring-brand-500"
-        @click="scope = key"
+        @click="selectScope(key)"
       >{{ label }}</button>
     </div>
     <form class="animate-slide-up-delay-1 flex flex-wrap items-center gap-2.5 rounded-[var(--radius-md)] border border-ink-200 bg-white p-3 shadow-(--shadow-e1)" role="search" @submit.prevent="applySearch">
-      <ConsoleSearch v-model="searchQuery" placeholder="Tìm theo lý do, mã yêu cầu" label="Tìm yêu cầu hỗ trợ" />
-      <select class="max-w-full" v-model="caseTypeFilter" :class="consoleField" aria-label="Loại yêu cầu">
+      <ConsoleSearch v-model="searchQuery" placeholder="Mã yêu cầu, mã đơn hoặc nội dung" label="Tìm yêu cầu hỗ trợ" />
+      <select class="max-w-full" v-model="caseTypeFilter" :class="consoleField" aria-label="Loại yêu cầu" @change="onFilterChanged">
         <option value="">Tất cả loại</option>
         <option :value="STOP_OR_REPLACE_FILTER">Dừng sửa / Đổi thợ (Khách &amp; Thợ)</option>
         <option v-for="caseType in caseTypes" :key="caseType" :value="caseType">
           {{ supportCaseTypeLabels[caseType] }}
         </option>
       </select>
-      <select v-model="statusFilter" :class="consoleField" aria-label="Trạng thái">
+      <select v-model="statusFilter" :class="consoleField" aria-label="Trạng thái" @change="onFilterChanged">
         <option value="">Tất cả trạng thái</option>
         <option v-for="status in statuses" :key="status" :value="status">
           {{ supportCaseStatusLabels[status] }}
@@ -285,6 +315,7 @@ watch(page, (nextPage, previousPage) => {
       >
         <template #cell-type="{ row }">
           <span class="font-medium text-ink-900">{{ displayCaseTypeLabel(row) }}</span>
+          <span class="mt-0.5 block text-xs"><SupportCaseCode :case-id="row.id" label="Mã yêu cầu" /></span>
           <span class="mt-1 line-clamp-2 max-w-96 text-xs text-ink-700 [overflow-wrap:anywhere]" :title="row.description || row.reason">{{ row.reason }}</span>
           <span v-if="row.contactSource" class="mt-1 block text-xs text-ink-600" data-testid="support-row-contact-source">Nguồn: {{ CONTACT_SOURCE_LABELS[row.contactSource] }}</span>
           <!-- Below md the waiting column is hidden: who holds the case and who it waits for stay on the row. -->
@@ -299,7 +330,7 @@ watch(page, (nextPage, previousPage) => {
             :to="`/console/orders/${encodeURIComponent(row.serviceOrderId)}`"
             data-testid="support-row-order-compact"
             class="mt-1 inline-flex min-h-11 items-center text-xs font-medium text-brand-700 hover:underline focus-visible:ring-2 focus-visible:ring-brand-500 xl:hidden"
-          >Xem đơn</router-link>
+          ><template v-if="row.serviceOrderCode">Đơn <span class="ml-1 font-num">{{ row.serviceOrderCode }}</span></template><template v-else>Xem đơn</template></router-link>
         </template>
         <template #cell-waiting="{ row }">
           <span class="block font-medium text-ink-900" data-testid="support-row-waiting">{{ supportWaitingLabel(row, auth.user?.id) }}</span>
@@ -329,7 +360,8 @@ watch(page, (nextPage, previousPage) => {
             v-if="row.serviceOrderId"
             :to="`/console/orders/${row.serviceOrderId}`"
             class="whitespace-nowrap font-medium text-brand-700 hover:underline"
-          >Xem đơn</router-link>
+            data-testid="support-row-order"
+          ><span v-if="row.serviceOrderCode" class="font-num">{{ row.serviceOrderCode }}</span><template v-else>Xem đơn</template></router-link>
           <span v-else-if="row.bookingId" class="whitespace-nowrap text-ink-600">Chưa có đơn</span>
           <span v-else class="text-ink-400">—</span>
         </template>
