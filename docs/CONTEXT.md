@@ -1,6 +1,6 @@
 # Context repo web — FixHome
 
-> Cập nhật lần cuối: 2026-12-09 14:32 (UTC+7) · Người cập nhật (git): ToanAltF4 · Nhánh: fix/sm-cancel-for-customer-boost
+> Cập nhật lần cuối: 2026-12-21 01:36 (UTC+7) · Người cập nhật (git): Hgnv11 · Nhánh: feat/live-tracking
 
 ## 0. Quy tắc cập nhật file này (bắt buộc)
 
@@ -76,7 +76,7 @@ mobile ┘                                   │
                                            ├──▶ Supabase PostgreSQL (TypeORM, migration); Supabase Storage (riêng ảnh KYC)
                                            ├──▶ Cloudinary (ảnh đại diện, ảnh booking, ảnh bằng chứng sửa chữa)
                                            ├──▶ VNPay (thanh toán hoá đơn, nạp ví) và payOS (chi tiền rút ví)
-                                           ├──▶ MapTiler (gợi ý địa chỉ, đổi toạ độ ra địa chỉ)
+                                           ├──▶ MapTiler (gợi ý địa chỉ, đổi toạ độ ra địa chỉ, chỉ đường và ETA)
                                            └──▶ Google OAuth (đăng nhập Google), SMTP (gửi OTP)
 ```
 
@@ -92,6 +92,7 @@ Luật nghiệp vụ gốc nằm ở tài liệu dự án (bản chính thức c
 
 ## 3. Trạng thái hiện tại
 
+- Bảo hành ngoại lệ trên console (17/12/2026, CHƯA KIỂM CHỨNG với backend thật): trang chi tiết có "Giao lại kỹ thuật viên" (menu Thao tác; thành nút chính khi `technicianLocked`), modal `assign` chọn trong `GET /service-manager/warranty-claims/eligible-technicians?claimId` rồi `POST .../assign`; backend ứng công cho thợ mới, trừ ví thợ gốc trừ khi bị khóa hoặc lý do đã duyệt hợp lệ. Modal xét lý do hiện lý do, ghi chú và ảnh bằng chứng (`declineEvidenceRefs`) thợ báo (`declineReasonCode` busy/sick/on_leave/other, `declineNote`); "Hợp lệ" đưa khách vào bước chọn lại buổi (`customerSlotRequired`). Bản gỡ ở commit `65771c7` đã được khôi phục có điều chỉnh.
 ### Captcha và trang Giám sát bảo mật (SEP-184, 05/12/2026)
 
 - Cloudflare Turnstile qua `components/auth/TurnstileBox.vue`: luôn hiện ở Đăng ký và Quên mật khẩu (bước 1 và gửi lại mã), ở Đăng nhập chỉ hiện sau 3 lần sai mật khẩu hoặc khi API trả `CAPTCHA_REQUIRED`. Mỗi request gửi kèm `captchaToken` một lần dùng. Không có `VITE_TURNSTILE_SITE_KEY` thì không hiện gì và không gửi gì. Không tải được Cloudflare thì gửi header `X-Client: web-nocaptcha` để không kẹt đăng ký (giống mobile).
@@ -502,6 +503,7 @@ Role trong web là enum viết hoa `UserRole`; `auth.store` đổi role viết t
 
 ## 5. Hợp đồng với repo khác
 
+- Backend (20/12/2026): hồ sơ linh kiện thay trong lượt bảo hành (trạng thái `replaced`, route `part-replacements`, `replacedPartRecords`) và `covered_part` được bật lại cho lỗi do linh kiện (PO 20/12/2026): thợ trên mobile chọn linh kiện lỗi (`faultyPartIds`, trả về trong view lượt thăm), kết luận tự duyệt, công thay do thợ chịu. `not_covered` luôn cần ảnh bằng chứng (`evidenceRefs` ≥1) kể cả lượt có chứng minh hiện trường. Web: thợ chỉ có hai kết luận cũ (`covered_workmanship`, `not_covered`; `TechnicianWarrantyActionModal` nay luôn đòi ảnh lý do khi không bảo hành); quản lý duyệt được `covered_part` do mobile đề xuất (`WarrantyDecisionModal`, chỉ hiện khi đề xuất gốc là `covered_part`) và thấy số linh kiện lỗi. Web CHƯA có giao diện hồ sơ linh kiện hay chọn linh kiện lỗi.
 - W3 positive-fee conditional terms: GET `/part-requests/:id/delivery/terms`; POST `/terms/consent` cho owning Customer hoặc assigned Technician với `quoteVersion`, `quoteFingerprint`, tổng và share; proposal/actual/evidence là Backend routes nhưng Web hiện không gọi. `recordedConditionalCeilings` gồm đúng `{count, shipping, customer, technician}`; các tổng tiền là chuỗi số nguyên không âm chuẩn và `customer + technician = shipping` được Web kiểm bằng `BigInt`. Snapshot scope `CONDITIONAL_TERMS_ONLY`, `financialExecution=BLOCKED`, `laborBudget=null`, `aggregateBudgetVerified=false`, `paymentVerified=false`; tổng điều khoản chỉ là server-recorded ceiling. Migration `1793466000010-DeliveryConditionalFeeTerms`, DB tests và authenticated Web runtime CHƯA KIỂM CHỨNG.
 
 - W3 physical preview theo Backend source tại PR #197, commit `0b0cf5bf6d478114a777b681e366b1841403a539` (lead cung cấp; controller/service đã đọc): GET `/part-requests/:id/delivery-physical/preview` qua envelope chuẩn. Chỉ owning Customer/active Technician; không SM/Admin. Body `NON_EXECUTABLE_PREVIEW/NON_ATOMIC`, eligibility `PENDING_ASSISTANCE|INELIGIBLE`, reason `LEGACY_OR_NOT_ENROLLED|SCOPE_OR_PARTS_SOURCE_UNVERIFIED|SHIPPING_APPROVAL_SOURCE_UNVERIFIED`, `lastAssessment` nullable có version/status/reason; evidence `NOT_RECORDED|RECORDED_NOT_EXTERNALLY_VERIFIED`. `physicalExecution`, `financialExecution` và actions reserve/issueToCourier/dispatch/technicianReceipt đều `BLOCKED`; `actualCourierCost=null`, `courierPayment=NOT_RECORDED`, blockers bắt buộc vẫn đóng vật lý/tài chính. Không có W3 HTTP POST/PATCH physical command contract cho Web; không gọi proposed operational routes. Runtime shared DEV và migration `1793466000007` NOT VERIFIED; không tạo Backend/DB mới.
@@ -653,6 +655,10 @@ Role trong web là enum viết hoa `UserRole`; `auth.store` đổi role viết t
 - Tích hợp Web T4b + T3c trên nhánh `foxonworld/fixhome-platform-first-web-integration-20261029` giữ cả luồng gián đoạn/đặt lại điền sẵn T4b và nhóm linh kiện lịch sử chỉ đọc T3c; conflict chỉ ở `docs/CONTEXT.md`. Focused và full gate đã chạy; chưa push, chưa release, signed-in E2E, Browser và Backend DEV CHƯA KIỂM CHỨNG. Chi tiết `docs/PLATFORM-FIRST-WEB-INTEGRATION-REVIEW.md`.
 
 ## 9. Nhật ký cập nhật context
+- 2026-12-21 01:36 (UTC+7) | Hgnv11 | feat/live-tracking | Khách: sau khi thợ đã đến, bước kế tiếp báo "Kỹ thuật viên đã đến nơi" (`visitCheckedInAt`); nhãn `covered_part` là "Được bảo hành: lỗi do linh kiện"; thẻ yêu cầu bảo hành lấy mô tả sự cố của khách làm tiêu đề.
+- 2026-12-20 05:25 (UTC+7) | Hgnv11 | feat/live-tracking | Ảnh lý do bắt buộc cho kết luận không bảo hành ở mọi lượt; quản lý duyệt được `covered_part` do mobile đề xuất; ghi hợp đồng mới của Backend về linh kiện (web chưa làm giao diện linh kiện).
+- 2026-12-17 10:28 (UTC+7) | Hgnv11 | feat/live-tracking | Console bảo hành: khôi phục giao lại kỹ thuật viên (`eligible-technicians?claimId`, `assign`), hiện lý do thợ báo và cờ tài khoản bị khóa.
+- 2026-12-14 13:29 (UTC+7) | Hgnv11 | feat/live-tracking | Đồng bộ mục 2: MapTiler thêm chỉ đường và ETA (backend và mobile theo dõi thợ có ETA/lộ trình); web chưa vẽ đường đi.
 - 2026-12-09 14:32 (UTC+7) | ToanAltF4 | fix/sm-cancel-for-customer-boost | Hộp Huỷ đơn của SM có ô Huỷ theo yêu cầu của khách (gửi onBehalfOfCustomer); trang Huỷ đơn hiện nút Cấp Boost theo cờ boostEligible của server
 - 2026-12-09 13:53 (UTC+7) | ToanAltF4 | fix/change-password-captcha | Thẻ Đổi mật khẩu ở hồ sơ khách/thợ có ô xác nhận Cloudflare, gửi mã kèm captcha như trang Quên mật khẩu (trước đây bấm Gửi mã xác nhận luôn bị đòi xác nhận người máy mà không có ô)
 - 2026-12-08 22:40 (UTC+7) | ToanAltF4 | feat/admin-personal-vouchers | Tab Cấp cá nhân: chọn nhiều khách (tên/email/SĐT) cấp một lần, danh sách Voucher đã cấp có tìm, lọc chiến dịch/trạng thái, xoá voucher chưa dùng; menu chiến dịch có Xoá chiến dịch kèm hộp xác nhận.
@@ -689,7 +695,3 @@ Role trong web là enum viết hoa `UserRole`; `auth.store` đổi role viết t
 - 2026-11-26 14:30 (UTC+7) | Hgnv11 | dev | PO 26/11: console bảo hành bỏ Phân công/Phân công lại và bộ lọc Chưa có kỹ thuật viên; thợ không còn nút Không nhận được; modal đóng chỉ cho Không được bảo hành khi kết luận not_covered; nút Đóng ẩn với SM đã duyệt claim đang khiếu nại; route chi tiết bảo hành thêm quyền support:read_all
 - 2026-11-26 10:17 (UTC+7) | hoangtruong01 | dev | Sửa thứ tự thời gian và giữ 40 dòng nhật ký mới nhất trong context để qua CI
 - 2026-11-25 22:26 (UTC+7) | Lạc Vỹ | LacVy | Gộp dev (a0eedb4) vào LacVy: giữ nhật ký cả hai bên và giữ nhãn Hỗ trợ và khiếu nại trong console-navigation.ts
-- 2026-11-25 21:37 (UTC+7) | Hgnv11 | dev | Thêm chọn kênh OTP Email/SMS khi đăng ký và thẻ xác thực email/SĐT trong hồ sơ; CHƯA KIỂM CHỨNG với backend thật
-- 2026-11-25 20:48 (UTC+7) | Hgnv11 | dev | Duyệt hồ sơ: ô lý do cho kỹ năng không xác nhận (từng dịch vụ và chung cả nhóm), bắt buộc; CHƯA KIỂM CHỨNG trên trình duyệt
-- 2026-11-25 20:37 (UTC+7) | Hgnv11 | dev | Đổi nhãn buổi hẹn "Đã gặp" thành "Đã có mặt" ở Lịch hẹn trụ sở và Duyệt hồ sơ; enum attended giữ nguyên
-- 2026-11-25 20:01 (UTC+7) | Hgnv11 | dev | Chuông thông báo của SM: TECHNICIAN_PROFILE_SUBMITTED dẫn tới Duyệt danh tính; CHƯA KIỂM CHỨNG trên trình duyệt

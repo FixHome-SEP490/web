@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import { X } from 'lucide-vue-next';
 import FhButton from '../FhButton.vue';
+import WarrantyPhotoStrip from './WarrantyPhotoStrip.vue';
 import { consoleField, consoleTextarea } from './console-ui';
 import { warrantyManagerApi, type StaffWarrantyClaim, type WarrantyEvidenceItem } from '../../api/warranty-claims.api';
 import { formatSupportDate, getSupportErrorMessage } from '../../pages/console/support-cases.utils';
@@ -10,10 +11,12 @@ import {
   selectableInspectionLabels,
   notCoveredReasonLabels,
   type InspectionResult,
+  declineReasonLabels,
+  type DeclineReason,
   type NotCoveredReason,
 } from '../../utils/warranty-claim';
 
-export type WarrantyDecisionMode = 'approve' | 'reject' | 'close' | 'review';
+export type WarrantyDecisionMode = 'approve' | 'reject' | 'close' | 'review' | 'assign';
 
 const props = defineProps<{
   claim: StaffWarrantyClaim | null;
@@ -32,6 +35,9 @@ const refundAmount = ref('');
 const overrideReason = ref('');
 const reviewValid = ref(true);
 const reviewNote = ref('');
+const technicians = ref<{ id: string; fullName: string }[]>([]);
+const technicianId = ref('');
+const loadingTechnicians = ref(false);
 // The warranty lines the claim covers: what the technician named, which the manager can change.
 const coveredIds = ref<string[]>([]);
 const initialCoveredIds = ref<string[]>([]);
@@ -47,6 +53,10 @@ const modalAfterPhotos = computed(() => proofEvidences.value.filter((e) => e.typ
 const open = computed(() => !!props.claim && !!props.mode);
 const proposal = computed(() => props.claim?.visit?.proposedResult ?? null);
 const notCovered = computed(() => result.value === 'not_covered');
+// A manager can only approve a part fault as proposed: the faulty parts are named by the technician (mobile), not picked here.
+const decisionLabels = computed<Partial<Record<InspectionResult, string>>>(() => (proposal.value === 'covered_part'
+  ? { covered_workmanship: inspectionResultLabels.covered_workmanship, covered_part: inspectionResultLabels.covered_part, not_covered: inspectionResultLabels.not_covered }
+  : selectableInspectionLabels));
 const overriding = computed(() => !!proposal.value && result.value !== proposal.value);
 const eligibleLines = computed(() => (props.claim?.order.warrantyLines ?? []).filter((line) => line.eligible));
 const showCoveredLines = computed(() => props.mode === 'approve' && !notCovered.value && eligibleLines.value.length > 0);
@@ -76,6 +86,7 @@ const title = computed(
       approve: 'Duyệt kết luận kiểm tra',
       reject: 'Từ chối yêu cầu bảo hành',
       close: 'Đóng yêu cầu bảo hành',
+      assign: 'Giao lại cho kỹ thuật viên khác',
       review: props.claim?.noShowFlaggedAt ? 'Xét việc không đến kiểm tra' : 'Xét việc không phản hồi',
     })[props.mode ?? 'approve'],
 );
@@ -89,7 +100,16 @@ watch(open, (isOpen) => {
   overrideReason.value = '';
   reviewValid.value = true;
   reviewNote.value = '';
+  technicianId.value = '';
+  technicians.value = [];
   changing.value = false;
+  if (props.mode === 'assign') {
+    const id = props.claim.id;
+    loadingTechnicians.value = true;
+    warrantyManagerApi.eligibleTechnicians(id).then((rows) => {
+      if (props.claim?.id === id && open.value) technicians.value = rows;
+    }).catch(() => { error.value = 'Chưa tải được danh sách kỹ thuật viên. Vui lòng thử lại.'; }).finally(() => { loadingTechnicians.value = false; });
+  }
   initialCoveredIds.value = (props.claim.coveredCoverages ?? []).map((line) => line.id);
   coveredIds.value = [...initialCoveredIds.value];
   outcome.value = !finalNotCovered.value && (props.claim.awaitingPrompt === 'completion' || props.claim.status === 'in_progress') ? 'resolved' : 'rejected';
@@ -127,6 +147,7 @@ function validate(mode: WarrantyDecisionMode): string {
   if (mode === 'close' && unfixed.value && refundAmount.value.trim() && !/^[1-9]\d*$/.test(refundAmount.value.trim())) {
     return 'Số tiền hoàn phải là số nguyên VND lớn hơn 0.';
   }
+  if (mode === 'assign' && !technicianId.value) return 'Chọn kỹ thuật viên nhận yêu cầu.';
   if (mode === 'review' && reviewNote.value.trim().length < MIN_NOTE) {
     return `Vui lòng ghi nhận xét của bạn (ít nhất ${MIN_NOTE} ký tự).`;
   }
@@ -142,6 +163,9 @@ async function run(claim: StaffWarrantyClaim, mode: WarrantyDecisionMode): Promi
       ...(overriding.value ? { overrideReason: overrideReason.value.trim() } : {}),
       ...(showCoveredLines.value && (coveredChanged.value || overriding.value) ? { coveredCoverageIds: coveredIds.value } : {}),
     });
+  }
+  if (mode === 'assign') {
+    return warrantyManagerApi.assign(claim.id, { technicianId: technicianId.value });
   }
   if (mode === 'review') {
     return warrantyManagerApi.reviewDecline(claim.id, { valid: reviewValid.value, note: reviewNote.value.trim() });
@@ -213,6 +237,7 @@ async function submit() {
             <div v-if="claim.visit" class="p-3 rounded-[var(--radius-sm)] border border-ink-200/90 bg-ink-50/40 text-xs space-y-1.5">
               <p class="font-semibold text-ink-800">Đề xuất của kỹ thuật viên</p>
               <p>{{ proposal ? inspectionResultLabels[proposal] : '—' }}</p>
+              <p v-if="claim.visit.faultyPartIds?.length" data-testid="faulty-part-count">Linh kiện lỗi do thợ chọn: {{ claim.visit.faultyPartIds.length }}</p>
               <p v-if="claim.visit.notCoveredReasonCode">
                 Lý do: {{ notCoveredReasonLabels[claim.visit.notCoveredReasonCode as NotCoveredReason] || 'Khác' }}
               </p>
@@ -254,7 +279,7 @@ async function submit() {
             <fieldset v-if="changing" class="space-y-1.5">
               <legend class="text-xs font-medium text-ink-700 mb-1">Kết luận cuối cùng</legend>
               <label
-                v-for="(label, value) in selectableInspectionLabels"
+                v-for="(label, value) in decisionLabels"
                 :key="value"
                 class="flex items-center gap-2 p-2.5 rounded-[var(--radius-sm)] border text-xs transition-colors duration-150 cursor-pointer"
                 :class="result === value ? 'border-brand-600 bg-brand-50/70' : 'border-ink-200 bg-white hover:bg-ink-50'"
@@ -334,16 +359,37 @@ async function submit() {
             </div>
           </template>
 
+          <template v-else-if="mode === 'assign'">
+            <p v-if="claim.technicianLocked" class="text-xs text-warning-700">Tài khoản kỹ thuật viên đang giữ yêu cầu đã bị khóa, nên không bị thu lại tiền công.</p>
+            <div class="space-y-1.5">
+              <label for="warranty-assign-tech" class="text-xs font-medium text-ink-700">Kỹ thuật viên nhận yêu cầu</label>
+              <select id="warranty-assign-tech" v-model="technicianId" :class="[consoleField, 'w-full']" :disabled="loadingTechnicians">
+                <option value="" disabled>{{ loadingTechnicians ? 'Đang tải…' : technicians.length ? 'Chọn kỹ thuật viên' : 'Chưa có kỹ thuật viên phù hợp' }}</option>
+                <option v-for="tech in technicians" :key="tech.id" :value="tech.id">{{ tech.fullName }}</option>
+              </select>
+              <p class="text-xs text-ink-500">
+                Chỉ hiện kỹ thuật viên đã xác minh, đang nhận việc, có kỹ năng của dịch vụ và đủ số dư ví tối thiểu. Khách sẽ chọn lại buổi hẹn theo lịch của kỹ thuật viên mới.
+              </p>
+              <p class="text-xs text-ink-500">
+                FixHome ứng công cho kỹ thuật viên mới. Tiền công (có trần) bị trừ ngay từ ví kỹ thuật viên gốc và được hoàn lại nếu bạn xét lý do chính đáng. Nếu kết luận không thuộc bảo hành, kỹ thuật viên mới nhận phí đi lại cố định, khách không phải trả.
+              </p>
+            </div>
+          </template>
+
           <template v-else-if="mode === 'review'">
+            <p v-if="claim.declineReasonCode && !['no_response', 'no_show'].includes(claim.declineReasonCode)" class="text-xs text-ink-700">
+              Kỹ thuật viên báo không đến được: <span class="font-semibold">{{ declineReasonLabels[claim.declineReasonCode as DeclineReason] ?? claim.declineReasonCode }}</span><template v-if="claim.declineNote"> · {{ claim.declineNote }}</template>
+            </p>
+            <WarrantyPhotoStrip :urls="claim.declineEvidenceRefs" label="Bằng chứng của kỹ thuật viên" />
             <p class="text-xs text-ink-700">
               {{ claim.noShowFlaggedAt ? 'Kỹ thuật viên đã nhận nhưng chưa xác nhận đã đến đúng hạn.' : 'Kỹ thuật viên không phản hồi yêu cầu đúng hạn.' }}
             </p>
             <fieldset class="space-y-1.5">
               <label class="flex items-center gap-2 p-2.5 rounded-[var(--radius-sm)] border text-xs transition-colors duration-150 cursor-pointer" :class="reviewValid ? 'border-brand-600 bg-brand-50/70' : 'border-ink-200 bg-white hover:bg-ink-50'">
-                <input v-model="reviewValid" type="radio" name="warranty-review" :value="true" class="accent-brand-600" /> Hợp lệ, không trừ điểm
+                <input v-model="reviewValid" type="radio" name="warranty-review" :value="true" class="accent-brand-600" /> Hợp lệ, không trừ điểm; khách chọn lại buổi hẹn với kỹ thuật viên này
               </label>
               <label class="flex items-center gap-2 p-2.5 rounded-[var(--radius-sm)] border text-xs transition-colors duration-150 cursor-pointer" :class="!reviewValid ? 'border-brand-600 bg-brand-50/70' : 'border-ink-200 bg-white hover:bg-ink-50'">
-                <input v-model="reviewValid" type="radio" name="warranty-review" :value="false" class="accent-brand-600" /> Không chính đáng, trừ điểm uy tín
+                <input v-model="reviewValid" type="radio" name="warranty-review" :value="false" class="accent-brand-600" /> Không chính đáng, trừ điểm uy tín; sau đó có thể giao lại
               </label>
             </fieldset>
             <div class="space-y-1.5">

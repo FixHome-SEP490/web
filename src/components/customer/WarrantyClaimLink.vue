@@ -8,10 +8,12 @@ import { formatDateTimeVN } from '../../utils/formatters';
 import { SLOT_LABELS } from '../../utils/booking-session';
 import { formatDayKey } from '../../utils/warranty-schedule';
 
-const props = defineProps<{ claim: WarrantyClaimView; coverageLabel?: string }>();
+const props = defineProps<{ claim: WarrantyClaimView }>();
 
 const meta = computed(() => claimDisplayMeta(props.claim));
+// The appointment only matters until the technician has been; after that it is stale.
 const schedule = computed(() => {
+  if (!['submitted', 'accepted'].includes(props.claim.status)) return '';
   const { preferredDate, preferredSlot, inspectionScheduledAt } = props.claim;
   if (preferredDate && preferredSlot) return `Hẹn ${SLOT_LABELS[preferredSlot]}, ${formatDayKey(preferredDate)}`;
   return inspectionScheduledAt ? `Hẹn ${formatDateTimeVN(inspectionScheduledAt)}` : '';
@@ -26,7 +28,7 @@ const schedule = computed(() => {
   >
     <div class="min-w-0 flex-1 space-y-1">
       <div class="flex flex-wrap items-center gap-2">
-        <span class="text-base font-semibold text-ink-900">{{ coverageLabel || 'Yêu cầu bảo hành' }}</span>
+        <span class="text-base font-semibold text-ink-900">{{ claim.description?.trim() || 'Yêu cầu bảo hành' }}</span>
         <span class="inline-flex items-center h-7 px-2.5 rounded-lg text-sm font-medium" :class="warrantyClaimToneClasses[meta.tone]">{{ meta.label }}</span>
       </div>
       <p v-if="schedule" class="text-ink-600 font-num">{{ schedule }}</p>

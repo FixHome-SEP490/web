@@ -367,6 +367,7 @@ export interface WarrantyInspectionResult {
   evidenceRefs: string[] | null;
   reServiceNotes: string | null;
   reServiceEvidenceRefs: string[] | null;
+  faultyPartIds?: string[] | null;
   checkedInAt: string | null;
   completedAt: string | null;
 }

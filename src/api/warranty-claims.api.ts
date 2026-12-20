@@ -59,6 +59,8 @@ export interface WarrantyVisitView {
   faultyInvoiceItemIds?: string[] | null;
   /** How many of each named line are faulty (line id → count); missing = the whole line. */
   faultyQuantities?: Record<string, number> | null;
+  /** covered_part: how many part records of the original job the technician found faulty (the web has no part records yet). */
+  faultyPartIds?: string[] | null;
   reServiceNotes: string | null;
   reServiceEvidenceRefs: string[] | null;
   completedAt: string | null;
@@ -92,6 +94,15 @@ export interface StaffWarrantyClaim extends WarrantyClaimView {
   /** Whole VND returned to the customer wallet when the item could not be fixed. */
   refundAmount?: number | null;
   noShowFlaggedAt?: string | null;
+  /** What the technician wrote when reporting they cannot come. */
+  declineNote?: string | null;
+  /** Photos or documents the technician attached to the reason for not coming. */
+  declineEvidenceRefs?: string[] | null;
+  /** The technician holding the claim has a locked or inactive account: hand it over. */
+  technicianLocked?: boolean;
+  handoverCount?: number;
+  /** A manager accepted the reason: the customer is choosing a new session with the same technician. */
+  customerSlotRequired?: boolean;
   /** A workmanship fault without parts, approved by the system instead of a manager. */
   autoApproved?: boolean;
 }
@@ -390,6 +401,14 @@ export const warrantyManagerApi = {
 
   reviewDecline: (claimId: string, payload: { valid: boolean; note: string }) =>
     managerPost(claimId, 'review-decline', payload),
+
+  /** Technicians a claim can be handed to (verified, taking jobs, offering the service, wallet above the minimum). */
+  async eligibleTechnicians(claimId: string): Promise<{ id: string; fullName: string }[]> {
+    const res = await apiClient.get<{ data: { id: string; fullName: string }[] }>(`${MANAGER_BASE}/eligible-technicians`, { params: { claimId } });
+    return Array.isArray(res.data?.data) ? res.data.data : [];
+  },
+
+  assign: (claimId: string, payload: { technicianId: string }) => managerPost(claimId, 'assign', payload),
 
   async listEvidence(claimId: string): Promise<WarrantyEvidenceItem[]> {
     const res = await apiClient.get<{ data: WarrantyEvidenceItem[] }>(

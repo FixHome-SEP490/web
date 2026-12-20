@@ -29,7 +29,7 @@ describe('customer warranty claim card', () => {
   it('shows what the technician found and did once the claim is decided', () => {
     const wrapper = mount(WarrantyClaimCard, { props: { claim: claim({ inspection, outcomeCode: 'fixed' }) } });
     const text = wrapper.get('[data-testid="claim-inspection"]').text();
-    for (const expected of ['Kết luận kiểm tra', 'Được bảo hành miễn phí: lỗi do linh kiện', 'Chẩn đoán', 'Van xả bị hỏng']) expect(text).toContain(expected);
+    for (const expected of ['Kết luận kiểm tra', 'Được bảo hành: lỗi do linh kiện', 'Chẩn đoán', 'Van xả bị hỏng']) expect(text).toContain(expected);
     expect(wrapper.get('[data-testid="claim-after-service"]').text()).toContain('Đã thay van mới');
     // The result is said once, in the banner: no separate "Kết cục" line.
     expect(wrapper.get('[data-testid="warranty-next-step"]').text()).toContain('Đã khắc phục xong');
@@ -48,7 +48,7 @@ describe('customer warranty claim card', () => {
     ] as unknown as WarrantyCoverageRecord[];
     const decided = mount(WarrantyClaimCard, { props: { claim: claim({ inspection, outcomeCode: 'fixed', coveredCoverageIds: ['cov-bearing'] }), coverages } });
     const faulty = decided.get('[data-testid="claim-faulty-lines"]').text();
-    expect(faulty).toContain('Hạng mục bị lỗi');
+    expect(faulty).toContain('Công được bảo hành');
     expect(faulty).toContain('Bạc đạn quạt trần');
     expect(faulty).not.toContain('Việc 1');
     const lines = decided.get('[data-testid="claim-order-lines"]').text();
