@@ -4,7 +4,10 @@ import { flushPromises, mount } from '@vue/test-utils';
 // PO 10/10/2026: each of the five steps opens to what happened in it, and a booking made through the AI
 // flow offers the technician "Xem tóm tắt vấn đề từ AI" (customer words, photos, AI conclusion).
 const { mockGet } = vi.hoisted(() => ({ mockGet: vi.fn() }));
-vi.mock('../src/api/client', () => ({ default: { get: mockGet, post: vi.fn(), patch: vi.fn(), delete: vi.fn() } }));
+vi.mock('../src/api/client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/api/client')>()),
+  default: { get: mockGet, post: vi.fn(), patch: vi.fn(), delete: vi.fn() },
+}));
 vi.mock('vue-router', () => ({ useRoute: () => ({ params: { id: 'job-1' } }), useRouter: () => ({ push: vi.fn() }) }));
 vi.mock('../src/stores/chat.store', () => ({ useChatStore: () => ({ openConversationForBooking: vi.fn(), toggleWidget: vi.fn(), conversations: [] }) }));
 import TechnicianJobDetailPage from '../src/pages/technician/TechnicianJobDetailPage.vue';

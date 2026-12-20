@@ -119,6 +119,8 @@ export interface CreateBookingDto {
    * confirmed it with FIXED_PRICE. The booking transaction re-validates it.
    */
   selectedVariantCode?: string;
+  /** The inspection fee policy version the customer agreed to (GET /inspection-fee/policy). */
+  inspectionFeeConsent?: { policyVersion: string };
 }
 
 export interface MatchingExtensionResult {
@@ -137,6 +139,8 @@ export type CandidateEmptyReason =
 export interface CandidateSearchResult {
   candidates: TechnicianCandidate[];
   emptyReason: CandidateEmptyReason | null;
+  /** The customer's own address, for the "technicians near you" map; only the single-booking route sends it. */
+  customerLocation?: { lat: number; lng: number } | null;
 }
 
 export interface TechnicianCandidate {
@@ -148,6 +152,7 @@ export interface TechnicianCandidate {
   /** null until the technician has at least one review. */
   averageRating: number | null;
   ratingCount: number;
+  initialRating?: number | null;
   yearsExperience: number;
   reliabilityScore: number | null;
   distanceKm?: number;
@@ -157,6 +162,10 @@ export interface TechnicianCandidate {
   bio?: string | null;
   completedOrdersCount?: number;
   completionRate?: number;
+  /** Rounded to about 1 km, for the map of technicians near the customer; never the exact place. */
+  approxLocation?: { lat: number; lng: number } | null;
+  /** Travel time to the customer; only the five nearest candidates have one. */
+  etaSeconds?: number | null;
 }
 
 // DiagnosisResult and diagnoseAI lived here and are gone. They described a
@@ -380,19 +389,37 @@ const CANDIDATE_EMPTY_REASONS: CandidateEmptyReason[] = [
 /**
  * The body of a technician-candidates call made with diagnostics=1, for one booking or a whole
  * visit: the list in data, the coarse reason it is empty in meta.emptyReason. An unknown reason,
- * or one sent beside a non-empty list, is dropped.
+ * or one sent beside a non-empty list, is dropped. A booking also sends meta.customerLocation.
  */
 export function readCandidateSearch(body: {
   data: TechnicianCandidate[];
-  meta?: { emptyReason?: CandidateEmptyReason | null };
+  meta?: { emptyReason?: CandidateEmptyReason | null; customerLocation?: unknown };
 }): CandidateSearchResult {
   const candidates = body.data.map(candidate => {
     // Backend shortlist accepts User IDs, never TechnicianProfile IDs.
     if (!candidate.userId?.trim()) throw new Error('Candidate missing technician User ID');
-    return { ...candidate, id: candidate.userId.trim() };
+    const eta = candidate.etaSeconds;
+    return {
+      ...candidate,
+      id: candidate.userId.trim(),
+      approxLocation: readPoint(candidate.approxLocation),
+      etaSeconds: typeof eta === 'number' && Number.isFinite(eta) && eta >= 0 ? eta : null,
+    };
   });
   const reason = body.meta?.emptyReason;
-  return { candidates, emptyReason: candidates.length === 0 && reason && CANDIDATE_EMPTY_REASONS.includes(reason) ? reason : null };
+  const customerLocation = readPoint(body.meta?.customerLocation);
+  return {
+    candidates,
+    emptyReason: candidates.length === 0 && reason && CANDIDATE_EMPTY_REASONS.includes(reason) ? reason : null,
+    ...(customerLocation ? { customerLocation } : {}),
+  };
+}
+
+/** A { lat, lng } with finite numbers, else null. */
+function readPoint(value: unknown): { lat: number; lng: number } | null {
+  if (!value || typeof value !== 'object') return null;
+  const { lat, lng } = value as { lat?: unknown; lng?: unknown };
+  return typeof lat === 'number' && typeof lng === 'number' && Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null;
 }
 
 export const bookingsApi = {
@@ -487,7 +514,7 @@ export const bookingsApi = {
   /** Opt-in diagnostics without changing the legacy array response consumed by Mobile. */
   async getCandidatesWithDiagnostics(bookingId: string): Promise<CandidateSearchResult> {
     // The reason comes in meta: the response envelope keeps only data, meta and message (bug 41).
-    const res = await apiClient.get<{ data: TechnicianCandidate[]; meta?: { emptyReason?: CandidateEmptyReason | null } }>(
+    const res = await apiClient.get<{ data: TechnicianCandidate[]; meta?: { emptyReason?: CandidateEmptyReason | null; customerLocation?: unknown } }>(
       `/bookings/${bookingId}/technician-candidates?diagnostics=1`,
       { timeout: CANDIDATES_TIMEOUT_MS },
     );

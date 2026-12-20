@@ -20,6 +20,7 @@ import {
 } from './voucher-model';
 import { useAuthStore } from '../../stores/auth';
 import { userFacingError } from '../../utils/user-facing-error';
+import { syncServerVoucherHold, type SavedVoucherAttempt } from '../../utils/voucher-hold-recovery';
 
 type ChooserState = 'loading' | 'ready' | 'error' | 'denied' | 'offline';
 type PreviewState = 'idle' | 'loading' | 'ready' | 'no_scope' | 'offline' | 'forbidden' | 'conflict' | 'error';
@@ -38,7 +39,7 @@ const auth = useAuthStore();
 const cache = useQueryClient();
 // Uncertain attempts outlive modal remounts; the auth boundary clears this cache.
 cache.setQueryDefaults(queryKeys.voucherAttempts.all, { gcTime: Infinity });
-type SavedAttempt = { attemptId: string; offer: VoucherOffer; preview: VoucherCheckoutPreview; reservation: FundedReservation | null; terminal?: FundedTerminalReceipt; requestPending?: boolean };
+type SavedAttempt = SavedVoucherAttempt;
 const attemptKey = queryKeys.voucherAttempts.scope;
 let disposed = false;
 let switchingContext = false;
@@ -235,13 +236,17 @@ async function applyVoucher() {
   const saved = cache.getQueryData<SavedAttempt>(key);
   const requestId = requestKey(owner, scopeId, requestAttemptId);
   requests.value.add(requestId);
+  let heldAttemptId = requestAttemptId;
   try {
     const held = await fundedCheckoutApi.reserve(selected.id, scopeId, requestAttemptId);
     if (cache.getQueryData(key) !== saved || owner !== customerId.value) return;
     cache.setQueryData<SavedAttempt>(key, { attemptId: held.attemptId, offer: selected, preview: quote, reservation: held });
-    if (!currentAttempt(owner, scopeId, held.attemptId) || selected.id !== selectedId.value) {
+    if (!currentAttempt(owner, scopeId, requestAttemptId) || selected.id !== selectedId.value) {
       return;
     }
+    // The server handed back its live hold for this voucher, created by an earlier attempt (reload, other tab).
+    heldAttemptId = held.attemptId;
+    attemptId.value = held.attemptId;
     reservation.value = held;
     nowMs.value = Date.now();
     emit('applied', { reservation: held, preview: quote });
@@ -272,7 +277,7 @@ async function applyVoucher() {
     }
     requests.value.delete(requestId);
     if (!disposed && owner === customerId.value && scopeId === props.scopeId
-      && (!attemptId.value || attemptId.value === requestAttemptId)) applying.value = false;
+      && (!attemptId.value || attemptId.value === requestAttemptId || attemptId.value === heldAttemptId)) applying.value = false;
   }
 }
 
@@ -400,20 +405,21 @@ async function load() {
     }
     return;
   }
+  let synced: Awaited<ReturnType<typeof syncServerVoucherHold>> | null = null;
+  const holdOwner = customerId.value;
+  const holdScopeId = props.scopeId;
+  // A reload, another tab or device starts with an empty cache: the server says whether a voucher is held.
+  if (holdOwner && holdScopeId && !isOffline()) {
+    state.value = 'loading';
+    error.value = '';
+    synced = await syncServerVoucherHold(cache, holdOwner, holdScopeId);
+    if (request !== sequence || disposed || holdOwner !== customerId.value || holdScopeId !== props.scopeId) return;
+    if (reservationAttemptStarted.value || reservation.value) { state.value = 'ready'; return; }
+  }
   const saved = customerId.value && props.scopeId ? cache.getQueryData<SavedAttempt>(attemptKey(customerId.value, props.scopeId)) : undefined;
-  if (saved) {
-    reservationAttemptStarted.value = true;
-    attemptScopeId.value = props.scopeId;
-    attemptId.value = saved.attemptId;
-    offers.value = [saved.offer];
-    terminal.value = saved.terminal ?? null;
-    selectedId.value = saved.offer.id;
-    reservation.value = saved.terminal ? null : saved.reservation;
-    preview.value = saved.terminal ? null : saved.preview;
-    previewState.value = 'ready';
-    state.value = 'ready';
-    if (saved.terminal) emit('terminal', saved.terminal);
-    else if (saved.reservation) emit('applied', { reservation: saved.reservation, preview: saved.preview });
+  if (saved && props.scopeId) {
+    restoreSaved(saved, props.scopeId);
+    if (synced === 'ended') void reconcileReservation();
     return;
   }
   offers.value = [];
@@ -449,6 +455,37 @@ async function load() {
     error.value = userFacingError(e, 'Chưa tải được ví ưu đãi. Vui lòng thử lại.');
   }
 }
+
+function restoreSaved(saved: SavedAttempt, scopeId: string) {
+  reservationAttemptStarted.value = true;
+  attemptScopeId.value = scopeId;
+  attemptId.value = saved.attemptId;
+  offers.value = [saved.offer];
+  terminal.value = saved.terminal ?? null;
+  // A held voucher keeps the preview the server priced for its hold; a fresh eligibility preview
+  // would count this very hold against the voucher's quota.
+  switchingContext = !!saved.reservation && !saved.terminal;
+  selectedId.value = saved.offer.id;
+  switchingContext = false;
+  reservation.value = saved.terminal ? null : saved.reservation;
+  preview.value = saved.terminal ? null : saved.preview;
+  previewState.value = 'ready';
+  state.value = 'ready';
+  if (saved.terminal) emit('terminal', saved.terminal);
+  else if (saved.reservation) emit('applied', { reservation: saved.reservation, preview: saved.preview });
+}
+
+// A payment refused with VOUCHER_HOLD_ACTIVE puts the server's hold in the cache while this chooser is open.
+watch(cacheVersion, () => {
+  const owner = customerId.value;
+  const scopeId = props.scopeId;
+  if (!owner || !scopeId || reservationAttemptStarted.value || reservation.value || terminal.value || applying.value) return;
+  const saved = cache.getQueryData<SavedAttempt>(attemptKey(owner, scopeId));
+  if (!saved?.reservation || saved.terminal || saved.requestPending) return;
+  sequence++;
+  previewSequence++;
+  restoreSaved(saved, scopeId);
+});
 
 function toggle() {
   if (open.value) {

@@ -56,6 +56,7 @@ import { queryKeys } from '../../lib/query-keys';
 import { profileApi, type UserAddress } from '../../api/profile.api';
 import { bookingsApi } from '../../api/bookings.api';
 import { VISIT_DEVICE_LIMIT as MAX_VISIT_DEVICE_LIMIT, visitGroupsApi, type CreateVisitDto, type VisitDeviceInput } from '../../api/visit-groups.api';
+import { bookingPhotoUploadExpiry, renewExpiredBookingPhotos } from '../../utils/booking-photo-expiry';
 import { bookingDraftsApi, type BookingDraft, type BookingDraftSubmitRequest, type SafeDraftItem, type SafeDraftSnapshot } from '../../api/booking-drafts.api';
 import { catalogPricingApi } from '../../api/catalog-pricing.api';
 import { photosByAppliance, setAiVisitDraft, takeAiVisitDraft, type AiVisitDevice } from '../../composables/aiVisitDraft';
@@ -68,6 +69,8 @@ import { mediaApi, ALLOWED_MEDIA_MIME_TYPES, MAX_MEDIA_SIZE_BYTES } from '../../
 import { SLOT_SHORT, isSessionUpcoming, sessionDayLabel, upcomingSessions, type BookingMode, type BookingSlot } from '../../utils/booking-session';
 import { toUserFacingMessage, userFacingError } from '../../utils/user-facing-error';
 import { formatCurrencyVND } from '../../utils/formatters';
+import { inspectionFeeApi } from '../../api/inspection-fee.api';
+import { deviceMayNeedInspection, inspectionConsentPayload, inspectionFeeError, showsInspectionConsent, type InspectionFeePolicy } from '../../utils/inspection-fee';
 import { getServiceArtworkUrl } from '../../utils/service-presentation';
 
 const route = useRoute();
@@ -222,13 +225,15 @@ const userModifiedDescription = ref(false);
  * server has the feature on.
  */
 const visitEnabled = ref(false);
-// Keep the legacy creation cap until Backend advertises the coordinated release.
-const visitDeviceLimit = ref(3);
+// Same as mobile and the backend's VISIT_GROUP_DEVICE_LIMIT when the contact read fails or is malformed.
+const visitDeviceLimit = ref(MAX_VISIT_DEVICE_LIMIT);
 const visitGrouping = ref(false);
 interface BookingPhotoDraft {
   localId: number;
   previewUrl: string;
   uploadId: string | null;
+  /** When the server drops this upload if it is still not in a booking; unknown for photos from a saved draft. */
+  uploadExpiresAt?: number | null;
   /** Saved group photos may be re-edited after their original File is released. */
   file: File | null;
 }
@@ -568,6 +573,73 @@ const visitSummaryDevices = computed<SummaryDevice[] | undefined>(() => {
 const visitSummaryPrice = computed<SummaryPrice>(() => visitSummaryDevices.value
   ? summarizeVisitDevicePrices(visitSummaryDevices.value.map((device) => device.price))
   : summaryPrice.value);
+
+// ── Inspection fee (Phí kiểm tra): shown and agreed once per request; the server decides and freezes it ──
+const inspectionPolicy = ref<InspectionFeePolicy | null>(null);
+const inspectionPolicyLoading = ref(false);
+const inspectionPolicyFailed = ref(false);
+const inspectionConsentChecked = ref(false);
+/** The server refused the request for a missing or outdated consent: the block stays shown. */
+const inspectionServerAsked = ref(false);
+const inspectionNotice = ref('');
+let inspectionPolicyRead = 0;
+/** A device without a firm price (no confirmed variant, not fixed-price) may be charged the fee. */
+const anyInspectionDevice = computed(() => {
+  const current = selectedServiceId.value && !editingSavedDeviceKey.value
+    ? [deviceMayNeedInspection(selectedService.value?.pricingMode, selectedVariantCode.value)] : [];
+  const saved = extraDevices.value.map((device) =>
+    deviceMayNeedInspection(findServiceById(device.input.serviceId)?.pricingMode, device.input.selectedVariantCode));
+  return [...current, ...saved].some(Boolean);
+});
+const showInspectionFee = computed(() => showsInspectionConsent(inspectionPolicy.value, anyInspectionDevice.value, inspectionServerAsked.value));
+/**
+ * Submit waits only for a shown fee that is not agreed yet (or, after the server asked,
+ * for the policy to be read again). An unknown or unreadable policy never blocks: the
+ * request goes without consent and the server answers 422/409 when a fee applies.
+ */
+const inspectionBlocksSubmit = computed(() =>
+  showInspectionFee.value && (!inspectionPolicy.value || !inspectionConsentChecked.value));
+
+async function loadInspectionPolicy() {
+  const read = ++inspectionPolicyRead;
+  inspectionPolicyLoading.value = true;
+  inspectionPolicyFailed.value = false;
+  try {
+    const next = await inspectionFeeApi.policy();
+    if (read !== inspectionPolicyRead) return;
+    const previous = inspectionPolicy.value;
+    if (previous && (previous.policyVersion !== next.policyVersion || previous.enabled !== next.enabled)) inspectionConsentChecked.value = false;
+    inspectionPolicy.value = next;
+  } catch {
+    if (read === inspectionPolicyRead) inspectionPolicyFailed.value = true;
+  } finally {
+    if (read === inspectionPolicyRead) inspectionPolicyLoading.value = false;
+  }
+}
+
+/** 422 consent required / 409 policy changed: show the current policy again, unticked. */
+function handleInspectionFeeError(error: unknown): boolean {
+  const fee = inspectionFeeError(error);
+  if (!fee || fee.code === 'INSPECTION_FEE_ACK_REQUIRED') return false;
+  inspectionServerAsked.value = true;
+  inspectionConsentChecked.value = false;
+  inspectionNotice.value = fee.code === 'INSPECTION_FEE_POLICY_CHANGED'
+    ? 'Phí kiểm tra vừa thay đổi, vui lòng xem lại và xác nhận.'
+    : 'Vui lòng đọc và đồng ý phí kiểm tra trước khi gửi yêu cầu.';
+  submitOutcomeUnknown.value = false;
+  if (fee.policy) {
+    ++inspectionPolicyRead;
+    inspectionPolicy.value = fee.policy;
+    inspectionPolicyFailed.value = false;
+    inspectionPolicyLoading.value = false;
+  } else {
+    // An older read (e.g. "off") must not hide the block the server just asked for.
+    inspectionPolicy.value = null;
+    void loadInspectionPolicy();
+  }
+  toast.warning(inspectionNotice.value);
+  return true;
+}
 
 function serviceArtworkUrlById(serviceId: string | null | undefined, fallbackName?: string | null): string {
   const service = findServiceById(serviceId ?? null);
@@ -1719,6 +1791,12 @@ async function retrySavedDraftSubmit() {
     }
   } catch (error: unknown) {
     if (isPhoneNotVerified(error)) { submitOutcomeUnknown.value = false; return; } // the global notice already tells them
+    if (handleInspectionFeeError(error)) {
+      // The saved request carried the old consent: the next submit builds a new one.
+      pendingDraftSubmit.value = null;
+      draftNotice.value = '';
+      return;
+    }
     const quotaCheck = isPendingVisitLimitError(error);
     if (quotaCheck.isLimit) {
       pendingVisitLimitReached.value = true;
@@ -1776,12 +1854,17 @@ onMounted(() => {
   visitGroupsApi.contact().then((contact) => {
     visitEnabled.value = contact.enabled;
     visitDeviceLimit.value = Number.isInteger(contact.deviceLimit) && contact.deviceLimit >= 1
-      && contact.deviceLimit <= MAX_VISIT_DEVICE_LIMIT ? contact.deviceLimit : 3;
+      && contact.deviceLimit <= MAX_VISIT_DEVICE_LIMIT ? contact.deviceLimit : MAX_VISIT_DEVICE_LIMIT;
     visitHotline.value = contact.hotline;
   }).catch(() => undefined).finally(() => {
     visitContactLoaded.value = true;
   });
 });
+
+// The policy is read when the customer reaches the final review, so the amount shown is current.
+watch(step, (current) => {
+  if (current === 4 && !isFailedRepairEntry.value && !isInterruptionRebookEntry.value && !inspectionPolicyLoading.value) void loadInspectionPolicy();
+}, { immediate: true });
 
 /** Once the catalogue and the visit switch are known, the assistant's first appliance goes into the editor. */
 watch(
@@ -1939,7 +2022,10 @@ const handlePhotoFiles = async (files: File[]) => {
         const uploaded = await mediaApi.uploadBookingPhoto(file);
         if (isPhotoFlowDisposed.value) return;
         const currentPhoto = uploadedPhotos.value.find((item) => item.localId === photo.localId);
-        if (currentPhoto) currentPhoto.uploadId = uploaded.uploadId;
+        if (currentPhoto) {
+          currentPhoto.uploadId = uploaded.uploadId;
+          currentPhoto.uploadExpiresAt = bookingPhotoUploadExpiry();
+        }
       } catch (err) {
         console.error(`[NewBookingWizardPage] Upload booking photo failed for "${file.name}":`, err);
         const photoStillSelected = removePhotoByLocalId(photo.localId);
@@ -2312,6 +2398,7 @@ async function submitVisit(current: VisitDeviceInput[]) {
       idempotencyKey: visitKey,
       // The conversation that suggested the visit; the first device keeps its summary for the technician.
       ...(aiVisitSession && aiVisitDevices.value.length ? { aiSessionId: aiVisitSession } : {}),
+      ...inspectionConsentPayload(inspectionPolicy.value, showInspectionFee.value, inspectionConsentChecked.value),
       items,
     };
     if (await submitThroughSavedDraft({ kind: 'visit_group', data: request })) return;
@@ -2319,6 +2406,7 @@ async function submitVisit(current: VisitDeviceInput[]) {
     router.push(`/app/visits/${visit.id}`);
   } catch (error: unknown) {
     if (isPhoneNotVerified(error)) { submitOutcomeUnknown.value = false; return; } // the global notice already tells them
+    if (handleInspectionFeeError(error)) return;
     const quotaCheck = isPendingVisitLimitError(error);
     if (quotaCheck.isLimit) {
       pendingVisitLimitReached.value = true;
@@ -2376,12 +2464,40 @@ async function sendVisitConsultation() {
   }
 }
 
+/** Uploads again the photos whose upload has expired (current device and saved devices); false when one cannot be. */
+async function renewExpiredPhotosBeforeSend(): Promise<boolean> {
+  try {
+    const current = await renewExpiredBookingPhotos(uploadedPhotos.value, (file) => mediaApi.uploadBookingPhoto(file));
+    let missingFile = current.missingFile;
+    for (const device of extraDevices.value) {
+      const saved = await renewExpiredBookingPhotos(device.photos, (file) => mediaApi.uploadBookingPhoto(file));
+      missingFile ||= saved.missingFile;
+      if (saved.renamed.size && device.input.photoUploadIds) {
+        device.input = { ...device.input, photoUploadIds: device.input.photoUploadIds.map((id) => saved.renamed.get(id) ?? id) };
+      }
+    }
+    if (missingFile) {
+      toast.warning('Có ảnh đã tải lên quá 2 giờ và hết hạn. Vui lòng xoá rồi chọn lại ảnh đó.');
+      return false;
+    }
+    return true;
+  } catch {
+    toast.error('Chưa tải lại được ảnh đã hết hạn. Vui lòng thử lại.');
+    return false;
+  }
+}
+
 async function createAndFindTech() {
+  if (inspectionBlocksSubmit.value) {
+    toast.warning(inspectionPolicyFailed.value ? 'Chưa tải được phí kiểm tra. Bấm Thử lại rồi gửi yêu cầu.' : 'Vui lòng đọc và đồng ý phí kiểm tra trước khi gửi yêu cầu.');
+    return;
+  }
   if (editingSavedDeviceKey.value) {
     toast.warning('Lưu hoặc hủy thay đổi thiết bị trước khi gửi yêu cầu.');
     step.value = 1;
     return;
   }
+  if (!uploadingPhoto.value && !(await renewExpiredPhotosBeforeSend())) return;
   if (onlySavedDeviceFallback.value) {
     if (!restoreOnlySavedDeviceAsSingleBooking()) {
       toast.warning('Dịch vụ của thiết bị đã lưu không còn khả dụng. Hãy chọn lại dịch vụ.');
@@ -2465,6 +2581,7 @@ async function createAndFindTech() {
       // ever travel; the booking transaction re-validates both.
       ...(Object.keys(deviceAttributes.value).length > 0 ? { deviceAttributes: { ...deviceAttributes.value } } : {}),
       ...(selectedVariantCode.value ? { selectedVariantCode: selectedVariantCode.value } : {}),
+      ...inspectionConsentPayload(inspectionPolicy.value, showInspectionFee.value, inspectionConsentChecked.value),
     };
     if (await submitThroughSavedDraft({ kind: 'booking', data: request })) return;
     const booking = await bookingsApi.createBooking(request);
@@ -2472,6 +2589,7 @@ async function createAndFindTech() {
   } catch (error: unknown) {
     console.error('[NewBookingWizardPage] createBooking failed:', error);
     if (isPhoneNotVerified(error)) { submitOutcomeUnknown.value = false; return; } // the global notice already tells them
+    if (handleInspectionFeeError(error)) return;
     const quotaCheck = isPendingVisitLimitError(error);
     if (quotaCheck.isLimit) {
       pendingVisitLimitReached.value = true;
@@ -3815,6 +3933,30 @@ async function createAndFindTech() {
           </div>
         </section>
 
+        <section v-if="showInspectionFee" class="space-y-3 rounded-2xl border border-ink-200 bg-white px-5 py-4 text-sm sm:px-6" aria-labelledby="inspection-fee-title" data-testid="inspection-fee-consent">
+          <p v-if="inspectionPolicyLoading" role="status" class="text-ink-600" data-testid="inspection-fee-loading">Đang tải phí kiểm tra…</p>
+          <div v-else-if="inspectionPolicyFailed" role="alert" class="flex flex-wrap items-center justify-between gap-3 text-danger-800" data-testid="inspection-fee-error">
+            <p>Chưa tải được phí kiểm tra. Vui lòng thử lại.</p>
+            <FhButton variant="secondary" size="sm" data-testid="inspection-fee-retry" @click="loadInspectionPolicy">Thử lại</FhButton>
+          </div>
+          <template v-else-if="showInspectionFee && inspectionPolicy">
+            <div class="flex flex-wrap items-baseline justify-between gap-2">
+              <h3 id="inspection-fee-title" class="font-semibold text-ink-900">Phí kiểm tra</h3>
+              <span class="font-semibold text-ink-900 font-num" data-testid="inspection-fee-amount"><FhMoney :amount="inspectionPolicy.amountVnd" /> / lượt</span>
+            </div>
+            <ul class="list-disc space-y-1 pl-5 text-xs leading-relaxed text-ink-600">
+              <li>Phí kiểm tra chỉ áp dụng khi bạn từ chối báo giá sau khi Kỹ thuật viên đã đến kiểm tra, và được thanh toán qua hóa đơn FixHome.</li>
+              <li>Nếu bạn đồng ý sửa, phí nằm trong tiền công.</li>
+              <li>Không áp dụng ưu đãi.</li>
+            </ul>
+            <p v-if="inspectionNotice" role="alert" class="rounded-lg border border-warning-200 bg-warning-50 p-2.5 text-warning-900" data-testid="inspection-fee-notice">{{ inspectionNotice }}</p>
+            <label class="flex min-h-11 cursor-pointer items-start gap-3">
+              <input v-model="inspectionConsentChecked" type="checkbox" :disabled="loading" class="mt-1 h-4 w-4 shrink-0 accent-brand-600 focus-visible:ring-2 focus-visible:ring-brand-600" data-testid="inspection-fee-agree" @change="inspectionNotice = ''" />
+              <span class="text-ink-800">Tôi đã đọc và đồng ý phí kiểm tra</span>
+            </label>
+          </template>
+        </section>
+
         <div v-if="submitOutcomeUnknown" role="alert" class="flex items-start gap-3 rounded-xl border border-warning-200 bg-warning-50 p-4 text-sm text-warning-900" data-testid="booking-submit-unknown">
           <AlertTriangle :size="18" class="mt-0.5 shrink-0 text-warning-600" />
           <div class="min-w-0 flex-1">
@@ -3831,7 +3973,7 @@ async function createAndFindTech() {
             size="lg"
             class="w-full px-3 text-sm sm:w-auto sm:px-8 sm:text-base"
             :loading="loading"
-            :disabled="loading || submitOutcomeUnknown || chatUploads.busy > 0 || chatUploads.failed > 0 || visitDeviceCount > visitDeviceLimit || (selectedServiceId ? !isCatalogV2PreviewReady : extraDevices.length < 2)"
+            :disabled="loading || submitOutcomeUnknown || inspectionBlocksSubmit || chatUploads.busy > 0 || chatUploads.failed > 0 || visitDeviceCount > visitDeviceLimit || (selectedServiceId ? !isCatalogV2PreviewReady : extraDevices.length < 2)"
             data-testid="booking-submit"
             @click="createAndFindTech"
           >

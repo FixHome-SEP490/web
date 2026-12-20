@@ -2,6 +2,7 @@ import { ref } from 'vue';
 import { ordersApi, type AdditionalCostRecord, type OrderEvidenceRecord, type ServiceOrderItem } from '../api/orders.api';
 import { canDecideOfficialQuotation } from '../utils/quotation-decision';
 import { userFacingError } from '../utils/user-facing-error';
+import { inspectionFeeError } from '../utils/inspection-fee';
 
 export interface VisitOrderDetails {
   order: ServiceOrderItem;
@@ -19,6 +20,8 @@ export function useVisitOrderDetails(visitId: () => string, refresh: () => Promi
   const fresh = ref(false);
   const deciding = ref(false);
   const feedback = ref<{ orderId: string; error: boolean; text: string } | null>(null);
+  /** A device's quotation refusal waiting for the customer's answer in the dialog. */
+  const rejectPrompt = ref<{ orderId: string; amountVnd: number | null; acknowledged: boolean } | null>(null);
   let revision = 0;
 
   function invalidate() {
@@ -28,6 +31,7 @@ export function useVisitOrderDetails(visitId: () => string, refresh: () => Promi
   function clear() {
     details.value = {};
     feedback.value = null;
+    rejectPrompt.value = null;
     return invalidate();
   }
 
@@ -76,20 +80,52 @@ export function useVisitOrderDetails(visitId: () => string, refresh: () => Promi
     if (costId ? !cost || !canDecideCost(bundle, cost)
       || (action === 'APPROVE' && cost.items.some(item => item.partSource === 'external') && !externalConsent)
       : !canDecideOfficialQuotation(bundle.order)) return;
-    // Rejecting a device's quotation stops the repair of that device.
-    if (!cost && action === 'REJECT'
-      && !window.confirm('Từ chối báo giá sẽ dừng sửa máy này trong lượt. Bạn vẫn muốn từ chối?')) return;
+    // Rejecting a device's quotation stops the repair of that device: asked in a dialog first.
+    if (!cost && action === 'REJECT') {
+      rejectPrompt.value = { orderId, amountVnd: null, acknowledged: false };
+      return;
+    }
+    await send(orderId, action, cost ?? null);
+  }
+
+  /** The dialog's confirm: refuses the quotation, with the fee acknowledgement once the server asked for it. */
+  async function confirmReject() {
+    const prompt = rejectPrompt.value;
+    if (!prompt || deciding.value || (prompt.amountVnd && !prompt.acknowledged)) return;
+    const bundle = details.value[prompt.orderId];
+    if (!fresh.value || !bundle || isStopped(prompt.orderId) || !canDecideOfficialQuotation(bundle.order)) {
+      rejectPrompt.value = null;
+      return;
+    }
+    await send(prompt.orderId, 'REJECT', null, prompt.amountVnd ? prompt.acknowledged : false);
+  }
+
+  function cancelReject() {
+    if (!deciding.value) rejectPrompt.value = null;
+  }
+
+  async function send(orderId: string, action: 'APPROVE' | 'REJECT', cost: AdditionalCostRecord | null, inspectionFeeAcknowledged = false) {
+    const bundle = details.value[orderId]!;
     deciding.value = true;
     const groupId = visitId();
     feedback.value = null;
     try {
       if (cost) await ordersApi.decideAdditionalCost(cost.id, action);
       else if (action === 'APPROVE') await ordersApi.approveQuotation(bundle.order.quotation!.id);
-      else await ordersApi.rejectQuotation(bundle.order.quotation!.id, 'Khách từ chối báo giá');
+      else await ordersApi.rejectQuotation(bundle.order.quotation!.id, 'Khách từ chối báo giá',
+        inspectionFeeAcknowledged ? { inspectionFeeAcknowledged: true } : {});
+      if (!cost && action === 'REJECT') rejectPrompt.value = null;
       fresh.value = false;
       if (groupId === visitId()) feedback.value = { orderId, error: false, text: action === 'APPROVE' ? 'Đã duyệt báo giá của máy này.' : 'Đã từ chối báo giá của máy này.' };
     } catch (error) {
-      if (groupId === visitId()) feedback.value = { orderId, error: true, text: userFacingError(error, 'Chưa gửi được lựa chọn. Vui lòng kiểm tra lại rồi thử lại.') };
+      const fee = !cost && action === 'REJECT' ? inspectionFeeError(error) : null;
+      if (fee?.code === 'INSPECTION_FEE_ACK_REQUIRED' && fee.amountVnd && groupId === visitId()) {
+        // The booking agreed to the inspection fee: the dialog stays open with the acknowledgement.
+        rejectPrompt.value = { orderId, amountVnd: fee.amountVnd, acknowledged: false };
+      } else {
+        if (!cost && action === 'REJECT') rejectPrompt.value = null;
+        if (groupId === visitId()) feedback.value = { orderId, error: true, text: userFacingError(error, 'Chưa gửi được lựa chọn. Vui lòng kiểm tra lại rồi thử lại.') };
+      }
     } finally {
       // A failed/ambiguous write also needs an authoritative read before retry.
       await refresh();
@@ -97,5 +133,5 @@ export function useVisitOrderDetails(visitId: () => string, refresh: () => Promi
     }
   }
 
-  return { details, fresh, deciding, feedback, invalidate, clear, read, publish, decide, canDecideCost };
+  return { details, fresh, deciding, feedback, rejectPrompt, invalidate, clear, read, publish, decide, confirmReject, cancelReject, canDecideCost };
 }

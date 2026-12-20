@@ -13,7 +13,7 @@ import { toast } from 'vue-sonner';
 import NotificationSemanticIcon from './NotificationSemanticIcon.vue';
 import { useAuthStore } from '../../stores/auth';
 import { useNotificationsStore } from '../../stores/notifications.store';
-import { resolveCustomerNotificationPath, getNotificationCategory, type NotificationItem } from '../../api/notifications.api';
+import { resolveCustomerNotificationPath, resolveTechnicianSupportPath, getNotificationCategory, type NotificationItem } from '../../api/notifications.api';
 import { vnRelativeTime } from '../../utils/vn-time';
 
 const router = useRouter();
@@ -103,8 +103,13 @@ const handleItemClick = async (item: NotificationItem) => {
   if (refType === 'SUPPORT_CASE') {
     if (role === 'SERVICE_MANAGER' || role === 'ADMIN') {
       router.push(item.referenceId ? `/console/support/${encodeURIComponent(item.referenceId)}` : '/console/support');
+    } else if (role === 'TECHNICIAN') {
+      // A case the technician can no longer read keeps the job list, never a blank page.
+      router.push((await resolveTechnicianSupportPath(item)) ?? '/tech/jobs');
+    } else if (role === 'CUSTOMER') {
+      router.push((await resolveCustomerNotificationPath(item)) ?? '/app/notifications');
     } else {
-      router.push(role === 'TECHNICIAN' ? '/tech/jobs' : role === 'CUSTOMER' ? '/app/notifications' : '/403');
+      router.push('/403');
     }
     return;
   }
@@ -137,7 +142,7 @@ const handleItemClick = async (item: NotificationItem) => {
       router.push('/tech/invitations');
       return;
     }
-    if (refType === 'VISIT_GROUP') {
+    if (refType === 'VISIT_GROUP' || refType === 'SUPPORT_CASE') {
       router.push('/tech/jobs');
       return;
     }
@@ -153,6 +158,10 @@ const handleItemClick = async (item: NotificationItem) => {
   if (role === 'SERVICE_MANAGER' || role === 'ADMIN') {
     if (itemType.startsWith('WARRANTY_')) {
       router.push('/console/warranty');
+      return;
+    }
+    if (refType === 'SUPPORT_CASE') {
+      router.push(item.referenceId ? `/console/support/${encodeURIComponent(item.referenceId)}` : '/console/support');
       return;
     }
     if (itemType === 'OFFICE_VISIT_BOOKED') {

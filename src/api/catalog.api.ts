@@ -1,5 +1,5 @@
 // src/api/catalog.api.ts
-import apiClient from './client';
+import apiClient, { staffKycRequestConfig, type StaffKycRequestScope } from './client';
 import type { PaginationMeta } from '../types';
 
 export interface ServiceCategory {
@@ -166,8 +166,8 @@ export const catalogApi = {
     search?: string;
     page?: number;
     limit?: number;
-  }): Promise<ServiceListResponse> {
-    const res = await apiClient.get<unknown>('/services', { params });
+  }, scope?: StaffKycRequestScope): Promise<ServiceListResponse> {
+    const res = await apiClient.get<unknown>('/services', scope ? staffKycRequestConfig(scope, { params }) : { params });
     return unwrapServiceList(res.data, 'Backend returned an invalid service list response.');
   },
 

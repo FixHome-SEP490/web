@@ -188,7 +188,8 @@ describe('ConsoleOrderDetail read-only regression', () => {
     // The only write on this page: a Service Manager cancels before repair starts (the get* reads are read-only).
     const writeCalls = (source.match(/ordersApi\.\w+/g) ?? []).filter((call) => !/^ordersApi\.get/.test(call));
     expect(writeCalls).toEqual(['ordersApi.cancelOrder']);
-    expect(source).toMatch(/isServiceManager\.value\s*&& \['accepted', 'en_route'\]/);
+    expect(source).toMatch(/canCancel = computed\(\(\) => isServiceManager\.value\s*&& authStore\.hasPermission\('order:cancel'\)/);
+    expect(source).toContain("['accepted', 'en_route'].includes(");
     expect(source).toContain('/console/support');
     expect(source).toContain('/console/cancellations');
     expect(source).toContain('consoleOrderContextApi.getConsoleOrderContext');

@@ -59,6 +59,8 @@ describe('historical ServiceOrder Web adapter keeps private-free summary separat
   });
   it('shows historical detail without requesting live job financial, GPS or customer data', async () => {
     mockGet.mockImplementation(async (path: string) => {
+      // A06: the technician's own support cases for this order stay readable from history.
+      if (path === '/support/cases/mine') return { data: { data: [], meta: { page: 1, limit: 20, total: 0, totalPages: 0 } } };
       if (path !== '/service-orders/synthetic-old-order') throw new Error('Unexpected private endpoint ' + path);
       return { data: { data: historical } };
     });
@@ -69,7 +71,9 @@ describe('historical ServiceOrder Web adapter keeps private-free summary separat
     expect(history.text()).toContain('SO-OLD');
     expect(wrapper.text()).not.toContain('Nhắn tin cho khách');
     expect(wrapper.text()).not.toContain('Khai báo đã thu tiền mặt');
-    expect(mockGet.mock.calls.map(([path]) => path).sort()).toEqual(['/service-orders/synthetic-old-order']);
+    expect(mockGet.mock.calls.map(([path]) => path).sort()).toEqual(['/service-orders/synthetic-old-order', '/support/cases/mine']);
+    expect(mockGet).toHaveBeenCalledWith('/support/cases/mine', { params: { serviceOrderId: 'synthetic-old-order', limit: 20 } });
+    expect(history.find('[data-testid="historical-support"]').exists()).toBe(true);
     wrapper.unmount();
   });  it('reads historical detail without manufacturing full order fields', async () => {
     mockGet.mockResolvedValue({ data: { data: historical } });
@@ -85,6 +89,24 @@ it('requests guarded withdrawn history including grouped children and strips all
  expect(mockGet).toHaveBeenCalledWith('/service-orders/my', { params: { page: 1, pageSize: 20, history: 'withdrawn' } });
  expect(page.items[0]).toMatchObject({ id, historical: true, status: 'UNDER_REPAIR', workStopped: true });
  expect(JSON.stringify(page.items)).not.toMatch(/PRIVATE|bookingId|address|destination|Phone|visitGroupId/);
+});
+it('keeps only a well-formed inspectionVisitGroupId, never the plain visitGroupId', async () => {
+ const id = '11111111-1111-4111-8111-111111111111';
+ const group = '22222222-2222-4222-8222-222222222222';
+ mockGet.mockResolvedValue({ data: { data: [
+   { ...historical, id, status: 'cancelled', inspectionVisitGroupId: group, visitGroupId: 'PRIVATE' },
+   { ...historical, id, status: 'cancelled', inspectionVisitGroupId: '../not-a-uuid' },
+   { ...historical, id, status: 'cancelled', inspectionVisitGroupId: 42 },
+ ], meta: { total: 3 } } });
+ const page = await ordersApi.getTechnicianHistoryPage(1, 20);
+ expect(page.items[0]).toMatchObject({ id, inspectionVisitGroupId: group });
+ expect(page.items[1]).not.toHaveProperty('inspectionVisitGroupId');
+ expect(page.items[2]).not.toHaveProperty('inspectionVisitGroupId');
+ expect(JSON.stringify(page.items)).not.toMatch(/PRIVATE|"visitGroupId"/);
+ mockGet.mockResolvedValue({ data: { data: { ...historical, status: 'cancelled', inspectionVisitGroupId: group, visitGroupId: 'PRIVATE' } } });
+ const one = await ordersApi.getTechnicianOrder('synthetic-old-order');
+ expect(one).toMatchObject({ historical: true, inspectionVisitGroupId: group });
+ expect(one).not.toHaveProperty('visitGroupId');
 });
 it.each([{ ...historical, id: '../private' }, { ...historical, status: 'new_state' }, { ...historical, historical: false }])('rejects an unverified withdrawn history row %o', async row => {
  mockGet.mockResolvedValue({ data: { data: [row], meta: { total: 1 } } });

@@ -7,6 +7,7 @@ import { useAuthStore } from '../src/stores/auth';
 import { useNotificationsStore } from '../src/stores/notifications.store';
 import apiClient from '../src/api/client';
 import type { NotificationItem } from '../src/api/notifications.api';
+import { supportCasesApi, type MySupportCase } from '../src/api/support-cases.api';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -42,12 +43,32 @@ async function clickNotice(role: string | null, item: NotificationItem, expected
 describe('Notification bell role-safe references', () => {
   it.each([
     ['SERVICE_MANAGER', '/console/support/case-1'], ['ADMIN', '/console/support/case-1'],
-    ['TECHNICIAN', '/tech/jobs'], ['CUSTOMER', '/app/notifications'],
     [null, '/403'],
   ])('routes SUPPORT_CASE for %s without fetching private context', async (role, expected) => {
     const get = vi.spyOn(apiClient, 'get');
     await clickNotice(role, notification({}), expected);
     expect(get).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['TECHNICIAN', '/tech/jobs/order-9?supportCaseId=case-1#order-support'], ['CUSTOMER', '/app/orders/order-9?supportCaseId=case-1#order-support'],
+  ])('opens "Hỗ trợ đơn này" on the order of the case for %s', async (role, expected) => {
+    const read = vi.spyOn(supportCasesApi, 'getMine').mockResolvedValue({ id: 'case-1', serviceOrderId: 'order-9', bookingId: null } as MySupportCase);
+    await clickNotice(role, notification({}), expected);
+    expect(read).toHaveBeenCalledWith('case-1');
+  });
+
+  it.each(['TECHNICIAN', 'CUSTOMER'])('sends a %s support chat notice to the case, never to the booking chat', async (role) => {
+    vi.spyOn(supportCasesApi, 'getMine').mockResolvedValue({ id: 'case-1', serviceOrderId: 'order-9', bookingId: null } as MySupportCase);
+    await clickNotice(role, notification({ type: 'SUPPORT_CHAT_MESSAGE', message: 'Bạn có tin nhắn mới' }),
+      role === 'TECHNICIAN' ? '/tech/jobs/order-9?supportCaseId=case-1#order-support' : '/app/orders/order-9?supportCaseId=case-1#order-support');
+  });
+
+  it.each([
+    ['TECHNICIAN', '/tech/jobs'], ['CUSTOMER', '/app/notifications'],
+  ])('keeps the safe list for %s when the case can no longer be read', async (role, expected) => {
+    vi.spyOn(supportCasesApi, 'getMine').mockRejectedValue({ response: { status: 403 } });
+    await clickNotice(role, notification({}), expected);
   });
 
   it.each(['CASH_DISPUTE', 'BOOKING_CANCELLED', 'CHAT_MESSAGE'])(

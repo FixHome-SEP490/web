@@ -1,10 +1,69 @@
 // src/api/orders.api.ts
-import apiClient from './client';
+import apiClient, { staffKycRequestConfig } from './client';
+import * as clientModule from './client';
+import type { StaffKycRequestScope } from './client';
 import { filterParams, readPage, type ListFilter, type PageResult } from './paging';
 import type { WarrantyClaimStatus } from '../utils/warranty-claim';
 import type { BookingSlot, SessionOption } from '../utils/booking-session';
 import { readFailedWorkFinance } from './stopped-work-finance.api';
 import { isOrderWorkStopped } from '../utils/order-work-stopped';
+import { parseDayKey } from '../utils/vn-time';
+
+export type ConsoleOrderBoardDateField = 'createdAt' | 'scheduledAt';
+
+export type PartRecordFlag = 'PARTS_RATIO_HIGH' | 'RECEIPT_MARKUP_HIGH' | 'SERIAL_DUPLICATE' | 'CUSTOMER_PAID_MISMATCH';
+export interface ConsolePartRecordSummary {
+  customerReportedPaidVnd: number | null | undefined;
+  flags: PartRecordFlag[] | undefined;
+}
+
+const PART_RECORD_FLAGS = new Set<PartRecordFlag>(['PARTS_RATIO_HIGH', 'RECEIPT_MARKUP_HIGH', 'SERIAL_DUPLICATE', 'CUSTOMER_PAID_MISMATCH']);
+
+/** Read only the named staff-facing fields from the existing service-order response. */
+export function readConsolePartRecordSummary(value: unknown): ConsolePartRecordSummary | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const partRecord = (value as { partRecord?: unknown }).partRecord;
+  if (!partRecord || typeof partRecord !== 'object' || Array.isArray(partRecord)) return undefined;
+  const summary = partRecord as { customerReportedPaidVnd?: unknown; flags?: unknown };
+  const amount = summary.customerReportedPaidVnd;
+  const customerReportedPaidVnd = amount === null
+    ? null
+    : typeof amount === 'number' && Number.isFinite(amount) && amount >= 0 ? amount : undefined;
+  const flags = Array.isArray(summary.flags)
+    ? summary.flags.filter((flag): flag is PartRecordFlag => PART_RECORD_FLAGS.has(flag as PartRecordFlag))
+    : undefined;
+  return { customerReportedPaidVnd, flags };
+}
+
+export interface ConsoleOrderBoardFilter extends ListFilter {
+  serviceId?: string | null;
+  dateField?: ConsoleOrderBoardDateField | null;
+  dateFrom?: string | null;
+  dateTo?: string | null;
+}
+
+const BOARD_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isValidBoardDayKey(key: string): boolean {
+  const parsed = parseDayKey(key);
+  if (!parsed) return false;
+  if (parsed.month < 1 || parsed.month > 12 || parsed.day < 1 || parsed.day > 31) return false;
+  const utc = new Date(Date.UTC(parsed.year, parsed.month - 1, parsed.day));
+  return utc.getUTCFullYear() === parsed.year && utc.getUTCMonth() === parsed.month - 1 && utc.getUTCDate() === parsed.day;
+}
+
+function buildBoardRequestConfig(scope: StaffKycRequestScope, params: Record<string, string | number>) {
+  const helper = (clientModule as { staffKycRequestConfig?: typeof import('./client').staffKycRequestConfig }).staffKycRequestConfig;
+  if (typeof helper === 'function') {
+    return helper(scope, { params });
+  }
+  return {
+    params,
+    headers: { Authorization: `Bearer ${scope.accessToken}` },
+    signal: scope.signal,
+    staffKycScoped: true as const,
+  };
+}
 
 export type CanonicalOrderStatus =
   | 'ACCEPTED'
@@ -34,6 +93,8 @@ export interface HistoricalOrderItem {
   cancelledBy?: 'customer' | 'system' | 'technician' | 'service_manager' | 'admin' | null;
   cancelReason?: string | null;
   serviceName?: string | null;
+  /** Only for the technician who quoted a visit whose inspection fee is due: where to collect it. */
+  inspectionVisitGroupId?: string;
 }
 
 export type TechnicianOrderItem = ServiceOrderItem | HistoricalOrderItem;
@@ -87,7 +148,28 @@ export interface FailedWorkFinance {
   refundState: 'NOT_DETERMINED';
   message: string;
 }
+export type DelayDecision = 'wait' | 'switch' | 'cancel';
+export type DelayReasonCode = 'new_fault_found' | 'waiting_parts' | 'repair_longer' | 'other';
+/** The technician reported this order late. `waitUntil` is set only once the customer agreed to wait, and may already be past. */
+export interface DelayNoticeView {
+  minutes: number;
+  noticedAt: string;
+  decision: DelayDecision | null;
+  reasonCode: DelayReasonCode | null;
+  waitUntil?: string | null;
+}
+/** `source: 'estimate'` is a straight-line guess used when MapTiler could not answer: show it as "khoảng". */
+export interface OrderEta { seconds: number; distanceMeters: number | null; source: 'maptiler' | 'estimate'; updatedAt: string }
+export interface TravelSummary { distanceMeters: number; durationSeconds: number }
+/** `points` are [lng, lat]; a customer gets only the stretch near their address. */
+export interface OrderRoute { points: [number, number][]; plannedGeometry: string | null; travelSummary: TravelSummary | null }
+export interface RoutePreview { distanceMeters: number; durationSeconds: number; geometry: string | null; source: 'maptiler' | 'estimate' }
+export interface TravelStats { trips: number; distanceMeters: number; durationSeconds: number }
+/** Where the technician stood at the valid check-in; `distanceMeters` is the server's measure to the address, null when it had none. */
+export interface ArrivalCheckIn { lat: number; lng: number; accuracyMeters: number | null; distanceMeters: number | null; checkedInAt: string | null }
 export interface ServiceOrderItem {
+  /** Only on the reported order, also inside a visit; null when an earlier technician sent it. */
+  delayNotice?: DelayNoticeView | null;
   workStopped?: boolean;
   assignmentReleased?: boolean;
   operationalDisposition?: 'STOPPED';
@@ -124,6 +206,16 @@ export interface ServiceOrderItem {
   scheduledAt: string;
   destination?: { lat: number; lng: number } | null;
   technicianLocation?: { lat: number; lng: number; updatedAt: string | null } | null;
+  /** PO 14/12/2026: ETA while EN_ROUTE, from MapTiler or a straight-line estimate. */
+  eta?: OrderEta | null;
+  /** Planned road as a precision-6 polyline (decode with `decodePolyline6`); only while EN_ROUTE and only when MapTiler answered. */
+  routeGeometry?: string | null;
+  /** Fixed at the valid check-in: distance driven and time from setting out. */
+  travelSummary?: TravelSummary | null;
+  /** The valid check-in, once the technician has arrived. */
+  arrivalCheckIn?: ArrivalCheckIn | null;
+  /** Radius of the valid check-in zone around the address, in metres. */
+  geofenceRadiusMeters?: number | null;
   technician?: {
     id: string;
     fullName: string;
@@ -209,7 +301,35 @@ export interface AdditionalCostRecord {
     partSource?: 'fixhome' | 'technician' | 'external' | null;
     partCatalogId?: string | null;
     partNameSnapshot?: string | null;
+    /** Set by the server: `catalog` when the line is a FixHome listed service, `custom` when the technician typed the price. */
+    priceSource?: ExtraCostPriceSource | null;
+    serviceId?: string | null;
+    variantCode?: string | null;
+    /** What the listed price covers, frozen when the line was proposed. */
+    scopeSnapshot?: string | null;
   }[];
+}
+
+export type ExtraCostPriceSource = 'catalog' | 'custom';
+
+/** A FixHome listed service the technician may add as extra work (GET /service-orders/:id/extra-labor-options). */
+export interface ExtraLaborOption {
+  serviceId: string;
+  serviceName: string;
+  variantCode: string | null;
+  scopeVi: string | null;
+  laborPriceVnd: number;
+  warrantyDays: number;
+}
+
+/** One extra-work line as the technician sends it. A line with `serviceId` is a listed service: the server sets its name and price. */
+export interface ExtraCostItemPayload {
+  description: string;
+  quantity: number;
+  unitPrice: number;
+  warrantyDays?: number | null;
+  serviceId?: string | null;
+  variantCode?: string | null;
 }
 
 export interface CancellationRecord {
@@ -390,6 +510,38 @@ export const OVERRUN_REASONS = [
 ] as const;
 export type OverrunReasonCode = (typeof OVERRUN_REASONS)[number]['code'];
 export interface OverrunReleaseReport { reasonCode: OverrunReasonCode; reason: string; evidenceIds: string[]; confirm: true }
+/** DelayNoticeDto: the release report plus how late the technician expects to be. */
+export interface DelayNoticePayload extends OverrunReleaseReport { delayMinutes: number }
+/** The technician's own read of a delay notice also carries what they wrote and the photos they attached. */
+export interface TechnicianDelayNoticeView extends DelayNoticeView { reason?: string | null; evidenceIds?: string[] }
+export interface OverrunReleaseStatus {
+  eligible: boolean;
+  /** Null when an older Backend does not say; a device of a visit is never released alone. */
+  canRelease: boolean | null;
+  block: string | null;
+  currentOrderCode: string | null;
+  currentOrderId: string | null;
+  currentOrderStatus: string | null;
+  windowMinutes: number | null;
+  delayNotice: TechnicianDelayNoticeView | null;
+}
+const DELAY_DECISIONS: readonly DelayDecision[] = ['wait', 'switch', 'cancel'];
+const DELAY_REASON_CODES: readonly DelayReasonCode[] = ['new_fault_found', 'waiting_parts', 'repair_longer', 'other'];
+function readTechnicianDelayNotice(value: unknown): TechnicianDelayNoticeView | null {
+  if (!value || typeof value !== 'object') return null;
+  const row = value as Record<string, unknown>;
+  const minutes = Number(row.minutes);
+  if (!Number.isFinite(minutes) || minutes <= 0) return null;
+  return {
+    minutes,
+    noticedAt: typeof row.noticedAt === 'string' ? row.noticedAt : '',
+    decision: DELAY_DECISIONS.includes(row.decision as DelayDecision) ? row.decision as DelayDecision : null,
+    reasonCode: DELAY_REASON_CODES.includes(row.reasonCode as DelayReasonCode) ? row.reasonCode as DelayReasonCode : null,
+    waitUntil: typeof row.waitUntil === 'string' ? row.waitUntil : null,
+    reason: typeof row.reason === 'string' ? row.reason : null,
+    evidenceIds: Array.isArray(row.evidenceIds) ? row.evidenceIds.filter((id): id is string => typeof id === 'string') : [],
+  };
+}
 
 export interface ArrivalProof {
   checkIn: { result: 'valid' | 'out_of_geofence' | 'low_accuracy' | 'failed'; checkedInAt: string; distanceMeters: number | null; accuracyMeters: number } | null;
@@ -449,12 +601,76 @@ export interface QuotationItemPayload {
 }
 
 
+const finiteNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
+export function readOrderEta(value: unknown): OrderEta | null {
+  if (!value || typeof value !== 'object') return null;
+  const row = value as Record<string, unknown>;
+  if (!finiteNumber(row.seconds)) return null;
+  return {
+    seconds: row.seconds,
+    distanceMeters: finiteNumber(row.distanceMeters) ? row.distanceMeters : null,
+    source: row.source === 'maptiler' ? 'maptiler' : 'estimate',
+    updatedAt: typeof row.updatedAt === 'string' ? row.updatedAt : '',
+  };
+}
+function readTravelSummary(value: unknown): TravelSummary | null {
+  if (!value || typeof value !== 'object') return null;
+  const row = value as Record<string, unknown>;
+  return finiteNumber(row.distanceMeters) && finiteNumber(row.durationSeconds)
+    ? { distanceMeters: row.distanceMeters, durationSeconds: row.durationSeconds } : null;
+}
+export function normalizeOrderRoute(value: unknown): OrderRoute {
+  const row = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
+  return {
+    points: (Array.isArray(row.points) ? row.points : [])
+      .filter((p): p is [number, number] => Array.isArray(p) && finiteNumber(p[0]) && finiteNumber(p[1]))
+      .map(([lng, lat]) => [lng, lat] as [number, number]),
+    plannedGeometry: typeof row.plannedGeometry === 'string' && row.plannedGeometry ? row.plannedGeometry : null,
+    travelSummary: readTravelSummary(row.travelSummary),
+  };
+}
+/** Null when the server answered without usable numbers: the card then keeps only the Maps link. */
+export function normalizeRoutePreview(value: unknown): RoutePreview | null {
+  if (!value || typeof value !== 'object') return null;
+  const row = value as Record<string, unknown>;
+  if (!finiteNumber(row.distanceMeters) || !finiteNumber(row.durationSeconds)) return null;
+  return {
+    distanceMeters: row.distanceMeters,
+    durationSeconds: row.durationSeconds,
+    geometry: typeof row.geometry === 'string' && row.geometry ? row.geometry : null,
+    source: row.source === 'maptiler' ? 'maptiler' : 'estimate',
+  };
+}
+export function normalizeTravelStats(value: unknown): TravelStats {
+  const row = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
+  const count = (v: unknown) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : 0; };
+  return { trips: count(row.trips), distanceMeters: count(row.distanceMeters), durationSeconds: count(row.durationSeconds) };
+}
+export function readArrivalCheckIn(value: unknown): ArrivalCheckIn | null {
+  if (!value || typeof value !== 'object') return null;
+  const row = value as Record<string, unknown>;
+  const lat = Number(row.lat), lng = Number(row.lng);
+  if (row.lat == null || row.lng == null || !Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  const num = (v: unknown) => (v == null || !Number.isFinite(Number(v)) ? null : Number(v));
+  return {
+    lat, lng,
+    accuracyMeters: num(row.accuracyMeters),
+    distanceMeters: num(row.distanceMeters),
+    checkedInAt: typeof row.checkedInAt === 'string' && row.checkedInAt ? row.checkedInAt : null,
+  };
+}
+
 function normalizeOrder(order: ServiceOrderItem): ServiceOrderItem {
   return { ...order, status: order.status.toUpperCase() as CanonicalOrderStatus,
     ...(order.failedWorkFinance !== undefined ? { failedWorkFinance: readFailedWorkFinance(order.failedWorkFinance) } : {}),
     paymentStatus: order.paymentStatus.toUpperCase() as ServiceOrderItem['paymentStatus'],
     laborTotal: Number(order.laborTotal), partsTotal: Number(order.partsTotal), grandTotal: Number(order.grandTotal),
     laborWarrantyDays: order.laborWarrantyDays == null ? null : Number(order.laborWarrantyDays),
+    eta: readOrderEta(order.eta),
+    routeGeometry: typeof order.routeGeometry === 'string' && order.routeGeometry ? order.routeGeometry : null,
+    travelSummary: readTravelSummary(order.travelSummary),
+    arrivalCheckIn: readArrivalCheckIn(order.arrivalCheckIn),
+    geofenceRadiusMeters: order.geofenceRadiusMeters != null && Number(order.geofenceRadiusMeters) > 0 ? Number(order.geofenceRadiusMeters) : null,
     quotation: order.quotation ? { ...order.quotation,
       items: order.quotation.items.map(item => ({ ...item,
         type: String(item.type).toLowerCase() === 'labor' ? 'LABOR' : 'PARTS',
@@ -464,6 +680,11 @@ function normalizeOrder(order: ServiceOrderItem): ServiceOrderItem {
     } : undefined,
   };
 }
+
+const HISTORY_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+/** Only for the quoting technician of a visit whose inspection fee is due; never the plain visitGroupId. */
+const inspectionVisitGroup = (value: unknown): { inspectionVisitGroupId: string } | Record<string, never> =>
+  typeof value === 'string' && HISTORY_UUID.test(value) ? { inspectionVisitGroupId: value } : {};
 
 function normalizeTechnicianOrder(order: TechnicianOrderItem): TechnicianOrderItem {
   if (isHistoricalOrder(order)) {
@@ -475,6 +696,7 @@ function normalizeTechnicianOrder(order: TechnicianOrderItem): TechnicianOrderIt
       cancelledAt: order.cancelledAt ?? null, historical: true,
       ...(order.workStopped === true && order.operationalDisposition === 'STOPPED'
         ? { workStopped: true, operationalDisposition: 'STOPPED' as const } : {}),
+      ...inspectionVisitGroup((order as { inspectionVisitGroupId?: unknown }).inspectionVisitGroupId),
     };
   }
   return normalizeOrder(order);
@@ -500,6 +722,7 @@ function readWithdrawnOrder(value: unknown): HistoricalOrderItem {
     ...(typeof row.serviceName === 'string' && row.serviceName ? { serviceName: row.serviceName.slice(0, 200) } : {}),
     ...(row.workStopped === true && row.operationalDisposition === 'STOPPED'
       ? { workStopped: true, operationalDisposition: 'STOPPED' as const } : {}),
+    ...inspectionVisitGroup(row.inspectionVisitGroupId),
   };
 }
 function normalizeAdditionalCost(rec: AdditionalCostRecord): AdditionalCostRecord {
@@ -517,7 +740,53 @@ function normalizeAdditionalCost(rec: AdditionalCostRecord): AdditionalCostRecor
       partSource: item.partSource || null,
       partCatalogId: item.partCatalogId || null,
       partNameSnapshot: item.partNameSnapshot || null,
+      priceSource: item.priceSource === 'catalog' || item.priceSource === 'custom' ? item.priceSource : null,
+      serviceId: item.serviceId || null,
+      variantCode: item.variantCode || null,
+      scopeSnapshot: item.scopeSnapshot || null,
     })),
+  };
+}
+
+/**
+ * Body for creating or revising extra work. Only labor lines: the backend refuses parts lines ("Chỉ báo giá tiền
+ * công…"), parts are agreed directly with the technician outside FixHome.
+ */
+export function extraCostRequestBody(body: { reason: string; items: ExtraCostItemPayload[]; evidenceUrls?: string[] }): Record<string, unknown> {
+  const payload: Record<string, unknown> = {
+    reason: body.reason.trim(),
+    items: body.items.map((item) => {
+      const quantity = Math.max(1, Math.round(Number(item.quantity) || 1));
+      if (item.serviceId) {
+        // Listed service: the server takes name, price and warranty from the option and refuses a mismatch.
+        return { type: 'labor', serviceId: item.serviceId, ...(item.variantCode ? { variantCode: item.variantCode } : {}), quantity };
+      }
+      return {
+        type: 'labor',
+        description: item.description.trim(),
+        quantity,
+        unitPrice: Math.max(0, Math.round(Number(item.unitPrice) || 0)),
+        // Left out, the server uses the technician's default labor warranty.
+        ...(item.warrantyDays != null ? { warrantyDays: Math.max(0, Math.round(Number(item.warrantyDays))) } : {}),
+      };
+    }),
+  };
+  if (body.evidenceUrls && body.evidenceUrls.length > 0) payload.evidenceUrls = body.evidenceUrls;
+  return payload;
+}
+
+function normalizeExtraLaborOption(row: Record<string, unknown>): ExtraLaborOption | null {
+  const serviceId = typeof row?.serviceId === 'string' ? row.serviceId : '';
+  const serviceName = typeof row?.serviceName === 'string' ? row.serviceName : '';
+  const price = Number(row?.laborPriceVnd);
+  if (!serviceId || !serviceName || !Number.isFinite(price)) return null;
+  return {
+    serviceId,
+    serviceName,
+    variantCode: typeof row.variantCode === 'string' && row.variantCode ? row.variantCode : null,
+    scopeVi: typeof row.scopeVi === 'string' && row.scopeVi ? row.scopeVi : null,
+    laborPriceVnd: price,
+    warrantyDays: Number.isFinite(Number(row.warrantyDays)) ? Number(row.warrantyDays) : 0,
   };
 }
 
@@ -628,6 +897,61 @@ export const ordersApi = {
     return readPage(res.data, { page, pageSize }, normalizeOrder);
   },
 
+  /** R5-51 opt-in staff board read: server-filtered by service/ICT dates, session-pinned and abortable. */
+  async getConsoleOrdersBoardPage(
+    page: number,
+    pageSize: number,
+    filter: ConsoleOrderBoardFilter = {},
+    scope?: StaffKycRequestScope,
+  ): Promise<PageResult<ServiceOrderItem>> {
+    const params: Record<string, string | number> = {
+      page,
+      pageSize,
+      ...filterParams(filter),
+    };
+    const serviceId = filter.serviceId?.trim();
+    if (serviceId) {
+      if (!BOARD_UUID_RE.test(serviceId)) {
+        throw new Error('Dịch vụ được chọn không hợp lệ.');
+      }
+      params.serviceId = serviceId;
+    }
+    const dateFrom = filter.dateFrom?.trim();
+    if (dateFrom) {
+      if (!isValidBoardDayKey(dateFrom)) {
+        throw new Error('Từ ngày không hợp lệ.');
+      }
+      params.dateFrom = dateFrom;
+    }
+    const dateTo = filter.dateTo?.trim();
+    if (dateTo) {
+      if (!isValidBoardDayKey(dateTo)) {
+        throw new Error('Đến ngày không hợp lệ.');
+      }
+      params.dateTo = dateTo;
+    }
+    if (dateFrom && dateTo && dateFrom > dateTo) {
+      throw new Error('Từ ngày không được lớn hơn đến ngày.');
+    }
+    if (filter.dateField !== undefined && filter.dateField !== null) {
+      if (filter.dateField !== 'createdAt' && filter.dateField !== 'scheduledAt') {
+        throw new Error('Mốc thời gian lọc không hợp lệ.');
+      }
+      if (filter.dateField === 'scheduledAt' || dateFrom || dateTo) {
+        params.dateField = filter.dateField;
+      }
+    }
+    if (scope !== undefined) {
+      if (!scope.accessToken) {
+        throw new Error('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
+      }
+      const res = await apiClient.get<unknown>('/service-orders/board', buildBoardRequestConfig(scope, params));
+      return readPage(res.data, { page, pageSize }, normalizeOrder);
+    }
+    const res = await apiClient.get<unknown>('/service-orders/board', { params });
+    return readPage(res.data, { page, pageSize }, normalizeOrder);
+  },
+
   async getOrder(id: string): Promise<ServiceOrderItem> { const res = await apiClient.get<{data: ServiceOrderItem}>(`/service-orders/${id}`); return normalizeOrder(res.data.data); },
 
   async trackOrder(orderCode: string, phone: string): Promise<PublicTrackResult> {
@@ -678,8 +1002,23 @@ export const ordersApi = {
     return (res.data?.data || res.data || {}) as Record<string, unknown>;
   },
 
-  async getEvidence(orderId: string): Promise<OrderEvidenceRecord[]> {
-    const res = await apiClient.get<ApiResponse<OrderEvidenceRecord[]>>(`/service-orders/${orderId}/evidence`);
+  /**
+   * An extra-work photo: stored as ADDITIONAL evidence of this order. The extra-work request accepts only photos of
+   * this order uploaded by this technician, so the public /media/upload must not be used for it.
+   */
+  async uploadEvidenceAdditional(orderId: string, file: File): Promise<{ id: string }> {
+    const form = new FormData();
+    form.append('file', file);
+    form.append('type', 'additional');
+    const res = await apiClient.post<ApiResponse<{ id?: string }>>(`/service-orders/${orderId}/evidence`, form, { headers: { 'Content-Type': 'multipart/form-data' } });
+    const id = (res.data?.data as { id?: string } | undefined)?.id;
+    if (typeof id !== 'string' || !id) throw new Error('Không nhận được mã ảnh vừa tải lên.');
+    return { id };
+  },
+
+  async getEvidence(orderId: string, scope?: StaffKycRequestScope): Promise<OrderEvidenceRecord[]> {
+    const config = scope ? staffKycRequestConfig(scope) : undefined;
+    const res = await apiClient.get<ApiResponse<OrderEvidenceRecord[]>>(`/service-orders/${orderId}/evidence`, config);
     const rows = (res.data?.data || res.data || []) as OrderEvidenceRecord[];
     if (!Array.isArray(rows)) return [];
     // Types come back lower case; anything unknown is left out rather than shown under a wrong label.
@@ -714,10 +1053,26 @@ export const ordersApi = {
   },
 
   /** Whether the technician, still on another job, may release this upcoming order without losing points (PO 20/10/2026). */
-  async overrunReleaseStatus(orderId: string): Promise<{ eligible: boolean; currentOrderCode: string | null; currentOrderId: string | null }> {
-    const res = await apiClient.get<ApiResponse<{ eligible?: boolean; currentOrderCode?: string | null; currentOrderId?: string | null }>>(`/service-orders/${orderId}/overrun-release`);
-    const data = (res.data?.data || {}) as { eligible?: boolean; currentOrderCode?: string | null; currentOrderId?: string | null };
-    return { eligible: data.eligible === true, currentOrderCode: data.currentOrderCode ?? null, currentOrderId: data.currentOrderId ?? null };
+  async overrunReleaseStatus(orderId: string): Promise<OverrunReleaseStatus> {
+    const res = await apiClient.get<ApiResponse<Record<string, unknown>>>(`/service-orders/${orderId}/overrun-release`);
+    const data = (res.data?.data || {}) as Record<string, unknown>;
+    const text = (value: unknown) => (typeof value === 'string' && value ? value : null);
+    // `eligible` also covers reporting a delay; a device of a visit can be reported late but not released alone.
+    return {
+      eligible: data.eligible === true,
+      canRelease: typeof data.canRelease === 'boolean' ? data.canRelease : null,
+      block: text(data.block),
+      currentOrderCode: text(data.currentOrderCode),
+      currentOrderId: text(data.currentOrderId),
+      currentOrderStatus: text(data.currentOrderStatus),
+      windowMinutes: typeof data.windowMinutes === 'number' && Number.isFinite(data.windowMinutes) ? data.windowMinutes : null,
+      delayNotice: readTechnicianDelayNotice(data.delayNotice),
+    };
+  },
+
+  /** BE 31/10/2026: tell the customer of the upcoming order it will start late; the customer waits, picks another technician or cancels. */
+  async sendDelayNotice(nextOrderId: string, body: DelayNoticePayload): Promise<void> {
+    await apiClient.post(`/service-orders/${nextOrderId}/delay-notice`, body);
   },
 
   /** The server needs a reason, 1 to 3 photos of the job still under repair and a confirmation (DelayReportDto). */
@@ -725,9 +1080,27 @@ export const ordersApi = {
     await apiClient.post(`/service-orders/${orderId}/overrun-release`, body);
   },
 
+  /**
+   * The customer's answer to a delay notice; costs no fee and no points. On a device of a visit, `wait` postpones
+   * and `cancel` cancels the whole visit, and `switch` is refused.
+   */
+  async decideDelay(orderId: string, decision: DelayDecision): Promise<void> {
+    await apiClient.post(`/service-orders/${orderId}/delay-decision`, { decision });
+  },
+
   /** `onBehalfOfCustomer`: a Service Manager cancels because the customer called in (PO 09/12/2026). */
-  async cancelOrder(orderId: string, reason: string, options?: { onBehalfOfCustomer?: boolean }): Promise<Record<string, unknown>> {
-    const body = options?.onBehalfOfCustomer ? { reason, onBehalfOfCustomer: true } : { reason };
+  async cancelOrder(orderId: string, reason: string, options?: {
+    onBehalfOfCustomer?: boolean;
+    /** Staff only: the assignment and status the manager confirmed. `null` means the order showed no technician. */
+    expectedAssignmentId?: string | null;
+    expectedStatus?: string;
+  }): Promise<Record<string, unknown>> {
+    const body = {
+      reason,
+      ...(options?.onBehalfOfCustomer ? { onBehalfOfCustomer: true } : {}),
+      ...(options?.expectedAssignmentId !== undefined ? { expectedAssignmentId: options.expectedAssignmentId } : {}),
+      ...(options?.expectedStatus ? { expectedStatus: options.expectedStatus.toLowerCase() } : {}),
+    };
     const res = await apiClient.post<ApiResponse<Record<string, unknown>>>(`/service-orders/${orderId}/cancel`, body);
     return (res.data?.data || res.data || {}) as Record<string, unknown>;
   },
@@ -738,7 +1111,31 @@ export const ordersApi = {
 
   async approveQuotation(quotationId: string): Promise<Record<string, unknown>> { const res = await apiClient.post<{data: Record<string,unknown>}>(`/quotations/${quotationId}/decision`, {action:'APPROVE'}); return res.data.data; },
 
-  async rejectQuotation(quotationId: string, reason?: string): Promise<Record<string, unknown>> { void reason; const res = await apiClient.post<{data: Record<string,unknown>}>(`/quotations/${quotationId}/decision`, {action:'REJECT'}); return res.data.data; },
+  async rejectQuotation(quotationId: string, reason?: string, options: { inspectionFeeAcknowledged?: boolean } = {}): Promise<Record<string, unknown>> {
+    void reason;
+    // The acknowledgement is sent only when the customer ticked it (booking agreed to the inspection fee).
+    const body = options.inspectionFeeAcknowledged ? { action: 'REJECT', inspectionFeeAcknowledged: true } : { action: 'REJECT' };
+    const res = await apiClient.post<{data: Record<string,unknown>}>(`/quotations/${quotationId}/decision`, body);
+    return res.data.data;
+  },
+
+  /** Points driven (thinned), planned road while EN_ROUTE and the trip summary; a customer gets only the stretch near the address. */
+  async getOrderRoute(orderId: string): Promise<OrderRoute> {
+    const res = await apiClient.get<{ data: unknown }>(`/service-orders/${encodeURIComponent(orderId)}/route`);
+    return normalizeOrderRoute(res.data?.data);
+  },
+
+  /** Technician, ACCEPTED or EN_ROUTE: road, distance and time from `from` to the customer's address. */
+  async getRoutePreview(orderId: string, from: { lat: number; lng: number }): Promise<RoutePreview | null> {
+    const res = await apiClient.post<{ data: unknown }>(`/service-orders/${encodeURIComponent(orderId)}/route-preview`, { lat: from.lat, lng: from.lng });
+    return normalizeRoutePreview(res.data?.data);
+  },
+
+  /** Technician: trips and distance driven in a period of Vietnam dates (YYYY-MM-DD, both included). */
+  async getTravelStats(period: { from: string; to: string }): Promise<TravelStats> {
+    const res = await apiClient.get<{ data: unknown }>('/service-orders/my/travel-stats', { params: { from: period.from, to: period.to } });
+    return normalizeTravelStats(res.data?.data);
+  },
 
   // ── Chi phí phát sinh (Additional Cost) ──
 
@@ -753,51 +1150,18 @@ export const ordersApi = {
     return res.data.data.map(normalizeAdditionalCost);
   },
 
+  /** Listed services this technician may add as extra work on the order (verified skills only). */
+  async getExtraLaborOptions(orderId: string): Promise<ExtraLaborOption[]> {
+    const res = await apiClient.get<{ data: Record<string, unknown>[] }>(`/service-orders/${orderId}/extra-labor-options`);
+    const rows = Array.isArray(res.data?.data) ? res.data.data : [];
+    return rows.flatMap((row) => { const option = normalizeExtraLaborOption(row); return option ? [option] : []; });
+  },
+
   async createAdditionalCost(
     orderId: string,
-    body: {
-      reason: string;
-      items: QuotationItemPayload[];
-      evidenceUrls?: string[];
-    },
+    body: { reason: string; items: ExtraCostItemPayload[]; evidenceUrls?: string[] },
   ): Promise<AdditionalCostRecord> {
-    const payload: Record<string, unknown> = {
-      reason: body.reason.trim(),
-      items: body.items.map((item) => {
-        const isLabor = item.type === 'LABOR';
-        if (isLabor) {
-          return {
-            type: 'labor',
-            description: item.description.trim(),
-            quantity: Math.max(1, Math.round(Number(item.quantity) || 1)),
-            unitPrice: Math.max(0, Math.round(Number(item.unitPrice) || 0)),
-            // Left out, the server uses the technician's default labor warranty.
-            ...(item.warrantyDays != null ? { warrantyDays: Math.max(0, Math.round(Number(item.warrantyDays))) } : {}),
-          };
-        }
-        const partSource = item.partSource || 'technician';
-        const resItem: Record<string, unknown> = {
-          type: 'parts_equipment',
-          description: item.description.trim(),
-          quantity: Math.max(1, Math.round(Number(item.quantity) || 1)),
-          unitPrice: Math.max(0, Math.round(Number(item.unitPrice) || 0)),
-          partSource,
-          partNameSnapshot: (item.partNameSnapshot || item.description).trim(),
-        };
-        if (item.warrantyDays !== undefined && item.warrantyDays !== null) {
-          resItem.warrantyDays = Math.round(Number(item.warrantyDays));
-        }
-        return resItem;
-      }),
-    };
-    if (body.evidenceUrls && body.evidenceUrls.length > 0) {
-      payload.evidenceUrls = body.evidenceUrls;
-    }
-
-    const res = await apiClient.post<{ data: AdditionalCostRecord }>(
-      `/service-orders/${orderId}/additional-costs`,
-      payload,
-    );
+    const res = await apiClient.post<{ data: AdditionalCostRecord }>(`/service-orders/${orderId}/additional-costs`, extraCostRequestBody(body));
     return normalizeAdditionalCost(res.data.data);
   },
 
@@ -808,49 +1172,9 @@ export const ordersApi = {
 
   async reviseAdditionalCost(
     id: string,
-    body: {
-      reason: string;
-      items: QuotationItemPayload[];
-      evidenceUrls?: string[];
-    },
+    body: { reason: string; items: ExtraCostItemPayload[]; evidenceUrls?: string[] },
   ): Promise<AdditionalCostRecord> {
-    const payload: Record<string, unknown> = {
-      reason: body.reason.trim(),
-      items: body.items.map((item) => {
-        const isLabor = item.type === 'LABOR';
-        if (isLabor) {
-          return {
-            type: 'labor',
-            description: item.description.trim(),
-            quantity: Math.max(1, Math.round(Number(item.quantity) || 1)),
-            unitPrice: Math.max(0, Math.round(Number(item.unitPrice) || 0)),
-            // Left out, the server uses the technician's default labor warranty.
-            ...(item.warrantyDays != null ? { warrantyDays: Math.max(0, Math.round(Number(item.warrantyDays))) } : {}),
-          };
-        }
-        const partSource = item.partSource || 'technician';
-        const resItem: Record<string, unknown> = {
-          type: 'parts_equipment',
-          description: item.description.trim(),
-          quantity: Math.max(1, Math.round(Number(item.quantity) || 1)),
-          unitPrice: Math.max(0, Math.round(Number(item.unitPrice) || 0)),
-          partSource,
-          partNameSnapshot: (item.partNameSnapshot || item.description).trim(),
-        };
-        if (item.warrantyDays !== undefined && item.warrantyDays !== null) {
-          resItem.warrantyDays = Math.round(Number(item.warrantyDays));
-        }
-        return resItem;
-      }),
-    };
-    if (body.evidenceUrls && body.evidenceUrls.length > 0) {
-      payload.evidenceUrls = body.evidenceUrls;
-    }
-
-    const res = await apiClient.post<{ data: AdditionalCostRecord }>(
-      `/additional-costs/${id}/revise`,
-      payload,
-    );
+    const res = await apiClient.post<{ data: AdditionalCostRecord }>(`/additional-costs/${id}/revise`, extraCostRequestBody(body));
     return normalizeAdditionalCost(res.data.data);
   },
 

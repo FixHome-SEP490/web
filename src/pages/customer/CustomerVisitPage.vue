@@ -31,11 +31,14 @@ import {
   X,
 } from 'lucide-vue-next';
 import { getServiceArtworkUrl } from '../../utils/service-presentation';
-import { BookingMediaViewer, FhBackLink, FhButton, FhMoney, FhSkeleton } from '../../components';
+import { BookingMediaViewer, FhBackLink, FhButton, FhConfirmDialog, FhMoney, FhSkeleton } from '../../components';
+import { formatCurrencyVND } from '../../utils/formatters';
+import { readVisitInspectionFee, visitInspectionFeeInvoiced, visitInspectionFeeLine } from '../../utils/inspection-fee';
 import BookingSessionPicker from '../../components/customer/BookingSessionPicker.vue';
 import VisitOrderDetails from '../../components/customer/VisitOrderDetails.vue';
 import FailedRepairIncident from '../../components/customer/FailedRepairIncident.vue';
 import CustomerStopReplaceRequest from '../../components/customer/CustomerStopReplaceRequest.vue';
+import CustomerDelayNoticeCard from '../../components/customer/CustomerDelayNoticeCard.vue';
 import StoppedDevicesRebookPicker from '../../components/customer/StoppedDevicesRebookPicker.vue';
 import CustomerContinuationPanel from '../../components/customer/CustomerContinuationPanel.vue';
 import VoucherCheckoutChooser from '../../components/vouchers/VoucherCheckoutChooser.vue';
@@ -49,7 +52,9 @@ import { cashIntentsApi, type CashIntentCapability } from '../../api/cash-intent
 import { customerWalletApi } from '../../api/customer-wallet.api';
 import { sessionLabel, upcomingSessions, type BookingSlot, type SessionOption } from '../../utils/booking-session';
 import { userFacingError } from '../../utils/user-facing-error';
+import { recoverVoucherHold } from '../../utils/voucher-hold-recovery';
 import { canDecideOfficialQuotation } from '../../utils/quotation-decision';
+import { isDelayUnanswered, visitDelayedOrder } from '../../utils/customer-delay-notice';
 import { billingAmount } from '../../utils/order-billing';
 import { LIVE_DEBOUNCE_MS, onBookingChange, onOrderChange, onResync } from '../../services/live-updates';
 import { chatSocketService } from '../../services/chat-socket.service';
@@ -82,7 +87,11 @@ const selectedVisitItemId = ref<string | null>(null);
 const checkoutLoading = ref(false);
 const hasCompletedInitialRead = ref(false);
 const child = useVisitOrderDetails(() => visitId.value, load, isStoppedOrder);
-const { details: orderDetails, fresh: childDetailsFresh, deciding: childDeciding, feedback: childFeedback } = child;
+const { details: orderDetails, fresh: childDetailsFresh, deciding: childDeciding, feedback: childFeedback, rejectPrompt: childRejectPrompt } = child;
+const childRejectConsequence = computed(() => 'Thiết bị này sẽ không được sửa.'
+  + (childRejectPrompt.value?.amountVnd
+    ? ` Phí kiểm tra tối đa ${formatCurrencyVND(childRejectPrompt.value.amountVnd)} cho cả lượt, chỉ áp dụng khi không thiết bị nào được sửa và không có thiết bị bị gián đoạn, thanh toán qua hóa đơn FixHome.`
+    : ''));
 const quotationChecks = ref<Record<string, string>>({});
 const approvingOrderId = ref<string | null>(null);
 const quotationFeedbackElement = ref<HTMLElement | null>(null);
@@ -419,7 +428,10 @@ const repairStarted = computed(() => (checkout.value?.devices ?? []).some((devic
   || childOrderStatusUnavailable.value
   || Object.values(childOrderStatuses.value).some((status) => status === 'UNDER_REPAIR'));
 const canReschedule = computed(() => !actionVisibilityPending.value && !checkoutError.value && !cancelled.value && !rescheduled.value && !repairStarted.value);
-const canCancel = computed(() => !actionVisibilityPending.value && !checkoutError.value && !cancelled.value && !repairStarted.value);
+const delayedOrder = computed(() => cancelled.value ? null : visitDelayedOrder(Object.values(orderDetails.value).map(bundle => bundle.order)));
+// While a delay notice waits for an answer, its own cancel (no points lost) replaces the normal one.
+const canCancel = computed(() => !actionVisibilityPending.value && !checkoutError.value && !cancelled.value && !repairStarted.value && !isDelayUnanswered(delayedOrder.value));
+watch(() => isDelayUnanswered(delayedOrder.value), asked => { if (asked && !busy.value) cancelOpen.value = false; });
 const outcomeProgress = computed(() => {
   if (cancelled.value || !checkout.value) return null;
   const devices = checkout.value.devices;
@@ -478,6 +490,14 @@ const STATE_LABEL: Record<VisitDeviceState, string> = {
   cancelled: 'Đã huỷ',
   open: 'Đang xử lý',
 };
+/** The visit's one inspection fee from the checkout; malformed reads as none and never rejects the checkout. */
+const inspectionFee = computed(() => readVisitInspectionFee(checkout.value?.inspectionFee));
+const inspectionFeeLine = computed(() => visitInspectionFeeLine(inspectionFee.value));
+/** While a fee may apply, a refused quote no longer means "không tính tiền". */
+const inspectionFeeOpen = computed(() => ['pending', 'due', 'paid'].includes(inspectionFee.value?.status ?? ''));
+function stateLabel(state: VisitDeviceState): string {
+  return state === 'quote_declined' && inspectionFeeOpen.value ? 'Không duyệt báo giá' : STATE_LABEL[state];
+}
 function deviceOf(bookingId: string | undefined) {
   return checkout.value?.devices.find((device) => device.bookingId === bookingId) ?? null;
 }
@@ -486,18 +506,20 @@ type FinalInvoiceLine = { id: string; description: string; quantity: number; uni
 
 function invoiceSummaryRow(item: Visit['items'][number]) {
   const unknown = { item, amount: null as number | null, lines: [] as FinalInvoiceLine[],
-    fees: [] as Array<{ label: string; amount: number }>, status: 'Chưa đối chiếu được hóa đơn' };
+    fees: [] as Array<{ label: string; amount: number }>, status: 'Chưa đối chiếu được hóa đơn', stateOnly: false };
   const devices = checkout.value?.devices ?? [];
   const bookingId = item.booking?.id;
   const matches = devices.filter(device => device.bookingId === bookingId);
   if (!bookingId || matches.length !== 1
     || visit.value?.items.filter(candidate => candidate.booking?.id === bookingId).length !== 1) return unknown;
   const device = matches[0]!;
+  // The device hosting the visit's inspection fee shows its state only; the fee is one summary line.
+  if (device.charge === 'inspection') return { ...unknown, amount: 0, stateOnly: true, status: 'Không duyệt báo giá' };
   if (device.state === 'open') return { ...unknown, status: 'Chờ chốt hóa đơn' };
   if (device.state === 'interrupted') return { ...unknown, status: 'Đã dừng sửa · Tiền cũ cần đối soát' };
   if (['failed', 'quote_declined', 'cancelled'].includes(device.state)) {
     return billingAmount(device.amount) === 0 && !device.invoiceId
-      ? { ...unknown, amount: 0, status: STATE_LABEL[device.state] } : unknown;
+      ? { ...unknown, amount: 0, status: stateLabel(device.state) } : unknown;
   }
   if (device.state !== 'succeeded' || !device.serviceOrderId || !device.invoiceId
     || devices.filter(candidate => candidate.serviceOrderId === device.serviceOrderId).length !== 1
@@ -534,7 +556,7 @@ function invoiceSummaryRow(item: Visit['items'][number]) {
     if (fee > 0) fees.push({ label, amount: fee });
   }
   if (amount > 0 && !lines.length && !fees.length) return unknown;
-  return { item, amount, lines, fees, status: device.paid ? 'Đã thanh toán' : 'Chưa thanh toán' };
+  return { item, amount, lines, fees, status: device.paid ? 'Đã thanh toán' : 'Chưa thanh toán', stateOnly: false };
 }
 
 // Display only: checkout.total is the server's UNPAID gross, not the visit's
@@ -542,7 +564,8 @@ function invoiceSummaryRow(item: Visit['items'][number]) {
 const invoiceSummary = computed(() => {
   const rows = (visit.value?.items ?? []).map(invoiceSummaryRow);
   const confirmed = rows.filter(row => row.amount !== null);
-  const gross = confirmed.reduce((total, row) => total + row.amount!, 0);
+  // The fee invoice (due or paid) is one of the visit's invoices; its amount is the server's.
+  const gross = confirmed.reduce((total, row) => total + row.amount!, 0) + visitInspectionFeeInvoiced(inspectionFee.value);
   return { rows, pending: rows.length - confirmed.length,
     gross: confirmed.length && Number.isSafeInteger(gross) ? gross : null,
     unpaid: checkout.value ? billingAmount(checkout.value.total) : null };
@@ -552,7 +575,7 @@ function statusText(item: Visit['items'][number]): string {
   const device = deviceOf(item.booking?.id);
   // The child outcome is more specific than the parent visit status. A failed
   // repair closes its order, but it does not mean the customer cancelled it.
-  if (device && device.state !== 'open') return STATE_LABEL[device.state];
+  if (device && device.state !== 'open') return stateLabel(device.state);
   if (device?.state === 'open' && quotationOrderId(item)) return 'Chờ bạn duyệt báo giá';
   if (device?.state === 'open' && pendingCosts(item)) return 'Chờ duyệt phát sinh';
   if (cancelled.value) return 'Đã huỷ';
@@ -619,7 +642,7 @@ async function saveReschedule() {
 // ── Cancel the whole visit ──
 const cancelOpen = ref(false);
 async function confirmCancel() {
-  if (busy.value) return;
+  if (busy.value || isDelayUnanswered(delayedOrder.value)) return;
   busy.value = true;
   const groupId = visitId.value;
   try {
@@ -791,7 +814,8 @@ async function createCashIntent() {
     cashCreateCommandId.value = null;
   } catch (error) {
     await refreshCashIntent(groupId);
-    if (!disposed && groupId === visitId.value) message.value = { type: 'error', text: userFacingError(error, 'Chưa tạo được yêu cầu tiền mặt. Hãy kiểm tra trạng thái trước khi thử lại.') };
+    const holdMessage = await recoverVoucherHold(error, queryClient, auth.user?.id, groupId);
+    if (!disposed && groupId === visitId.value) message.value = { type: 'error', text: holdMessage ?? userFacingError(error, 'Chưa tạo được yêu cầu tiền mặt. Hãy kiểm tra trạng thái trước khi thử lại.') };
   } finally {
     busy.value = false;
   }
@@ -863,7 +887,8 @@ async function confirmZeroCheckout() {
     message.value = { type: 'success', text: 'Máy chủ đã xác nhận tất toán voucher với số tiền khách hàng cần trả là 0 ₫.' };
     await load();
   } catch (err) {
-    if (!disposed && groupId === visitId.value) message.value = { type: 'error', text: userFacingError(err, 'Máy chủ chưa xác nhận được tất toán 0 ₫. Voucher vẫn giữ chỗ đến khi hết hạn; chưa ghi nhận thanh toán.') };
+    const holdMessage = await recoverVoucherHold(err, queryClient, auth.user?.id, groupId);
+    if (!disposed && groupId === visitId.value) message.value = { type: 'error', text: holdMessage ?? userFacingError(err, 'Máy chủ chưa xác nhận được tất toán 0 ₫. Voucher vẫn giữ chỗ đến khi hết hạn; chưa ghi nhận thanh toán.') };
   } finally {
     busy.value = false;
   }
@@ -887,8 +912,9 @@ async function payWithWallet() {
     if (held) clearFundedVoucher();
     await Promise.all([load(), loadWallet()]);
   } catch (err) {
+    const holdMessage = await recoverVoucherHold(err, queryClient, auth.user?.id, groupId);
     if (disposed || groupId !== visitId.value) return;
-    message.value = { type: 'error', text: userFacingError(err, 'Chưa thanh toán được bằng ví.') };
+    message.value = { type: 'error', text: holdMessage ?? userFacingError(err, 'Chưa thanh toán được bằng ví.') };
   } finally {
     busy.value = false;
   }
@@ -909,7 +935,8 @@ async function payWithVnpay() {
     if (disposed || groupId !== visitId.value) { busy.value = false; return; }
     window.location.href = url;
   } catch (err) {
-    if (!disposed && groupId === visitId.value) message.value = { type: 'error', text: userFacingError(err, 'Chưa mở được trang thanh toán VNPay. Vui lòng thử lại.') };
+    const holdMessage = await recoverVoucherHold(err, queryClient, auth.user?.id, groupId);
+    if (!disposed && groupId === visitId.value) message.value = { type: 'error', text: holdMessage ?? userFacingError(err, 'Chưa mở được trang thanh toán VNPay. Vui lòng thử lại.') };
     busy.value = false;
   }
 }
@@ -940,8 +967,9 @@ async function answerCash(agreed: boolean) {
       : { type: 'success', text: 'Đã báo FixHome kiểm tra lại số tiền mặt.' };
     await load();
   } catch (err) {
+    const holdMessage = await recoverVoucherHold(err, queryClient, auth.user?.id, groupId);
     if (disposed || groupId !== visitId.value) return;
-    message.value = { type: 'error', text: userFacingError(err, agreed ? 'Chưa xác nhận được.' : 'Chưa gửi được yêu cầu kiểm tra tiền mặt. Vui lòng thử lại.') };
+    message.value = { type: 'error', text: holdMessage ?? userFacingError(err, agreed ? 'Chưa xác nhận được.' : 'Chưa gửi được yêu cầu kiểm tra tiền mặt. Vui lòng thử lại.') };
     await load();
   } finally {
     busy.value = false;
@@ -1080,6 +1108,15 @@ async function answerCash(agreed: boolean) {
 
     <template v-else-if="visit">
       <div v-if="loadError" role="alert" class="rounded-xl border border-danger-200 bg-danger-50 p-3 text-sm text-danger-800">{{ loadError }} Hiện dữ liệu đã đọc trước đó; thao tác cần xác minh lại. <FhButton variant="secondary" size="md" @click="load">Thử lại</FhButton></div>
+
+      <CustomerDelayNoticeCard
+        v-if="delayedOrder"
+        :order="delayedOrder"
+        in-visit
+        :disabled="!childDetailsFresh || checkoutLoading"
+        :refresh="load"
+        @support="router.push(`/app/orders/${delayedOrder.id}?support=1`)"
+      />
 
       <!-- Unified Visit Summary Header Card -->
       <header class="overflow-hidden rounded-2xl border border-ink-200/85 bg-white shadow-2xs animate-slide-up-delay-1">
@@ -1483,8 +1520,10 @@ async function answerCash(agreed: boolean) {
                     <p class="break-words font-semibold text-ink-900 text-sm">Máy {{ row.item.sequence }}<template v-if="row.item.booking?.serviceName"> · {{ row.item.booking.serviceName }}</template></p>
                     <p class="mt-0.5 text-xs text-ink-500">{{ row.status }}</p>
                   </div>
-                  <FhMoney v-if="row.amount !== null" :amount="row.amount" class="shrink-0 whitespace-nowrap font-semibold" data-testid="visit-invoice-amount" />
-                  <span v-else class="text-ink-500 font-medium text-sm">Chưa xác định</span>
+                  <template v-if="!row.stateOnly">
+                    <FhMoney v-if="row.amount !== null" :amount="row.amount" class="shrink-0 whitespace-nowrap font-semibold" data-testid="visit-invoice-amount" />
+                    <span v-else class="text-ink-500 font-medium text-sm">Chưa xác định</span>
+                  </template>
                 </div>
                 <details v-if="row.lines.length || row.fees.length" class="group mt-1.5 text-ink-600">
                   <summary class="flex min-h-9 cursor-pointer items-center justify-between gap-2 rounded-lg text-xs font-medium text-brand-700 hover:text-brand-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"><span>Chi tiết hóa đơn máy {{ row.item.sequence }}</span><ChevronDown :size="15" class="shrink-0 transition-transform group-open:rotate-180 motion-reduce:transition-none" aria-hidden="true" /></summary>
@@ -1498,6 +1537,10 @@ async function answerCash(agreed: boolean) {
                 </details>
               </li>
             </ul>
+            <p v-if="inspectionFeeLine" class="flex flex-wrap items-baseline justify-between gap-2 border-t border-ink-100 pt-2.5 text-sm" :class="inspectionFee?.status === 'paid' ? 'font-medium text-success-700' : 'text-ink-700'" data-testid="visit-inspection-fee">
+              <span>{{ inspectionFeeLine.text }}</span>
+              <FhMoney v-if="inspectionFeeLine.amount !== null" :amount="inspectionFeeLine.amount" class="whitespace-nowrap font-semibold text-ink-900" />
+            </p>
             <dl class="rounded-xl bg-ink-50/85 border border-ink-100 p-3.5 space-y-2">
               <div class="flex flex-wrap items-baseline justify-between gap-2 font-bold text-ink-900">
                 <dt>{{ invoiceSummary.pending ? 'Tổng hóa đơn đã chốt' : 'Tổng hóa đơn gốc' }}</dt>
@@ -1590,7 +1633,9 @@ async function answerCash(agreed: boolean) {
             </section>
             <template v-else-if="checkout.ready && !checkout.paid && checkout.total > 0 && !voucherReconciliationRequired">
                 <p v-if="cashFirstEnabled && cashIntent?.status === 'cancelled'" class="rounded-xl border border-ink-200 bg-ink-50 p-3 text-ink-700" data-testid="visit-cash-intent-cancelled">Yêu cầu tiền mặt cho {{ checkout.devices.length }} thiết bị đã được huỷ. Bạn có thể chọn cách thanh toán khác.</p>
+                <p v-if="inspectionFee?.status === 'due'" class="text-xs text-ink-500" data-testid="visit-inspection-no-voucher">Phí kiểm tra không áp dụng ưu đãi.</p>
                 <VoucherCheckoutChooser
+                  v-else
                   :scope-id="visitId"
                   @applied="handleVoucherApplied"
                   @terminal="handleVoucherTerminal"
@@ -1733,6 +1778,24 @@ async function answerCash(agreed: boolean) {
         </div>
       </div>
     </Transition>
+
+    <!-- Refusing one device's quotation; the inspection fee acknowledgement once the server asks for it -->
+    <FhConfirmDialog
+      :open="!!childRejectPrompt"
+      title="Từ chối báo giá?"
+      :consequence="childRejectConsequence"
+      confirm-text="Từ chối báo giá"
+      cancel-text="Quay lại"
+      :loading="childDeciding"
+      :confirm-disabled="!!childRejectPrompt?.amountVnd && !childRejectPrompt?.acknowledged"
+      @confirm="child.confirmReject"
+      @cancel="child.cancelReject"
+    >
+      <label v-if="childRejectPrompt?.amountVnd" class="flex min-h-11 cursor-pointer items-start gap-3 text-sm">
+        <input v-model="childRejectPrompt.acknowledged" type="checkbox" :disabled="childDeciding" class="mt-1 h-4 w-4 shrink-0 accent-brand-600 focus-visible:ring-2 focus-visible:ring-brand-600" data-testid="visit-reject-inspection-ack" />
+        <span class="text-ink-800">Tôi đồng ý thanh toán phí kiểm tra</span>
+      </label>
+    </FhConfirmDialog>
   </div>
 </template>
 

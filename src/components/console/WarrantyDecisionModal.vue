@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onUnmounted, ref, watch } from 'vue';
 import { X } from 'lucide-vue-next';
 import FhButton from '../FhButton.vue';
 import WarrantyPhotoStrip from './WarrantyPhotoStrip.vue';
 import { consoleField, consoleTextarea } from './console-ui';
 import { warrantyManagerApi, type StaffWarrantyClaim, type WarrantyEvidenceItem } from '../../api/warranty-claims.api';
+import { getHttpStatus } from '../../api/client';
 import { formatSupportDate, getSupportErrorMessage } from '../../pages/console/support-cases.utils';
 import {
   inspectionResultLabels,
@@ -21,8 +22,13 @@ export type WarrantyDecisionMode = 'approve' | 'reject' | 'close' | 'review' | '
 const props = defineProps<{
   claim: StaffWarrantyClaim | null;
   mode: WarrantyDecisionMode | null;
+  readScope?: { accessToken: string | null; sessionKey: string; canRead: boolean; active: boolean };
 }>();
 const emit = defineEmits<{ (e: 'close'): void; (e: 'done', claim: StaffWarrantyClaim): void }>();
+let evidenceController: AbortController | null = null;
+let mutationController: AbortController | null = null;
+let modalGeneration = 0;
+const effectiveScopeKey = computed(() => `${open.value ? props.claim?.id ?? '' : ''}:${props.mode ?? ''}:${props.readScope?.sessionKey ?? ''}:${props.readScope?.accessToken ?? ''}:${props.readScope?.active === true}`);
 
 const MIN_NOTE = 10;
 
@@ -91,10 +97,11 @@ const title = computed(
     })[props.mode ?? 'approve'],
 );
 
-watch(open, (isOpen) => {
-  if (!isOpen || !props.claim) return;
-  error.value = '';
+function clearDrafts() {
+  result.value = 'covered_workmanship';
+  reasonCode.value = 'other_component';
   customerNote.value = '';
+  outcome.value = 'resolved';
   closeNote.value = '';
   refundAmount.value = '';
   overrideReason.value = '';
@@ -102,27 +109,53 @@ watch(open, (isOpen) => {
   reviewNote.value = '';
   technicianId.value = '';
   technicians.value = [];
+  coveredIds.value = [];
+  initialCoveredIds.value = [];
   changing.value = false;
-  if (props.mode === 'assign') {
+  submitting.value = false;
+  error.value = '';
+  proofEvidences.value = [];
+}
+
+watch(effectiveScopeKey, () => {
+  const generation = ++modalGeneration;
+  evidenceController?.abort();
+  evidenceController = null;
+  mutationController?.abort();
+  mutationController = null;
+  clearDrafts();
+  if (!open.value || !props.claim || !props.readScope?.active) return;
+  if (props.mode === 'assign' && props.readScope.canRead && props.readScope.accessToken) {
     const id = props.claim.id;
     loadingTechnicians.value = true;
-    warrantyManagerApi.eligibleTechnicians(id).then((rows) => {
-      if (props.claim?.id === id && open.value) technicians.value = rows;
-    }).catch(() => { error.value = 'Chưa tải được danh sách kỹ thuật viên. Vui lòng thử lại.'; }).finally(() => { loadingTechnicians.value = false; });
+    const techController = new AbortController();
+    evidenceController = techController;
+    warrantyManagerApi.eligibleTechnicians(id, { accessToken: props.readScope.accessToken, signal: techController.signal }).then((rows) => {
+      if (generation === modalGeneration && props.claim?.id === id && open.value) technicians.value = rows;
+    }).catch(() => { if (generation === modalGeneration) error.value = 'Chưa tải được danh sách kỹ thuật viên. Vui lòng thử lại.'; }).finally(() => { if (generation === modalGeneration) loadingTechnicians.value = false; });
   }
   initialCoveredIds.value = (props.claim.coveredCoverages ?? []).map((line) => line.id);
   coveredIds.value = [...initialCoveredIds.value];
   outcome.value = !finalNotCovered.value && (props.claim.awaitingPrompt === 'completion' || props.claim.status === 'in_progress') ? 'resolved' : 'rejected';
   result.value = proposal.value ?? 'covered_workmanship';
   reasonCode.value = (props.claim.visit?.notCoveredReasonCode as NotCoveredReason) || 'other_component';
-  proofEvidences.value = [];
-  if (props.claim.visit?.proof?.proofRequired && typeof warrantyManagerApi.listEvidence === 'function') {
+  if (props.claim.visit?.proof?.proofRequired && typeof warrantyManagerApi.listEvidence === 'function'
+    && props.readScope.canRead && props.readScope.accessToken) {
     const id = props.claim.id;
-    warrantyManagerApi.listEvidence(id).then((rows) => {
-      if (props.claim?.id === id && open.value) proofEvidences.value = rows;
-    }).catch(() => undefined);
+    const token = props.readScope.accessToken;
+    const session = props.readScope.sessionKey;
+    const controller = new AbortController();
+    evidenceController = controller;
+    warrantyManagerApi.listEvidence(id, { accessToken: token, signal: controller.signal }).then((rows) => {
+      if (!controller.signal.aborted && generation === modalGeneration && props.readScope?.active && props.readScope.sessionKey === session && props.claim?.id === id && open.value) proofEvidences.value = rows;
+    }).catch((reason) => {
+      if (controller.signal.aborted || generation !== modalGeneration || props.claim?.id !== id || props.readScope?.sessionKey !== session) return;
+      if ([401, 403].includes(getHttpStatus(reason) ?? 0)) emit('close');
+    });
   }
-}, { immediate: true });
+}, { immediate: true, flush: 'sync' });
+
+onUnmounted(() => { modalGeneration++; evidenceController?.abort(); mutationController?.abort(); clearDrafts(); });
 
 function close() {
   if (!submitting.value) emit('close');
@@ -154,7 +187,7 @@ function validate(mode: WarrantyDecisionMode): string {
   return '';
 }
 
-async function run(claim: StaffWarrantyClaim, mode: WarrantyDecisionMode): Promise<StaffWarrantyClaim> {
+async function run(claim: StaffWarrantyClaim, mode: WarrantyDecisionMode, scope: { accessToken: string; signal: AbortSignal }): Promise<StaffWarrantyClaim> {
   if (mode === 'approve') {
     return warrantyManagerApi.approve(claim.id, {
       ...(result.value !== proposal.value ? { result: result.value } : {}),
@@ -162,26 +195,26 @@ async function run(claim: StaffWarrantyClaim, mode: WarrantyDecisionMode): Promi
       ...(customerNote.value.trim() ? { customerNote: customerNote.value.trim() } : {}),
       ...(overriding.value ? { overrideReason: overrideReason.value.trim() } : {}),
       ...(showCoveredLines.value && (coveredChanged.value || overriding.value) ? { coveredCoverageIds: coveredIds.value } : {}),
-    });
+    }, scope);
   }
   if (mode === 'assign') {
-    return warrantyManagerApi.assign(claim.id, { technicianId: technicianId.value });
+    return warrantyManagerApi.assign(claim.id, { technicianId: technicianId.value }, scope);
   }
   if (mode === 'review') {
-    return warrantyManagerApi.reviewDecline(claim.id, { valid: reviewValid.value, note: reviewNote.value.trim() });
+    return warrantyManagerApi.reviewDecline(claim.id, { valid: reviewValid.value, note: reviewNote.value.trim() }, scope);
   }
   if (mode === 'reject') {
-    return warrantyManagerApi.reject(claim.id, { reasonCode: reasonCode.value, customerNote: customerNote.value.trim() });
+    return warrantyManagerApi.reject(claim.id, { reasonCode: reasonCode.value, customerNote: customerNote.value.trim() }, scope);
   }
   return warrantyManagerApi.close(claim.id, {
     outcome: outcome.value,
     ...(closeNote.value.trim() ? { note: closeNote.value.trim() } : {}),
     ...(unfixed.value && refundAmount.value.trim() ? { refundAmount: Number(refundAmount.value.trim()) } : {}),
-  });
+  }, scope);
 }
 
 async function submit() {
-  if (!props.claim || !props.mode || submitting.value) return;
+  if (!props.claim || !props.mode || submitting.value || !props.readScope?.active || !props.readScope.accessToken) return;
   const invalid = validate(props.mode);
   if (invalid) {
     error.value = invalid;
@@ -189,15 +222,30 @@ async function submit() {
   }
   submitting.value = true;
   error.value = '';
+  const claimId = props.claim.id;
+  const mode = props.mode;
+  const scopeKey = effectiveScopeKey.value;
+  const generation = modalGeneration;
+  const controller = new AbortController();
+  mutationController?.abort();
+  mutationController = controller;
+  const scope = { accessToken: props.readScope.accessToken, signal: controller.signal };
   try {
-    emit('done', await run(props.claim, props.mode));
+    const updated = await run(props.claim, mode, scope);
+    if (controller.signal.aborted || generation !== modalGeneration || scopeKey !== effectiveScopeKey.value || props.claim?.id !== claimId) return;
+    emit('done', updated);
   } catch (reason) {
+    if (controller.signal.aborted || generation !== modalGeneration || scopeKey !== effectiveScopeKey.value || props.claim?.id !== claimId) return;
+    if ([401, 403].includes(getHttpStatus(reason) ?? 0)) {
+      emit('close');
+      return;
+    }
     error.value = getSupportErrorMessage(
       reason,
       'Chưa xác nhận được kết quả. Vui lòng tải lại danh sách trước khi thực hiện lại.',
     );
   } finally {
-    submitting.value = false;
+    if (generation === modalGeneration) submitting.value = false;
   }
 }
 </script>

@@ -5,6 +5,8 @@ export type OnboardingStatus = 'not_started' | 'in_progress' | 'submitted' | 'ap
 export type Gender = 'male' | 'female' | 'other';
 
 export interface SavePersonalInfoPayload {
+  declarationAccepted: boolean;
+  declarationVersion: string;
   fullName: string;
   dateOfBirth: string;
   gender: Gender;
@@ -62,6 +64,12 @@ export interface OnboardingOfficeVisit {
 }
 
 export interface OnboardingStatusResponse {
+  maxExperienceYears?: number | null;
+  experienceLevel?: string | null;
+  declarationVersion?: string;
+  declarationText?: string;
+  personalDeclarationAt?: string;
+  declarationAt?: string;
   onboardingStatus: OnboardingStatus;
   verificationStatus?: 'pending' | 'verified' | 'rejected' | string;
   currentStep: number;

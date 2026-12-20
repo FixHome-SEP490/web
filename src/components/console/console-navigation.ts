@@ -8,6 +8,7 @@ import {
   Gauge,
   LayoutDashboard,
   LifeBuoy,
+  ListFilter,
   MapPinned,
   Receipt,
   ScanFace,
@@ -49,9 +50,12 @@ const item = (label: string, path: string, icon: Component, permission?: string)
   permission ? { label, path, icon, permission } : { label, path, icon };
 
 const overview = item('Tổng quan', '/console', LayoutDashboard);
+const matchingQueue = item('Hàng đợi điều phối', '/console/matching', ListFilter, 'booking:read_all');
 const orders = item('Đơn sửa chữa', '/console/orders', Wrench);
 const officeVisits = item('Lịch hẹn trụ sở', '/console/office-visits', CalendarClock);
 const identityReview = item('Duyệt danh tính', '/console/technicians', UserCheck);
+const technicianDirectory = item('Tra cứu thợ', '/console/directory/technicians', UserSearch, 'user:read_all');
+const customerDirectory = item('Tra cứu khách', '/console/directory/customers', Users, 'user:read_all');
 const profileReview = item('Duyệt hồ sơ', '/console/admin/profile-reviews', ClipboardCheck);
 const skillReview = item('Duyệt kỹ năng', '/console/admin/skill-verifications', Award);
 const support = item('Hỗ trợ và khiếu nại', '/console/support', LifeBuoy);
@@ -72,19 +76,31 @@ export function consoleNavigation(
     // BUG 261: with the account permissions given, a page whose permission the admin
     // turned off for this account (or for the role) is not listed.
     const allowed = (i: ConsoleNavItem) => !permissions || !i.permission || permissions.includes(i.permission);
+    // Handoff 18/12: the two daily ways in (a case to handle, an order code read on the phone) come first.
     const groups: ConsoleNavGroup[] = [
       {
+        group: 'Việc hằng ngày',
+        items: [
+          overview,
+          item('Xử lý yêu cầu', support.path, support.icon, 'support:read_all'),
+          item('Tìm đơn sửa chữa', orders.path, orders.icon),
+        ],
+      },
+      {
         group: 'Vận hành',
-        items: [overview, orders, checkinFaces, payouts, serviceAreas],
+        items: [matchingQueue, checkinFaces, payouts, serviceAreas],
       },
       {
         group: 'Kỹ thuật viên',
         items: [identityReview, profileReview, officeVisits, skillReview],
       },
       {
+        group: 'Tra cứu',
+        items: [technicianDirectory, customerDirectory],
+      },
+      {
         group: 'Hỗ trợ',
         items: [
-          item(support.label, support.path, support.icon, 'support:read_all'),
           item(warranty.label, warranty.path, warranty.icon, 'support:read_all'),
           item('Huỷ đơn', '/console/cancellations', Ban),
           item('Điểm uy tín', '/console/reputation', Gauge, 'strike:read_all'),

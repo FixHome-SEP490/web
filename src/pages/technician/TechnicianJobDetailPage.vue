@@ -1,7 +1,10 @@
 <script setup lang="ts">
+import { readSupportCaseIdQuery, useOrderSupportAnchor } from '../../composables/useOrderSupportAnchor';
 import OrderWarrantyLinks from '../../components/common/OrderWarrantyLinks.vue';
 import { getServiceArtworkUrl } from '../../utils/service-presentation';
 import TechnicianPrivateNote from '../../components/technician/TechnicianPrivateNote.vue';
+import InspectionFeeCollectCard from '../../components/technician/InspectionFeeCollectCard.vue';
+import { cancelledInspectionInvoice, readVisitInspectionFee } from '../../utils/inspection-fee';
 import { canDepartNow, sessionLabel } from '../../utils/booking-session';
 import TechnicianJobStepper from '../../components/technician/TechnicianJobStepper.vue';
 import { VISIT_DEVICE_ARRIVED_LABEL } from '../../utils/visit-arrival';
@@ -56,10 +59,13 @@ import {
   type ServiceOrderItem,
   type QuotationItemPayload,
   type AdditionalCostRecord,
+  type ExtraCostItemPayload,
   type EvidencePhase,
   type EvidenceType,
 } from '../../api/orders.api';
 import FailedRepairDialog from '../../components/technician/FailedRepairDialog.vue';
+import ExtraCostProposalForm from '../../components/technician/ExtraCostProposalForm.vue';
+import DelayReportDialog from '../../components/technician/DelayReportDialog.vue';
 import { createGroupStopPort, type GroupStopResult } from '../../api/group-stop.api';
 import CannotContinueDialog from '../../components/technician/CannotContinueDialog.vue';
 import { createCannotContinuePort, type CustomerContinuation } from '../../api/platform-continuation.api';
@@ -69,13 +75,15 @@ import { VISIT_DEVICE_LIMIT, visitGroupsApi, type VisitCheckout } from '../../ap
 import { cashIntentsApi, type CashIntentCapability, type CashIntentScopeKind } from '../../api/cash-intents.api';
 import { bookingsApi, isFullBookingWithMedia, type BookingItem, type BookingMedia } from '../../api/bookings.api';
 import { fundedCheckoutApi, NoActiveFundedCashReservationError, type FundedCashReservation, type FundedCashScope } from '../../api/funded-checkout.api';
-import { mediaApi } from '../../api/media.api';
 import { reviewsApi, type Review } from '../../api/reviews.api';
 import { useChatStore } from '../../stores/chat.store';
 import OrderComplaintPanel from '../../components/customer/OrderComplaintPanel.vue';
+import PartySupportChat from '../../components/support/PartySupportChat.vue';
 import AiSummaryDialog from '../../components/technician/AiSummaryDialog.vue';
 import CameraCapture from '../../components/technician/CameraCapture.vue';
 import TechnicianVisitDeviceNavigator from '../../components/technician/TechnicianVisitDeviceNavigator.vue';
+import RoutePreviewCard from '../../components/technician/RoutePreviewCard.vue';
+import TravelRouteSection from '../../components/common/TravelRouteSection.vue';
 import { getBestPosition } from '../../utils/best-position';
 import { useQueryClient } from '@tanstack/vue-query';
 import { useCacheUpdates, useCachedQuery } from '../../composables/useCachedQuery';
@@ -91,6 +99,8 @@ import { projectTechnicianVisitDeviceStatus, type TechnicianVisitDeviceStatus } 
 import { summarizeTechnicianVisitInvoices } from '../../utils/technician-visit-invoice';
 
 const route = useRoute();
+/** A04: the support case a notification or receipt points to; only an id-shaped value is passed on. */
+const linkedSupportCaseId = computed(() => readSupportCaseIdQuery(route.query?.supportCaseId));
 const router = useRouter();
 const chatStore = useChatStore();
 let jobId = String(route.params.id ?? '');
@@ -267,6 +277,122 @@ const fixedPriceTotal = computed(() => {
   return unit * Math.max(1, Number(job.value?.quantity ?? 1));
 });
 const historicalJob = ref<HistoricalOrderItem | null>(null);
+// A06: a support link also lands on the card when the order is already in the technician's history.
+useOrderSupportAnchor(computed(() => job.value ?? historicalJob.value));
+
+// ── Inspection fee to collect after the customer refused this technician's quote ──
+// Backend allows the reads/declaration only to the quoting technician while unpaid; 403 means nothing to collect.
+const inspectionCollect = ref<{ orderId: string; grandTotal: number } | null>(null);
+/** A visit's fee: the group the order belonged to and its checkout, read for the order now shown. */
+const inspectionVisitCheckout = ref<{ orderId: string; checkout: VisitCheckout } | null>(null);
+const inspectionCollectState = ref<'idle' | 'sending' | 'declared'>('idle');
+const inspectionCollectError = ref('');
+const inspectionCollectLoading = ref(false);
+const inspectionCollectReadFailed = ref(false);
+let inspectionCollectRead = 0;
+/** The order and visit last read for the fee, so a retry or a live refresh keeps the visit. */
+let inspectionCollectTarget: { orderId: string; groupId: string | null } | null = null;
+/** The visit fee due now (active sibling order or remembered group), with the server total. */
+const inspectionVisitDue = computed(() => {
+  const read = historicalJob.value
+    ? (inspectionVisitCheckout.value?.orderId === historicalJob.value.id ? inspectionVisitCheckout.value.checkout : null)
+    : visitCheckout.value;
+  const total = billingAmount(read?.total);
+  if (!read || readVisitInspectionFee(read.inspectionFee)?.status !== 'due' || !total) return null;
+  return { groupId: read.visitGroupId, total, pendingCash: !!read.pendingCash };
+});
+const inspectionCollectAmount = computed(() => inspectionVisitDue.value?.total
+  ?? (inspectionCollect.value && inspectionCollect.value.orderId === (historicalJob.value?.id ?? job.value?.id) ? inspectionCollect.value.grandTotal : null));
+const inspectionCollectShownState = computed(() => inspectionVisitDue.value?.pendingCash ? 'declared' as const : inspectionCollectState.value);
+/** Cash-first (server flag) for the fee's scope, read with the fee; null when the server did not say. */
+const inspectionCashFirst = ref<boolean | null>(null);
+/** With cash-first on the technician cannot declare cash (Backend 409): the customer pays through the FixHome invoice. */
+const inspectionCollectCashFirst = computed(() => historicalJob.value
+  ? inspectionCashFirst.value === true
+  : cashIntentCapability.value?.cashFirstEnabled === true);
+
+function resetInspectionCollect() {
+  ++inspectionCollectRead;
+  inspectionCollect.value = null;
+  inspectionVisitCheckout.value = null;
+  inspectionCashFirst.value = null;
+  inspectionCollectState.value = 'idle';
+  inspectionCollectError.value = '';
+  inspectionCollectLoading.value = false;
+  inspectionCollectReadFailed.value = false;
+  inspectionCollectTarget = null;
+}
+
+/** A cancelled order the technician no longer holds: its unpaid INSPECTION invoice, or its visit's fee. */
+async function loadInspectionCollection(orderId: string, groupId: string | null) {
+  const read = ++inspectionCollectRead;
+  inspectionCollectTarget = { orderId, groupId };
+  inspectionCollectLoading.value = true;
+  inspectionCollectReadFailed.value = false;
+  try {
+    if (groupId) {
+      const checkout = await visitGroupsApi.checkout(groupId);
+      if (read !== inspectionCollectRead) return;
+      inspectionVisitCheckout.value = checkout?.visitGroupId === groupId ? { orderId, checkout } : null;
+      if (inspectionVisitCheckout.value) await readInspectionCashFirst('VISIT_GROUP', groupId, read);
+      return;
+    }
+    const invoice = await ordersApi.getInvoice(orderId);
+    if (read !== inspectionCollectRead) return;
+    const fee = cancelledInspectionInvoice('CANCELLED', invoice);
+    inspectionCollect.value = fee && !fee.paid ? { orderId, grandTotal: fee.grandTotal } : null;
+    if (inspectionCollect.value) {
+      const settlement = await ordersApi.getCashSettlement(orderId).catch(() => null);
+      if (read === inspectionCollectRead && settlement?.status === 'pending_confirmation') inspectionCollectState.value = 'declared';
+      await readInspectionCashFirst('SOLO', orderId, read);
+    }
+  } catch (error) {
+    if (read !== inspectionCollectRead) return;
+    // 403/404: not the quoting technician or nothing unpaid, so nothing is shown.
+    const status = getHttpStatus(error);
+    inspectionCollectReadFailed.value = status !== 403 && status !== 404;
+  } finally {
+    if (read === inspectionCollectRead) inspectionCollectLoading.value = false;
+  }
+}
+
+/** The same cash-first signal the job page uses; an unreadable flag is never guessed. */
+async function readInspectionCashFirst(scopeKind: CashIntentScopeKind, scopeId: string, read: number) {
+  const capability = await cashIntentsApi.get(scopeKind, scopeId).catch(() => null);
+  if (read === inspectionCollectRead) inspectionCashFirst.value = capability ? capability.cashFirstEnabled : null;
+}
+
+function retryInspectionCollection() {
+  const target = inspectionCollectTarget;
+  if (target && target.orderId === historicalJob.value?.id) void loadInspectionCollection(target.orderId, target.groupId);
+}
+
+async function declareInspectionCash() {
+  if (inspectionCollectShownState.value !== 'idle' || inspectionCollectCashFirst.value) return;
+  const visit = inspectionVisitDue.value;
+  const orderId = historicalJob.value?.id ?? job.value?.id;
+  const amount = inspectionCollectAmount.value;
+  if (!orderId || !amount) return;
+  inspectionCollectState.value = 'sending';
+  inspectionCollectError.value = '';
+  try {
+    if (visit) await visitGroupsApi.declareCash(visit.groupId, visit.total);
+    else await ordersApi.declareCashSettlement(orderId, { declaredAmount: amount });
+    inspectionCollectState.value = 'declared';
+  } catch (error) {
+    inspectionCollectState.value = 'idle';
+    // A single cancelled order: the former holder cannot read the cash-first flag (403), so a 409 is the signal.
+    // Read the fee again; still due means cash cannot be declared here and the customer pays through the invoice.
+    if (!visit && getHttpStatus(error) === 409 && historicalJob.value?.id === orderId) {
+      await loadInspectionCollection(orderId, null);
+      if (inspectionCollectShownState.value === 'idle' && inspectionCollect.value) {
+        inspectionCashFirst.value = true;
+        return;
+      }
+    }
+    inspectionCollectError.value = userFacingError(error, 'Chưa báo nhận tiền mặt được. Vui lòng thử lại.');
+  }
+}
 const actionMessage = ref<{ type: 'success' | 'error'; text: string } | null>(null);
 const notifySuccess = (text: string) => {
   actionMessage.value = { type: 'success', text };
@@ -331,13 +457,10 @@ const quoteEditorDismissed = ref(false);
 const additionalCosts = ref<AdditionalCostRecord[]>([]);
 const showAdditionalCostForm = ref(false);
 const acReviseId = ref<string | null>(null);
-const acReason = ref('');
-const acReasonError = ref('');
-const acReasonInput = ref<HTMLTextAreaElement | null>(null);
-const acItems = ref<QuotationItemPayload[]>([{ type: 'LABOR', description: '', quantity: 1, unitPrice: 0 }]);
-const acEvidenceUrls = ref<string[]>([]);
-const acFile = ref<HTMLInputElement | null>(null);
-const acUploading = ref(false);
+const acReviseRecord = ref<AdditionalCostRecord | null>(null);
+// A new key each time the form opens, so it starts from the chosen request (or blank).
+const acFormKey = ref(0);
+const acForm = ref<InstanceType<typeof ExtraCostProposalForm> | null>(null);
 const acSubmitting = ref(false);
 
 const completionRequested = ref(false);
@@ -405,7 +528,7 @@ const openDepartureChoice = async () => {
 
 // Rare actions live in one "Thêm" menu instead of separate cards.
 const moreOpen = ref(false);
-const complaintPanel = ref<{ openForm: () => void } | null>(null);
+const complaintPanel = ref<{ openForm: () => void; showReceipt: (caseId: string) => void } | null>(null);
 const sections = reactive({ photos: false, extra: false, costLines: false });
 const expandedAcIds = reactive<Record<string, boolean>>({});
 // Cancel the order (the technician's "Huỷ đơn"; same cancel API and reasons as before).
@@ -425,7 +548,12 @@ const WITHDRAW_REASONS = [
 ];
 
 // Still on another job and this one starts soon (PO 20/10/2026): release it, no points lost, the customer picks another technician.
-const overrun = ref<{ eligible: boolean; currentOrderCode: string | null; currentOrderId: string | null } | null>(null);
+// The technician on THIS job reports the next order late (same flow as mobile DelayReportScreen).
+const delayReportOpen = ref(false);
+const overrun = ref<{ eligible: boolean; canRelease: boolean | null; currentOrderCode: string | null; currentOrderId: string | null } | null>(null);
+// An older server does not say `canRelease`; a device of a visit is then refused here as it is there.
+const canReleaseForOverrun = computed(() => !!overrun.value
+  && (overrun.value.canRelease ?? (overrun.value.eligible && !job.value?.visitGroupId)));
 const showOverrunModal = ref(false);
 const releasing = ref(false);
 const releaseError = ref('');
@@ -543,6 +671,9 @@ const googleMapsUrl = computed(() => {
 });
 
 const statusUpper = computed(() => workStopped.value ? 'STOPPED' : String(job.value?.status ?? '').toUpperCase());
+// Before arrival the preview card carries the Google Maps hand-off, so the plain link steps aside.
+const showRoutePreview = computed(() =>
+  !!googleMapsUrl.value && !job.value?.assignmentReleased && (statusUpper.value === 'ACCEPTED' || statusUpper.value === 'EN_ROUTE'));
 const isCancelled = computed(() => statusUpper.value === 'CANCELLED');
 const isPaid = computed(() => String(job.value?.paymentStatus ?? '').toUpperCase() === 'PAID');
 const visitDeviceFailed = computed(() => !!job.value && visitCheckout.value?.devices.some((device) =>
@@ -556,7 +687,7 @@ const isRepairing = computed(() => statusUpper.value === 'UNDER_REPAIR' || statu
 const completionBlockers = computed(() => {
   if (!isRepairing.value || completionRequested.value) return [] as string[];
   const blockers: string[] = [];
-  if (acSubmitting.value || acUploading.value) blockers.push('Đang gửi báo giá bổ sung. Chờ xác nhận trước khi hoàn thành.');
+  if (acSubmitting.value) blockers.push('Đang gửi báo giá bổ sung. Chờ xác nhận trước khi hoàn thành.');
   const quotation = job.value?.quotation;
   const quoteStatus = String(quotation?.status ?? '').toLowerCase();
   if (['draft', 'pending', 'sent'].includes(quoteStatus)) blockers.push('Báo giá đang chờ khách quyết định.');
@@ -1158,6 +1289,14 @@ const jobQuery = useCachedQuery({
 function applyJobBundle(bundle: TechnicianJobBundle) {
   if (bundle.historical) {
     if (bundle.historical.id !== jobIdRef.value) return;
+    // The summary names the visit only for the quoting technician of a visit fee that is due;
+    // otherwise keep the group known from the live order of this same id.
+    const rememberedGroup = bundle.historical.inspectionVisitGroupId
+      ?? (job.value?.id === bundle.historical.id ? job.value.visitGroupId ?? null
+        : inspectionCollectTarget?.orderId === bundle.historical.id ? inspectionCollectTarget.groupId : null);
+    if (String(bundle.historical.status).toUpperCase() === 'CANCELLED' && !bundle.historical.workStopped) {
+      void loadInspectionCollection(bundle.historical.id, rememberedGroup);
+    }
     if (visitCheckout.value) historicalSiblingLinks.value = visitCheckout.value.devices.flatMap(device => {
       const id = device.serviceOrderId;
       const sibling = id && visitCheckout.value ? authorizedVisitChildBundle(id, visitCheckout.value.visitGroupId)?.job : null;
@@ -1305,6 +1444,7 @@ watch(
     job.value = null;
     historicalJob.value = null;
     historicalSiblingLinks.value = [];
+    resetInspectionCollect();
     evidences.value = [];
     quotationItems.value = [];
     pendingEvidenceUpload.value = null;
@@ -1335,12 +1475,8 @@ watch(
     quoteEditorDismissed.value = false;
     quoteLaborWarranty.value = '';
     showAdditionalCostForm.value = false;
-    acItems.value = [{ type: 'LABOR', description: '', quantity: 1, unitPrice: 0 }];
-    acEvidenceUrls.value = [];
-    acReason.value = '';
-    acReasonError.value = '';
     acReviseId.value = null;
-    acUploading.value = false;
+    acReviseRecord.value = null;
     acSubmitting.value = false;
     completionConfirmOpen.value = false;
     repairFailedOpen.value = false;
@@ -1639,97 +1775,28 @@ const handleSubmitQuotation = async () => {
   }
 };
 
-const acLaborTotal = () =>
-  acItems.value.filter((i) => i.type === 'LABOR').reduce((sum, i) => sum + i.unitPrice * i.quantity, 0);
-
 watch(canQuoteAdditional, allowed => { if (!allowed) showAdditionalCostForm.value = false; });
-
-const addAcItem = (type: 'LABOR') => {
-  acItems.value.push({
-    type,
-    description: 'Hạng mục công phát sinh',
-    quantity: 1,
-    unitPrice: 0,
-  });
-};
-const removeAcItem = (idx: number) => acItems.value.splice(idx, 1);
 
 function openAdditionalCostForm(revise?: AdditionalCostRecord) {
   if (!canQuoteAdditional.value || actionLoading.value || acSubmitting.value) return;
   acReviseId.value = revise?.id ?? null;
-  acReason.value = revise?.reason ?? '';
-  acReasonError.value = '';
-  acItems.value = revise
-    ? revise.items.filter(i => i.type === 'LABOR').map((i) => ({
-        type: 'LABOR' as const,
-        description: i.description,
-        quantity: i.quantity,
-        unitPrice: i.unitPrice,
-        warrantyDays: (i as unknown as { warrantyDays?: number }).warrantyDays || undefined,
-      }))
-  : [{ type: 'LABOR', description: '', quantity: 1, unitPrice: 0 }];
-  acEvidenceUrls.value = revise?.evidenceUrls ? [...revise.evidenceUrls] : [];
+  acReviseRecord.value = revise ?? null;
+  acFormKey.value += 1;
   showAdditionalCostForm.value = true;
   sections.extra = true;
   void nextTick(() => {
     const form = document.getElementById('job-extra-costs');
     form?.scrollIntoView?.({ block: 'center', behavior: 'instant' });
-    form?.querySelector('textarea')?.focus();
+    acForm.value?.focus();
   });
 }
 
-async function handleUploadAcEvidence(file?: File) {
-  if (!file || !canQuoteAdditional.value || acUploading.value) return;
-  const id = jobIdRef.value;
-  acUploading.value = true;
-  try {
-    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 10 * 1024 * 1024)
-      throw new Error('Invalid image');
-    const media = await mediaApi.upload(file);
-    if (id === jobIdRef.value && canQuoteAdditional.value) acEvidenceUrls.value.push(media.url);
-  } catch {
-    if (id === jobIdRef.value) notifyError('Chưa tải được ảnh. Chọn ảnh JPEG, PNG hoặc WebP dưới 10 MB.');
-  } finally {
-    if (id === jobIdRef.value) acUploading.value = false;
-  }
-}
-
-async function handleSubmitAdditionalCost() {
-  if (!canQuoteAdditional.value || acSubmitting.value || acUploading.value || actionLoading.value) return;
+async function handleSubmitAdditionalCost(body: { reason: string; items: ExtraCostItemPayload[]; evidenceUrls?: string[] }) {
+  if (!canQuoteAdditional.value || acSubmitting.value || actionLoading.value) return;
   const id = jobIdRef.value;
   const reviseId = acReviseId.value;
-  if (!acReason.value.trim()) {
-    acReasonError.value = 'Vui lòng ghi lý do phát sinh.';
-    await nextTick();
-    acReasonInput.value?.focus();
-    return;
-  }
-  acReasonError.value = '';
-
-  const validItems = acItems.value.filter((i) => !!i.description?.trim());
-
-  if (validItems.length === 0) {
-    notifyError('Thêm ít nhất 1 hạng mục phát sinh.');
-    return;
-  }
-
-  const hasEmptyDesc = validItems.some((i) => !i.description?.trim());
-  if (hasEmptyDesc) {
-    notifyError('Ghi mô tả cho mọi hạng mục phát sinh.');
-    return;
-  }
-
-  if (validItems.some(item => !Number.isSafeInteger(item.quantity) || item.quantity < 1 || item.quantity > 1000 || !Number.isSafeInteger(item.unitPrice) || item.unitPrice < 0 || item.unitPrice > 999999999 || item.type !== 'LABOR')) {
-    notifyError('Kiểm tra số lượng và đơn giá.');
-    return;
-  }
   acSubmitting.value = true;
   try {
-    const body = {
-      reason: acReason.value.trim(),
-      items: validItems,
-      evidenceUrls: acEvidenceUrls.value.length > 0 ? acEvidenceUrls.value : undefined,
-    };
     const saved = reviseId
       ? await ordersApi.reviseAdditionalCost(reviseId, body)
       : await ordersApi.createAdditionalCost(id, body);
@@ -1824,10 +1891,12 @@ watch([() => job.value?.id, canCreateTypedTechnicianReport], () => {
     cannotContinueOpen.value = true;
   }
 });
-function technicianSupportReported() {
+function technicianSupportReported(caseId: string) {
   technicianReportSent.value = true;
   cannotContinueOpen.value = false;
   notifySuccess('Đã gửi báo cáo hỗ trợ. Công việc vẫn tiếp tục; báo cáo này không dừng hoặc hủy đơn.');
+  // A04: the card keeps "Đã gửi yêu cầu #…" and reads that exact case, not the first rows of the list.
+  complaintPanel.value?.showReceipt(caseId);
 }
 
 async function loadCashIntent(data: ServiceOrderItem | null = job.value) {
@@ -2136,7 +2205,18 @@ const toggleMore = async () => {
               Không sửa được máy này
             </button>
             <button
-              v-if="overrun?.eligible"
+              v-if="statusUpper === 'UNDER_REPAIR' && !completionRequested"
+              type="button"
+              role="menuitem"
+              class="w-full h-11 px-4 flex items-center gap-3 text-ink-700 hover:bg-ink-50 text-left transition-colors"
+              data-testid="delay-report-menu"
+              @click="moreOpen = false; delayReportOpen = true"
+            >
+              <Calendar :size="16" class="text-ink-500" />
+              Báo trễ đơn tiếp theo
+            </button>
+            <button
+              v-if="overrun && canReleaseForOverrun"
               type="button"
               role="menuitem"
               class="w-full h-11 px-4 flex items-center gap-3 text-ink-700 hover:bg-ink-50 text-left transition-colors"
@@ -2220,10 +2300,38 @@ const toggleMore = async () => {
       <p v-if="historicalCancelNote(historicalJob)" class="text-sm text-ink-700" data-testid="historical-cancel-note">{{ historicalCancelNote(historicalJob) }}<template v-if="historicalJob.status === 'CANCELLED' && historicalJob.cancelledAt"> · <span class="font-num whitespace-nowrap">{{ vnDateTimeString(historicalJob.cancelledAt) }}</span></template></p>
       <p v-if="historicalJob.workStopped" class="text-sm text-ink-600">Công việc đã dừng và phân công đã được nhả. Nghĩa vụ tiền cũ được đối soát riêng.</p>
       <p class="text-sm text-ink-600">Bạn không còn phụ trách đơn này nên không xem được thông tin của khách.</p>
+      <p v-if="inspectionCollectLoading" role="status" class="text-sm text-ink-600" data-testid="inspection-fee-collect-loading">Đang kiểm tra phí kiểm tra…</p>
+      <div v-else-if="inspectionCollectReadFailed" role="alert" class="flex flex-wrap items-center justify-between gap-2 text-sm text-danger-700" data-testid="inspection-fee-collect-read-error">
+        <span>Chưa kiểm tra được phí kiểm tra.</span>
+        <FhButton variant="secondary" size="sm" @click="retryInspectionCollection">Thử lại</FhButton>
+      </div>
+      <InspectionFeeCollectCard
+        v-else-if="inspectionCollectAmount"
+        :amount="inspectionCollectAmount"
+        :state="inspectionCollectShownState"
+        :cash-first="inspectionCollectCashFirst"
+        :error="inspectionCollectError"
+        @declare="declareInspectionCash"
+      />
       <nav class="flex flex-wrap gap-2" aria-label="Tiếp tục công việc">
         <FhButton v-for="sibling in historicalSiblingLinks" :key="sibling.id" size="md" :data-testid="`historical-sibling-${sibling.sequence}`" @click="router.push({ path: `/tech/jobs/${sibling.id}` })">Tiếp tục máy {{ sibling.sequence }}</FhButton>
         <FhButton variant="secondary" size="md" data-testid="historical-jobs" @click="router.push({ path: '/tech/jobs' })">Danh sách công việc</FhButton>
       </nav>
+      <!-- A06: support cases this technician sent stay readable after the order moved to history; nothing new is sent here. -->
+      <div id="order-support" tabindex="-1" class="scroll-mt-24 focus:outline-none" data-testid="historical-support">
+        <OrderComplaintPanel
+          :order-id="historicalJob.id"
+          order-status="CANCELLED"
+          role="technician"
+          inline
+          read-only
+          :focus-case-id="linkedSupportCaseId"
+        >
+          <template #case-extra="{ item }">
+            <PartySupportChat :case-id="item.id" :case-open="item.status === 'open' || item.status === 'in_review'" />
+          </template>
+        </OrderComplaintPanel>
+      </div>
     </div>
 
     <!-- Could not load at all: one friendly line and a retry -->
@@ -2290,7 +2398,7 @@ const toggleMore = async () => {
       </section>
 
       <section
-        v-if="overrun?.eligible"
+        v-if="overrun && canReleaseForOverrun"
         class="rounded-2xl bg-white border border-brand-200 p-4 flex flex-wrap items-center gap-3"
         data-testid="overrun-release-card"
       >
@@ -2501,10 +2609,16 @@ const toggleMore = async () => {
           <ul class="mt-3 divide-y divide-ink-200">
             <li v-for="row in technicianVisitInvoiceSummary.rows" :key="row.sequence" class="flex flex-wrap items-start justify-between gap-2 py-2" :data-testid="`technician-visit-invoice-row-${row.sequence}`">
               <div><p class="font-medium text-ink-800">Máy {{ row.sequence }} · {{ row.name }}</p><p class="text-xs text-ink-600">{{ row.state === 'failed' ? 'Không sửa được' : row.state === 'quote_declined' ? 'Không duyệt báo giá' : row.state === 'cancelled' ? 'Đã hủy' : row.paid ? 'Đã thanh toán' : 'Chưa thanh toán' }}</p></div>
-              <FhMoney v-if="row.amount !== null" :amount="row.amount" class="shrink-0 whitespace-nowrap" data-testid="technician-visit-invoice-amount" />
-              <span v-else class="text-ink-600" data-testid="technician-visit-invoice-unknown">Chưa xác định</span>
+              <template v-if="!row.stateOnly">
+                <FhMoney v-if="row.amount !== null" :amount="row.amount" class="shrink-0 whitespace-nowrap" data-testid="technician-visit-invoice-amount" />
+                <span v-else class="text-ink-600" data-testid="technician-visit-invoice-unknown">Chưa xác định</span>
+              </template>
             </li>
           </ul>
+          <p v-if="technicianVisitInvoiceSummary.inspectionLine" class="flex flex-wrap items-baseline justify-between gap-2 border-t border-ink-200 pt-2 text-ink-700" data-testid="technician-visit-inspection-fee">
+            <span>{{ technicianVisitInvoiceSummary.inspectionLine.text }}</span>
+            <FhMoney v-if="technicianVisitInvoiceSummary.inspectionLine.amount !== null" :amount="technicianVisitInvoiceSummary.inspectionLine.amount" class="whitespace-nowrap font-semibold" />
+          </p>
           <div class="mt-2 flex items-center justify-between gap-3 border-t border-ink-200 pt-3 font-semibold">
             <span>{{ technicianVisitInvoiceSummary.pending ? 'Tổng hóa đơn đã chốt' : 'Tổng hóa đơn gốc' }}</span>
             <FhMoney v-if="technicianVisitInvoiceSummary.confirmedGross !== null" :amount="technicianVisitInvoiceSummary.confirmedGross" emphasis data-testid="technician-visit-invoice-gross" />
@@ -2517,6 +2631,14 @@ const toggleMore = async () => {
           </div>
           <p v-if="technicianVisitInvoiceSummary.pending" class="mt-2 text-xs text-ink-600">Còn {{ technicianVisitInvoiceSummary.pending }} máy chưa có hóa đơn cuối cùng. Đây chưa phải tổng đầy đủ.</p>
         </section>
+        <InspectionFeeCollectCard
+          v-if="inspectionVisitDue"
+          :amount="inspectionVisitDue.total"
+          :state="inspectionCollectShownState"
+          :cash-first="inspectionCollectCashFirst"
+          :error="inspectionCollectError"
+          @declare="declareInspectionCash"
+        />
 
         <!-- Payment: how the customer pays, then the cash amount -->
         <div v-if="showPaymentChoice" class="mt-4 space-y-3" data-testid="payment-choice">
@@ -2774,7 +2896,7 @@ const toggleMore = async () => {
               <MessageSquare :size="16" class="shrink-0 text-ink-500 hidden min-[380px]:block" /> Nhắn tin
             </button>
             <a
-              v-if="googleMapsUrl"
+              v-if="googleMapsUrl && !showRoutePreview"
               :href="googleMapsUrl"
               target="_blank"
               rel="noopener noreferrer"
@@ -2783,6 +2905,12 @@ const toggleMore = async () => {
               <Navigation :size="16" class="shrink-0 text-ink-500 hidden min-[380px]:block" /> Chỉ đường
             </a>
           </div>
+          <RoutePreviewCard
+            v-if="showRoutePreview && googleMapsUrl"
+            :order-id="job.id"
+            :maps-url="googleMapsUrl"
+            :destination="job.destination ?? null"
+          />
           <p v-if="bookingDescription" class="text-sm text-ink-700 whitespace-pre-line text-pretty" data-testid="booking-description">
             <span class="text-ink-500">Khách mô tả:</span> {{ bookingDescription }}
           </p>
@@ -2826,6 +2954,13 @@ const toggleMore = async () => {
           </div>
         </div>
       </FhCard>
+
+      <TravelRouteSection
+        v-if="job.travelSummary"
+        class="animate-slide-up-delay-1 order-3 lg:col-start-1"
+        :order="job"
+        role="technician"
+      />
 
       <!-- 4. Details needed only sometimes: one surface, collapsed rows -->
       <FhCard v-if="!isCancelled || visitDeviceFailed" padding="none" data-testid="job-details" class="animate-slide-up-delay-2 order-4 lg:col-start-1">
@@ -2992,129 +3127,36 @@ const toggleMore = async () => {
               <p v-else-if="!showAdditionalCostForm" class="text-ink-500">Chưa có chi phí phát sinh.</p>
 
               <!-- Additional cost form -->
-              <div v-if="showAdditionalCostForm && canQuoteAdditional" class="space-y-3 pt-3 border-t border-ink-100" data-testid="additional-cost-form">
-                <p class="text-sm text-ink-600">Khách duyệt từng báo giá bổ sung riêng. Chỉ báo tiền công phát sinh; linh kiện và vật tư thỏa thuận trực tiếp với khách, ngoài FixHome. Báo giá gốc được giữ nguyên.</p>
-                <label class="block">
-                  <span class="block mb-1 font-medium text-ink-700">Lý do phát sinh <span class="text-danger-600" aria-hidden="true">*</span></span>
-                  <textarea
-                    ref="acReasonInput"
-                    v-model="acReason"
-                    maxlength="2000"
-                    aria-required="true"
-                    :aria-invalid="acReasonError ? 'true' : undefined"
-                    :aria-describedby="acReasonError ? 'additional-cost-reason-error' : undefined"
-                    rows="2"
-                    placeholder="Ví dụ: hỏng thêm quạt dàn nóng"
-                    class="w-full p-3 bg-white border border-ink-200 rounded-xl text-sm"
-                    @input="acReasonError = ''"
-                  ></textarea>
-                  <p v-if="acReasonError" id="additional-cost-reason-error" class="mt-1 text-sm text-danger-700" role="alert" data-testid="additional-cost-reason-error">{{ acReasonError }}</p>
-                </label>
-
-                <div class="space-y-2.5">
-                  <div
-                    v-for="(item, idx) in acItems"
-                    :key="idx"
-                    class="rounded-xl border border-ink-200/80 bg-ink-50/45 p-2.5 sm:p-3 flex flex-wrap sm:flex-nowrap items-center gap-2"
-                  >
-                    <span class="shrink-0 w-24 text-xs font-semibold text-brand-700 whitespace-nowrap">Tiền công</span>
-
-                    <input
-                      v-model="item.description"
-                      maxlength="2000"
-                      type="text"
-                      placeholder="Mô tả công việc phát sinh"
-                      aria-label="Mô tả công việc phát sinh"
-                      class="flex-1 min-w-0 h-10 px-3 bg-white border border-ink-200 rounded-xl text-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
-                    />
-
-                    <input
-                      v-model.number="item.unitPrice"
-                      type="number"
-                      step="1"
-                      inputmode="numeric"
-                      placeholder="Đơn giá"
-                      aria-label="Đơn giá"
-                      class="shrink-0 w-28 h-10 px-3 bg-white border border-ink-200 rounded-xl text-sm font-num text-right focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
-                    />
-                    <button
-                      type="button"
-                      class="shrink-0 w-10 h-10 rounded-xl text-ink-400 hover:text-danger-600 hover:bg-danger-50 inline-flex items-center justify-center transition-colors"
-                      aria-label="Xoá dòng này"
-                      @click="removeAcItem(idx)"
-                    >
-                      <Trash2 :size="16" />
-                    </button>
-                  </div>
-                </div>
-
-                <div class="flex flex-wrap gap-2">
-                  <button type="button" class="h-10 px-3 rounded-xl text-sm font-medium text-brand-700 hover:bg-brand-50 inline-flex items-center gap-1.5 whitespace-nowrap" @click="addAcItem('LABOR')">
-                    <Plus :size="16" /> Tiền công
-                  </button>
-                </div>
-
-                <div class="space-y-1.5">
-                  <p class="font-medium text-ink-700">Ảnh (không bắt buộc)</p>
-                  <div class="flex items-center gap-2 flex-wrap">
-                    <img v-for="url in acEvidenceUrls" :key="url" :src="url" alt="Ảnh chi phí phát sinh" class="w-14 h-14 rounded-xl object-cover border border-ink-200" />
-                    <button
-                      type="button"
-                      class="w-14 h-14 rounded-xl border border-dashed border-ink-300 hover:border-brand-500 flex items-center justify-center text-ink-500"
-                      aria-label="Thêm ảnh chi phí phát sinh"
-                      :disabled="acUploading"
-                      @click="acFile?.click()"
-                    >
-                      <Loader2 v-if="acUploading" :size="18" class="animate-spin" />
-                      <Camera v-else :size="18" />
-                    </button>
-                    <input
-                      ref="acFile"
-                      type="file"
-                      accept="image/jpeg,image/png,image/webp"
-                      class="hidden"
-                      @change="handleUploadAcEvidence(($event.target as HTMLInputElement).files?.[0])"
-                    />
-                  </div>
-                </div>
-
-                <div class="pt-3 border-t border-ink-100 flex flex-wrap items-center justify-between gap-3">
-                  <p class="text-ink-600 whitespace-nowrap">
-                    Tổng phát sinh:
-                    <span class="font-num font-semibold text-ink-900">
-                      <FhMoney :amount="acLaborTotal()" />
-                    </span>
-                  </p>
-                  <div class="flex gap-2">
-                    <FhButton variant="ghost" size="sm" @click="showAdditionalCostForm = false">Huỷ</FhButton>
-                    <FhButton
-                      variant="primary"
-                      size="sm"
-                      :disabled="acSubmitting || acUploading"
-                      :loading="acSubmitting"
-                      @click="handleSubmitAdditionalCost"
-                    >
-                      Gửi cho khách duyệt
-                    </FhButton>
-                  </div>
-                </div>
-              </div>
+              <ExtraCostProposalForm
+                v-if="showAdditionalCostForm && canQuoteAdditional"
+                :key="acFormKey"
+                ref="acForm"
+                :order-id="jobIdRef"
+                :revise="acReviseRecord"
+                :submitting="acSubmitting"
+                @submit="handleSubmitAdditionalCost"
+                @cancel="showAdditionalCostForm = false"
+              />
             </div>
             </Transition>
           </section>
         </div>
       </FhCard>
 
-      <!-- Reports already sent; the form opens from the "Thêm" menu -->
-      <div class="order-5 lg:col-start-1">
+      <!-- "Hỗ trợ đơn này": every status, right after what to do now; the form also opens from the "Thêm" menu -->
+      <div id="order-support" tabindex="-1" class="order-2 lg:col-start-1 scroll-mt-24 focus:outline-none">
         <OrderComplaintPanel
           ref="complaintPanel"
           :order-id="job.id"
           :order-status="workStopped ? 'CANCELLED' : job.status"
           :completed-at="job.completedAt"
+          :focus-case-id="linkedSupportCaseId"
           role="technician"
-          inline
-        />
+        >
+          <template #case-extra="{ item }">
+            <PartySupportChat :case-id="item.id" :case-open="item.status === 'open' || item.status === 'in_review'" />
+          </template>
+        </OrderComplaintPanel>
       </div>
       </div>
     </template>
@@ -3247,6 +3289,13 @@ const toggleMore = async () => {
         </div>
       </div>
     </Transition>
+
+    <DelayReportDialog
+      v-if="delayReportOpen && job"
+      :current-order="job"
+      @close="delayReportOpen = false"
+      @released="delayReportOpen = false"
+    />
 
     <!-- Dialog: release an upcoming order while still on another job -->
     <Transition name="fh-modal">

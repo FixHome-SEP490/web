@@ -210,14 +210,47 @@ export function keysChangedBy(url: string): readonly QueryKey[] {
   return effects.length > 0 ? effects : ALL_USER_DATA;
 }
 
+type ConsoleDashboardRefreshHandler = (keys: readonly QueryKey[]) => Promise<void> | void;
+
+const consoleDashboardRefreshHandlers = new WeakMap<QueryClient, Set<ConsoleDashboardRefreshHandler>>();
+
+/**
+ * Lets the permission-scoped dashboard replace an in-flight initial read when
+ * a shared cache helper signals a change. Other query resources do not use it.
+ */
+export function registerConsoleDashboardRefreshHandler(
+  client: QueryClient,
+  handler: ConsoleDashboardRefreshHandler,
+): () => void {
+  const handlers = consoleDashboardRefreshHandlers.get(client) ?? new Set<ConsoleDashboardRefreshHandler>();
+  handlers.add(handler);
+  consoleDashboardRefreshHandlers.set(client, handlers);
+
+  return () => {
+    handlers.delete(handler);
+    if (handlers.size === 0) consoleDashboardRefreshHandlers.delete(client);
+  };
+}
+
+function requestConsoleDashboardRefresh(client: QueryClient, keys: readonly QueryKey[]): Promise<void> {
+  const dashboardKeys = keys.filter((queryKey) => queryKey[0] === queryKeys.consoleDashboard[0]);
+  if (dashboardKeys.length === 0) return Promise.resolve();
+
+  const handlers = consoleDashboardRefreshHandlers.get(client);
+  if (!handlers?.size) return Promise.resolve();
+  return Promise.all([...handlers].map((handler) => handler(dashboardKeys))).then(() => undefined);
+}
+
 /**
  * After the user's own action: data no page shows right now is dropped (so it
  * is read fresh, never shown stale, on the next visit) and data on screen is
  * read again. Resolves when the data on screen is fresh.
  */
 export async function refreshAfterChange(client: QueryClient, keys: readonly QueryKey[]): Promise<void> {
+  const dashboardRefresh = requestConsoleDashboardRefresh(client, keys);
   for (const queryKey of keys) client.removeQueries({ queryKey, type: 'inactive' });
   await Promise.all(keys.map((queryKey) => client.invalidateQueries({ queryKey, refetchType: 'active' })));
+  await dashboardRefresh;
 }
 
 /**
@@ -226,8 +259,10 @@ export async function refreshAfterChange(client: QueryClient, keys: readonly Que
  * on screen is not read again.
  */
 export function markChanged(client: QueryClient, keys: readonly QueryKey[]): void {
+  const dashboardRefresh = requestConsoleDashboardRefresh(client, keys);
   for (const queryKey of keys) {
     client.removeQueries({ queryKey, type: 'inactive' });
     void client.invalidateQueries({ queryKey, refetchType: 'none' });
   }
+  void dashboardRefresh.catch(() => undefined);
 }

@@ -1,4 +1,5 @@
 import apiClient from './client';
+import type { VoucherCheckoutPreview } from './vouchers.api';
 
 /** The reservation/finance API accepts ServiceOrder IDs for reservation and cash,
  * while solo wallet, VNPay and ZERO routes accept the linked Invoice ID. */
@@ -15,6 +16,7 @@ export type FundedReservation = {
   state: 'RESERVED'; reservedAt: string; expiresAt: string;
   serverTimeAtResponse?: string; receivedAtMs?: number;
 };
+export type FundedHold = { reservation: FundedReservation; preview: VoucherCheckoutPreview };
 export type FundedCashDeclaration = {
   declaredAmount: number;
   technicianNotes?: string;
@@ -93,6 +95,30 @@ function hold(id: string): { voucherReservationId: string } {
   if (!key(id)) invalid();
   return { voucherReservationId: id };
 }
+function reservationWindow(value: Record<string, unknown>): value is Record<string, unknown> & { reservedAt: string; expiresAt: string } {
+  if (typeof value.reservedAt !== 'string' || typeof value.expiresAt !== 'string') return false;
+  const reservedAt = Date.parse(value.reservedAt);
+  const expiresAt = Date.parse(value.expiresAt);
+  return Number.isFinite(reservedAt) && Number.isFinite(expiresAt) && expiresAt > reservedAt
+    && expiresAt - reservedAt <= 15 * 60 * 1000;
+}
+// HTTP Date is the response clock, not the original reservation creation time.
+function responseClock(date: unknown, receivedAtMs: number): { serverTimeAtResponse?: string; receivedAtMs?: number } {
+  return typeof date === 'string' && Number.isFinite(Date.parse(date))
+    ? { serverTimeAtResponse: new Date(Date.parse(date)).toISOString(), receivedAtMs } : {};
+}
+const previewFields = ['scopeId', 'claimId', 'previewOnly', 'paymentAvailable', 'reason', 'originalGrossVnd',
+  'eligibleBaseVnd', 'fixHomeDiscountSubsidyVnd', 'customerDueVnd', 'reasonCodes'];
+function checkoutPreview(value: unknown): value is VoucherCheckoutPreview {
+  return obj(value) && Object.keys(value).every((field) => previewFields.includes(field))
+    && previewFields.every((field) => field === 'reason' || Object.hasOwn(value, field))
+    && typeof value.scopeId === 'string' && typeof value.claimId === 'string'
+    && value.previewOnly === true && typeof value.paymentAvailable === 'boolean'
+    && (value.reason === undefined || value.reason === null || typeof value.reason === 'string')
+    && vnd(value.originalGrossVnd) && vnd(value.eligibleBaseVnd)
+    && vnd(value.fixHomeDiscountSubsidyVnd) && vnd(value.customerDueVnd)
+    && Array.isArray(value.reasonCodes) && value.reasonCodes.every((code) => typeof code === 'string');
+}
 function cashSettlement(value: unknown): Record<string, unknown> {
   const result = data(value);
   if (!key(result.id) || !['pending_confirmation', 'confirmed', 'disputed', 'verified'].includes(String(result.status))) invalid();
@@ -105,25 +131,45 @@ export const fundedCheckoutApi = {
     const response = await apiClient.post<unknown>('/vouchers/apply', { claimId, scopeId, attemptId });
     const receivedAtMs = Date.now();
     const result = data(response.data);
-    // HTTP Date is the response clock, not the original reservation creation time.
-    const responseDate = response.headers?.date;
-    const serverTimeAtResponse = typeof responseDate === 'string' && Number.isFinite(Date.parse(responseDate))
-      ? new Date(Date.parse(responseDate)).toISOString() : undefined;
+    // Applying the same voucher to the same checkout again (another tab, a reload) returns the live hold with the
+    // attempt id of the request that created it. Only that live RESERVED hold may carry another attempt id; a replay
+    // of this attempt, a terminal receipt or a reconcile of a known reservation must echo ours.
+    const adopted = result.attemptId !== attemptId;
     if (!key(result.id) || (expectedReservationId !== undefined && result.id !== expectedReservationId) || result.claimId !== claimId || result.scopeId !== scopeId
-      || result.attemptId !== attemptId
-      || typeof result.reservedAt !== 'string' || typeof result.expiresAt !== 'string'
-      || !Number.isFinite(Date.parse(result.reservedAt)) || !Number.isFinite(Date.parse(result.expiresAt))
-      || Date.parse(result.expiresAt) <= Date.parse(result.reservedAt)
-      || Date.parse(result.expiresAt) - Date.parse(result.reservedAt) > 15 * 60 * 1000) invalid();
-    const identity = { id: result.id, claimId, scopeId, attemptId, reservedAt: result.reservedAt, expiresAt: result.expiresAt };
+      || !key(result.attemptId) || (adopted && (result.state !== 'RESERVED' || expectedReservationId !== undefined))
+      || !reservationWindow(result)) invalid();
+    const heldAttemptId = result.attemptId;
+    const identity = { id: result.id, claimId, scopeId, attemptId: heldAttemptId, reservedAt: result.reservedAt, expiresAt: result.expiresAt };
     if (result.state === 'EXPIRED') throw new VoucherReservationExpiredError({ ...identity, state: 'EXPIRED' });
     if (result.state === 'RELEASED' || result.state === 'REDEEMED' || result.state === 'REFUNDED') {
       throw new VoucherReservationTerminalError({ ...identity, state: result.state });
     }
     if (result.state !== 'RESERVED') invalid();
-    return { id: result.id, claimId, scopeId, attemptId, state: 'RESERVED',
-      reservedAt: result.reservedAt, expiresAt: result.expiresAt,
-      ...(serverTimeAtResponse ? { serverTimeAtResponse, receivedAtMs } : {}) };
+    return { ...identity, state: 'RESERVED', ...responseClock(response.headers?.date, receivedAtMs) };
+  },
+  /** The customer's live hold on this checkout with its server preview, or null when the server holds none. */
+  async getHold(scopeId: string): Promise<FundedHold | null> {
+    if (!key(scopeId)) invalid();
+    const response = await apiClient.get<unknown>('/vouchers/checkout/' + encodeURIComponent(scopeId) + '/hold');
+    const receivedAtMs = Date.now();
+    if (obj(response.data) && response.data.success === true && response.data.data === null) return null;
+    const result = data(response.data);
+    const held = result.reservation;
+    const quote = result.preview;
+    if (!obj(held) || !key(held.id) || !key(held.claimId) || !key(held.attemptId) || held.scopeId !== scopeId
+      || held.state !== 'RESERVED' || !reservationWindow(held)
+      || !checkoutPreview(quote) || quote.claimId !== held.claimId || quote.scopeId !== scopeId) invalid();
+    return {
+      reservation: { id: held.id, claimId: held.claimId, scopeId, attemptId: held.attemptId, state: 'RESERVED',
+        reservedAt: held.reservedAt, expiresAt: held.expiresAt, ...responseClock(response.headers?.date, receivedAtMs) },
+      preview: {
+        scopeId, claimId: held.claimId, previewOnly: true, paymentAvailable: quote.paymentAvailable,
+        ...(quote.reason !== undefined ? { reason: quote.reason } : {}),
+        originalGrossVnd: quote.originalGrossVnd, eligibleBaseVnd: quote.eligibleBaseVnd,
+        fixHomeDiscountSubsidyVnd: quote.fixHomeDiscountSubsidyVnd, customerDueVnd: quote.customerDueVnd,
+        reasonCodes: [...quote.reasonCodes],
+      },
+    };
   },
   async release(reservationId: string): Promise<void> {
     const body = hold(reservationId);

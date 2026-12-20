@@ -472,7 +472,7 @@ describe('technician view of complaints', () => {
       props: { orderId: 'order-1', orderStatus: 'UNDER_REPAIR', role: 'technician' },
     });
     await flushPromises();
-    expect(wrapper.text()).toContain('Báo cáo vấn đề về đơn này');
+    expect(wrapper.text()).toContain('Hỗ trợ đơn này');
     expect(wrapper.text()).toContain('Bạn chưa báo cáo vấn đề nào');
     expect(wrapper.text()).not.toContain('Khiếu nại');
   });

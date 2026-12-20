@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import OrderWarrantyLinks from '../../components/common/OrderWarrantyLinks.vue';
-import { computed, ref, onMounted, onUnmounted, watch } from 'vue';
+import { computed, nextTick, ref, onMounted, onUnmounted, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
   User,
@@ -22,7 +22,6 @@ import {
   MessageSquare,
   ZoomIn,
   Star,
-  AlertTriangle,
   Camera,
 } from 'lucide-vue-next';
 import { extractConsoleOrderDetails } from '../../components/console/console-order-fields';
@@ -38,16 +37,21 @@ import {
 import ConsoleLoadError from '../../components/console/ConsoleLoadError.vue';
 import GroupStopIncidentsPanel from '../../components/console/GroupStopIncidentsPanel.vue';
 import StoppedWorkFinancePanel from '../../components/console/StoppedWorkFinancePanel.vue';
+import SmPartDeclarationsPanel from '../../components/console/SmPartDeclarationsPanel.vue';
+import SmFinanceTracePanel from '../../components/console/SmFinanceTracePanel.vue';
 import ConsoleMoreMenu from '../../components/console/ConsoleMoreMenu.vue';
 import ConsoleMenuItem from '../../components/console/ConsoleMenuItem.vue';
 import { orderStatusLabel, paymentStatusLabel, roleLabel } from '../../components/console/console-labels';
 import { consoleOrderContextApi, type ConsoleOrderContext } from '../../api/console-order-context.api';
 import { bookingsApi, isFullBookingWithMedia, type BookingItem, type BookingMedia } from '../../api/bookings.api';
 import { catalogApi, type ServiceCategory } from '../../api/catalog.api';
-import { supportCasesApi, type SupportCaseSummary } from '../../api/support-cases.api';
+import { supportCasesApi, type OpenCaseFromOrderResult, type SupportCaseSummary } from '../../api/support-cases.api';
+import CreateSupportCaseDialog from '../../components/console/CreateSupportCaseDialog.vue';
+import { toast } from 'vue-sonner';
 import { supportCaseStatusLabels, supportCaseTypeLabels } from './support-cases.utils';
 import { categoryIcon } from '../../components/booking/service-icons';
 import { useAuthStore } from '../../stores/auth';
+import { getHttpStatus, type StaffKycRequestScope } from '../../api/client';
 import { vnDateTimeString } from '../../utils/vn-time';
 import { ordersApi, type AdditionalCostRecord, type ArrivalProof, type OrderEvidenceRecord } from '../../api/orders.api';
 import { consoleTextarea } from '../../components/console/console-ui';
@@ -62,10 +66,30 @@ const authStore = useAuthStore();
 const isServiceManager = computed(() => authStore.userRole === 'SERVICE_MANAGER');
 const isStaffMediaViewerAllowed = computed(() => ['ADMIN', 'SERVICE_MANAGER'].includes(String(authStore.userRole ?? '').toUpperCase()));
 const isAdminOrSm = computed(() => ['ADMIN', 'SERVICE_MANAGER'].includes(String(authStore.userRole ?? '').toUpperCase()));
+const canReadPartDeclarations = computed(() => isAdminOrSm.value
+  && typeof authStore.hasPermission === 'function'
+  && authStore.hasPermission('order:read_related'));
+const canReadFinanceTrace = computed(() => isAdminOrSm.value
+  && typeof authStore.hasPermission === 'function'
+  && authStore.hasPermission('order:read_related')
+  && authStore.hasPermission('invoice:read_related'));
+const canReadSupportEvidence = computed(() => typeof authStore.hasPermission === 'function' && authStore.hasPermission('support:read_all'));
+// B1: always offered to a manager who may resolve cases; the route is not probed. A "Cannot POST" 404 hides it.
+const createCaseUnavailable = ref(false);
+const canCreateSupportCase = computed(() => isServiceManager.value && canReadSupportEvidence.value
+  && authStore.hasPermission('support:resolve') && !createCaseUnavailable.value);
+const createCaseOpen = ref(false);
+const staffSessionKey = computed(() => JSON.stringify({
+  id: authStore.user?.id ?? '',
+  role: String(authStore.userRole ?? '').toUpperCase(),
+  token: authStore.token ?? '',
+  permissions: [...(authStore.permissions ?? [])].sort(),
+}));
 
 let orderId = String(route.params.id ?? '');
 let loadGeneration = 0;
 let disposed = false;
+let activeOrderController: AbortController | null = null;
 
 const loading = ref(true);
 const loadError = ref(false);
@@ -77,9 +101,57 @@ const categories = ref<ServiceCategory[]>([]);
 const isQuotationCollapsed = ref(false);
 const selectedFallbackImage = ref<string | null>(null);
 const orderSupportCases = ref<SupportCaseSummary[]>([]);
+const supportReadFailed = ref(false);
+// The block says "no case" only after a read succeeded; a failed read never reads as an empty list.
+const supportLoaded = ref(false);
+const supportTotal = ref(0);
+const partialSupport = computed(() => supportTotal.value > orderSupportCases.value.length);
 const orderAdditionalCosts = ref<AdditionalCostRecord[]>([]);
 const fieldEvidence = ref<OrderEvidenceRecord[]>([]);
 const arrivalProof = ref<ArrivalProof | null>(null);
+type EvidenceState = 'loading' | 'ready' | 'error';
+const photosState = ref<EvidenceState>('loading');
+const arrivalState = ref<EvidenceState>('loading');
+const evidenceRequests = { photos: 0, arrival: 0 };
+
+function resetEvidence() {
+  ++evidenceRequests.photos;
+  ++evidenceRequests.arrival;
+  fieldEvidence.value = [];
+  arrivalProof.value = null;
+  selectedFallbackImage.value = null;
+  photosState.value = arrivalState.value = 'loading';
+}
+
+async function loadEvidence(kind: 'photos' | 'arrival') {
+  const request = ++evidenceRequests[kind];
+  const id = orderId;
+  const session = staffSessionKey.value;
+  const current = () => !disposed && request === evidenceRequests[kind]
+    && id === orderId && session === staffSessionKey.value;
+  const state = kind === 'photos' ? photosState : arrivalState;
+  state.value = 'loading';
+  try {
+    if (kind === 'photos') {
+      const rows = await ordersApi.getEvidence(id);
+      if (!current()) return;
+      if (!Array.isArray(rows)) throw new Error('Missing photo evidence');
+      fieldEvidence.value = rows;
+    } else {
+      const proof = await ordersApi.getArrivalProof(id);
+      if (!current()) return;
+      if (!proof || proof.checkIn === undefined || proof.face === undefined) throw new Error('Missing arrival proof');
+      arrivalProof.value = proof;
+    }
+    state.value = 'ready';
+  } catch {
+    if (!current()) return;
+    if (kind === 'photos') fieldEvidence.value = [];
+    else arrivalProof.value = null;
+    state.value = 'error';
+  }
+}
+
 const evidenceOf = (type: OrderEvidenceRecord['type']) => fieldEvidence.value.filter((item) => item.type === type);
 const CHECKIN_RESULT_LABELS: Record<string, string> = {
   valid: 'Hợp lệ', out_of_geofence: 'Ngoài phạm vi địa chỉ', low_accuracy: 'GPS kém chính xác', failed: 'Thất bại',
@@ -106,6 +178,19 @@ const additionalCostStatusLabels: Record<AdditionalCostRecord['status'], string>
   CANCELLED: 'Đã huỷ',
 };
 
+function onSupportCaseCreated(result: OpenCaseFromOrderResult) {
+  createCaseOpen.value = false;
+  if (result.reused && result.reusedReason === 'open_case') toast.info('Đơn đã có hồ sơ đang mở, đã mở hồ sơ đó.');
+  else if (!result.reused) toast.success('Đã tạo hồ sơ.');
+  void router.push(`/console/support/${encodeURIComponent(result.case.id)}`);
+}
+
+function retrySupportCases() {
+  supportReadFailed.value = false;
+  supportLoaded.value = false;
+  void loadOrder(orderId, true);
+}
+
 function supportCaseTitle(item: SupportCaseSummary): string {
   return item.requestIntent === 'stop_or_replace'
     ? 'Khách yêu cầu dừng sửa / Đổi thợ'
@@ -115,21 +200,44 @@ function supportCaseTitle(item: SupportCaseSummary): string {
 const loadOrder = async (requestedOrderId = orderId, quiet = false) => {
   const generation = ++loadGeneration;
   const requestedRole = String(authStore.userRole ?? '').toUpperCase();
+  const requestedSessionKey = staffSessionKey.value;
+  const isStaffRequest = ['ADMIN', 'SERVICE_MANAGER'].includes(requestedRole);
+  activeOrderController?.abort();
+  activeOrderController = null;
+  let requestScope: StaffKycRequestScope | undefined;
+  if (isStaffRequest) {
+    if (!authStore.token) {
+      order.value = null;
+      bookingForMedia.value = null;
+      orderSupportCases.value = [];
+      orderAdditionalCosts.value = [];
+      resetEvidence();
+      loadError.value = true;
+      loading.value = false;
+      return;
+    }
+    const controller = new AbortController();
+    activeOrderController = controller;
+    requestScope = { accessToken: authStore.token, signal: controller.signal };
+  }
   const isCurrent = () => !disposed
     && generation === loadGeneration
     && requestedOrderId === orderId
-    && requestedRole === String(authStore.userRole ?? '').toUpperCase();
+    && requestedRole === String(authStore.userRole ?? '').toUpperCase()
+    && requestedSessionKey === staffSessionKey.value;
   if (!quiet) loading.value = true;
   if (!quiet) {
+    supportReadFailed.value = false;
+    supportLoaded.value = false;
+    supportTotal.value = 0;
     loadError.value = false;
     bookingForMedia.value = null;
     orderSupportCases.value = [];
     orderAdditionalCosts.value = [];
-    fieldEvidence.value = [];
-    arrivalProof.value = null;
+    resetEvidence();
   }
   try {
-    const nextOrder = await consoleOrderContextApi.getConsoleOrderContext(requestedOrderId);
+    const nextOrder = await consoleOrderContextApi.getConsoleOrderContext(requestedOrderId, requestScope);
     if (!isCurrent()) return;
     order.value = nextOrder;
 
@@ -149,15 +257,21 @@ const loadOrder = async (requestedOrderId = orderId, quiet = false) => {
       }).then((result) => {
         if (isCurrent() && Array.isArray(result?.data)) {
           orderSupportCases.value = result.data;
+          supportTotal.value = result.meta.total;
+          supportReadFailed.value = false;
+          supportLoaded.value = true;
         }
       }).catch(() => {
-        if (isCurrent() && !quiet) orderSupportCases.value = [];
+        if (!isCurrent()) return;
+        orderSupportCases.value = [];
+        supportTotal.value = 0;
+        supportReadFailed.value = true;
       });
     }
 
-    if (isAdminOrSm.value && typeof ordersApi?.getEvidence === 'function' && typeof ordersApi?.getArrivalProof === 'function') {
-      void ordersApi.getEvidence(requestedOrderId).then((rows) => { if (isCurrent()) fieldEvidence.value = rows; }).catch(() => {});
-      void ordersApi.getArrivalProof(requestedOrderId).then((proof) => { if (isCurrent()) arrivalProof.value = proof; }).catch(() => {});
+    if (isAdminOrSm.value) {
+      void loadEvidence('photos');
+      void loadEvidence('arrival');
     }
 
     if (canReadAdditionalCosts) {
@@ -186,6 +300,7 @@ const loadOrder = async (requestedOrderId = orderId, quiet = false) => {
     order.value = null;
     loadError.value = true;
   } finally {
+    if (requestScope && activeOrderController?.signal === requestScope.signal) activeOrderController = null;
     if (isCurrent()) loading.value = false;
   }
 };
@@ -211,9 +326,15 @@ watch(() => String(route.params.id ?? ''), (nextId, previousId) => {
   void loadOrder(nextId);
 });
 
-watch(() => String(authStore.userRole ?? '').toUpperCase(), (nextRole, previousRole) => {
-  if (nextRole === previousRole) return;
+watch(staffSessionKey, (nextKey, previousKey) => {
+  if (nextKey === previousKey) return;
+  activeOrderController?.abort();
+  activeOrderController = null;
+  order.value = null;
   bookingForMedia.value = null;
+  orderSupportCases.value = [];
+  orderAdditionalCosts.value = [];
+  resetEvidence();
   void loadOrder(orderId);
 });
 
@@ -227,46 +348,166 @@ useLiveOrderRefresh(
 onUnmounted(() => {
   disposed = true;
   loadGeneration += 1;
+  activeOrderController?.abort();
+  activeOrderController = null;
   bookingForMedia.value = null;
 });
 
+// Late notice of the technician now on the order; only while the order still waits for them.
+const delayNotice = computed(() => ['accepted', 'en_route'].includes(String(order.value?.status ?? '').toLowerCase())
+  ? order.value?.delayNotice ?? null : null);
+const delayNoticeText = computed(() => {
+  const notice = delayNotice.value;
+  if (!notice) return '';
+  const answer = notice.decision === 'wait'
+    ? notice.waitUntil ? `Khách đồng ý đợi đến ${vnDateTimeString(notice.waitUntil)}.` : 'Khách đồng ý đợi.'
+    : notice.decision === null ? 'Khách chưa trả lời.' : '';
+  return `Kỹ thuật viên báo trễ khoảng ${notice.minutes} phút. ${answer}`.trim();
+});
+
 // Cancellation handling
+// The server re-checks everything; this only keeps a command from leaving without the facts it must carry.
 const canCancel = computed(() => isServiceManager.value
-  && ['accepted', 'en_route'].includes(String(order.value?.status ?? '').toLowerCase()));
+  && authStore.hasPermission('order:cancel')
+  && order.value?.id === orderId
+  && ['accepted', 'en_route'].includes(String(order.value?.status ?? '').toLowerCase())
+  && !order.value?.visitGroupId
+  // Absent is not null: without the server's answer the confirmed assignment is unknown.
+  && order.value?.activeAssignmentId !== undefined);
+const cancelGuidance = computed(() => {
+  const row = order.value;
+  if (!row || !isServiceManager.value || !authStore.hasPermission('order:cancel') || canCancel.value) return '';
+  const status = String(row.status ?? '').toLowerCase();
+  if (!['accepted', 'en_route', 'under_repair'].includes(status)) return '';
+  if (row.visitGroupId) return 'Không thể huỷ riêng một thiết bị trong lượt sửa nhiều thiết bị.';
+  if (status === 'under_repair') return 'Đơn đang sửa chữa. Nếu khách muốn dừng hoặc đổi kỹ thuật viên, cần xử lý yêu cầu gián đoạn.';
+  return 'Chưa xác minh được phân công. Tải lại đơn trước khi huỷ.';
+});
 const cancelOpen = ref(false);
 const cancelReason = ref('');
 const cancelBusy = ref(false);
 const cancelError = ref('');
 const cancelDone = ref('');
+const cancelNotice = ref('');
+const cancelReasonInput = ref<HTMLTextAreaElement | null>(null);
 // The customer cancels through a Service Manager (they call in): marked so the
 // manager can grant the technician a Priority Boost after a check-in (PO 09/12/2026).
 const cancelForCustomer = ref(false);
+interface CancelSnapshot { orderId: string; status: string; assignmentId: string | null; session: string }
+let cancelSnapshot: CancelSnapshot | null = null;
+let cancelOpener: HTMLElement | null = null;
+let cancelRun = 0;
+const ORDER_CHANGED = 'Đơn đã thay đổi, vui lòng kiểm tra lại trước khi huỷ.';
+
+function matchesCancelSnapshot(snapshot: CancelSnapshot): boolean {
+  return canCancel.value && order.value?.id === snapshot.orderId && order.value.status === snapshot.status
+    && order.value.activeAssignmentId === snapshot.assignmentId && staffSessionKey.value === snapshot.session;
+}
 
 function openCancel() {
+  const current = order.value;
+  if (cancelBusy.value || !canCancel.value || !current || current.activeAssignmentId === undefined) return;
+  cancelSnapshot = {
+    orderId: current.id, status: current.status, assignmentId: current.activeAssignmentId, session: staffSessionKey.value,
+  };
   cancelReason.value = '';
   cancelForCustomer.value = false;
   cancelError.value = '';
+  cancelDone.value = '';
+  cancelNotice.value = '';
+  cancelOpener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   cancelOpen.value = true;
+  void nextTick(() => cancelReasonInput.value?.focus());
 }
 
-async function submitCancel() {
-  if (cancelBusy.value || !order.value) return;
-  const reason = cancelReason.value.trim();
-  if (!reason || reason.length > 2000) {
-    cancelError.value = reason.length > 2000 ? 'Lý do không được vượt quá 2.000 ký tự.' : 'Vui lòng nhập lý do huỷ đơn.';
+function closeCancel() {
+  cancelOpen.value = false;
+  cancelSnapshot = null;
+  cancelOpener?.focus();
+  cancelOpener = null;
+}
+
+function onCancelKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape') {
+    if (!cancelBusy.value) closeCancel();
     return;
   }
+  if (event.key !== 'Tab') return;
+  const controls = [...(event.currentTarget as HTMLElement)
+    .querySelectorAll<HTMLElement>('button:not(:disabled), textarea:not(:disabled), input:not(:disabled)')];
+  const edge = event.shiftKey ? controls[0] : controls.at(-1);
+  if (edge && document.activeElement === edge) {
+    event.preventDefault();
+    (event.shiftKey ? controls.at(-1) : controls[0])?.focus();
+  }
+}
+
+// Another order or another session: nothing about the previous cancellation may survive.
+watch([() => String(route.params.id ?? ''), staffSessionKey], () => {
+  ++cancelRun;
+  cancelBusy.value = false;
+  cancelDone.value = '';
+  cancelNotice.value = '';
+  closeCancel();
+}, { flush: 'sync' });
+// A background refresh moved the order on while the dialog was open.
+watch([() => order.value?.status, () => order.value?.activeAssignmentId, canCancel], () => {
+  if (!cancelOpen.value || cancelBusy.value || !cancelSnapshot || matchesCancelSnapshot(cancelSnapshot)) return;
+  closeCancel();
+  cancelNotice.value = ORDER_CHANGED;
+});
+
+async function submitCancel() {
+  const snapshot = cancelSnapshot;
+  if (cancelBusy.value || !snapshot) return;
+  if (!matchesCancelSnapshot(snapshot)) {
+    closeCancel();
+    cancelNotice.value = ORDER_CHANGED;
+    return;
+  }
+  const reason = cancelReason.value.trim();
+  if (reason.length < 10 || reason.length > 2000) {
+    cancelError.value = reason.length > 2000 ? 'Lý do không được vượt quá 2.000 ký tự.'
+      : reason ? 'Lý do huỷ cần ít nhất 10 ký tự.' : 'Vui lòng nhập lý do huỷ đơn.';
+    return;
+  }
+  const run = ++cancelRun;
   cancelBusy.value = true;
   cancelError.value = '';
   try {
-    await ordersApi.cancelOrder(order.value.id, reason, { onBehalfOfCustomer: cancelForCustomer.value });
-    cancelOpen.value = false;
-    cancelDone.value = 'Đã huỷ đơn. Khách hàng và kỹ thuật viên đã được báo.';
-    await loadOrder(order.value.id);
-  } catch (reasonError) {
-    cancelError.value = userFacingError(reasonError, 'Chưa huỷ được đơn. Đơn có thể đã đổi trạng thái, hãy tải lại trang.');
+    let refused = '';
+    try {
+      await ordersApi.cancelOrder(snapshot.orderId, reason, {
+        onBehalfOfCustomer: cancelForCustomer.value,
+        expectedAssignmentId: snapshot.assignmentId,
+        expectedStatus: snapshot.status,
+      });
+    } catch (reasonError) {
+      if (run !== cancelRun) return;
+      const status = getHttpStatus(reasonError);
+      if (status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 409) {
+        cancelError.value = userFacingError(reasonError, 'Chưa huỷ được đơn. Vui lòng kiểm tra lại thông tin.');
+        return;
+      }
+      // Same 409, two meanings: the order moved on, or this order may not be cancelled here at all.
+      if (status === 409) {
+        const code = (reasonError as { response?: { data?: { code?: unknown } } }).response?.data?.code;
+        refused = code === 'ORDER_INVALID_TRANSITION'
+          ? 'Không thể huỷ đơn này tại đây. Đơn đang sửa hoặc thuộc lượt nhiều thiết bị cần xử lý ở Yêu cầu hỗ trợ.'
+          : ORDER_CHANGED;
+      }
+    }
+    if (run !== cancelRun) return;
+    closeCancel();
+    // Only the order read back from the server proves the outcome; the command is never resent by itself.
+    await loadOrder(snapshot.orderId);
+    if (run !== cancelRun) return;
+    if (refused) cancelNotice.value = refused;
+    else if (order.value?.id === snapshot.orderId && String(order.value.status).toLowerCase() === 'cancelled') {
+      cancelDone.value = 'Đã huỷ đơn.';
+    } else cancelNotice.value = 'Chưa xác nhận được kết quả huỷ. Kiểm tra trạng thái đơn trước khi thử lại.';
   } finally {
-    cancelBusy.value = false;
+    if (run === cancelRun) cancelBusy.value = false;
   }
 }
 
@@ -464,8 +705,9 @@ function scrollToAudit() {
           </div>
 
           <!-- Right Actions (Available for SM and Admin) -->
-          <div v-if="isAdminOrSm" class="flex items-center gap-2.5">
+          <div v-if="isAdminOrSm" class="flex flex-wrap items-center gap-2.5">
             <button
+              v-if="canReadSupportEvidence"
               type="button"
               class="inline-flex items-center gap-1.5 rounded-xl border border-brand-200 bg-white px-3.5 py-2 text-xs sm:text-sm font-semibold text-brand-700 shadow-xs transition-colors hover:bg-brand-50 hover:text-brand-800"
               @click="router.push({ path: '/console/support', query: { serviceOrderId: order.id } })"
@@ -473,7 +715,8 @@ function scrollToAudit() {
               <Headphones :size="16" aria-hidden="true" />
               <span>Yêu cầu hỗ trợ</span>
               <span
-                v-if="openSupportCasesCount > 0"
+                v-if="openSupportCasesCount > 0 && !partialSupport"
+                data-testid="order-support-open-count"
                 class="inline-flex min-w-5 items-center justify-center rounded-full bg-danger-50 border border-danger-200 px-1.5 py-0.5 font-num text-[11px] font-bold text-danger-700"
               >
                 {{ openSupportCasesCount }}
@@ -489,11 +732,11 @@ function scrollToAudit() {
               <span>Đối soát</span>
             </button>
 
-            <ConsoleMoreMenu>
-              <ConsoleMenuItem @click="router.push({ path: '/console/support', query: { serviceOrderId: order.id } })">
+            <ConsoleMoreMenu v-if="isServiceManager || canReadSupportEvidence" show-label>
+              <ConsoleMenuItem v-if="canReadSupportEvidence" @click="router.push({ path: '/console/support', query: { serviceOrderId: order.id } })">
                 Mở yêu cầu hỗ trợ
               </ConsoleMenuItem>
-              <ConsoleMenuItem @click="router.push('/console/cancellations')">
+              <ConsoleMenuItem v-if="isServiceManager" @click="router.push('/console/cancellations')">
                 Xem huỷ đơn
               </ConsoleMenuItem>
               <ConsoleMenuItem v-if="canCancel" danger data-testid="order-cancel-open" @click="openCancel">
@@ -514,6 +757,7 @@ function scrollToAudit() {
           </div>
 
           <router-link
+            v-if="canReadSupportEvidence"
             :to="{ path: '/console/support', query: { serviceOrderId: order.id } }"
             class="font-medium text-brand-700 hover:text-brand-800 underline transition-colors"
             data-testid="order-support-link"
@@ -522,6 +766,9 @@ function scrollToAudit() {
           </router-link>
         </div>
 
+        <p v-if="cancelGuidance" class="text-sm text-ink-700" data-testid="order-cancel-guidance">
+          {{ cancelGuidance }}
+        </p>
         <Transition name="fh-fade-slide">
           <p
             v-if="cancelDone"
@@ -531,7 +778,116 @@ function scrollToAudit() {
             {{ cancelDone }}
           </p>
         </Transition>
+        <p
+          v-if="cancelNotice"
+          role="alert"
+          data-testid="order-cancel-notice"
+          class="rounded-xl border border-warning-200 bg-warning-50 px-4 py-2.5 text-sm text-warning-800"
+        >
+          {{ cancelNotice }}
+        </p>
+        <p
+          v-if="delayNoticeText"
+          role="status"
+          data-testid="order-delay-notice"
+          class="rounded-xl border border-warning-200 bg-warning-50 px-4 py-2.5 text-sm text-warning-800"
+        >
+          {{ delayNoticeText }}
+        </p>
       </header>
+
+      <!-- Handoff 18/12: the cases of this order sit right under its header, so a call that starts from an order code reaches its case. -->
+      <section
+        v-if="canReadSupportEvidence"
+        class="rounded-2xl border border-ink-200/90 bg-white p-4 shadow-(--shadow-e1) space-y-3 sm:p-5"
+        data-testid="order-support-block"
+        aria-labelledby="order-support-title"
+      >
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-ink-100 pb-3">
+          <div class="flex items-center gap-2">
+            <Headphones :size="18" class="text-brand-600 shrink-0" aria-hidden="true" />
+            <h2 id="order-support-title" class="text-base font-bold text-ink-950">Hồ sơ của đơn</h2>
+            <span v-if="supportLoaded" class="rounded-full bg-ink-100 px-2 py-0.5 font-num text-xs font-semibold text-ink-700">{{ supportTotal }}</span>
+          </div>
+          <div class="flex flex-wrap items-center gap-x-4 gap-y-1">
+            <router-link
+              v-if="supportLoaded && supportTotal > 0"
+              :to="{ path: '/console/support', query: { serviceOrderId: order.id } }"
+              class="inline-flex min-h-11 items-center text-sm font-semibold text-brand-700 hover:text-brand-800 hover:underline"
+            >
+              Mở danh sách hỗ trợ
+            </router-link>
+            <FhButton v-if="canCreateSupportCase" size="sm" variant="secondary" data-testid="order-support-create" @click="createCaseOpen = true">
+              Tạo hồ sơ
+            </FhButton>
+          </div>
+        </div>
+        <CreateSupportCaseDialog
+          v-if="canCreateSupportCase || createCaseOpen"
+          :open="createCaseOpen"
+          :order-id="order.id"
+          :order-summary="`${order.code} · ${displayStatus.label}`"
+          @close="createCaseOpen = false"
+          @created="onSupportCaseCreated"
+          @unavailable="createCaseUnavailable = true"
+          @notice="(text) => toast.error(text)"
+        />
+
+        <div v-if="supportReadFailed" role="alert" class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-warning-800" data-testid="order-support-load-error">
+          <span>Chưa tải được các hồ sơ của đơn này. Chưa thể kết luận đơn có hồ sơ hay không.</span>
+          <button type="button" class="min-h-11 cursor-pointer font-semibold text-brand-700 hover:underline focus-visible:ring-2 focus-visible:ring-brand-500" data-testid="order-support-retry" @click="retrySupportCases">Thử lại</button>
+        </div>
+        <p v-else-if="!supportLoaded" role="status" class="text-sm text-ink-600">Đang tải hồ sơ…</p>
+        <div v-else-if="orderSupportCases.length === 0" class="space-y-1 text-sm text-ink-700" data-testid="order-support-empty">
+          <p class="font-medium text-ink-900">Đơn này chưa có hồ sơ hỗ trợ.</p>
+          <p v-if="canCreateSupportCase">Khách hoặc thợ gọi báo vấn đề? Bấm Tạo hồ sơ để ghi nhận.</p>
+          <p v-else>Khách hàng hoặc kỹ thuật viên gửi yêu cầu từ đơn của họ; hồ sơ sẽ hiện tại đây.</p>
+        </div>
+        <template v-else>
+          <p v-if="partialSupport" class="text-sm text-ink-700" data-testid="order-support-preview">
+            Đang hiển thị {{ orderSupportCases.length }}/{{ supportTotal }} hồ sơ. Mở danh sách hỗ trợ để xem tất cả.
+          </p>
+        <ul class="divide-y divide-ink-100" data-testid="order-support-cases-panel">
+          <li
+            v-for="item in orderSupportCases"
+            :key="item.id"
+            class="flex flex-col gap-2 py-3 first:pt-1 last:pb-0 sm:flex-row sm:items-start sm:justify-between"
+          >
+            <div class="min-w-0 space-y-1">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="font-semibold text-sm text-ink-950">{{ supportCaseTitle(item) }}</span>
+                <FhStatusPill :status="item.status" :label="supportCaseStatusLabels[item.status]" />
+                <span
+                  v-if="item.isUrgent && (item.status === 'open' || item.status === 'in_review')"
+                  class="rounded-full border border-danger-200 bg-danger-50 px-2 py-0.5 text-[11px] font-medium text-danger-700"
+                >
+                  Cần xử lý ngay
+                </span>
+                <span
+                  v-if="item.holdCompletion"
+                  class="rounded-full bg-info-50 px-2 py-0.5 text-[11px] font-medium text-info-600"
+                >
+                  Đang giữ đơn
+                </span>
+              </div>
+              <p class="text-xs sm:text-sm text-ink-700 whitespace-pre-line">{{ item.reason }}</p>
+              <p v-if="item.resolutionReason" class="rounded-lg bg-ink-50 px-2.5 py-1.5 text-xs text-ink-700">
+                <span class="font-semibold">Kết quả xử lý:</span> {{ item.resolutionReason }}
+              </p>
+              <p class="font-num text-xs text-ink-500">
+                Gửi lúc {{ vnDateTimeString(item.createdAt) }}
+              </p>
+            </div>
+            <router-link
+              :to="`/console/support/${encodeURIComponent(item.id)}`"
+              class="inline-flex shrink-0 items-center self-start rounded-lg border border-brand-200 bg-brand-50/70 px-3 py-1.5 text-xs font-semibold text-brand-700 hover:bg-brand-100/80 transition-colors"
+            >
+              {{ isServiceManager && (item.status === 'open' || item.status === 'in_review') ? 'Mở hồ sơ' : 'Xem hồ sơ' }}
+            </router-link>
+          </li>
+        </ul>
+        </template>
+      </section>
 
       <OrderWarrantyLinks v-if="order" :order-id="order.id" base-path="/console/warranty" />
 
@@ -634,8 +990,12 @@ function scrollToAudit() {
                   <span class="rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-brand-700">
                     Kỹ thuật viên
                   </span>
-                  <span class="rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[11px] font-medium text-emerald-700 flex items-center gap-1">
-                    <ShieldCheck :size="11" aria-hidden="true" />
+                  <span
+                    data-testid="technician-verification"
+                    class="rounded-full border px-2 py-0.5 text-[11px] font-medium flex items-center gap-1"
+                    :class="details.technicianVerified ? 'bg-emerald-50 border-emerald-200 text-emerald-700' : 'bg-ink-50 border-ink-200 text-ink-600'"
+                  >
+                    <ShieldCheck v-if="details.technicianVerified" :size="11" aria-hidden="true" />
                     <span>{{ details.technicianVerificationText }}</span>
                   </span>
                 </div>
@@ -710,8 +1070,8 @@ function scrollToAudit() {
         <div
           v-if="cancelOpen"
           class="fixed inset-0 z-50 flex items-center justify-center bg-ink-950/45 p-4"
-          @click.self="cancelBusy || (cancelOpen = false)"
-          @keydown.esc="cancelBusy || (cancelOpen = false)"
+          @click.self="cancelBusy || closeCancel()"
+          @keydown="onCancelKeydown"
         >
           <section
             class="fh-modal-panel w-full max-w-lg space-y-4 rounded-2xl border border-ink-200 bg-white p-5 shadow-(--shadow-e3) sm:p-6"
@@ -722,8 +1082,11 @@ function scrollToAudit() {
           >
             <h2 id="order-cancel-title" class="text-base font-semibold text-ink-900">Huỷ đơn {{ order.code }}</h2>
             <p class="text-sm text-ink-600">Đơn sẽ kết thúc, kỹ thuật viên rời đơn. Huỷ bởi quản lý không trừ điểm uy tín của khách hay thợ.</p>
+            <p v-if="delayNoticeText" data-testid="order-cancel-delay-warning" class="rounded-lg border border-warning-200 bg-warning-50 px-3 py-2 text-sm text-warning-800">
+              {{ delayNoticeText }} Hãy liên hệ khách trước khi huỷ.
+            </p>
             <label class="flex flex-col gap-1.5 text-sm font-medium text-ink-700">Lý do huỷ (10–2.000 ký tự)
-              <textarea v-model="cancelReason" rows="3" maxlength="2000" :class="consoleTextarea" data-testid="order-cancel-reason" />
+              <textarea ref="cancelReasonInput" v-model="cancelReason" :disabled="cancelBusy" rows="3" maxlength="2000" :class="consoleTextarea" data-testid="order-cancel-reason" />
             </label>
             <label class="flex items-start gap-2.5 text-sm text-ink-700">
               <input
@@ -741,76 +1104,12 @@ function scrollToAudit() {
               <p v-if="cancelError" class="text-sm text-danger-700" role="alert">{{ cancelError }}</p>
             </Transition>
             <div class="flex justify-end gap-2 border-t border-ink-100 pt-3">
-              <FhButton variant="ghost" size="md" :disabled="cancelBusy" @click="cancelOpen = false">Quay lại</FhButton>
+              <FhButton variant="ghost" size="md" :disabled="cancelBusy" @click="closeCancel">Quay lại</FhButton>
               <FhButton variant="danger" size="md" :loading="cancelBusy" :disabled="cancelBusy" data-testid="order-cancel-confirm" @click="submitCancel">Huỷ đơn</FhButton>
             </div>
           </section>
         </div>
       </Transition>
-
-      <!-- Incident & Stopped Work Panels (Audits/Disputes) -->
-      <section
-        v-if="orderSupportCases.length > 0"
-        class="rounded-2xl border border-ink-200/90 bg-white p-5 shadow-(--shadow-e1) space-y-3"
-        data-testid="order-support-cases-panel"
-        aria-label="Khiếu nại, đổi thợ và yêu cầu hỗ trợ"
-      >
-        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-ink-100 pb-3">
-          <div class="flex items-center gap-2">
-            <AlertTriangle :size="18" class="text-warning-600 shrink-0" aria-hidden="true" />
-            <h2 class="text-base font-bold text-ink-950">Khiếu nại, đổi thợ &amp; báo cáo của đơn này</h2>
-            <span class="rounded-full bg-ink-100 px-2 py-0.5 font-num text-xs font-semibold text-ink-700">
-              {{ orderSupportCases.length }}
-            </span>
-          </div>
-          <router-link
-            :to="{ path: '/console/support', query: { serviceOrderId: order.id } }"
-            class="text-xs sm:text-sm font-semibold text-brand-700 hover:text-brand-800 hover:underline"
-          >
-            Mở danh sách hỗ trợ
-          </router-link>
-        </div>
-
-        <ul class="divide-y divide-ink-100">
-          <li
-            v-for="item in orderSupportCases"
-            :key="item.id"
-            class="flex flex-col gap-2 py-3 first:pt-1 last:pb-0 sm:flex-row sm:items-start sm:justify-between"
-          >
-            <div class="min-w-0 space-y-1">
-              <div class="flex flex-wrap items-center gap-2">
-                <span class="font-semibold text-sm text-ink-950">{{ supportCaseTitle(item) }}</span>
-                <FhStatusPill :status="item.status" :label="supportCaseStatusLabels[item.status]" />
-                <span
-                  v-if="item.isUrgent && (item.status === 'open' || item.status === 'in_review')"
-                  class="rounded-full border border-danger-200 bg-danger-50 px-2 py-0.5 text-[11px] font-medium text-danger-700"
-                >
-                  Cần xử lý ngay
-                </span>
-                <span
-                  v-if="item.holdCompletion"
-                  class="rounded-full bg-info-50 px-2 py-0.5 text-[11px] font-medium text-info-600"
-                >
-                  Đang giữ đơn
-                </span>
-              </div>
-              <p class="text-xs sm:text-sm text-ink-700 whitespace-pre-line">{{ item.reason }}</p>
-              <p v-if="item.resolutionReason" class="rounded-lg bg-ink-50 px-2.5 py-1.5 text-xs text-ink-700">
-                <span class="font-semibold">Kết quả xử lý:</span> {{ item.resolutionReason }}
-              </p>
-              <p class="font-num text-xs text-ink-500">
-                Gửi lúc {{ vnDateTimeString(item.createdAt) }}
-              </p>
-            </div>
-            <router-link
-              :to="`/console/support/${encodeURIComponent(item.id)}`"
-              class="inline-flex shrink-0 items-center self-start rounded-lg border border-brand-200 bg-brand-50/70 px-3 py-1.5 text-xs font-semibold text-brand-700 hover:bg-brand-100/80 transition-colors"
-            >
-              {{ isServiceManager ? 'Xem & xử lý' : 'Xem chi tiết' }}
-            </router-link>
-          </li>
-        </ul>
-      </section>
 
       <GroupStopIncidentsPanel :key="`group:${order.id}`" :order-id="order.id" :group-id="order.visitGroupId ?? null" />
       <div id="staff-finance-audit-panel">
@@ -867,7 +1166,7 @@ function scrollToAudit() {
                   <span>Mô tả sự cố</span>
                 </div>
                 <div class="min-w-0 flex-1 text-ink-900 leading-relaxed">
-                  {{ details.serviceProblem || 'Máy lạnh không làm lạnh, có hiện tượng chảy nước.' }}
+                  {{ details.serviceProblem.trim() || 'Chưa có thông tin' }}
                 </div>
               </div>
 
@@ -878,7 +1177,7 @@ function scrollToAudit() {
                   <span>Phạm vi công việc</span>
                 </div>
                 <div class="min-w-0 flex-1 text-ink-900 leading-relaxed">
-                  {{ details.workScope || 'Kiểm tra, vệ sinh và sửa chữa thiết bị theo phạm vi Booking.' }}
+                  {{ details.workScope.trim() || 'Chưa có thông tin' }}
                 </div>
               </div>
 
@@ -889,7 +1188,7 @@ function scrollToAudit() {
                   <span>Ghi chú khách hàng</span>
                 </div>
                 <div class="min-w-0 flex-1 text-ink-900 leading-relaxed">
-                  {{ details.specialNote || 'Khách mong muốn kỹ thuật viên đến đúng lịch hẹn và liên hệ trước khi qua.' }}
+                  {{ details.specialNote.trim() || 'Chưa có ghi chú' }}
                 </div>
               </div>
             </div>
@@ -945,12 +1244,17 @@ function scrollToAudit() {
                 <Camera :size="18" class="text-brand-600 shrink-0" aria-hidden="true" />
                 <h3>Bằng chứng tại hiện trường</h3>
               </div>
-              <span class="rounded-full bg-ink-100 px-2.5 py-0.5 font-num text-xs font-semibold text-ink-700">
+              <span v-if="photosState === 'ready'" class="rounded-full bg-ink-100 px-2.5 py-0.5 font-num text-xs font-semibold text-ink-700">
                 {{ fieldEvidenceCount }} ảnh
               </span>
             </div>
 
-            <dl class="grid gap-3 sm:grid-cols-3">
+            <p v-if="arrivalState === 'loading'" role="status" class="text-sm text-ink-600">Đang tải dữ liệu check-in…</p>
+            <p v-else-if="arrivalState === 'error'" role="alert" class="text-sm text-ink-700">
+              Chưa tải được dữ liệu check-in.
+              <button type="button" data-testid="retry-arrival-proof" class="ml-1 font-medium text-brand-700 hover:underline" @click="loadEvidence('arrival')">Thử lại</button>
+            </p>
+            <dl v-else class="grid gap-3 sm:grid-cols-3">
               <div class="rounded-xl border border-ink-100 bg-ink-25/70 px-3.5 py-3 space-y-1.5">
                 <dt class="flex items-center gap-1.5 text-xs font-medium text-ink-500">
                   <MapPin :size="14" class="text-ink-400 shrink-0" aria-hidden="true" />
@@ -1006,7 +1310,12 @@ function scrollToAudit() {
               </div>
             </dl>
 
-            <div class="space-y-4 pt-1">
+            <p v-if="photosState === 'loading'" role="status" class="text-sm text-ink-600">Đang tải ảnh hiện trường…</p>
+            <p v-else-if="photosState === 'error'" role="alert" class="text-sm text-ink-700">
+              Chưa tải được ảnh hiện trường.
+              <button type="button" data-testid="retry-order-evidence" class="ml-1 font-medium text-brand-700 hover:underline" @click="loadEvidence('photos')">Thử lại</button>
+            </p>
+            <div v-else class="space-y-4 pt-1">
               <div
                 v-for="group in [
                   { title: 'Ảnh khuôn mặt check-in', items: evidenceOf('checkin_face') },
@@ -1050,6 +1359,24 @@ function scrollToAudit() {
               </div>
             </div>
           </section>
+
+          <SmPartDeclarationsPanel
+            v-if="isAdminOrSm"
+            :order-id="order.id"
+            :access-token="authStore.token"
+            :session-key="staffSessionKey"
+            :can-read="canReadPartDeclarations"
+            :summary="order.partRecord"
+          />
+
+          <SmFinanceTracePanel
+            v-if="isAdminOrSm"
+            :order-id="order.id"
+            :access-token="authStore.token"
+            :session-key="staffSessionKey"
+            :can-read="canReadFinanceTrace"
+            :can-read-support="canReadSupportEvidence"
+          />
 
           <!-- Card: Báo giá & hạng mục thực hiện -->
           <div class="rounded-2xl border border-ink-100 bg-white p-5 sm:p-6 shadow-xs space-y-4">

@@ -9,7 +9,8 @@
 // TransformInterceptor wraps it again. This adapter tolerates exactly that
 // currently observed nested detail form locally and does not generalize into
 // a permissive fallback. Do not reuse this tolerance elsewhere.
-import apiClient from './client';
+import apiClient, { staffKycRequestConfig, type StaffKycRequestScope } from './client';
+import { readConsolePartRecordSummary, type ConsolePartRecordSummary } from './orders.api';
 
 export type ConsoleOrderStatus =
   | 'ACCEPTED'
@@ -67,8 +68,19 @@ export interface ConsoleOrderMedia {
   sizeBytes: number | null;
 }
 
+/** The current technician's late notice. `waitUntil` exists only once the customer agreed to wait. */
+export interface ConsoleDelayNotice {
+  minutes: number;
+  decision: string | null;
+  waitUntil: string | null;
+}
+
 export interface ConsoleOrderContext {
+  delayNotice?: ConsoleDelayNotice | null;
+  partRecord?: ConsolePartRecordSummary;
   visitGroupId?: string | null;
+  /** Current assignment; null when nobody holds the order, absent when the server did not say. */
+  activeAssignmentId?: string | null;
   id: string;
   code: string;
   bookingId: string;
@@ -262,8 +274,12 @@ function normalizeMediaItem(payload: unknown): ConsoleOrderMedia | null {
 
 function normalizeConsoleOrderContext(payload: unknown): ConsoleOrderContext {
   if (!isRecord(payload)) invalid('Backend returned an invalid service order response.');
+  const partRecord = readConsolePartRecordSummary(payload);
   const context: ConsoleOrderContext = {
+    ...(partRecord ? { partRecord } : {}),
     ...(payload.visitGroupId === null || typeof payload.visitGroupId === 'string' ? { visitGroupId: payload.visitGroupId } : {}),
+    ...(payload.activeAssignmentId === null || (typeof payload.activeAssignmentId === 'string' && payload.activeAssignmentId.trim())
+      ? { activeAssignmentId: payload.activeAssignmentId as string | null } : {}),
     id: requiredString(payload.id, 'Backend returned an invalid service order response.'),
     code: requiredString(payload.code, 'Backend returned an invalid service order response.'),
     bookingId: requiredString(payload.bookingId, 'Backend returned an invalid service order response.'),
@@ -276,6 +292,17 @@ function normalizeConsoleOrderContext(payload: unknown): ConsoleOrderContext {
     createdAt: optionalDateTime(payload.createdAt),
     updatedAt: optionalDateTime(payload.updatedAt),
   };
+  if (isRecord(payload.delayNotice)) {
+    const minutes = Number(payload.delayNotice.minutes);
+    const waitUntil = optionalDateTime(payload.delayNotice.waitUntil);
+    if (Number.isFinite(minutes) && minutes > 0) {
+      context.delayNotice = {
+        minutes,
+        decision: normalizeNullableString(payload.delayNotice.decision) ?? null,
+        waitUntil: waitUntil && Number.isFinite(Date.parse(waitUntil)) ? waitUntil : null,
+      };
+    }
+  }
   const timeline = normalizeTimeline(payload.timeline);
   if (timeline !== undefined) context.timeline = timeline;
   if (payload.arrivalVerified === true) context.arrivalVerified = true;
@@ -367,9 +394,12 @@ function unwrapDetailEnvelope(payload: unknown): unknown {
 }
 
 export const consoleOrderContextApi = {
-  async getConsoleOrderContext(orderId: string): Promise<ConsoleOrderContext> {
+  async getConsoleOrderContext(orderId: string, scope?: StaffKycRequestScope): Promise<ConsoleOrderContext> {
     const id = requiredString(orderId, 'A service order id is required.');
-    const response = await apiClient.get<unknown>(`/service-orders/${encodeURIComponent(id)}`);
+    const path = `/service-orders/${encodeURIComponent(id)}`;
+    const response = scope
+      ? await apiClient.get<unknown>(path, staffKycRequestConfig(scope))
+      : await apiClient.get<unknown>(path);
     return normalizeConsoleOrderContext(unwrapDetailEnvelope(response.data));
   },
 };

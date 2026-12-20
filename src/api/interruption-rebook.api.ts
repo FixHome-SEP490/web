@@ -138,6 +138,22 @@ function normalizeRawDraft(value: unknown, anchor: string): Omit<InterruptionDra
 }
 
 export const interruptionRebookApi = {
+  /**
+   * B03: whether the server has an interruption draft for this booking now (the ordinary rebook refused it). Only the
+   * server's answer counts: 403/404 mean no draft, any other failure is passed on.
+   */
+  async hasDraft(anchor: string): Promise<boolean> {
+    if (!asId(anchor)) return false;
+    try {
+      const response = await apiClient.get<unknown>('/bookings/' + encodeURIComponent(anchor) + '/interruption-draft');
+      const raw = unwrap(response.data);
+      return isRecord(raw) && isRecord(raw.confirmation) && raw.confirmation.available === true;
+    } catch (error) {
+      const status = getHttpStatus(error);
+      if (status === 403 || status === 404) return false;
+      throw error;
+    }
+  },
   /** Read-only server proof: consumed source bookings are omitted from the draft.
    * A consumed anchor is denied, so try the other stopped machines in this visit.
    * Network or malformed responses are never treated as valid/empty source lists.
@@ -192,11 +208,15 @@ export const interruptionRebookApi = {
           const orderStatus = String(order.status).toUpperCase();
           if (booking.status === 'CANCELLED' && orderStatus === 'CANCELLED') {
             // Manager-close source: the old booking/order are closed and the case carries the resolution.
+            // B03 (Backend 41d1b22): the customer accepted a rebook proposal; that case stays open until the manager
+            // closes it, and may be of any type with or without a booking of its own.
+            const consented = sourceCase.status === 'in_review' && sourceCase.rebookProposal?.status === 'ACCEPTED'
+              && (sourceCase.bookingId === null || sourceCase.bookingId === item.sourceBookingId);
             const supportedCaseType = sourceCase.caseType === 'mid_job_interruption' || sourceCase.caseType === 'technician_replacement';
             const caseBookingMatches = sourceCase.bookingId === item.sourceBookingId
               || (sourceCase.bookingId === null && sourceCase.caseType === 'technician_replacement');
-            if (!caseBookingMatches || !supportedCaseType
-              || sourceCase.status !== 'resolved' || sourceCase.resolutionCode !== 'interrupted_for_rebook') throw invalid();
+            if (!consented && (!caseBookingMatches || !supportedCaseType
+              || sourceCase.status !== 'resolved' || sourceCase.resolutionCode !== 'interrupted_for_rebook')) throw invalid();
             kinds.push('cancelled');
           } else if (booking.status === 'MATCHED' && ['EN_ROUTE', 'UNDER_REPAIR'].includes(orderStatus)) {
             // T2 onsite source: the old order is still active. The server re-verifies the T1 receipt and

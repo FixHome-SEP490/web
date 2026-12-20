@@ -196,6 +196,22 @@ describe('interruptionRebookApi', () => {
     await expect(interruptionRebookApi.readDraft(ids.booking, 'customer')).rejects.toThrow();
   });
 
+  it.each([null, ids.booking])('B03: accepts an open case whose rebook proposal the customer accepted (bookingId %s)', async bookingId => {
+    mocks.getMine.mockResolvedValueOnce({ id: ids.case, bookingId, serviceOrderId: ids.order, caseType: 'quality', status: 'in_review',
+      resolutionCode: null, rebookProposal: { status: 'ACCEPTED' } });
+    await expect(interruptionRebookApi.readDraft(ids.booking, 'customer')).resolves.toMatchObject({ sourceKind: 'cancelled', items: [{ sourceCaseId: ids.case }] });
+  });
+
+  it.each([
+    { status: 'in_review', rebookProposal: { status: 'PENDING' } },
+    { status: 'in_review', rebookProposal: null },
+    { status: 'open', rebookProposal: { status: 'ACCEPTED' } },
+    { status: 'in_review', rebookProposal: { status: 'ACCEPTED' }, bookingId: ids.second },
+  ])('B03: rejects an open case without an accepted proposal for this booking: %o', async sourceCase => {
+    mocks.getMine.mockResolvedValueOnce({ id: ids.case, bookingId: ids.booking, serviceOrderId: ids.order, caseType: 'quality', resolutionCode: null, ...sourceCase });
+    await expect(interruptionRebookApi.readDraft(ids.booking, 'customer')).rejects.toThrow();
+  });
+
   it('rejects an unrelated case type even when its status and resolution code look terminal', async () => {
     mocks.getMine.mockResolvedValueOnce({ id: ids.case, bookingId: ids.booking, serviceOrderId: ids.order, caseType: 'quality', status: 'resolved', resolutionCode: 'interrupted_for_rebook' });
     await expect(interruptionRebookApi.readDraft(ids.booking, 'customer')).rejects.toThrow();
