@@ -58,7 +58,11 @@ describe('B1 open a case from an order', () => {
 
   it('refuses a short reason or a type with its own workflow before calling', async () => {
     await expect(supportCasesApi.openFromOrder({ ...payload, reason: 'ngắn' })).rejects.toBeInstanceOf(SupportCaseContractError);
-    await expect(supportCasesApi.openFromOrder({ ...payload, caseType: 'technician_replacement' as never })).rejects.toBeInstanceOf(SupportCaseContractError);
+    // FINAL 19/12 (Backend hoang_sm_r2 MANAGER_OPENABLE_CASE_TYPES): technician_replacement is now openable from an
+    // order; the types with their own workflow still are not.
+    for (const caseType of ['mid_job_interruption', 'technician_delay', 'cash_non_response', 'cash_mismatch', 'matching_exhausted']) {
+      await expect(supportCasesApi.openFromOrder({ ...payload, caseType: caseType as never })).rejects.toBeInstanceOf(SupportCaseContractError);
+    }
     expect(apiClientMock.post).not.toHaveBeenCalled();
   });
 });

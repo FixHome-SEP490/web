@@ -20,7 +20,7 @@ import { vnDateTimeString, vnDayKey } from '../../utils/vn-time';
 import { SLOT_SHORT, sessionDayLabel, sessionLabel, type BookingSlot, type SessionOption } from '../../utils/booking-session';
 
 const route = useRoute();
-const focusedSupportCaseId = computed(() => readSupportCaseIdQuery(route.query.supportCaseId));
+const focusedSupportCaseId = computed(() => readSupportCaseIdQuery(route?.query?.supportCaseId));
 const showRebook = ref(false);
 // Set by "Đặt lại thợ" when the same technician was invited.
 const rebookedNotice = computed(() => route.query?.rebooked === 'invited'

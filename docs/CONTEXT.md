@@ -1,6 +1,6 @@
 # Context repo web — FixHome
 
-> Cập nhật lần cuối: 2026-12-20 21:21 (UTC+7) · Người cập nhật (git): hoangtruong01 · Nhánh: hoang_sm_ux
+> Cập nhật lần cuối: 2026-12-20 23:45 (UTC+7) · Người cập nhật (git): hoangtruong01 · Nhánh: hoang_sm_ux
 ## 0. Quy tắc cập nhật file này (bắt buộc)
 
 File này là nguồn ngữ cảnh chung của repo cho cả dev lẫn AI agent. Đọc trước khi làm bất kỳ việc gì trong repo. Bốn repo `ai-service`, `backend`, `web`, `mobile` dùng chung một bộ quy tắc này; test `tests/context-doc.spec.ts` kiểm tra định dạng mỗi lần chạy `npm test` và trong CI, sai quy tắc là CI đỏ.
@@ -636,6 +636,7 @@ Console Service Manager: hàng đợi matching và màn hồ sơ/đơn giữ ph�
 - Rủi ro còn mở, quyền trả kết quả của Admin (D02, giữ nguyên theo quyết định 18/12): Web ẩn/hiện form trả kết quả theo vai ADMIN, không theo đúng grant (`hasPermission` của `auth.store.ts` luôn đúng với ADMIN). Nếu sau này thu hồi `support:admin_respond` khỏi một Admin cụ thể, form vẫn hiện nhưng server trả 403 và form báo "không có quyền".
 ## 9. Nhật ký cập nhật context
 
+- 2026-12-20 23:45 (UTC+7) | hoangtruong01 | hoang_sm_ux | Làm xanh CI Web: sửa BookingDetailPage thiếu query, cập nhật test theo FINAL, gate lint/typecheck/test 3081/build PASS; Web cần BE hoang_sm_r2.
 - 2026-12-20 21:21 (UTC+7) | hoangtruong01 | hoang_sm_ux | Cập nhật code SM F01–F08, hợp đồng event/capability và giới hạn kiểm chứng theo chỉ thị không chạy test, không deploy.
 - 2026-12-18 23:40 (UTC+7) | hoangtruong01 | hoang_sm_ux | Ghi rủi ro còn mở: form trả kết quả của Admin hiện theo vai ADMIN, không theo đúng grant support:admin_respond.
 - 2026-12-18 23:39 (UTC+7) | hoangtruong01 | hoang_sm_ux | Ghi lát Web D02 (Admin trả kết quả, SM chốt) và giới hạn hasPermission của vai ADMIN.
@@ -675,4 +676,3 @@ Console Service Manager: hàng đợi matching và màn hồ sơ/đơn giữ ph�
 - 2026-12-13 02:23 (UTC+7) | Nguyen Hoai Anh | fixhome-sm-r6-support-web | Tìm bảo hành trước phân trang, giới hạn quyết định theo quyền và giữ chứng từ theo phiên SM.
 - 2026-12-13 02:02 (UTC+7) | Nguyen Hoai Anh | fixhome-sm-r5-orders-web | Thêm đối chiếu tài chính và chứng từ linh kiện theo đơn cho SM/Admin.
 - 2026-12-12 21:11 (UTC+7) | Nguyen Hoai Anh | fixhome-sm-r5-orders-web | Gắn bảng SM vào API lọc đơn và đồng bộ bộ lọc, trang với URL.
-- 2026-12-12 16:31 (UTC+7) | Nguyen Hoai Anh | fixhome-sm-r4-matching-web | Thêm hàng đợi điều phối chỉ đọc, chi tiết lời mời và liên kết Dashboard cho SM.
