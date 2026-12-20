@@ -125,6 +125,7 @@ export function isResponseOverdue(
  */
 /** B1: case types a manager may open from an order, in the manager's words. */
 export const MANAGER_CASE_TYPE_LABELS: Record<ManagerOpenableCaseType, string> = {
+  technician_replacement: 'Yêu cầu đổi kỹ thuật viên',
   arrival_abnormal: 'Thợ đến không đúng hẹn',
   cancellation_review: 'Xem lại việc huỷ đơn',
   parts_dispute: 'Tranh chấp linh kiện',

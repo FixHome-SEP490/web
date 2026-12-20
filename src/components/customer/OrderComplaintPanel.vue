@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onScopeDispose, ref, watch } from 'vue';
 import { getActivePinia } from 'pinia';
 import { useAuthStore } from '../../stores/auth';
 import { RouterLink } from 'vue-router';
@@ -17,6 +17,7 @@ import {
 } from '../../api/support-cases.api';
 import { supportCaseStatusLabels, getSupportErrorMessage, supportCaseRef } from '../../pages/console/support-cases.utils';
 import { getHttpStatus } from '../../api/client';
+import { useSupportCaseRefresh } from '../../composables/useSupportCaseRefresh';
 import { useSupportCommand } from '../../composables/useSupportCommand';
 import { useEvidencePhotos } from '../../composables/useEvidencePhotos';
 import { formatDateTimeVN } from '../../utils/formatters';
@@ -29,7 +30,9 @@ import {
 
 const props = withDefaults(
   defineProps<{
-    orderId: string;
+    orderId?: string;
+    /** Booking-only notification: read just the pinned case, never treat a booking as an order. */
+    bookingId?: string;
     orderStatus: string;
     completedAt?: string | null;
     role?: ComplaintRole;
@@ -40,7 +43,7 @@ const props = withDefaults(
     inline?: boolean;
     /** A04: the case a link or receipt points to (`?supportCaseId=`). Read on its own, never picked from the list. */
     focusCaseId?: string | null;
-    /** A06: the order is in the technician's history: past cases stay readable, nothing new can be sent from here. */
+    /** A06: the order is in the technician's history: past cases stay readable; follow-up is controlled separately by the server capability. */
     readOnly?: boolean;
   }>(),
   { role: 'customer', completedAt: null, inline: false, focusCaseId: null, readOnly: false },
@@ -108,8 +111,10 @@ const typeSelect = ref<HTMLSelectElement | null>(null);
 
 // A05: each read belongs to one account + order + linked case + side. A reply for another one is dropped,
 // and its `finally` does not turn off the spinner of the current read.
-const viewKey = computed(() => [auth?.user?.id ?? '', props.role, props.orderId, props.focusCaseId ?? ''].join('|'));
+const viewKey = computed(() => [auth?.user?.id ?? '', auth?.token ?? '', auth?.userRole ?? '', [...(auth?.permissions ?? [])].sort().join(','), props.role, props.orderId, props.bookingId, props.focusCaseId ?? ''].join('|'));
 let generation = 0;
+let readGeneration = 0;
+onScopeDispose(() => { ++generation; ++readGeneration; });
 /** The case to keep on the card: the receipt first, else the linked case. */
 const pinnedCaseId = computed(() => receiptCaseId.value ?? props.focusCaseId ?? null);
 
@@ -119,7 +124,12 @@ const typeOptions = computed(() =>
     label: complaintTypeLabel(value, props.role),
   })),
 );
-const canComplain = computed(() => !props.readOnly && typeOptions.value.length > 0);
+const canComplain = computed(() => !!props.orderId && !props.readOnly && typeOptions.value.length > 0);
+// Follow-up has no completion-window limit; authorization is the parent case's server capability.
+const followUpOptions = computed(() => (props.bookingId && !props.orderId
+  ? (props.role === 'customer' ? ['matching_exhausted', 'other'] as SupportCaseType[] : [] as SupportCaseType[])
+  : allowedComplaintTypes(props.orderStatus, null, new Date(), props.role))
+  .map(value => ({ value, label: complaintTypeLabel(value, props.role) })));
 /** A sent request whose receipt could not be read again blocks a second send until it is read. */
 const intakeBlocked = computed(() => !!receiptCaseId.value && pinnedReadFailed.value);
 const canMarkUrgent = computed(() => ACTIVE_ORDER_STATUSES.includes(props.orderStatus.toUpperCase()));
@@ -136,13 +146,14 @@ function progressLabel(item: MySupportCase): string {
 }
 
 async function loadCases() {
-  const gen = ++generation;
+  const gen = ++readGeneration;
+  const epoch = generation;
   const pinned = pinnedCaseId.value;
   loading.value = true;
   loadError.value = '';
   try {
-    const result = await supportCasesApi.listMine({ serviceOrderId: props.orderId, limit: 20 });
-    if (gen !== generation) return;
+    const result = props.orderId ? await supportCasesApi.listMine({ serviceOrderId: props.orderId, limit: 20 }) : { data: [] as MySupportCase[] };
+    if (gen !== readGeneration || epoch !== generation) return;
     let list = result.data;
     if (pinned) {
       // The pinned case may sit past the first 20 rows: read it by id instead of taking the first one.
@@ -150,12 +161,12 @@ async function loadCases() {
       if (!exact) {
         try {
           exact = await supportCasesApi.getMine(pinned);
-          if (gen !== generation) return;
-          if (exact.id !== pinned || (exact.serviceOrderId && exact.serviceOrderId !== props.orderId)) exact = null;
+          if (gen !== readGeneration || epoch !== generation) return;
+          if (exact.id !== pinned || (props.orderId ? exact.serviceOrderId !== props.orderId : exact.bookingId !== props.bookingId)) exact = null;
           if (!exact) focusUnavailable.value = pinned !== receiptCaseId.value;
           pinnedReadFailed.value = !exact && pinned === receiptCaseId.value;
         } catch (reason) {
-          if (gen !== generation) return;
+          if (gen !== readGeneration || epoch !== generation) return;
           const status = getHttpStatus(reason);
           if (pinned === receiptCaseId.value || !(status === 403 || status === 404)) pinnedReadFailed.value = true;
           else focusUnavailable.value = true;
@@ -172,11 +183,12 @@ async function loadCases() {
     }
     cases.value = list;
   } catch (reason) {
-    if (gen !== generation) return;
+    if (gen !== readGeneration || epoch !== generation) return;
+    if ([401, 403, 404].includes(getHttpStatus(reason) ?? 0)) cases.value = [];
     loadError.value = getSupportErrorMessage(reason, copy.value.loadError);
     if (pinned && pinned === receiptCaseId.value) pinnedReadFailed.value = true;
   } finally {
-    if (gen === generation) loading.value = false;
+    if (gen === readGeneration && epoch === generation) loading.value = false;
   }
 }
 
@@ -188,10 +200,10 @@ const followUpReason = ref('');
 const followUpError = ref('');
 
 function openFollowUp(item: MySupportCase) {
-  if (props.readOnly || !item.canFollowUp || !typeOptions.value.length) return;
+  if (!item.canFollowUp || isOpenCase(item)) return;
   followUp.reset();
   followUpFor.value = item.id;
-  followUpType.value = typeOptions.value[0]?.value ?? '';
+  followUpType.value = followUpOptions.value[0]?.value ?? '';
   followUpReason.value = '';
   followUpError.value = '';
 }
@@ -206,8 +218,13 @@ async function submitFollowUp() {
   const parentId = followUpFor.value;
   const type = followUpType.value;
   const text = followUpReason.value.trim();
-  if (!parentId || followUp.busy.value) return;
-  if (!type) {
+  if (!parentId || followUp.busy.value || loadError.value) return;
+  const parent = cases.value.find(item => item.id === parentId);
+  if (!parent?.canFollowUp || isOpenCase(parent)) {
+    followUpError.value = 'Hồ sơ chưa cho phép gửi yêu cầu tiếp nối. Vui lòng tải lại.';
+    return;
+  }
+  if (!type || !followUpOptions.value.some(option => option.value === type)) {
     followUpError.value = 'Vui lòng chọn loại vấn đề.';
     return;
   }
@@ -266,6 +283,8 @@ async function submitFollowUp() {
 /** Everything shown for the previous order, case or account goes before the next read starts. */
 function resetView() {
   ++generation;
+  ++readGeneration;
+  submitting.value = false;
   cases.value = [];
   loadError.value = '';
   notice.value = null;
@@ -310,6 +329,7 @@ function closeForm() {
 }
 
 async function submit() {
+  if (!canComplain.value || intakeBlocked.value || loadError.value) return;
   if (submitting.value || evidence.uploading.value) return;
   const trimmed = reason.value.trim();
   if (!caseType.value) {
@@ -322,8 +342,8 @@ async function submit() {
   }
   submitting.value = true;
   formError.value = '';
+  const gen = generation;
   try {
-    const gen = generation;
     const created = await supportCasesApi.createCase({
       caseType: caseType.value,
       reason: trimmed,
@@ -338,12 +358,13 @@ async function submit() {
     notice.value = { type: 'success', text: copy.value.sent };
     await loadCases();
   } catch (reason) {
+    if (gen !== generation) return;
     formError.value = getSupportErrorMessage(reason, 'Chưa xác nhận được kết quả. Vui lòng kiểm tra danh sách khiếu nại trước khi gửi lại.');
     // No answer or a server error: the request may have been saved. Read the list again before another send.
     const status = getHttpStatus(reason);
     if (!status || status >= 500) void loadCases();
   } finally {
-    submitting.value = false;
+    if (gen === generation) submitting.value = false;
   }
 }
 
@@ -357,6 +378,28 @@ function onProposalAnswered(row: MySupportCase, kind: 'accepted' | 'declined') {
   void loadCases();
 }
 
+useSupportCaseRefresh({
+  scope: viewKey,
+  enabled: computed(() => !loading.value && !submitting.value && !followUp.busy.value),
+  accepts: id => id === pinnedCaseId.value || cases.value.some(item => item.id === id),
+  refresh: async ids => {
+    if (!ids) { await loadCases(); return; }
+    const epoch = generation;
+    for (const id of ids) {
+      try {
+        const item = await supportCasesApi.getMine(id);
+        if (epoch !== generation) return;
+        if (item.id !== id || (props.orderId ? item.serviceOrderId !== props.orderId : item.bookingId !== props.bookingId)) continue;
+        cases.value = cases.value.map(old => old.id === id ? item : old);
+      } catch (failure) {
+        if (epoch !== generation) return;
+        if ([401, 403, 404].includes(getHttpStatus(failure) ?? 0)) cases.value = cases.value.filter(item => item.id !== id);
+        else cases.value = cases.value.map(item => item.id === id ? { ...item, canFollowUp: false } : item);
+        loadError.value = 'Chưa cập nhật được tiến độ hỗ trợ. Vui lòng tải lại.';
+      }
+    }
+  },
+});
 defineExpose({ openForm, reload: loadCases, showReceipt });
 
 onMounted(loadCases);
@@ -419,7 +462,7 @@ watch(viewKey, () => {
             Quản lý dịch vụ dự kiến phản hồi trước {{ formatDateTimeVN(item.respondBy) }}
           </p>
           <CustomerRebookProposalCard
-            v-if="role === 'customer' && !readOnly && item.nextStep === 'CONFIRM_PROPOSAL'"
+            v-if="role === 'customer' && !readOnly && !loadError && item.nextStep === 'CONFIRM_PROPOSAL'"
             :item="item"
             @updated="onProposalAnswered"
             @conflict="loadCases"
@@ -432,7 +475,7 @@ watch(viewKey, () => {
           >
             Xem đơn sửa chữa mới
           </RouterLink>
-          <div v-if="item.nextStep === 'CONFIRM_REBOOK' && $slots.rebook" class="pt-1" data-testid="support-case-rebook">
+          <div v-if="!loadError && item.nextStep === 'CONFIRM_REBOOK' && $slots.rebook" class="pt-1" data-testid="support-case-rebook">
             <slot name="rebook" />
           </div>
           <p v-if="!isOpenCase(item) && item.resolutionReason" class="text-xs text-ink-800 bg-ink-50 p-2 rounded-[var(--radius-sm)]">
@@ -440,7 +483,7 @@ watch(viewKey, () => {
           </p>
           <p v-if="item.parentCaseId" class="text-xs text-ink-600" data-testid="support-case-parent">Tiếp nối yêu cầu {{ supportCaseRef(item.parentCaseId) }}</p>
           <FhButton
-            v-if="!readOnly && item.canFollowUp && !isOpenCase(item) && typeOptions.length && followUpFor !== item.id"
+            v-if="!loadError && item.canFollowUp && !isOpenCase(item) && followUpOptions.length && followUpFor !== item.id"
             variant="secondary" size="sm" data-testid="support-follow-up-open" @click="openFollowUp(item)"
           >
             Gửi yêu cầu tiếp nối
@@ -451,7 +494,7 @@ watch(viewKey, () => {
             <label class="block space-y-1 text-xs font-medium text-ink-700">Loại vấn đề
               <select v-model="followUpType" :disabled="followUp.busy.value" data-testid="support-follow-up-type"
                 class="w-full h-[44px] px-3 bg-white border border-ink-300 rounded-[var(--radius-sm)] text-sm">
-                <option v-for="option in typeOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+                <option v-for="option in followUpOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
               </select>
             </label>
             <label class="block space-y-1 text-xs font-medium text-ink-700">Mô tả vấn đề (10–2.000 ký tự)

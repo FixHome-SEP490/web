@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useSupportCaseRefresh } from '../../composables/useSupportCaseRefresh';
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { RotateCcw, Search } from 'lucide-vue-next';
 import { FhButton, FhStatusPill } from '../../components';
@@ -172,6 +173,8 @@ function requestReload() {
 
 // Another account, role or permission set must never see the rows read for the previous one.
 const principal = computed(() => [auth.user?.id, auth.token, auth.userRole, [...(auth.permissions ?? [])].sort().join(',')].join('|'));
+useSupportCaseRefresh({ scope: principal, enabled: computed(() => !loading.value && !!auth.user && auth.hasPermission('support:read_all')),
+  accepts: () => true, refresh: () => loadCases() });
 watch(principal, () => {
   ++latestRequest;
   cases.value = [];
@@ -317,6 +320,7 @@ watch(
           <span class="font-medium text-ink-900">{{ displayCaseTypeLabel(row) }}</span>
           <span class="mt-0.5 block text-xs"><SupportCaseCode :case-id="row.id" label="Mã yêu cầu" /></span>
           <span class="mt-1 line-clamp-2 max-w-96 text-xs text-ink-700 [overflow-wrap:anywhere]" :title="row.description || row.reason">{{ row.reason }}</span>
+          <span v-if="row.unreadMessageCount" class="mt-1 block text-xs font-medium text-brand-700">Có tin mới{{ !row.assignedManagerId ? ' · Chưa có người nhận' : '' }}</span>
           <span v-if="row.contactSource" class="mt-1 block text-xs text-ink-600" data-testid="support-row-contact-source">Nguồn: {{ CONTACT_SOURCE_LABELS[row.contactSource] }}</span>
           <!-- Below md the waiting column is hidden: who holds the case and who it waits for stay on the row. -->
           <span class="mt-1 block text-xs text-ink-700 md:hidden" data-testid="support-row-waiting-compact">{{ supportOwnerLabel(row, auth.user?.id) }} · {{ supportWaitingLabel(row, auth.user?.id) }}</span>
@@ -351,7 +355,7 @@ watch(
             <FhStatusPill :status="row.status" :label="supportCaseStatusLabels[row.status]" />
             <span v-if="row.isUrgent && (row.status === 'open' || row.status === 'in_review')" class="rounded-full border border-danger-200 bg-danger-50 px-2 py-0.5 text-xs font-medium text-danger-700">Cần xử lý ngay</span>
             <span v-if="isResponseOverdue(row.status, row.respondBy)" class="rounded-full border border-warning-200 bg-warning-50 px-2 py-0.5 text-xs font-medium text-warning-800">Quá hạn phản hồi</span>
-            <span v-if="row.holdCompletion" class="rounded-full bg-info-50 px-2 py-0.5 text-xs font-medium text-info-600">Đang giữ đơn</span>
+            <span v-if="row.holdCompletion" class="rounded-full bg-info-50 px-2 py-0.5 text-xs font-medium text-info-600">Tạm giữ bước hoàn tất</span>
             <span v-if="row.resolutionCode || row.resolutionExecutionKind" class="text-xs text-ink-600">{{ supportExecutionLabel(row) }}</span>
           </div>
         </template>

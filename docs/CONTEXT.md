@@ -1,6 +1,6 @@
 # Context repo web — FixHome
 
-> Cập nhật lần cuối: 2026-12-18 23:40 (UTC+7) · Người cập nhật (git): hoangtruong01 · Nhánh: hoang_sm_ux
+> Cập nhật lần cuối: 2026-12-20 21:21 (UTC+7) · Người cập nhật (git): hoangtruong01 · Nhánh: hoang_sm_ux
 ## 0. Quy tắc cập nhật file này (bắt buộc)
 
 File này là nguồn ngữ cảnh chung của repo cho cả dev lẫn AI agent. Đọc trước khi làm bất kỳ việc gì trong repo. Bốn repo `ai-service`, `backend`, `web`, `mobile` dùng chung một bộ quy tắc này; test `tests/context-doc.spec.ts` kiểm tra định dạng mỗi lần chạy `npm test` và trong CI, sai quy tắc là CI đỏ.
@@ -82,6 +82,8 @@ Ba điều không đổi giữa các repo:
 
 Luật nghiệp vụ gốc nằm ở tài liệu dự án (bản chính thức của nhóm). Mâu thuẫn giữa code và tài liệu thì ghi vào mục 8 và hỏi PO, không tự quyết.
 ## 3. Trạng thái hiện tại
+
+- SM F01–F08 (code-only, 20/12/2026): intake có Yêu cầu đổi kỹ thuật viên; ưu tiên phương án consent, không hiện legacy song song. Chốt đặt lại theo capability/kết quả thật; chốt sau Admin dùng no_action và nội dung public, gỡ giữ là thao tác riêng của owner. Card giữ link đơn mới khi terminal; follow-up theo canFollowUp độc lập readOnly của đơn và cửa sổ khiếu nại thường. Notification booking-only ghim đúng case trong BookingDetailPage bằng OrderComplaintPanel, không giả mã đơn. Chat có scope epoch, foreground read, dedup unread, reconcile POST mất phản hồi và single-flight; không thay chat booking. Chưa thực thi kiểm thử; xem HANDOFF.md.
 - Route guard /tech kiểm tra onboardingStatus=approved; lỗi API về onboarding, giữ đường onboarding và lịch trụ sở. Không đổi Customer/SM/Admin hoặc giao diện. Thiết bị thật và E2E liên thông CHƯA KIỂM CHỨNG.
 
 - R5-51 dùng lọc dịch vụ và khoảng ngày theo giờ Việt Nam trên bảng đơn. Bộ lọc, trang và tổng số dùng kết quả máy chủ. Danh mục dịch vụ lấy từ API và CSV xuất trang hiện tại. R5-52 thêm đối chiếu tài chính và hồ sơ linh kiện chỉ đọc trong chi tiết đơn. Hai khối tải khi mở, dọn dữ liệu khi mất quyền hoặc đổi phiên. R6 tìm trong toàn bộ hàng đợi bảo hành, ràng buộc phiên khi xem bằng chứng và dùng quyền tác vụ hiện hành để hiện nút duyệt hoặc Boost.
@@ -469,6 +471,8 @@ Lịch kiểm tra và tự duyệt bảo hành (PO 07/11/2026, Backend `dev`): m
 
 Role trong web là enum viết hoa `UserRole`; `auth.store` đổi role viết thường của `backend` sang viết hoa.
 ## 5. Hợp đồng với repo khác
+
+- SM F01–F08: queue staff có unreadMessageCount (tính batch theo người đọc); workbench thêm canCloseAfterAdmin, thiếu field nghĩa là không cấp action. Event /chat support-case:updated chỉ { caseId, version, at }, nguồn PostgreSQL NOTIFY sau commit; participant theo chủ case (không phát ca technician_delay), staff active có support:read_all theo RBAC hiện có. Web gộp event, đọc lại đúng case/card ghim; focus/reconnect đọc bù. Migration 1798600000000-SupportCaseChangeNotify chưa chạy, không đổi env/dependency/port. Consumer Mobile/docs repo chưa cập nhật trong scope này: NOT VERIFIED.
 - Phí kiểm tra (Backend nhánh `feat/inspection-fee`, CHƯA KIỂM CHỨNG runtime): `GET /inspection-fee/policy` trả `{enabled, amountVnd, policyVersion}`; `POST /bookings`, `POST /visit-groups` và `POST /booking-drafts/:id/submit` nhận `inspectionFeeConsent {policyVersion}` khi phí bật và có máy cần báo giá (422 `INSPECTION_FEE_CONSENT_REQUIRED`, 409 `INSPECTION_FEE_POLICY_CHANGED`, `details.policy`); `GET /bookings/:id` trả `inspectionFeeTerms` đã chốt; `POST /quotations/:id/decision` nhận `inspectionFeeAcknowledged` (422 `INSPECTION_FEE_ACK_REQUIRED` `{amountVnd, policyVersion}`); hóa đơn có `kind: REPAIR|INSPECTION`; `GET /visit-groups/:id/checkout` có `inspectionFee {status, amountVnd, serviceOrderId, invoiceId}` và `devices[].charge`; tóm tắt lịch sử của thợ có `inspectionVisitGroupId` chỉ cho thợ báo giá khi phí của lượt đang cần thu; `GET /finance/cash-intents/SOLO/:id` từ chối thợ không còn phân công. Web: bước Kiểm tra lần cuối chỉ hiện khối đồng ý khi policy bật hoặc khi máy chủ trả 422/409, đọc policy lỗi không chặn gửi (`utils/inspection-fee.ts`); từ chối báo giá dùng `FhConfirmDialog`, đơn lẻ hiện ô xác nhận phí theo `inspectionFeeTerms`, lượt hiện ô sau 422; đơn hủy có thẻ Hóa đơn phí kiểm tra (không ưu đãi), lượt hiện một dòng phí; thợ báo nhận tiền mặt (lượt qua `inspectionVisitGroupId`), khi cash-first bật thì chỉ báo khách thanh toán qua hóa đơn FixHome; admin có `inspection_fee.enabled` và `inspection_fee.amount_vnd`.
 
 - Bảng SM dùng `GET /service-orders/board` với `serviceId`, `dateField`, `dateFrom` và `dateTo`, tương ứng `serviceId`, `dateField`, `from` và `to` trên URL. Bộ lọc đặt lại trang khi người dùng đổi, lịch sử điều hướng giữ trang đã chọn. Ba GET bảng đơn, danh mục và KPI dùng token/tín hiệu hủy của đúng phiên. Kiểm thử trọng tâm và Chromium synthetic đạt. Tích hợp DEV CHƯA KIỂM CHỨNG. Đối chiếu tài chính gọi `GET /service-orders/:id/finance-trace` khi có cả `order:read_related` và `invoice:read_related`. Khoản của lượt nhóm tách khỏi phân bổ hóa đơn. Hồ sơ linh kiện gọi `GET /service-orders/:id/part-declarations?all=true&photoAccess=expiring` theo phiên và chỉ hiển thị URL ảnh có thời hạn. Khoản khách báo trả đọc từ `partRecord.customerReportedPaidVnd` của chi tiết đơn. Kiểm thử và Chromium synthetic đạt. Cloudinary thật và tích hợp DEV CHƯA KIỂM CHỨNG. R6 gửi `search` tối đa 100 ký tự vào `GET /service-manager/warranty-claims`, giữ `meta.total` từ máy chủ. SM cần `support:resolve` để quyết định bảo hành. Boost dùng `boostEligible` và `compensation:decide`. Quyền đọc và hành vi DEV CHƯA KIỂM CHỨNG liên repo.
@@ -552,6 +556,8 @@ Role trong web là enum viết hoa `UserRole`; `auth.store` đổi role viết t
 
 - F3 wallet-only source/UX change remains pending backend PR and Web CI verification; not yet available to DEV users.
 ## 8. Việc đang dở và rủi ro đã biết
+
+- F01–F08 lượt 20/12/2026: TEST NOT RUN theo chỉ thị người dùng (gồm context-doc); lint/typecheck/build/PG race/UAT/runtime NOT VERIFIED. Chưa commit/push/merge/deploy, không cập nhật release whitelist. Chủ dự án tự chạy kiểm thử trên môi trường cô lập, review migration và chỉ tích hợp/phát hành khi có chỉ thị mới. ACCEPTED chưa có đơn mới không cung cấp NOT_REBOOKED vì chưa có chính sách kết thúc nguồn lịch; không đặt timeout hoặc backfill lịch sử.
 Console Service Manager: hàng đợi matching và màn hồ sơ/đơn giữ phản hồi mới nhất khi có thay đổi phiên; thao tác mới chỉ gửi tiếp sau khi người quản lý xác nhận lại trạng thái.
 - Phí kiểm tra: đơn lẻ đã hủy của thợ không đọc được cờ cash-first (cash-intent SOLO trả 403 cho thợ không còn phân công); khi báo nhận tiền mặt bị 409 mà phí vẫn còn nợ, thẻ chuyển sang câu "Khách thanh toán qua hóa đơn FixHome."; khi Backend tắt phí sau 422 Web chỉ ẩn khối đồng ý sau lần đọc policy mới. Kiểm thử Web, trình duyệt và Mobile: CHƯA KIỂM CHỨNG.
 
@@ -629,6 +635,8 @@ Console Service Manager: hàng đợi matching và màn hồ sơ/đơn giữ ph�
 - Rủi ro còn mở, bộ lọc lỗi Backend (hoãn, sẽ làm lát riêng sau vòng R2): `http-exception.filter.ts` bỏ `details` của lỗi nghiệp vụ, nên `details.draftPath` của 409 `ORDER_INVALID_TRANSITION` khi đặt lại thường không tới client. Cách tạm trên Web (34baa83): hộp "Đặt lại thợ" gặp 409 này thì hỏi server `repair-failure-draft` rồi `interruption-draft` của đúng booking, có bản nháp thì dẫn sang, không có thì hiện lỗi như cũ. Đổi bộ lọc chạm hợp đồng lỗi của mọi client (Web, Mobile), cần review riêng.
 - Rủi ro còn mở, quyền trả kết quả của Admin (D02, giữ nguyên theo quyết định 18/12): Web ẩn/hiện form trả kết quả theo vai ADMIN, không theo đúng grant (`hasPermission` của `auth.store.ts` luôn đúng với ADMIN). Nếu sau này thu hồi `support:admin_respond` khỏi một Admin cụ thể, form vẫn hiện nhưng server trả 403 và form báo "không có quyền".
 ## 9. Nhật ký cập nhật context
+
+- 2026-12-20 21:21 (UTC+7) | hoangtruong01 | hoang_sm_ux | Cập nhật code SM F01–F08, hợp đồng event/capability và giới hạn kiểm chứng theo chỉ thị không chạy test, không deploy.
 - 2026-12-18 23:40 (UTC+7) | hoangtruong01 | hoang_sm_ux | Ghi rủi ro còn mở: form trả kết quả của Admin hiện theo vai ADMIN, không theo đúng grant support:admin_respond.
 - 2026-12-18 23:39 (UTC+7) | hoangtruong01 | hoang_sm_ux | Ghi lát Web D02 (Admin trả kết quả, SM chốt) và giới hạn hasPermission của vai ADMIN.
 - 2026-12-18 23:35 (UTC+7) | hoangtruong01 | hoang_sm_ux | Ghi lát Web D01 (tạm dừng an toàn, chặn đóng ca khi đang pause); chờ cổng test PostgreSQL của Backend mới merge.
@@ -668,4 +676,3 @@ Console Service Manager: hàng đợi matching và màn hồ sơ/đơn giữ ph�
 - 2026-12-13 02:02 (UTC+7) | Nguyen Hoai Anh | fixhome-sm-r5-orders-web | Thêm đối chiếu tài chính và chứng từ linh kiện theo đơn cho SM/Admin.
 - 2026-12-12 21:11 (UTC+7) | Nguyen Hoai Anh | fixhome-sm-r5-orders-web | Gắn bảng SM vào API lọc đơn và đồng bộ bộ lọc, trang với URL.
 - 2026-12-12 16:31 (UTC+7) | Nguyen Hoai Anh | fixhome-sm-r4-matching-web | Thêm hàng đợi điều phối chỉ đọc, chi tiết lời mời và liên kết Dashboard cho SM.
-- 2026-12-12 16:11 (UTC+7) | Nguyen Hoai Anh | fixhome-sm-r3-directory-web | Thêm hai trang tra cứu R3 và kiểm thử thay đổi quyền giữa phiên.

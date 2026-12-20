@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useSupportCaseRefresh } from '../../composables/useSupportCaseRefresh';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
   AlertTriangle,
@@ -139,7 +140,8 @@ const allowEscalation = computed(() => canManage.value && activeOwner.value
   && workbench.value?.canEscalate === true && !awaitingAdmin.value);
 const incidentOnly = computed(() => requiresInterruptionCommand.value || isTypedTechnicianReport.value || stopRecorded.value);
 const readOnly = computed(() => delegated.value || workbench.value?.nextAction === 'READ_ONLY');
-const canResolveNormally = computed(() => canWrite.value && !isTerminal.value && !incidentOnly.value && !awaitingAdmin.value
+const adminIncidentClosure = computed(() => activeOwner.value && workbench.value?.canCloseAfterAdmin === true);
+const canResolveNormally = computed(() => canWrite.value && !isTerminal.value && (!incidentOnly.value || adminIncidentClosure.value) && !awaitingAdmin.value
   && workbench.value?.nextAction !== 'CLAIM');
 const canClaim = computed(() => canWrite.value && supportCase.value?.status === 'open' && !awaitingAdmin.value
   && workbench.value?.nextAction === 'CLAIM');
@@ -270,6 +272,7 @@ const requiresInterruptionCommand = computed(
 );
 // Settling cash only makes sense when the case is resolved, not rejected.
 const codeLabels = computed<Record<string, string>>(() => {
+  if (adminIncidentClosure.value) return { no_action: 'Chốt và báo kết quả, không thay đổi đơn hay tiền' };
   if (usesStandardCodes.value) {
     return Object.fromEntries(
       Object.entries(resolutionCodeLabels).filter(([code]) => {
@@ -293,10 +296,12 @@ watch(refundsToWallet, (refunds) => {
 });
 const settlesCash = computed(() => !usesStandardCodes.value && resolutionCode.value === CASH_CONFIRMED_BY_MANAGER);
 watch(codeLabels, (labels) => {
+  if (adminIncidentClosure.value) finalStatus.value = 'resolved';
   if (resolutionCode.value && !(resolutionCode.value in labels)) resolutionCode.value = '';
 });
 const canHold = computed(() => canWrite.value && !!supportCase.value?.serviceOrderId && !isTerminal.value
-  && !incidentOnly.value && !awaitingAdmin.value && workbench.value?.nextAction !== 'CLAIM');
+  && (!incidentOnly.value || (activeOwner.value && workbench.value?.nextAction === 'ADMIN_RESPONDED' && supportCase.value?.holdCompletion))
+  && !awaitingAdmin.value && workbench.value?.nextAction !== 'CLAIM');
 const overdue = computed(() =>
   supportCase.value ? isResponseOverdue(supportCase.value.status, supportCase.value.respondBy) : false,
 );
@@ -346,9 +351,9 @@ function onWriteConflict(id: string | undefined) {
  * `quiet` (after a 409): the case stays on screen while it is read again, with every write kept off until the
  * fresh copy arrives; if that read fails, writes stay off and "Tải lại hồ sơ" is offered.
  */
-async function loadCase(id: string, refreshingDelay = false, quiet = false) {
+async function loadCase(id: string, refreshingDelay = false, quiet = false, background = false) {
   const requestId = ++latestRequest;
-  resetActionForms();
+  if (!background) resetActionForms();
   if (quiet) resolutionNeedsReload.value = true;
   actionBusy.value = false;
   responsibilitySubmitting.value = false;
@@ -363,8 +368,14 @@ async function loadCase(id: string, refreshingDelay = false, quiet = false) {
     if (requestId !== latestRequest) return;
     supportCase.value = detail;
     if (quiet) resolutionNeedsReload.value = false;
-  } catch {
+  } catch (failure) {
     if (requestId !== latestRequest) return;
+    if (getHttpStatus(failure) === 403 || getHttpStatus(failure) === 404) {
+      supportCase.value = null;
+      resetActionForms();
+      error.value = 'load';
+      return;
+    }
     if (quiet && supportCase.value?.id === id) {
       error.value = 'Chưa tải lại được hồ sơ. Các thao tác đang tạm khóa.';
       return;
@@ -379,6 +390,13 @@ async function loadCase(id: string, refreshingDelay = false, quiet = false) {
     }
   }
 }
+
+useSupportCaseRefresh({
+  scope: computed(() => principal.value + '|' + caseId.value),
+  enabled: computed(() => !!supportCase.value && !loading.value && !workbenchPending.value && !replacementLocked.value && !submitting.value && !actionBusy.value && !responsibilitySubmitting.value && !showConfirm.value && !resolutionRetry.value && auth.hasPermission('support:read_all')),
+  accepts: id => id === caseId.value,
+  refresh: () => loadCase(caseId.value, false, true, true),
+});
 
 function resetActionForms() {
   submitting.value = false;
@@ -410,6 +428,7 @@ const isReplacementCase = computed(() => canManage.value && !!supportCase.value?
   || (supportCase.value.caseType === 'mid_job_interruption' && supportCase.value.requestIntent === 'stop_or_replace')
 ));
 const showReplacementPanel = computed(() => isReplacementCase.value && !isTerminal.value && !!workbench.value
+  && !workbench.value.canProposeRebook && !workbench.value.rebookProposal
   && !stopRecorded.value && !awaitingAdmin.value && workbench.value.nextAction !== 'CLAIM');
 /**
  * "Bước tiếp theo": the one primary action of the next step (table D), shown only when its target is on the page.
@@ -440,7 +459,7 @@ const nextStepCta = computed<'claim' | 'resolve' | 'replacement' | 'escalate' | 
   const action = workbench.value?.nextAction;
   if (action === 'CLAIM') return canClaim.value ? 'claim' : null;
   if (action === 'REVIEW') return canResolveNormally.value ? 'resolve' : canEscalateIncident.value ? 'escalate' : null;
-  if (action === 'CHECK_REPLACEMENT') return showReplacementPanel.value ? 'replacement' : null;
+  if (action === 'CHECK_REPLACEMENT') return workbench.value?.canProposeRebook ? 'rebook' : showReplacementPanel.value ? 'replacement' : null;
   if (action === 'ESCALATE') return canEscalateIncident.value ? 'escalate' : null;
   // No thread to open: no primary button, like ADMIN_REVIEW.
   if (action === 'CONTACT_CUSTOMER') return canReadChat.value && contactAvailable.value === true
@@ -452,8 +471,9 @@ const nextStepCta = computed<'claim' | 'resolve' | 'replacement' | 'escalate' | 
   // D02: after the Admin's answer the owner closes the case with the command that fits its type.
   if (action === 'ADMIN_RESPONDED') {
     if (workbench.value?.canCloseRebook) return 'rebook';
-    if (showReplacementPanel.value) return 'replacement';
     if (canResolveNormally.value) return 'resolve';
+    if (supportCase.value?.holdCompletion) return null;
+    if (showReplacementPanel.value) return 'replacement';
     return canEscalateIncident.value ? 'escalate' : null;
   }
   return null;
@@ -616,13 +636,13 @@ function buildResolvePayload(): SupportCaseResolvePayload | null {
     formError.value = 'Kết quả xử lý không hợp lệ.';
     return null;
   }
-  if (!(code in codeLabels.value) || (incidentOnly.value && (code !== 'escalate_admin' || !allowEscalation.value))) {
+  if (!(code in codeLabels.value) || (incidentOnly.value && !adminIncidentClosure.value && (code !== 'escalate_admin' || !allowEscalation.value))) {
     formError.value = 'Vui lòng chọn kết quả xử lý trong danh sách.';
     return null;
   }
-  const rawAmount = code === 'escalate_admin' ? '' : String(amountText.value ?? '').trim();
+  const rawAmount = code === 'escalate_admin' || adminIncidentClosure.value ? '' : String(amountText.value ?? '').trim();
   const amount = rawAmount === '' ? undefined : Number(rawAmount);
-  const rawGross = code === 'escalate_admin' ? '' : String(grossRefundText.value ?? '').trim();
+  const rawGross = code === 'escalate_admin' || adminIncidentClosure.value ? '' : String(grossRefundText.value ?? '').trim();
   const grossRefundVnd = rawGross === '' ? undefined : Number(rawGross);
   if (grossRefundVnd !== undefined && (!Number.isSafeInteger(grossRefundVnd) || grossRefundVnd <= 0 || grossRefundVnd > 2_000_000_000)) {
     formError.value = 'Giá gốc được duyệt hoàn phải là số nguyên dương hợp lệ.';
@@ -672,14 +692,14 @@ function buildResolvePayload(): SupportCaseResolvePayload | null {
   }
 
   const payload: SupportCaseResolvePayload = {
-    finalStatus: finalStatus.value,
+    finalStatus: adminIncidentClosure.value ? 'resolved' : finalStatus.value,
     expectedVersion: version,
     resolutionCode: code,
     reason,
   };
   if (evidenceRefs.length > 0) payload.evidenceRefs = evidenceRefs;
   if (refundsToWallet.value && grossRefundVnd !== undefined) payload.grossRefundVnd = grossRefundVnd;
-  if (usesStandardCodes.value) {
+  if (usesStandardCodes.value && !adminIncidentClosure.value) {
     if (liableParty.value) payload.liableParty = liableParty.value;
     if (amount !== undefined) payload.amount = amount;
   }
@@ -721,7 +741,7 @@ function cancelResolution() {
 async function confirmResolution() {
   if (!writeReady.value || !supportCase.value || !pendingPayload.value || submitting.value || isTerminal.value) return;
   if (awaitingAdmin.value || resolutionNeedsReload.value || replacementLocked.value || workbench.value?.nextAction === 'CLAIM'
-    || (incidentOnly.value && (!allowEscalation.value || pendingPayload.value.resolutionCode !== 'escalate_admin'))) return;
+    || (incidentOnly.value && !adminIncidentClosure.value && (!allowEscalation.value || pendingPayload.value.resolutionCode !== 'escalate_admin'))) return;
   if (pendingPayload.value.expectedVersion !== supportCase.value.workflowVersion) {
     showConfirm.value = false;
     resolutionNeedsReload.value = true;
@@ -998,7 +1018,7 @@ watch([caseId, principal], ([id]) => {
               @click="startReview">
               Nhận phụ trách
             </FhButton>
-            <a v-else-if="nextStepCta === 'resolve'" href="#case-resolve" data-testid="next-step-resolve" :class="nextStepLinkClass">Ghi nhận kết quả</a>
+            <a v-else-if="nextStepCta === 'resolve'" href="#case-resolve" data-testid="next-step-resolve" :class="nextStepLinkClass">{{ adminIncidentClosure ? 'Chốt và báo kết quả' : 'Ghi nhận kết quả' }}</a>
             <a v-else-if="nextStepCta === 'replacement'" href="#case-replacement" data-testid="next-step-replacement" :class="nextStepLinkClass">Xem phương án dừng sửa / đổi thợ</a>
             <a v-else-if="nextStepCta === 'escalate'" href="#case-escalate" data-testid="next-step-escalate" :class="nextStepLinkClass">Chuyển quản trị viên</a>
             <a v-else-if="nextStepCta === 'rebook'" href="#case-rebook" data-testid="next-step-rebook" :class="nextStepLinkClass">{{ workbench?.nextAction === 'CONFIRM_AND_CLOSE' || workbench?.nextAction === 'ADMIN_RESPONDED' ? 'Xác nhận và đóng hồ sơ' : 'Xem phương án đặt lại' }}</a>
@@ -1517,7 +1537,7 @@ watch([caseId, principal], ([id]) => {
           <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
             <CheckCircle2 :size="20" />
           </div>
-          <h2 class="text-base font-semibold text-slate-900">Ghi nhận kết quả</h2>
+          <h2 class="text-base font-semibold text-slate-900">{{ adminIncidentClosure ? 'Chốt và báo kết quả' : 'Ghi nhận kết quả' }}</h2>
         </div>
 
         <form class="space-y-4" @submit.prevent="submitResolution">
@@ -1525,7 +1545,7 @@ watch([caseId, principal], ([id]) => {
             <div class="grid gap-4 sm:grid-cols-2">
               <label :class="consoleLabel">
                 Trạng thái cuối
-                <select v-model="finalStatus" :disabled="escalating" :class="consoleField" class="h-10">
+                <select v-model="finalStatus" :disabled="escalating || adminIncidentClosure" :class="consoleField" class="h-10">
                   <option value="resolved">Đã giải quyết</option>
                   <option value="rejected">Từ chối</option>
                 </select>
@@ -1552,7 +1572,7 @@ watch([caseId, principal], ([id]) => {
               </label>
             </div>
 
-            <div v-if="usesStandardCodes && !escalating" class="grid gap-4 sm:grid-cols-2">
+            <div v-if="usesStandardCodes && !escalating && !adminIncidentClosure" class="grid gap-4 sm:grid-cols-2">
               <label :class="consoleLabel">
                 Bên chịu trách nhiệm
                 <select v-model="liableParty" :class="consoleField" class="h-10">
@@ -1584,7 +1604,7 @@ watch([caseId, principal], ([id]) => {
             </label>
 
             <label :class="consoleLabel">
-              Lý do xử lý
+              {{ adminIncidentClosure ? 'Kết quả gửi khách (không sao chép ghi chú nội bộ)' : 'Lý do xử lý' }}
               <textarea v-model="resolutionReason" maxlength="2000" rows="5" required :class="consoleTextarea" placeholder="Tối thiểu 10 ký tự" />
               <span class="self-end font-num text-xs font-normal text-slate-500">{{ resolutionReason.length }}/2000</span>
             </label>

@@ -18,6 +18,7 @@ const thread = useSupportChatThread({
   caseId: computed(() => props.caseId),
   side: 'party',
   userId: computed(() => auth.user?.id),
+  sessionKey: computed(() => [auth.user?.id, auth.userRole, [...(auth.permissions ?? [])].sort().join(',')].join('|')),
   active: expanded,
   // C04: the case card already shows it closed; writing stops at once.
   closed: computed(() => !props.caseOpen),

@@ -7,6 +7,8 @@ import { Calendar as CalendarIcon, CheckCircle2, MapPin, MoreHorizontal } from '
 import { BookingMediaViewer, FhBackLink, FhButton, FhConfirmDialog, FhMoney, FhSkeleton } from '../../components';
 import { deviceFactsText, readableScope } from '../../components/booking/booking-price';
 import BookingSessionPicker from '../../components/customer/BookingSessionPicker.vue';
+import OrderComplaintPanel from '../../components/customer/OrderComplaintPanel.vue';
+import { readSupportCaseIdQuery } from '../../utils/support-link';
 import RebookDialog from '../../components/customer/RebookDialog.vue';
 import CustomerCancelledRebookAction from '../../components/customer/CustomerCancelledRebookAction.vue';
 import { bookingsApi, type BookingItem, type BookingMedia } from '../../api/bookings.api';
@@ -18,6 +20,7 @@ import { vnDateTimeString, vnDayKey } from '../../utils/vn-time';
 import { SLOT_SHORT, sessionDayLabel, sessionLabel, type BookingSlot, type SessionOption } from '../../utils/booking-session';
 
 const route = useRoute();
+const focusedSupportCaseId = computed(() => readSupportCaseIdQuery(route.query.supportCaseId));
 const showRebook = ref(false);
 // Set by "Đặt lại thợ" when the same technician was invited.
 const rebookedNotice = computed(() => route.query?.rebooked === 'invited'
@@ -936,6 +939,10 @@ const confirmMatchingExtension = async () => {
         Đơn ở trạng thái này không thể đổi lịch.
       </p>
     </template>
+
+    <section v-if="booking && focusedSupportCaseId" id="order-support" class="scroll-mt-24">
+      <OrderComplaintPanel :key="booking.id" :booking-id="booking.id" order-status="" :focus-case-id="focusedSupportCaseId" read-only />
+    </section>
 
     <!-- Dialogs -->
     <FhConfirmDialog

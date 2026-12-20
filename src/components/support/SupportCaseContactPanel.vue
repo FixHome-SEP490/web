@@ -33,6 +33,8 @@ const hidden = ref(false);
 const listError = ref('');
 const liveFailed = ref(false);
 let generation = 0;
+let scopeEpoch = 0;
+const principal = computed(() => [auth.user?.id, auth.token, auth.userRole, [...(auth.permissions ?? [])].sort().join(',')].join('|'));
 
 const LABELS: Record<SupportChatChannel, string> = { customer: 'Khách hàng', technician: 'Kỹ thuật viên' };
 const current = computed(() => channels.value.find((item) => item.channel === selected.value) ?? null);
@@ -43,6 +45,7 @@ const thread = useSupportChatThread({
   side: 'staff',
   channel: selected,
   userId: computed(() => auth.user?.id),
+  sessionKey: computed(() => [auth.user?.id, auth.userRole, [...(auth.permissions ?? [])].sort().join(',')].join('|')),
   active: computed(() => loaded.value && !hidden.value && !!current.value),
   initialState: current,
   closed: computed(() => props.caseClosed === true),
@@ -65,6 +68,7 @@ async function loadChannels(pickUnread: boolean) {
   } catch (failure) {
     if (run !== generation) return;
     const kind = supportChatFailure(failure);
+    if (kind === 'not_found' || kind === 'forbidden' || kind === 'unauthorized') channels.value = [];
     // L3: no thread on this case is not an error for the manager.
     if (kind === 'not_found') { hidden.value = true; emit('availability', false); }
     else listError.value = kind === 'forbidden' || kind === 'unauthorized' ? 'Bạn không còn quyền xem cuộc trò chuyện này.' : 'Không tải được tin nhắn.';
@@ -77,10 +81,11 @@ async function loadChannels(pickUnread: boolean) {
 async function join(): Promise<boolean> {
   if (hidden.value) return false;
   const caseId = props.caseId;
+  const epoch = scopeEpoch;
   const joined = await chatSocketService.supportChatJoin(caseId);
-  if (caseId !== props.caseId) {
+  if (epoch !== scopeEpoch || caseId !== props.caseId) {
     // The page moved to another case meanwhile: leave the old room, ignore this answer.
-    if (joined) chatSocketService.supportChatLeave(caseId);
+    if (joined && caseId !== props.caseId) chatSocketService.supportChatLeave(caseId);
     return false;
   }
   liveFailed.value = !joined && chatSocketService.connected;
@@ -91,12 +96,26 @@ async function join(): Promise<boolean> {
  * C02: after a (re)connect, join first, then read the channel list and the newest page over REST, so nothing
  * said while offline is missed and nothing is shown twice (messages merge by id). Nothing is sent again.
  */
+let reconcileFlight: { epoch: number; dirty: boolean; promise: Promise<void> } | null = null;
 async function rejoinAndReconcile() {
+  if (reconcileFlight?.epoch === scopeEpoch) {
+    reconcileFlight.dirty = true;
+    return reconcileFlight.promise;
+  }
+  const flight = { epoch: scopeEpoch, dirty: false, promise: Promise.resolve() };
+  reconcileFlight = flight;
   const caseId = props.caseId;
-  await join();
-  if (caseId !== props.caseId) return;
-  await loadChannels(false);
-  if (caseId === props.caseId) void thread.load(true);
+  flight.promise = (async () => {
+    do {
+      flight.dirty = false;
+      await join();
+      if (flight.epoch !== scopeEpoch || caseId !== props.caseId) return;
+      await loadChannels(false);
+      if (flight.epoch !== scopeEpoch || caseId !== props.caseId) return;
+      await thread.load(true);
+    } while (flight.dirty && flight.epoch === scopeEpoch);
+  })().finally(() => { if (reconcileFlight === flight) reconcileFlight = null; });
+  return flight.promise;
 }
 
 // C01: a message on the thread that is not shown refreshes the badges from the server (debounced).
@@ -114,29 +133,34 @@ const unsubscribe = chatSocketService.subscribe({
 });
 
 onMounted(async () => {
+  const epoch = scopeEpoch;
   await loadChannels(true);
-  await join();
+  if (epoch === scopeEpoch) await join();
 });
 onBeforeUnmount(() => {
+  ++scopeEpoch;
   unsubscribe();
   if (badgeTimer) clearTimeout(badgeTimer);
   generation += 1;
   chatSocketService.supportChatLeave(props.caseId);
 });
 
-watch(() => props.caseId, async (_next, previous) => {
-  if (previous) chatSocketService.supportChatLeave(previous);
+watch([() => props.caseId, principal], async (_next, previous) => {
+  const epoch = ++scopeEpoch;
+  ++generation;
+  if (previous?.[0]) chatSocketService.supportChatLeave(previous[0]);
   if (badgeTimer) clearTimeout(badgeTimer);
   loaded.value = false;
   hidden.value = false;
   channels.value = [];
   await loadChannels(true);
-  await join();
+  if (epoch === scopeEpoch) await join();
 });
 // The case changed (claim, close): read the threads and the shown thread's capability again.
 watch(() => props.caseVersion, async () => {
+  const epoch = scopeEpoch;
   await loadChannels(false);
-  void thread.load(true);
+  if (epoch === scopeEpoch) void thread.load(true);
 });
 
 function selectChannel(channel: SupportChatChannel) {
