@@ -38,6 +38,7 @@ import BookingSessionPicker from '../../components/customer/BookingSessionPicker
 import VisitOrderDetails from '../../components/customer/VisitOrderDetails.vue';
 import FailedRepairIncident from '../../components/customer/FailedRepairIncident.vue';
 import CustomerStopReplaceRequest from '../../components/customer/CustomerStopReplaceRequest.vue';
+import CustomerDelayNoticeCard from '../../components/customer/CustomerDelayNoticeCard.vue';
 import StoppedDevicesRebookPicker from '../../components/customer/StoppedDevicesRebookPicker.vue';
 import CustomerContinuationPanel from '../../components/customer/CustomerContinuationPanel.vue';
 import VoucherCheckoutChooser from '../../components/vouchers/VoucherCheckoutChooser.vue';
@@ -51,7 +52,9 @@ import { cashIntentsApi, type CashIntentCapability } from '../../api/cash-intent
 import { customerWalletApi } from '../../api/customer-wallet.api';
 import { sessionLabel, upcomingSessions, type BookingSlot, type SessionOption } from '../../utils/booking-session';
 import { userFacingError } from '../../utils/user-facing-error';
+import { recoverVoucherHold } from '../../utils/voucher-hold-recovery';
 import { canDecideOfficialQuotation } from '../../utils/quotation-decision';
+import { isDelayUnanswered, visitDelayedOrder } from '../../utils/customer-delay-notice';
 import { billingAmount } from '../../utils/order-billing';
 import { LIVE_DEBOUNCE_MS, onBookingChange, onOrderChange, onResync } from '../../services/live-updates';
 import { chatSocketService } from '../../services/chat-socket.service';
@@ -425,7 +428,10 @@ const repairStarted = computed(() => (checkout.value?.devices ?? []).some((devic
   || childOrderStatusUnavailable.value
   || Object.values(childOrderStatuses.value).some((status) => status === 'UNDER_REPAIR'));
 const canReschedule = computed(() => !actionVisibilityPending.value && !checkoutError.value && !cancelled.value && !rescheduled.value && !repairStarted.value);
-const canCancel = computed(() => !actionVisibilityPending.value && !checkoutError.value && !cancelled.value && !repairStarted.value);
+const delayedOrder = computed(() => cancelled.value ? null : visitDelayedOrder(Object.values(orderDetails.value).map(bundle => bundle.order)));
+// While a delay notice waits for an answer, its own cancel (no points lost) replaces the normal one.
+const canCancel = computed(() => !actionVisibilityPending.value && !checkoutError.value && !cancelled.value && !repairStarted.value && !isDelayUnanswered(delayedOrder.value));
+watch(() => isDelayUnanswered(delayedOrder.value), asked => { if (asked && !busy.value) cancelOpen.value = false; });
 const outcomeProgress = computed(() => {
   if (cancelled.value || !checkout.value) return null;
   const devices = checkout.value.devices;
@@ -636,7 +642,7 @@ async function saveReschedule() {
 // ── Cancel the whole visit ──
 const cancelOpen = ref(false);
 async function confirmCancel() {
-  if (busy.value) return;
+  if (busy.value || isDelayUnanswered(delayedOrder.value)) return;
   busy.value = true;
   const groupId = visitId.value;
   try {
@@ -808,7 +814,8 @@ async function createCashIntent() {
     cashCreateCommandId.value = null;
   } catch (error) {
     await refreshCashIntent(groupId);
-    if (!disposed && groupId === visitId.value) message.value = { type: 'error', text: userFacingError(error, 'Chưa tạo được yêu cầu tiền mặt. Hãy kiểm tra trạng thái trước khi thử lại.') };
+    const holdMessage = await recoverVoucherHold(error, queryClient, auth.user?.id, groupId);
+    if (!disposed && groupId === visitId.value) message.value = { type: 'error', text: holdMessage ?? userFacingError(error, 'Chưa tạo được yêu cầu tiền mặt. Hãy kiểm tra trạng thái trước khi thử lại.') };
   } finally {
     busy.value = false;
   }
@@ -880,7 +887,8 @@ async function confirmZeroCheckout() {
     message.value = { type: 'success', text: 'Máy chủ đã xác nhận tất toán voucher với số tiền khách hàng cần trả là 0 ₫.' };
     await load();
   } catch (err) {
-    if (!disposed && groupId === visitId.value) message.value = { type: 'error', text: userFacingError(err, 'Máy chủ chưa xác nhận được tất toán 0 ₫. Voucher vẫn giữ chỗ đến khi hết hạn; chưa ghi nhận thanh toán.') };
+    const holdMessage = await recoverVoucherHold(err, queryClient, auth.user?.id, groupId);
+    if (!disposed && groupId === visitId.value) message.value = { type: 'error', text: holdMessage ?? userFacingError(err, 'Máy chủ chưa xác nhận được tất toán 0 ₫. Voucher vẫn giữ chỗ đến khi hết hạn; chưa ghi nhận thanh toán.') };
   } finally {
     busy.value = false;
   }
@@ -904,8 +912,9 @@ async function payWithWallet() {
     if (held) clearFundedVoucher();
     await Promise.all([load(), loadWallet()]);
   } catch (err) {
+    const holdMessage = await recoverVoucherHold(err, queryClient, auth.user?.id, groupId);
     if (disposed || groupId !== visitId.value) return;
-    message.value = { type: 'error', text: userFacingError(err, 'Chưa thanh toán được bằng ví.') };
+    message.value = { type: 'error', text: holdMessage ?? userFacingError(err, 'Chưa thanh toán được bằng ví.') };
   } finally {
     busy.value = false;
   }
@@ -926,7 +935,8 @@ async function payWithVnpay() {
     if (disposed || groupId !== visitId.value) { busy.value = false; return; }
     window.location.href = url;
   } catch (err) {
-    if (!disposed && groupId === visitId.value) message.value = { type: 'error', text: userFacingError(err, 'Chưa mở được trang thanh toán VNPay. Vui lòng thử lại.') };
+    const holdMessage = await recoverVoucherHold(err, queryClient, auth.user?.id, groupId);
+    if (!disposed && groupId === visitId.value) message.value = { type: 'error', text: holdMessage ?? userFacingError(err, 'Chưa mở được trang thanh toán VNPay. Vui lòng thử lại.') };
     busy.value = false;
   }
 }
@@ -957,8 +967,9 @@ async function answerCash(agreed: boolean) {
       : { type: 'success', text: 'Đã báo FixHome kiểm tra lại số tiền mặt.' };
     await load();
   } catch (err) {
+    const holdMessage = await recoverVoucherHold(err, queryClient, auth.user?.id, groupId);
     if (disposed || groupId !== visitId.value) return;
-    message.value = { type: 'error', text: userFacingError(err, agreed ? 'Chưa xác nhận được.' : 'Chưa gửi được yêu cầu kiểm tra tiền mặt. Vui lòng thử lại.') };
+    message.value = { type: 'error', text: holdMessage ?? userFacingError(err, agreed ? 'Chưa xác nhận được.' : 'Chưa gửi được yêu cầu kiểm tra tiền mặt. Vui lòng thử lại.') };
     await load();
   } finally {
     busy.value = false;
@@ -1097,6 +1108,15 @@ async function answerCash(agreed: boolean) {
 
     <template v-else-if="visit">
       <div v-if="loadError" role="alert" class="rounded-xl border border-danger-200 bg-danger-50 p-3 text-sm text-danger-800">{{ loadError }} Hiện dữ liệu đã đọc trước đó; thao tác cần xác minh lại. <FhButton variant="secondary" size="md" @click="load">Thử lại</FhButton></div>
+
+      <CustomerDelayNoticeCard
+        v-if="delayedOrder"
+        :order="delayedOrder"
+        in-visit
+        :disabled="!childDetailsFresh || checkoutLoading"
+        :refresh="load"
+        @support="router.push(`/app/orders/${delayedOrder.id}?support=1`)"
+      />
 
       <!-- Unified Visit Summary Header Card -->
       <header class="overflow-hidden rounded-2xl border border-ink-200/85 bg-white shadow-2xs animate-slide-up-delay-1">

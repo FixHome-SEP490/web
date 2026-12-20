@@ -62,8 +62,8 @@ watch(result, (value) => {
 const proofRequired = computed(() => !!props.claim?.visit?.proof?.proofRequired);
 const proofBeforeCount = computed(() => props.claim?.visit?.proof?.beforeCount ?? 0);
 const proofAfterCount = computed(() => props.claim?.visit?.proof?.afterCount ?? 0);
-// "Not covered" ends the claim, so it needs proof.
-const evidenceRequired = computed(() => !proofRequired.value && notCovered.value);
+// "Not covered" ends the claim, so it always needs a photo of the reason, also on a visit with field proof.
+const evidenceRequired = computed(() => notCovered.value);
 const title = computed(
   () =>
     ({
@@ -84,7 +84,7 @@ const submitLabel = computed(
       complete: 'Báo hoàn tất',
     })[props.mode ?? 'accept'],
 );
-const showPhotos = computed(() => !proofRequired.value && (props.mode === 'propose' || props.mode === 'complete'));
+const showPhotos = computed(() => (!proofRequired.value && (props.mode === 'propose' || props.mode === 'complete')) || (props.mode === 'propose' && notCovered.value));
 
 watch(open, (isOpen) => {
   if (!isOpen) return;
@@ -123,7 +123,7 @@ async function run(claim: StaffWarrantyClaim, mode: WarrantyActionMode): Promise
       ...(notCovered.value ? { notCoveredReasonCode: notCoveredReason.value } : {}),
       ...(useLines.value && !notCovered.value ? { coveredCoverageIds: coveredIds.value } : {}),
       findings: findings.value.trim(),
-      ...(!proofRequired.value ? refs : {}),
+      ...(!proofRequired.value || notCovered.value ? refs : {}),
     });
   }
   let gps: { lat?: number; lng?: number; accuracyMeters?: number } = {};

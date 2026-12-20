@@ -66,6 +66,13 @@ const visual = computed<VisualDescriptor>(() => {
   ) {
     return { icon: Banknote, badge: badgeFromSeverity(meta) };
   }
+  if (type === 'TECHNICIAN_NEARBY') {
+    return { icon: Truck };
+  }
+  // Its title "Bạn đã đến nơi?" must not fall into the arrived check below.
+  if (type === 'CHECKIN_REMINDER') {
+    return { icon: ClipboardCheck, badge: 'warning' };
+  }
   if (type === 'TECHNICIAN_ARRIVED' || title.includes('đã đến nơi') || title.includes('bắt đầu sửa chữa')) {
     return { icon: MapPinCheck };
   }

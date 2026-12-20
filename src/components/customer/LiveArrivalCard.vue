@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import {
   BadgeCheck,
   Check,
@@ -12,7 +12,9 @@ import {
 } from 'lucide-vue-next';
 import { FhButton, MapTilerMap, type MapMarker } from '..';
 import type { ServiceOrderItem } from '../../api/orders.api';
+import type { MapLine } from '../common/MapTilerMap.vue';
 import { formatRating } from '../../utils/formatters';
+import { decodePolyline6, distanceMeters, formatDistance, formatDuration } from '../../utils/geo-route';
 import { vnTimeString } from '../../utils/vn-time';
 
 const props = defineProps<{
@@ -25,8 +27,6 @@ const emit = defineEmits<{
   (e: 'chat'): void;
 }>();
 
-const distanceFormatter = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 1 });
-
 const mapCenter = computed(() => {
   if (props.order.technicianLocation) {
     return { lat: props.order.technicianLocation.lat, lng: props.order.technicianLocation.lng };
@@ -37,29 +37,30 @@ const mapCenter = computed(() => {
   return { lat: 21.0285, lng: 105.8542 };
 });
 
-/** Straight-line distance in km when both coordinates exist; never fabricated when missing. */
-const straightLineDistanceText = computed<string | null>(() => {
-  const dest = props.order.destination;
-  const tech = props.order.technicianLocation;
-  if (!dest || !tech) return null;
-  if (
-    !Number.isFinite(dest.lat)
-    || !Number.isFinite(dest.lng)
-    || !Number.isFinite(tech.lat)
-    || !Number.isFinite(tech.lng)
-  ) {
-    return null;
+/** No map key or the map could not load: the ETA text above still stands on its own. */
+const mapFailed = ref(false);
+
+const plannedRoute = computed(() => (props.order.routeGeometry ? decodePolyline6(props.order.routeGeometry) : []));
+const routeLines = computed<MapLine[]>(() => (plannedRoute.value.length > 1
+  ? [{ id: 'planned-route', coords: plannedRoute.value.map((p): [number, number] => [p.lng, p.lat]), color: '#1D4ED8', width: 5 }]
+  : []));
+
+const isFiniteLatLng = (p: { lat: number; lng: number } | null | undefined): p is { lat: number; lng: number } =>
+  !!p && Number.isFinite(p.lat) && Number.isFinite(p.lng);
+
+/** Same wording as Mobile: road ETA, a "khoảng" estimate, or the straight-line distance; never invented. */
+const headline = computed(() => {
+  const position = props.order.technicianLocation;
+  const destination = props.order.destination;
+  const eta = props.order.eta;
+  if (position && eta && Number.isFinite(eta.seconds)) {
+    const distance = eta.distanceMeters != null ? ` · ${formatDistance(eta.distanceMeters)}` : '';
+    return `${eta.source === 'estimate' ? 'Ước tính còn khoảng' : 'Còn khoảng'} ${formatDuration(eta.seconds)}${distance}`;
   }
-  const toRad = (deg: number) => (deg * Math.PI) / 180;
-  const earthRadiusKm = 6371;
-  const dLat = toRad(dest.lat - tech.lat);
-  const dLng = toRad(dest.lng - tech.lng);
-  const a = Math.sin(dLat / 2) ** 2
-    + Math.cos(toRad(tech.lat)) * Math.cos(toRad(dest.lat)) * Math.sin(dLng / 2) ** 2;
-  const km = earthRadiusKm * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  if (!Number.isFinite(km) || km < 0) return null;
-  if (km < 0.1) return 'Dưới 0,1 km';
-  return `${distanceFormatter.format(km)} km`;
+  if (isFiniteLatLng(position) && isFiniteLatLng(destination)) {
+    return `Cách địa chỉ khoảng ${formatDistance(distanceMeters(position, destination))} (đường chim bay)`;
+  }
+  return 'Đang chờ tín hiệu GPS của kỹ thuật viên';
 });
 
 const updatedAtLabel = computed(() => {
@@ -95,31 +96,24 @@ const steps = [
           </h2>
         </div>
 
-        <div class="flex flex-wrap items-center gap-1.5 text-xs">
-          <span
-            v-if="straightLineDistanceText"
-            title="Khoảng cách đường chim bay theo vị trí GPS gần nhất"
-            class="inline-flex items-center gap-1 rounded-full bg-white border border-brand-200/80 px-2.5 py-1 font-semibold font-num text-brand-700"
-            data-testid="arrival-distance-badge"
-          >
-            <Navigation :size="12" :stroke-width="2" aria-hidden="true" />
-            Cách khoảng {{ straightLineDistanceText }}
-          </span>
-          <span
-            v-if="updatedAtLabel"
-            class="inline-flex items-center rounded-full bg-white border border-ink-200/80 px-2.5 py-1 font-num text-ink-600"
-            data-testid="arrival-updated-badge"
-          >
-            Cập nhật {{ updatedAtLabel }}
-          </span>
-          <span
-            v-else
-            class="inline-flex items-center rounded-full bg-white border border-ink-200/80 px-2.5 py-1 text-ink-500"
-          >
-            Đang chờ tín hiệu GPS
-          </span>
-        </div>
+        <span
+          v-if="updatedAtLabel"
+          class="inline-flex items-center rounded-full bg-white border border-ink-200/80 px-2.5 py-1 text-xs font-num text-ink-600"
+          data-testid="arrival-updated-badge"
+        >
+          Cập nhật {{ updatedAtLabel }}
+        </span>
       </div>
+
+      <p
+        class="flex items-center gap-2 text-sm sm:text-base font-semibold font-num text-pretty"
+        :class="order.technicianLocation ? 'text-brand-700' : 'text-ink-700'"
+        data-testid="live-arrival-headline"
+        aria-live="polite"
+      >
+        <Navigation :size="16" :stroke-width="2" class="shrink-0" aria-hidden="true" />
+        <span>{{ headline }}</span>
+      </p>
 
       <!-- Compact 3-stage Grab-style trip stepper -->
       <ol class="grid grid-cols-3 gap-2">
@@ -153,11 +147,20 @@ const steps = [
 
     <!-- Inline live map -->
     <div class="relative p-3 sm:p-4 pb-0">
-      <div class="relative">
+      <p
+        v-if="mapFailed"
+        class="rounded-xl bg-ink-50/80 border border-ink-200/80 px-3 py-2.5 text-xs sm:text-sm text-ink-600 text-pretty"
+        data-testid="arrival-map-unavailable"
+      >
+        Chưa hiển thị được bản đồ. Thời gian đến dự kiến vẫn được cập nhật ở trên.
+      </p>
+      <div v-else class="relative">
         <MapTilerMap
           :center="mapCenter"
           :markers="markers"
+          :lines="routeLines"
           height-class="h-52 sm:h-64"
+          @failed="mapFailed = true"
         />
 
         <!-- Legend pill -->
@@ -171,6 +174,10 @@ const steps = [
           <span class="inline-flex items-center gap-1.5">
             <span class="h-2.5 w-2.5 rounded-full bg-success-600 ring-2 ring-success-100" aria-hidden="true" />
             Điểm đến
+          </span>
+          <span v-if="routeLines.length" class="inline-flex items-center gap-1.5">
+            <span class="h-[3px] w-3.5 rounded-full bg-brand-700" aria-hidden="true" />
+            Lộ trình dự kiến
           </span>
         </div>
 

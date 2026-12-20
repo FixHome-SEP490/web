@@ -174,6 +174,21 @@ describe('TechnicianWarrantyActionModal', () => {
     wrapper.unmount();
   });
 
+  it('asks for a photo of the reason on a not-covered proposal even when the visit has field proof', async () => {
+    const proofClaim = claim({ visit: visit({ status: 'checked_in', proof: { proofRequired: true, beforeCount: 1, afterCount: 0 } }) });
+    const wrapper = mount(TechnicianWarrantyActionModal, { props: { claim: proofClaim, mode: 'propose' }, attachTo: document.body });
+    // A covered proposal on a visit with field proof needs no extra photo, a not-covered one does.
+    expect(wrapper.find('[data-testid="warranty-photos"]').exists()).toBe(false);
+    await wrapper.findAll('input[type="radio"]')[1].setValue();
+    expect(wrapper.find('[data-testid="warranty-photos"]').exists()).toBe(true);
+    expect(wrapper.get('[data-testid="warranty-photos"]').text()).toContain('bắt buộc');
+    await wrapper.get('#warranty-findings').setValue('Khách tự tháo lắp van sau khi sửa');
+    await submitButton(wrapper as never).trigger('click');
+    expect(apiClientMock.post).not.toHaveBeenCalled();
+    expect(wrapper.text()).toContain('ít nhất một ảnh');
+    wrapper.unmount();
+  });
+
   it('BUG 157: tells the technician a workmanship fault needs no manager review', async () => {
     const wrapper = mountModal('propose');
     expect(wrapper.text()).toContain('không cần quản lý dịch vụ duyệt');
@@ -457,7 +472,7 @@ describe('technician view of complaints', () => {
       props: { orderId: 'order-1', orderStatus: 'UNDER_REPAIR', role: 'technician' },
     });
     await flushPromises();
-    expect(wrapper.text()).toContain('Báo cáo vấn đề về đơn này');
+    expect(wrapper.text()).toContain('Hỗ trợ đơn này');
     expect(wrapper.text()).toContain('Bạn chưa báo cáo vấn đề nào');
     expect(wrapper.text()).not.toContain('Khiếu nại');
   });

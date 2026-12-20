@@ -29,6 +29,7 @@ import {
   UserCheck,
   Wrench,
   X,
+  UserRoundCog,
   Zap,
 } from 'lucide-vue-next';
 import { FhButton, FhMoney, FhSkeleton } from '../../components';
@@ -108,12 +109,14 @@ const primary = computed<{ mode: WarrantyDecisionMode; label: string } | null>((
   const current = claim.value;
   if (!current || !canDecide.value || closed.value) return null;
   if (current.declineReview === 'pending') return { mode: 'review', label: current.noShowFlaggedAt ? 'Xét không đến' : 'Xét không phản hồi' };
+  if (current.technicianLocked && canAssign.value) return { mode: 'assign', label: 'Giao lại kỹ thuật viên' };
   if (current.status === 'inspected') return { mode: 'approve', label: 'Duyệt kết luận' };
   if (['in_progress', 'awaiting_customer', 'disputed'].includes(current.status) && !closeBlocked.value) return { mode: 'close', label: 'Đóng yêu cầu' };
   return null;
 });
 // The backend refuses to let the manager who approved a disputed claim close it; another manager has to.
 const closeBlocked = computed(() => claim.value?.status === 'disputed' && detail.value?.decision.reviewedBy?.id === authStore.user?.id);
+const canAssign = computed(() => canDecide.value && ['submitted', 'accepted', 'inspected'].includes(claim.value?.status ?? ''));
 const canReject = computed(() => canDecide.value && ['submitted', 'accepted', 'inspected'].includes(claim.value?.status ?? ''));
 
 const serviceArtwork = computed(() => getServiceArtworkUrl({ name: claim.value?.order.serviceName }));
@@ -191,6 +194,12 @@ const nextStep = computed<{ title: string; text: string; tone: 'warning' | 'info
   if (!c) return null;
   if (c.status === 'resolved') return { title: 'Yêu cầu đã đóng', text: !hasDecision.value && c.resolutionNotes ? c.resolutionNotes : 'Bảo hành đã hoàn tất.', tone: 'success', since: '' };
   if (c.status === 'rejected') return { title: 'Yêu cầu không được bảo hành', text: !hasDecision.value && c.resolutionNotes ? c.resolutionNotes : '', tone: 'neutral', since: '' };
+  if (c.technicianLocked && ['submitted', 'accepted', 'inspected'].includes(c.status)) {
+    return { title: 'Tài khoản kỹ thuật viên đã bị khóa', text: 'Giao yêu cầu cho kỹ thuật viên khác để khách không phải chờ.', tone: 'warning', since: c.submittedAt };
+  }
+  if (c.customerSlotRequired) {
+    return { title: 'Chờ khách chọn buổi hẹn mới', text: 'Khách cần chọn lại buổi hẹn bảo hành theo lịch của kỹ thuật viên phụ trách.', tone: 'info', since: '' };
+  }
   if (c.declineReview === 'pending') {
     return {
       title: c.noShowFlaggedAt ? 'Quản lý dịch vụ cần xét kỹ thuật viên không đến' : 'Quản lý dịch vụ cần xét kỹ thuật viên không phản hồi',
@@ -526,7 +535,7 @@ onUnmounted(() => { loadGeneration++; activeController?.abort(); });
           <div class="flex shrink-0 items-center gap-2">
             <FhButton v-if="primary" size="sm" @click="openModal(primary.mode)">{{ primary.label }}</FhButton>
             <ConsoleMoreMenu
-              v-if="canReject || detail.decision.escalatedSupportCaseId"
+              v-if="canAssign || canReject || detail.decision.escalatedSupportCaseId"
               :show-label="true"
               button-label="Thao tác"
               label="Thao tác với yêu cầu"
@@ -534,6 +543,10 @@ onUnmounted(() => { loadGeneration++; activeController?.abort(); });
               <ConsoleMenuItem v-if="detail.decision.escalatedSupportCaseId" @click="$router.push(`/console/support/${detail.decision.escalatedSupportCaseId}`)">
                 <FileSearch :size="15" />
                 Xem hồ sơ phản đối
+              </ConsoleMenuItem>
+              <ConsoleMenuItem v-if="canAssign" @click="openModal('assign')">
+                <UserRoundCog :size="15" />
+                Giao lại kỹ thuật viên
               </ConsoleMenuItem>
               <ConsoleMenuItem v-if="canReject" danger @click="openModal('reject')">
                 <Ban :size="15" />
@@ -709,6 +722,10 @@ onUnmounted(() => { loadGeneration++; activeController?.abort(); });
                 <div>
                   <div class="text-xs text-ink-500">Kết luận đề xuất</div>
                   <div class="mt-0.5 font-semibold text-ink-900">{{ resultLabel(visit?.proposedResult) }}</div>
+                </div>
+                <div v-if="visit?.faultyPartIds?.length">
+                  <div class="text-xs text-ink-500">Linh kiện lỗi do thợ chọn</div>
+                  <div class="mt-0.5 text-ink-900">{{ visit.faultyPartIds.length }} linh kiện</div>
                 </div>
                 <div v-if="visit?.notCoveredReasonCode">
                   <div class="text-xs text-ink-500">Lý do</div>

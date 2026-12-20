@@ -59,14 +59,14 @@ export function extractConsoleOrderDetails(
     (bRecord['customer' + 'Note'] as string) ||
     '';
 
-  const techStatus = String(tech?.verificationStatus ?? '').toUpperCase();
-  const isVerified = techStatus === 'VERIFIED' || techStatus === 'APPROVED' || !techStatus;
+  const techStatus = String(tech?.verificationStatus ?? '').trim().toUpperCase();
+  const isVerified = techStatus === 'VERIFIED' || techStatus === 'APPROVED';
   const verifiedText =
     techStatus === 'PENDING'
       ? 'Chờ xác minh'
       : techStatus === 'REJECTED'
       ? 'Chưa xác minh'
-      : 'Đã xác minh';
+      : isVerified ? 'Đã xác minh' : 'Chưa có thông tin xác minh';
 
   const tWithRating = tech as { averageRating?: number | null } | null;
   const score =

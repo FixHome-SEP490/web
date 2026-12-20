@@ -9,6 +9,9 @@ import { X } from 'lucide-vue-next';
 import { FhButton, FhSkeleton } from '..';
 import BookingSessionPicker from './BookingSessionPicker.vue';
 import { bookingsApi } from '../../api/bookings.api';
+import { interruptionRebookApi } from '../../api/interruption-rebook.api';
+import { readRepairFailureSources } from '../../api/failed-repair.api';
+import { repairFailureWizardLocation } from '../../utils/customer-rebook-routing';
 import { userFacingError } from '../../utils/user-facing-error';
 import type { BookingSlot, SessionOption } from '../../utils/booking-session';
 
@@ -65,10 +68,52 @@ async function confirm() {
       router.push({ path: `/app/bookings/${result.booking.id}/candidates`, query: { rebooked: 'choose' } });
     }
   } catch (err) {
+    if (await routeToDraft(err)) return;
     error.value = userFacingError(err, 'Chưa đặt lại được, thử lại sau.');
   } finally {
     busy.value = false;
   }
+}
+
+function errorBody(err: unknown): { status?: number; code?: string; draftPath?: string } {
+  const response = (err as { response?: { status?: number; data?: { error?: { code?: unknown; details?: unknown } } } })?.response;
+  const details = response?.data?.error?.details as { draftPath?: unknown } | undefined;
+  return {
+    status: response?.status,
+    code: typeof response?.data?.error?.code === 'string' ? response.data.error.code : undefined,
+    draftPath: typeof details?.draftPath === 'string' ? details.draftPath : undefined,
+  };
+}
+
+/**
+ * B03: an order stopped on the customer's consent (or an interruption / failed repair) is booked again through its own
+ * draft, and the server refuses the ordinary rebook with 409 ORDER_INVALID_TRANSITION. The draft path may not reach
+ * the web, so the server is asked which draft exists; with none, the error is shown as before.
+ */
+async function routeToDraft(err: unknown): Promise<boolean> {
+  const { status, code, draftPath } = errorBody(err);
+  if (status !== 409 || code !== 'ORDER_INVALID_TRANSITION') return false;
+  const id = props.bookingId;
+  try {
+    if (!draftPath || draftPath.endsWith('/repair-failure-draft')) {
+      const sources = await readRepairFailureSources(id);
+      if (sources) {
+        emit('close');
+        void router.push(repairFailureWizardLocation(sources));
+        return true;
+      }
+    }
+    if (!draftPath || draftPath.endsWith('/interruption-draft')) {
+      if (await interruptionRebookApi.hasDraft(id)) {
+        emit('close');
+        void router.push({ path: '/app/bookings/new', query: { interruptionRebook: id } });
+        return true;
+      }
+    }
+  } catch {
+    // The probe failed: fall back to the server's own message, never to a guess.
+  }
+  return false;
 }
 </script>
 

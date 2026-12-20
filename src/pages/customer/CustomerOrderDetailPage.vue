@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { readSupportCaseIdQuery, useOrderSupportAnchor } from '../../composables/useOrderSupportAnchor';
 import { useAuthStore } from '../../stores/auth';
 import VoucherCheckoutChooser from '../../components/vouchers/VoucherCheckoutChooser.vue';
 import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue';
@@ -42,19 +43,26 @@ import type { FundedReservation, FundedTerminalReceipt } from '../../api/funded-
 import type { VoucherCheckoutPreview } from '../../api/vouchers.api';
 import { userFacingError } from '../../utils/user-facing-error';
 import { pendingPaymentCashNotice } from '../../utils/pending-payment-cash-notice';
+import { recoverVoucherHold } from '../../utils/voucher-hold-recovery';
 import { canDecideOfficialQuotation } from '../../utils/quotation-decision';
+import { extraCostPriceLabel, extraCostScopeText, legacyPartSourceLabel } from '../../utils/extra-cost-label';
 import { reviewsApi, type Review } from '../../api/reviews.api';
 import { useChatStore } from '../../stores/chat.store';
 import OrderComplaintPanel from '../../components/customer/OrderComplaintPanel.vue';
+import PartySupportChat from '../../components/support/PartySupportChat.vue';
 import CustomerStopReplaceRequest from '../../components/customer/CustomerStopReplaceRequest.vue';
 import CustomerContinuationPanel from '../../components/customer/CustomerContinuationPanel.vue';
 import CustomerCancelledRebookAction from '../../components/customer/CustomerCancelledRebookAction.vue';
 import WarrantyClaimLink from '../../components/customer/WarrantyClaimLink.vue';
 import WarrantyClaimModal, { type ClaimableCoverage } from '../../components/customer/WarrantyClaimModal.vue';
+import CustomerDelayNoticeCard from '../../components/customer/CustomerDelayNoticeCard.vue';
 import LiveArrivalCard from '../../components/customer/LiveArrivalCard.vue';
+import ArrivalCheckInMap from '../../components/customer/ArrivalCheckInMap.vue';
+import TravelRouteSection from '../../components/common/TravelRouteSection.vue';
 import { getServiceArtworkUrl } from '../../utils/service-presentation';
 import { isOpenClaim } from '../../utils/warranty-claim';
 import { vnDateString, vnDateTimeString, vnTimeString } from '../../utils/vn-time';
+import { activeDelayNotice, isDelayUnanswered } from '../../utils/customer-delay-notice';
 import { toTimelineSteps } from '../../utils/order-timeline';
 import { useCacheUpdates, useCachedQuery } from '../../composables/useCachedQuery';
 import { affectedBy, queryKeys } from '../../lib/query-keys';
@@ -66,6 +74,8 @@ import { cancelledInspectionInvoice, inspectionFeeError } from '../../utils/insp
 import { getCustomerOrderDisplayStatus } from '../../utils/customer-order-display-status';
 
 const route = useRoute();
+/** A04: the support case a notification points to; the card reads that exact case. */
+const linkedSupportCaseId = computed(() => readSupportCaseIdQuery(route.query?.supportCaseId));
 const showRebook = ref(false);
 const router = useRouter();
 const chatStore = useChatStore();
@@ -77,6 +87,7 @@ const auth = useAuthStore();
 const actionLoading = ref(false);
 const financialReadReady = ref(false);
 const order = ref<ServiceOrderItem | null>(null);
+useOrderSupportAnchor(order);
 const workStopped = computed(() => order.value?.workStopped === true || order.value?.operationalDisposition === 'STOPPED');
 // The technician stepped off before arriving (PO 20/10/2026): the customer picks another one for the same order.
 const awaitingTechnician = computed(() => !workStopped.value && !!order.value && !order.value.technician
@@ -348,6 +359,14 @@ const showLiveArrival = computed(() =>
   && !order.value.arrivalVerified,
 );
 
+// As on Mobile: once the technician has checked in and until the repair starts, the customer sees where the check-in happened.
+const showArrivalCheckIn = computed(() =>
+  !workStopped.value
+  && !!order.value?.arrivalCheckIn
+  && order.value.arrivalVerified === true
+  && String(order.value.status).toUpperCase() === 'EN_ROUTE',
+);
+
 // PO 18/10/2026: the technician's position arrives live over the socket and
 // moves the marker directly; the order is read every 15 s only while the socket
 // is down.
@@ -370,6 +389,17 @@ const startTrackingPoll = () => {
 const stopLiveLocation = onOrderLocation(orderId, (event) => {
   if (!order.value || workStopped.value) return;
   order.value.technicianLocation = { ...(order.value.technicianLocation ?? {}), lat: event.lat, lng: event.lng, updatedAt: event.updatedAt } as typeof order.value.technicianLocation;
+  // An older server sends no ETA fields: keep the ETA from the last order read.
+  if (event.etaSeconds !== undefined) {
+    order.value.eta = typeof event.etaSeconds === 'number' && Number.isFinite(event.etaSeconds)
+      ? {
+        seconds: event.etaSeconds,
+        distanceMeters: typeof event.remainingMeters === 'number' && Number.isFinite(event.remainingMeters) ? event.remainingMeters : null,
+        source: event.etaSource === 'maptiler' ? 'maptiler' : 'estimate',
+        updatedAt: event.updatedAt ?? '',
+      }
+      : null;
+  }
 });
 
 watch(() => [order.value?.status, workStopped.value] as const, ([status, stopped]) => {
@@ -569,6 +599,10 @@ onMounted(async () => {
   if (route.query.claimWarranty === 'true' || route.query.claimWarranty === '1') {
     showWarrantyClaimModal.value = true;
   }
+  if (route.query.support === '1') {
+    await nextTick();
+    openSupport();
+  }
   if (
     (route.query.autoReview === 'true' || route.query.review === 'true') &&
     (order.value?.status === 'COMPLETED' || (order.value?.status as string) === 'completed') &&
@@ -766,7 +800,8 @@ const handleConfirmCashPayment = async () => {
       };
     }
   } catch (err) {
-    actionMessage.value = { type: 'error', text: userFacingError(err, 'Chưa xác nhận được tiền mặt. Vui lòng thử lại.') };
+    const holdMessage = await recoverVoucherHold(err, queryClient, auth.user?.id, order.value?.id);
+    actionMessage.value = { type: 'error', text: holdMessage ?? userFacingError(err, 'Chưa xác nhận được tiền mặt. Vui lòng thử lại.') };
   } finally {
     actionLoading.value = false;
   }
@@ -866,7 +901,8 @@ async function confirmZeroCheckout() {
     await loadOrder(true);
     actionMessage.value = { type: 'success', text: 'Máy chủ đã xác nhận tất toán voucher với số tiền khách hàng cần trả là 0 ₫.' };
   } catch (err) {
-    actionMessage.value = { type: 'error', text: userFacingError(err, 'Máy chủ chưa xác nhận được tất toán 0 ₫. Voucher vẫn giữ chỗ đến khi hết hạn; chưa ghi nhận thanh toán.') };
+    const holdMessage = await recoverVoucherHold(err, queryClient, auth.user?.id, order.value?.id);
+    actionMessage.value = { type: 'error', text: holdMessage ?? userFacingError(err, 'Máy chủ chưa xác nhận được tất toán 0 ₫. Voucher vẫn giữ chỗ đến khi hết hạn; chưa ghi nhận thanh toán.') };
   } finally {
     actionLoading.value = false;
   }
@@ -948,6 +984,7 @@ async function createCashIntent() {
     await refreshCashIntent();
     const pendingNotice = pendingPaymentCashNotice(error);
     const text = pendingNotice
+      ?? await recoverVoucherHold(error, queryClient, auth.user?.id, order.value?.id)
       ?? userFacingError(error, 'Chưa tạo được yêu cầu tiền mặt. Hãy kiểm tra trạng thái trước khi thử lại.');
     actionMessage.value = { type: 'error', text };
     if (showPaymentModal.value) paymentDialogError.value = text;
@@ -996,7 +1033,8 @@ const payWithWallet = async () => {
     if (held) clearFundedVoucher();
     await loadOrder(true);
   } catch (err) {
-    actionMessage.value = { type: 'error', text: userFacingError(err, 'Chưa thanh toán được bằng ví.') };
+    const holdMessage = await recoverVoucherHold(err, queryClient, auth.user?.id, order.value?.id);
+    actionMessage.value = { type: 'error', text: holdMessage ?? userFacingError(err, 'Chưa thanh toán được bằng ví.') };
   } finally {
     walletPaying.value = false;
   }
@@ -1017,7 +1055,8 @@ const confirmPayment = async () => {
       : await ordersApi.createVnpayUrl(invoice.value.id);
     window.location.href = paymentUrl;
   } catch (err) {
-    actionMessage.value = { type: 'error', text: userFacingError(err, 'Chưa mở được trang thanh toán VNPay. Vui lòng thử lại.') };
+    const holdMessage = await recoverVoucherHold(err, queryClient, auth.user?.id, order.value?.id);
+    actionMessage.value = { type: 'error', text: holdMessage ?? userFacingError(err, 'Chưa mở được trang thanh toán VNPay. Vui lòng thử lại.') };
     actionLoading.value = false;
   }
 };
@@ -1115,7 +1154,14 @@ watch(isPaid, (paid, wasPaid) => {
 });
 // A device of a visit is cancelled and paid with the whole visit (PO 21/10/2026).
 const visitGroupId = computed(() => order.value?.visitGroupId ?? null);
-const canCancel = computed(() => !oldFinanceReview.value && !visitGroupId.value && (order.value?.status === 'ACCEPTED' || order.value?.status === 'EN_ROUTE'));
+// While a delay notice waits for an answer, its own cancel (no points lost) replaces the normal one.
+const canCancel = computed(() => !oldFinanceReview.value && !visitGroupId.value && !isDelayUnanswered(order.value) && (order.value?.status === 'ACCEPTED' || order.value?.status === 'EN_ROUTE'));
+watch(canCancel, allowed => { if (!allowed && !actionLoading.value) showCancelModal.value = false; });
+const complaintPanel = ref<InstanceType<typeof OrderComplaintPanel> | null>(null);
+const openSupport = () => complaintPanel.value?.openForm?.();
+const chooseAnotherTechnician = () => {
+  if (order.value?.bookingId) void router.push(`/app/bookings/${order.value.bookingId}/candidates?released=1`);
+};
 const canRebook = computed(() => isCompleted.value);
 /** The warranty block shows its own button; the menu only offers the claim when that block is not there. */
 const claimInWarrantyBlock = computed(() => isCompleted.value && orderWarranties.value.length > 0 && hasClaimableCoverage.value);
@@ -1340,6 +1386,15 @@ const parsedReview = computed(() => {
     </section>
 
     <div v-else-if="order" class="flex flex-col gap-5 lg:grid lg:grid-cols-[minmax(0,1.45fr)_minmax(20rem,1fr)] lg:items-start">
+      <CustomerDelayNoticeCard
+        v-if="activeDelayNotice(order)"
+        class="order-0 lg:col-start-1"
+        :order="order"
+        :in-visit="!!visitGroupId"
+        :refresh="() => loadOrder(true)"
+        @switched="chooseAnotherTechnician"
+        @support="openSupport"
+      />
       <section
         v-if="awaitingTechnician"
         role="status"
@@ -1363,6 +1418,19 @@ const parsedReview = computed(() => {
         :markers="trackingMarkers"
         @expand="showTrackingModal = true"
         @chat="handleChatWithTech"
+      />
+      <ArrivalCheckInMap
+        v-if="showArrivalCheckIn && order.arrivalCheckIn"
+        class="order-0 lg:col-start-1"
+        :destination="order.destination ?? null"
+        :check-in="order.arrivalCheckIn"
+        :radius-meters="order.geofenceRadiusMeters"
+      />
+      <TravelRouteSection
+        v-if="order.travelSummary"
+        class="order-0 lg:col-start-1"
+        :order="order"
+        role="customer"
       />
       <!-- 1. Summary: what, where, when, who -->
       <section class="overflow-hidden order-0 lg:col-start-1 rounded-2xl bg-white border border-ink-200/75 shadow-(--shadow-e1) animate-slide-up-delay-1">
@@ -1469,6 +1537,36 @@ const parsedReview = computed(() => {
         </div>
         </div>
       </section>
+
+      <!-- 1b. Support for this order (every status, also cancelled, stopped and completed): right under the summary -->
+      <div id="order-support" tabindex="-1" class="order-0 lg:col-start-1 scroll-mt-24 space-y-3 focus:outline-none">
+        <CustomerContinuationPanel
+          v-if="order.status === 'EN_ROUTE' || order.status === 'UNDER_REPAIR'"
+          :key="`${order.id}:${order.visitGroupId ?? ''}`"
+          :order-id="order.id"
+          :booking-id="order.bookingId"
+          :visit-group-id="order.visitGroupId ?? null"
+          :order-status="order.status"
+          class="mb-3"
+        />
+        <CustomerStopReplaceRequest v-if="!workStopped" :order-id="order.id" :order-status="order.status" />
+        <OrderComplaintPanel
+          ref="complaintPanel"
+          :focus-case-id="linkedSupportCaseId"
+          @order-changed="loadOrder(true)"
+          :order-id="orderId"
+          :order-status="order.status"
+          :completed-at="order.completedAt"
+        >
+          <!-- L2: the booking comes from the order; the case may carry none. -->
+          <template v-if="String(order.status).toUpperCase() === 'CANCELLED'" #rebook>
+            <CustomerCancelledRebookAction :booking-id="order.bookingId" :order-id="order.id" :status="order.status" @legacy="showRebook = true" />
+          </template>
+          <template #case-extra="{ item }">
+            <PartySupportChat :case-id="item.id" :case-open="item.status === 'open' || item.status === 'in_review'" />
+          </template>
+        </OrderComplaintPanel>
+      </div>
 
       <!-- 2. What needs the customer now -->
       <!-- Step 2: customer inspects after-repair evidence and confirms acceptance before payment. -->
@@ -1643,8 +1741,9 @@ const parsedReview = computed(() => {
               <span class="min-w-0 text-ink-700">
                 {{ item.description }}
                 <span class="text-ink-500 font-num whitespace-nowrap">· {{ item.quantity }} × <FhMoney :amount="item.unitPrice" /></span>
-                <span v-if="item.partSource === 'external'" class="ml-1 text-xs font-medium text-warning-800 whitespace-nowrap">Linh kiện ngoài</span>
-                <span v-else-if="item.partSource === 'fixhome'" class="ml-1 text-xs font-medium text-brand-700 whitespace-nowrap">Linh kiện FixHome</span>
+                <span v-if="extraCostPriceLabel(item)" data-testid="extra-cost-price-source" class="ml-1 text-xs font-medium text-brand-700 whitespace-nowrap">{{ extraCostPriceLabel(item) }}</span>
+                <span v-else-if="legacyPartSourceLabel(item)" class="ml-1 text-xs font-medium text-warning-800 whitespace-nowrap">{{ legacyPartSourceLabel(item) }}</span>
+                <span v-if="extraCostScopeText(item)" class="block text-xs text-ink-500 text-pretty">{{ extraCostScopeText(item) }}</span>
               </span>
               <span class="font-num text-ink-900 whitespace-nowrap"><FhMoney :amount="item.lineTotal" /></span>
             </li>
@@ -1918,7 +2017,7 @@ const parsedReview = computed(() => {
                   <span>Số tiền phải trả: <strong class="text-ink-900">Chưa xác định</strong></span>
                   <span>Hoàn tiền: <strong class="text-ink-900">Chưa xác định</strong></span>
                 </div>
-                <p class="text-xs text-ink-500">FixHome đang đối soát nghĩa vụ cũ. Đặt lịch mới độc lập với việc đối soát và nhận linh kiện cũ.</p>
+                <p class="text-xs text-ink-500">FixHome đang đối soát nghĩa vụ cũ. Đặt lịch mới độc lập với việc đối soát.</p>
               </div>
               <p v-else-if="notQuotedYet" class="text-ink-600 text-pretty" data-testid="order-not-quoted">
                 {{ order.status === 'CANCELLED' ? 'Đơn đã huỷ trước khi có báo giá.' : 'Kỹ thuật viên sẽ báo giá sau khi kiểm tra tại nhà.' }}
@@ -1991,8 +2090,8 @@ const parsedReview = computed(() => {
                         <li v-for="item in cost.items" :key="item.id" class="flex items-center justify-between gap-3">
                           <span class="min-w-0">
                             {{ item.description }} <span class="font-num whitespace-nowrap">· {{ item.quantity }} × <FhMoney :amount="item.unitPrice" /></span>
-                            <span v-if="item.partSource === 'external'" class="whitespace-nowrap"> · Linh kiện ngoài</span>
-                            <span v-else-if="item.partSource === 'fixhome'" class="whitespace-nowrap"> · Linh kiện FixHome</span>
+                            <span v-if="extraCostPriceLabel(item)" class="whitespace-nowrap"> · {{ extraCostPriceLabel(item) }}</span>
+                            <span v-else-if="legacyPartSourceLabel(item)" class="whitespace-nowrap"> · {{ legacyPartSourceLabel(item) }}</span>
                           </span>
                           <span class="font-num whitespace-nowrap"><FhMoney :amount="item.lineTotal" /></span>
                         </li>
@@ -2135,24 +2234,6 @@ const parsedReview = computed(() => {
         </div>
       </section>
 
-      <!-- 8. Complaint about this order (every status) -->
-      <div class="order-3 lg:col-start-1 space-y-3">
-        <CustomerContinuationPanel
-          v-if="order.status === 'EN_ROUTE' || order.status === 'UNDER_REPAIR'"
-          :key="`${order.id}:${order.visitGroupId ?? ''}`"
-          :order-id="order.id"
-          :booking-id="order.bookingId"
-          :visit-group-id="order.visitGroupId ?? null"
-          :order-status="order.status"
-          class="mb-3"
-        />
-        <CustomerStopReplaceRequest v-if="!workStopped" :order-id="order.id" :order-status="order.status" />
-        <OrderComplaintPanel
-          :order-id="orderId"
-          :order-status="order.status"
-          :completed-at="order.completedAt"
-        />
-      </div>
     </div>
 
     <!-- Reject quotation: cancels the order; the inspection fee acknowledgement when the booking agreed to it -->

@@ -11,7 +11,10 @@ vi.mock('../src/services/live-updates', () => ({
   onResync: () => () => undefined,
   whileOffline: () => () => undefined,
 }));
-vi.mock('../src/api/client', () => ({ default: { get: mockGet, post: mockPost, patch: vi.fn(), delete: vi.fn() } }));
+vi.mock('../src/api/client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/api/client')>()),
+  default: { get: mockGet, post: mockPost, patch: vi.fn(), delete: vi.fn() },
+}));
 vi.mock('vue-router', () => ({ useRoute: () => ({ params: { id: 'job-1' } }), useRouter: () => ({ push: vi.fn() }) }));
 vi.mock('../src/stores/chat.store', () => ({ useChatStore: () => ({ openConversationForBooking: vi.fn(), toggleWidget: vi.fn(), conversations: [] }) }));
 import TechnicianJobDetailPage from '../src/pages/technician/TechnicianJobDetailPage.vue';

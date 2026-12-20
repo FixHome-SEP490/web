@@ -3,7 +3,7 @@
 // diagnostics (R4-41). Every request pins the captured staff token + signal,
 // drops stale state on principal/focus/tab-hide, withholds unpermitted order or
 // support links, and never displays raw PII, free-form notes or manual assign.
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { X } from 'lucide-vue-next';
 import ConsoleLoadError from '../../components/console/ConsoleLoadError.vue';
 import ConsolePageHeader from '../../components/console/ConsolePageHeader.vue';
@@ -250,6 +250,11 @@ const search = useQueryState<string>(
 const page = useQueryPage('page');
 const pageSize = 20;
 
+// A confirmed rebooking may be outside the current queue page. Resolve its canonical unit
+// through the scoped detail endpoint, never by selecting the first matching search result.
+const linkedUnit = useQueryState<string>('unitId',
+  value => value && /^[a-zA-Z0-9_-]{1,96}$/.test(value) ? value : '',
+  value => value || undefined);
 const rows = ref<MatchingQueueRow[]>([]);
 const total = ref<number | null>(null);
 const state = ref<LoadState>('idle');
@@ -287,10 +292,11 @@ const diagnosticsError = ref('');
 
 // --- R4.42 manual invitation state -------------------------------------------------
 const canSendInvitePermission = computed(
-  () => auth.hasPermission('booking:read_all') && auth.hasPermission('assignment:override'),
+  // Admin's global permission shortcut only opens the queue for reading.
+  () => auth.userRole === 'SERVICE_MANAGER' && auth.hasPermission('booking:read_all') && auth.hasPermission('assignment:override'),
 );
 const canInviteByCapability = computed(() => detail.value?.dispatchCapability?.allowed === true);
-const canSendInvite = computed(() => canSendInvitePermission.value && canInviteByCapability.value);
+const canSendInvite = computed(() => canSendInvitePermission.value && canInviteByCapability.value && !detailLoading.value);
 const dispatchDisabledReason = computed(() => {
   const capability = detail.value?.dispatchCapability;
   if (!capability || capability.allowed === true) return '';
@@ -371,12 +377,23 @@ function invitationSourceLabel(invitation: MatchingUnitInvitation): string {
   return 'Chưa xác định nguồn';
 }
 
+// Accepting an invitation is only an answer; the order exists once the server names it.
+const hasLinkedOrder = computed(() => canReadOrders.value && (detail.value?.linkedOrders?.length ?? 0) > 0);
+
 function invitationOutcomeLabel(invitation: MatchingUnitInvitation): string {
-  if (invitation.status === 'accepted') return 'Kỹ thuật viên đã nhận việc · đơn sửa chữa đã được tạo.';
-  if (invitation.status === 'pending' || invitation.status === 'standby') {
-    return 'Đang chờ kỹ thuật viên nhận việc · chưa tạo đơn sửa chữa.';
+  if (invitation.status === 'accepted') {
+    if (!canReadOrders.value) return 'Kỹ thuật viên đã nhận việc.';
+    return hasLinkedOrder.value
+      ? 'Kỹ thuật viên đã nhận việc. Xem đơn sửa chữa liên quan bên dưới.'
+      : 'Kỹ thuật viên đã nhận việc · đang cập nhật đơn sửa chữa.';
   }
-  return 'Chưa tạo đơn sửa chữa.';
+  if (invitation.isExpiredAtRead === true && (invitation.status === 'pending' || invitation.status === 'standby')) {
+    return 'Lời mời này đã hết hạn.';
+  }
+  if (invitation.status === 'pending' || invitation.status === 'standby') {
+    return 'Đang chờ kỹ thuật viên phản hồi lời mời này.';
+  }
+  return 'Lời mời này không còn chờ phản hồi.';
 }
 
 function isInvitableCandidate(candidate: MatchingDiagnosticCandidate): boolean {
@@ -384,6 +401,14 @@ function isInvitableCandidate(candidate: MatchingDiagnosticCandidate): boolean {
   // unavailable stays non-invitable, and the server revalidates on POST.
   return candidate.userId.trim() !== '' && candidate.isAvailable !== false;
 }
+
+const canSubmitInviteTarget = computed(() => {
+  const target = inviteTarget.value;
+  return !!target && canSendInvite.value && !diagnosticsLoading.value
+    && detail.value?.unitId === target.unitId && selected.value?.unitId === target.unitId
+    && diagnostics.value?.candidates.some((candidate) =>
+      candidate.userId === target.technicianId && isInvitableCandidate(candidate)) === true;
+});
 
 function clearInviteState() {
   inviteGeneration += 1;
@@ -396,6 +421,69 @@ function clearInviteState() {
   inviteSubmitting.value = false;
   inviteNotice.value = '';
   resetInviteRequestId();
+}
+
+// Tab hide / focus clears every visible row (privacy) but must not cost the SM the invitation they
+// were composing. Only ids, the trimmed-intent key and the reason are kept, bound to one unit and one
+// principal. Nothing is re-sent: after the fresh detail is read the dialog is reopened and the SM
+// decides. The original requestId is kept so a manual retry stays an idempotent replay.
+interface InviteStash {
+  unitId: string;
+  principal: string;
+  target: InviteTarget;
+  reason: string;
+  requestId: string;
+  intentKey: string;
+  unknownResult: boolean;
+}
+let inviteStash: InviteStash | null = null;
+
+function stashInvite() {
+  const target = inviteTarget.value;
+  // Never overwrite a saved draft with an already-cleared (empty) one.
+  if (!inviteOpen.value || !target) return;
+  inviteStash = {
+    unitId: target.unitId,
+    principal: principal.value,
+    target: { ...target },
+    reason: inviteReason.value,
+    requestId: inviteRequestId,
+    intentKey: inviteIntentKey,
+    unknownResult: inviteSubmitting.value,
+  };
+}
+
+function restoreInviteDraft() {
+  const stash = inviteStash;
+  inviteStash = null;
+  const fresh = detail.value;
+  if (!stash || !fresh || stash.principal !== principal.value || fresh.unitId !== stash.unitId) return;
+  const name = stash.target.technicianName;
+  if (!canSendInvite.value) {
+    inviteNotice.value = 'Máy chủ không còn cho phép mời kỹ thuật viên cho lịch này. Bản nháp lời mời đã được bỏ.';
+    return;
+  }
+  const stillListed = diagnostics.value?.candidates.some(
+    (candidate) => candidate.userId === stash.target.technicianId && isInvitableCandidate(candidate),
+  );
+  if (diagnostics.value && !stillListed) {
+    inviteNotice.value = `${name} không còn trong danh sách có thể mời. Bản nháp lời mời đã được bỏ.`;
+    return;
+  }
+  if (stash.unknownResult && fresh.invitations.some((invitation) => invitation.source === 'staff_manual'
+    && invitation.technician?.id === stash.target.technicianId
+    && ['pending', 'standby', 'accepted'].includes(invitation.status))) {
+    inviteNotice.value = `Lời mời tới ${name} đã được ghi nhận trên máy chủ. Không gửi lại.`;
+    return;
+  }
+  inviteTarget.value = stash.target;
+  inviteReason.value = stash.reason;
+  inviteRequestId = stash.requestId;
+  inviteIntentKey = stash.intentKey;
+  inviteError.value = stash.unknownResult
+    ? 'Chưa xác nhận được lời mời gửi trước đó. Đã tải lại trạng thái mới nhất; hãy kiểm tra lịch sử lời mời rồi gửi lại nếu cần, hệ thống sẽ không gửi trùng.'
+    : '';
+  inviteOpen.value = true;
 }
 
 function openInvite(candidate: MatchingDiagnosticCandidate) {
@@ -467,9 +555,8 @@ async function submitInvite() {
     state.value = 'denied';
     return;
   }
-  const currentUnitId = detail.value?.unitId ?? selected.value?.unitId ?? '';
-  if (currentUnitId !== target.unitId) {
-    inviteError.value = 'Đơn vị điều phối đã thay đổi. Vui lòng mở lại chi tiết.';
+  if (!canSubmitInviteTarget.value) {
+    inviteError.value = 'Chưa xác nhận được lịch và kỹ thuật viên từ dữ liệu mới. Vui lòng mở lại chi tiết.';
     return;
   }
 
@@ -499,7 +586,7 @@ async function submitInvite() {
     inviteTarget.value = null;
     inviteReason.value = '';
     if (sent.status === 'accepted') {
-      inviteNotice.value = `Kỹ thuật viên ${technicianName} đã nhận việc. Đơn sửa chữa đã được tạo.`;
+      inviteNotice.value = `Kỹ thuật viên ${technicianName} đã nhận việc. Đang cập nhật đơn sửa chữa.`;
     } else if (sent.status === 'pending') {
       // An idempotent replay may return the original `pending` invitation even
       // though its deadline has already elapsed. Never claim a fresh live invite
@@ -521,10 +608,18 @@ async function submitInvite() {
       state.value = 'denied';
       return;
     }
+    if (status === 409) {
+      // A failed list refresh must not leave the previous detail or candidates usable.
+      abortReads();
+      detail.value = null;
+      diagnostics.value = null;
+    }
     inviteError.value =
       status === 409
-        ? 'Không thể gửi lời mời vì trạng thái đơn vị vừa thay đổi. Đang tải lại dữ liệu mới nhất.'
-        : userFacingError(reasonError, 'Không gửi được lời mời, vui lòng thử lại.');
+        ? 'Trạng thái đơn vị vừa thay đổi. Kiểm tra dữ liệu mới trước khi gửi lại. Nếu chưa tải được, đóng và mở lại chi tiết.'
+        : status === undefined || status === 408 || status >= 500
+          ? 'Chưa xác nhận được lời mời đã gửi hay chưa. Kiểm tra danh sách lời mời trước khi thử lại.'
+          : userFacingError(reasonError, 'Không gửi được lời mời, vui lòng thử lại.');
     await refreshAfterInvite();
   } finally {
     if (run === inviteGeneration) inviteSubmitting.value = false;
@@ -572,6 +667,7 @@ function clearVisibleData() {
 }
 
 function clearAll() {
+  inviteStash = null;
   clearVisibleData();
   if (page.value !== 1) {
     suppressPageWatch = true;
@@ -666,10 +762,18 @@ async function loadDiagnostics(unitId: string, signature: string, accessToken: s
   }
 }
 
-async function openDetail(row: MatchingQueueRow) {
+function selectRow(row: MatchingQueueRow) {
+  linkedUnit.value = '';
+  void openDetail(row);
+}
+
+async function openDetail(row: MatchingQueueRow | string) {
+  const viaLink = typeof row === 'string';
+  const unitId = viaLink ? row : row.unitId;
   const accessToken = auth.token ?? '';
   if (!canRead.value || !accessToken) return;
-  if (selected.value && selected.value.unitId !== row.unitId) clearInviteState();
+  if (selected.value && selected.value.unitId !== unitId) clearInviteState();
+  if (inviteStash && inviteStash.unitId !== unitId) inviteStash = null;
   const run = ++detailGeneration;
   detailController?.abort();
   diagnosticsGeneration += 1;
@@ -680,8 +784,8 @@ async function openDetail(row: MatchingQueueRow) {
   detailController = controller;
   const signature = principal.value;
 
-  drawerOpen.value = true;
-  selected.value = row;
+  drawerOpen.value = !viaLink;
+  selected.value = viaLink ? null : row;
   detail.value = null;
   detailError.value = '';
   detailLoading.value = true;
@@ -689,21 +793,28 @@ async function openDetail(row: MatchingQueueRow) {
   diagnosticsError.value = '';
   diagnosticsLoading.value = true;
 
-  const diagnosticsPromise = loadDiagnostics(row.unitId, signature, accessToken);
+  let diagnosticsPromise = viaLink ? undefined : loadDiagnostics(unitId, signature, accessToken);
   try {
-    const fresh = await smMatchingApi.getUnitDetail(row.unitId, {
+    const fresh = await smMatchingApi.getUnitDetail(unitId, {
       accessToken,
       signal: controller.signal,
     });
     if (
       run !== detailGeneration ||
       signature !== principal.value ||
-      selected.value?.unitId !== row.unitId ||
+      (viaLink ? linkedUnit.value !== unitId : selected.value?.unitId !== unitId) ||
       controller.signal.aborted
     ) {
       return;
     }
+    if (viaLink && fresh.unitId !== unitId) throw new Error('Unexpected matching target');
+    if (viaLink) {
+      selected.value = fresh;
+      drawerOpen.value = true;
+      diagnosticsPromise = loadDiagnostics(unitId, signature, accessToken);
+    }
     detail.value = fresh;
+    if (viaLink) void nextTick(() => document.getElementById('sm-matching-unit-title')?.focus());
   } catch (reason) {
     if (run !== detailGeneration || signature !== principal.value || controller.signal.aborted) return;
     detail.value = null;
@@ -718,9 +829,12 @@ async function openDetail(row: MatchingQueueRow) {
     if (detailController === controller) detailController = null;
   }
   await diagnosticsPromise;
+  if (run === detailGeneration && detail.value && selected.value?.unitId === unitId) restoreInviteDraft();
 }
 
 function closeDrawer() {
+  linkedUnit.value = '';
+  inviteStash = null;
   clearDrawerState();
 }
 
@@ -746,7 +860,11 @@ async function revalidate() {
   if (revalidating) return;
   revalidating = true;
   try {
-    const openUnitId = drawerOpen.value ? selected.value?.unitId ?? null : null;
+    stashInvite();
+    // After a tab hide the drawer is already closed; an unfinished invitation still names its unit.
+    const draftUnitId = inviteStash?.unitId ?? null;
+    const openUnitId = linkedUnit.value || (drawerOpen.value ? selected.value?.unitId ?? null : null) || draftUnitId;
+    const linkedAtStart = linkedUnit.value;
     clearVisibleData();
     if (!canRead.value || !(auth.token ?? '')) {
       clearAll();
@@ -754,9 +872,11 @@ async function revalidate() {
       return;
     }
     const listRun = await loadList();
-    if (openUnitId && listRun === listGeneration && !drawerOpen.value) {
+    if (openUnitId && listRun === listGeneration && linkedAtStart === linkedUnit.value && !drawerOpen.value) {
       const freshRow = rows.value.find((row) => row.unitId === openUnitId);
-      if (freshRow) await openDetail(freshRow);
+      if (linkedAtStart) await openDetail(openUnitId);
+      else if (freshRow) await openDetail(freshRow);
+      else if (inviteStash?.unitId === openUnitId) inviteStash = null; // unit left the queue: drop the draft
     }
   } finally {
     revalidating = false;
@@ -770,20 +890,31 @@ function onWindowFocus() {
 function onVisibilityChange() {
   if (typeof document === 'undefined') return;
   if (document.visibilityState === 'hidden') {
+    stashInvite();
     clearVisibleData();
     return;
   }
   void revalidate();
 }
 
+watch(linkedUnit, unit => {
+  if (!unit) inviteStash = null;
+  clearDrawerState();
+  if (unit && canRead.value && state.value !== 'denied') void openDetail(unit);
+}, { flush: 'sync' });
+
 onMounted(() => {
-  if (canRead.value) void loadList();
+  if (canRead.value) {
+    void loadList();
+    if (linkedUnit.value) void openDetail(linkedUnit.value);
+  }
   else state.value = 'denied';
   if (typeof window !== 'undefined') window.addEventListener('focus', onWindowFocus);
   if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibilityChange);
 });
 
 watch(principal, () => {
+  linkedUnit.value = '';
   clearAll();
   if (canRead.value) void loadList();
   else state.value = 'denied';
@@ -813,6 +944,7 @@ onBeforeUnmount(() => {
   if (typeof window !== 'undefined') window.removeEventListener('focus', onWindowFocus);
   if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibilityChange);
   abortReads();
+  inviteStash = null;
   clearInviteState();
 });
 </script>
@@ -833,6 +965,14 @@ onBeforeUnmount(() => {
       Mỗi hàng là một đơn vị điều phối: yêu cầu đơn lẻ hoặc 1 nhóm nhiều thiết bị gộp chung lượt. Số đếm trên Tổng quan tính theo từng yêu cầu đặt lịch riêng lẻ, nên tổng hai nơi có thể khác nhau. SM có thể gửi lời mời cho kỹ thuật viên đủ điều kiện khi máy chủ cho phép; đây không phải thao tác gán đơn và đơn dịch vụ chỉ được tạo khi kỹ thuật viên nhận việc.
     </p>
 
+    <div v-if="linkedUnit && !drawerOpen && state !== 'denied'" class="rounded-[var(--radius-md)] border border-ink-200 bg-white p-4 text-sm">
+      <div v-if="detailError" role="alert" data-testid="matching-target-error">
+        Chưa mở được lịch hẹn liên kết. Kiểm tra lại lịch trước khi gửi lời mời.
+        <button type="button" class="ml-2 min-h-11 cursor-pointer font-medium text-brand-700 hover:underline" @click="openDetail(linkedUnit)">Thử lại</button>
+      </div>
+      <p v-else-if="detailLoading" role="status">Đang mở lịch hẹn liên kết…</p>
+      <button v-else type="button" class="min-h-11 cursor-pointer font-medium text-brand-700 hover:underline" @click="openDetail(linkedUnit)">Mở lại lịch hẹn liên kết</button>
+    </div>
     <div class="animate-slide-up-delay-1 flex flex-wrap items-center gap-2.5 rounded-[var(--radius-md)] border border-ink-200/90 bg-white p-3 shadow-(--shadow-e1)">
       <ConsoleSearch
         v-model="search"
@@ -899,7 +1039,7 @@ onBeforeUnmount(() => {
             <button
               type="button"
               class="block max-w-full cursor-pointer truncate text-left font-num font-semibold text-brand-700 transition-colors hover:text-brand-800 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
-              @click="openDetail(row)"
+              @click="selectRow(row)"
             >
               {{ row.unitCode }}
             </button>
@@ -1025,7 +1165,7 @@ onBeforeUnmount(() => {
           <section class="fh-drawer-panel flex h-full w-full max-w-2xl flex-col overflow-y-auto overscroll-contain border-l border-ink-200 bg-white shadow-(--shadow-e3)">
             <header class="sticky top-0 z-10 flex items-start justify-between gap-3 border-b border-ink-200/80 bg-ink-25/95 px-6 py-4 backdrop-blur">
               <div class="min-w-0">
-                <h2 id="sm-matching-unit-title" class="truncate font-num text-lg font-semibold text-ink-900">
+                <h2 id="sm-matching-unit-title" tabindex="-1" class="truncate font-num text-lg font-semibold text-ink-900">
                   {{ selected.unitCode }}
                 </h2>
                 <p class="mt-0.5 text-xs text-ink-500">
@@ -1450,6 +1590,7 @@ onBeforeUnmount(() => {
       :reason="inviteReason"
       :error="inviteError"
       :submitting="inviteSubmitting"
+      :confirm-disabled="!canSubmitInviteTarget"
       :competing-warning="hasCompetingInvites"
       @update:reason="onInviteReasonInput"
       @confirm="submitInvite"

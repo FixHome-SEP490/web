@@ -3,8 +3,11 @@ import { computed, nextTick, ref, watch } from 'vue';
 import FhButton from '../FhButton.vue';
 import FhCard from '../FhCard.vue';
 import { supportCasesApi, type MySupportCase } from '../../api/support-cases.api';
+import { useAuthStore } from '../../stores/auth';
 
 const props = defineProps<{ orderId: string; orderStatus: string }>();
+const auth = useAuthStore();
+const principal = computed(() => `${auth.user?.id ?? ''}|${auth.token ?? ''}`);
 const cases = ref<MySupportCase[]>([]);
 const loading = ref(false);
 const loadError = ref('');
@@ -18,6 +21,7 @@ const dialogElement = ref<HTMLElement | null>(null);
 const reasonElement = ref<HTMLTextAreaElement | null>(null);
 let dialogOpener: HTMLElement | null = null;
 let generation = 0;
+let scope = 0;
 
 const isUnderRepair = computed(() => String(props.orderStatus).toUpperCase() === 'UNDER_REPAIR');
 const requestCase = computed(() => cases.value.find(item => item.requestIntent === 'stop_or_replace' && item.serviceOrderId === props.orderId) ?? null);
@@ -87,10 +91,12 @@ function onDialogKeydown(event: KeyboardEvent) {
 
 async function checkStatus() {
   if (checking.value || submitting.value) return;
+  const run = scope;
   checking.value = true;
   submitError.value = '';
   try {
     await loadCases();
+    if (run !== scope) return;
     if (loadError.value) {
       submitError.value = loadError.value;
       needsStatusCheck.value = true;
@@ -104,28 +110,37 @@ async function checkStatus() {
       submitError.value = 'Chưa thấy yêu cầu được ghi nhận. Bạn có thể thử gửi lại.';
     }
   } finally {
-    checking.value = false;
+    if (run === scope) checking.value = false;
   }
 }
 
 async function submit() {
-  if (!canSubmit.value) return;
+  if (!canSubmit.value || !isUnderRepair.value) return;
+  const run = scope;
+  const orderId = props.orderId;
   submitting.value = true;
   submitError.value = '';
   try {
-    const created = await supportCasesApi.requestStopOrReplace(props.orderId, reason.value.trim());
+    const created = await supportCasesApi.requestStopOrReplace(orderId, reason.value.trim());
+    if (run !== scope) return;
+    if (created.serviceOrderId !== orderId) throw new Error('Unexpected support case');
     cases.value = [created, ...cases.value.filter(item => item.id !== created.id)];
     showForm.value = false;
     needsStatusCheck.value = false;
   } catch {
+    if (run !== scope) return;
     submitError.value = 'Chưa xác nhận được kết quả. Hãy kiểm tra trạng thái trước khi gửi lại.';
     needsStatusCheck.value = true;
   } finally {
-    submitting.value = false;
+    if (run === scope) submitting.value = false;
   }
 }
 
-watch(() => [props.orderId, props.orderStatus] as const, () => {
+watch(() => [props.orderId, props.orderStatus, principal.value] as const, () => {
+  ++scope;
+  submitting.value = false;
+  checking.value = false;
+  submitError.value = '';
   showForm.value = false;
   needsStatusCheck.value = false;
   void loadCases();

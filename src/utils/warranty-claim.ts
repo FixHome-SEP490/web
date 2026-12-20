@@ -120,12 +120,12 @@ export function managerClaimDisplayMeta(claim: {
 
 export type InspectionResult = 'covered_workmanship' | 'covered_part' | 'not_covered';
 
-/** Warranty covers workmanship only; `covered_part` stays for claims decided before parts left the platform. */
+/** What a technician can choose on the web. `covered_part` (a faulty part, with the part named) comes from the mobile app, so the web only offers it to a manager approving that proposal. */
 export type SelectableInspectionResult = Exclude<InspectionResult, 'covered_part'>;
 
 export const inspectionResultLabels: Record<InspectionResult, string> = {
   covered_workmanship: 'Được bảo hành: lỗi do công sửa chữa',
-  covered_part: 'Được bảo hành: lỗi do linh kiện đã thay',
+  covered_part: 'Được bảo hành: lỗi do linh kiện',
   not_covered: 'Không được bảo hành',
 };
 
@@ -161,10 +161,11 @@ export const notCoveredReasonLabels: Record<NotCoveredReason, string> = {
   other: 'Lý do khác',
 };
 
-export type DeclineReason = 'busy' | 'on_leave' | 'out_of_area' | 'other';
+export type DeclineReason = 'busy' | 'sick' | 'on_leave' | 'out_of_area' | 'other';
 
 export const declineReasonLabels: Record<DeclineReason, string> = {
   busy: 'Đang bận (quản lý dịch vụ xác nhận)',
+  sick: 'Bị ốm (quản lý dịch vụ xác nhận)',
   on_leave: 'Đang nghỉ (hệ thống kiểm tra)',
   out_of_area: 'Ngoài khu vực nhận việc (hệ thống kiểm tra)',
   other: 'Lý do khác (quản lý dịch vụ xác nhận)',
@@ -197,7 +198,7 @@ export const claimOutcomeLabels: Record<ClaimOutcome, string> = {
 /** The inspection result in the customer's words (the labels above are the technician's and the manager's). */
 export const customerInspectionLabels: Record<InspectionResult, string> = {
   covered_workmanship: 'Được bảo hành miễn phí: lỗi do công sửa chữa',
-  covered_part: 'Được bảo hành miễn phí: lỗi do linh kiện',
+  covered_part: 'Được bảo hành: lỗi do linh kiện',
   not_covered: 'Không thuộc phạm vi bảo hành',
 };
 
@@ -219,6 +220,7 @@ export function customerNextStep(claim: {
   customerResponse?: 'agreed' | 'disputed' | null;
   awaitingPrompt?: 'conclusion' | 'completion' | null;
   inspectionScheduledAt?: string | null;
+  visitCheckedInAt?: string | null;
   outcomeCode?: ClaimOutcome | null;
   refundAmount?: number | null;
 }): NextStep {
@@ -227,6 +229,7 @@ export function customerNextStep(claim: {
     case 'submitted':
       return step('Chờ kỹ thuật viên nhận', 'Kỹ thuật viên sẽ nhận yêu cầu và hẹn lịch kiểm tra với bạn.', 'info');
     case 'accepted':
+      if (claim.visitCheckedInAt) return step('Kỹ thuật viên đã đến nơi', 'Kỹ thuật viên đang kiểm tra. Bạn sẽ nhận kết luận ngay khi kiểm tra xong.', 'info');
       return step(
         'Chờ kỹ thuật viên đến kiểm tra',
         claim.inspectionScheduledAt ? `Lịch kiểm tra: ${formatDateTimeVN(claim.inspectionScheduledAt)}.` : 'Kỹ thuật viên sẽ liên hệ để hẹn lịch.',
