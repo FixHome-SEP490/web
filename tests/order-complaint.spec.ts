@@ -391,10 +391,10 @@ describe('C06 follow-up on a closed case', () => {
     await flushPromises();
   };
 
-  it('shows the button only with canFollowUp on a closed case, and never read-only', async () => {
+  it('uses the closed case capability independently of the order read-only mode', async () => {
     expect((await mountPanel([closed({ canFollowUp: false })])).find('[data-testid="support-follow-up-open"]').exists()).toBe(false);
     expect((await mountPanel([closed({ status: 'in_review', canFollowUp: true })])).find('[data-testid="support-follow-up-open"]').exists()).toBe(false);
-    expect((await mountPanel([closed()], { readOnly: true })).find('[data-testid="support-follow-up-open"]').exists()).toBe(false);
+    expect((await mountPanel([closed()], { readOnly: true })).find('[data-testid="support-follow-up-open"]').exists()).toBe(true);
     expect((await mountPanel([closed()])).find('[data-testid="support-follow-up-open"]').exists()).toBe(true);
   });
 

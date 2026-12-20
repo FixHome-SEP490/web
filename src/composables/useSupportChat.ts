@@ -1,4 +1,4 @@
-import { computed, onScopeDispose, ref, watch, type Ref } from 'vue';
+import { computed, nextTick, onMounted, onScopeDispose, ref, watch, type Ref } from 'vue';
 import {
   newClientMessageId,
   normalizeSupportChatMessage,
@@ -32,6 +32,8 @@ export interface SupportChatThreadOptions {
   channel?: Ref<SupportChatChannel>;
   /** Signed-in user, to tell own messages on staff room events (where `mine` is always false). */
   userId: Ref<string | null | undefined>;
+  /** Opaque in-memory auth scope; never persisted or logged. */
+  sessionKey?: Ref<string>;
   /** Off while the panel is hidden: nothing is read, sockets events are ignored. */
   active?: Ref<boolean>;
   /** Initial channel state when the caller already read it (staff channel list). */
@@ -98,9 +100,14 @@ export function useSupportChatThread(options: SupportChatThreadOptions) {
   const rateLimitedUntil = ref(0);
   const now = ref(Date.now());
   let generation = 0;
+  let scopeEpoch = 0;
   let rateTimer: ReturnType<typeof setTimeout> | null = null;
 
-  const active = computed(() => options.active?.value ?? true);
+  const foreground = ref(typeof document === 'undefined' || document.visibilityState !== 'hidden');
+  const onVisibility = () => { foreground.value = document.visibilityState !== 'hidden'; };
+  onMounted(() => document.addEventListener('visibilitychange', onVisibility));
+  onScopeDispose(() => document.removeEventListener('visibilitychange', onVisibility));
+  const active = computed(() => (options.active?.value ?? true) && foreground.value);
   // A party has one thread per case; deriving it from the state read would reset the view each time it is read.
   const channel = computed<SupportChatChannel | null>(() => options.side === 'party' ? null : options.channel?.value ?? state.value?.channel ?? null);
   const messages = computed(() => [...byId.value.values()].sort(byTime));
@@ -135,6 +142,9 @@ export function useSupportChatThread(options: SupportChatThreadOptions) {
   }
 
   function resetView() {
+    state.value = null;
+    loading.value = false;
+    loadingOlder.value = false;
     byId.value = new Map();
     nextBefore.value = null;
     loadError.value = '';
@@ -164,8 +174,9 @@ export function useSupportChatThread(options: SupportChatThreadOptions) {
     const id = options.caseId.value;
     if (!id) return null;
     if (options.side === 'party') return supportChatApi.mineChannel(id);
+    const requestedChannel = channel.value;
     const all = await supportChatApi.channels(id);
-    return all.find((item) => item.channel === channel.value) ?? null;
+    return all.find((item) => item.channel === requestedChannel) ?? null;
   }
 
   async function readPage(before: string | null): Promise<SupportChatPage> {
@@ -186,13 +197,33 @@ export function useSupportChatThread(options: SupportChatThreadOptions) {
 
   function onLoadFailure(failure: unknown) {
     const kind = supportChatFailure(failure);
-    if (kind === 'not_found') { notFound.value = true; return; }
+    if (kind === 'not_found') { dropAccess(); notFound.value = true; return; }
     if (kind === 'forbidden' || kind === 'unauthorized') { dropAccess(); return; }
+    if (state.value) state.value = { ...state.value, canSend: false };
     loadError.value = 'Không tải được tin nhắn.';
   }
 
   /** Reads the thread state and its newest page; keeps pending bubbles and the draft. */
-  async function load(withState = true) {
+  let loadFlight: { epoch: number; dirty: boolean; withState: boolean; promise: Promise<void> } | null = null;
+  async function load(withState = true): Promise<void> {
+    if (!active.value || !options.caseId.value) return;
+    if (loadFlight?.epoch === scopeEpoch) {
+      loadFlight.dirty = true;
+      loadFlight.withState ||= withState;
+      return loadFlight.promise;
+    }
+    const flight = { epoch: scopeEpoch, dirty: false, withState, promise: Promise.resolve() };
+    loadFlight = flight;
+    flight.promise = (async () => {
+      do {
+        flight.dirty = false;
+        await readLatest(flight.withState);
+      } while (flight.dirty && flight.epoch === scopeEpoch && active.value);
+    })().finally(() => { if (loadFlight === flight) loadFlight = null; });
+    return flight.promise;
+  }
+
+  async function readLatest(withState: boolean) {
     const id = options.caseId.value;
     if (!id || !active.value || (options.side === 'staff' && !channel.value)) return;
     const run = ++generation;
@@ -202,12 +233,14 @@ export function useSupportChatThread(options: SupportChatThreadOptions) {
     try {
       const [nextState, page] = await Promise.all([withState ? readState() : Promise.resolve(state.value), readPage(null)]);
       if (run !== generation || owner !== key()) return;
-      if (!nextState) { notFound.value = true; return; }
+      if (!nextState) { dropAccess(); notFound.value = true; return; }
       state.value = nextState;
+      lostAccess.value = false;
       merge(page.data);
       if (!nextBefore.value || byId.value.size <= page.data.length) nextBefore.value = page.nextBefore;
       notFound.value = false;
-      void markRead();
+      await nextTick();
+      if (run === generation && owner === key()) void markRead();
     } catch (failure) {
       if (run === generation && owner === key()) onLoadFailure(failure);
     } finally {
@@ -226,7 +259,7 @@ export function useSupportChatThread(options: SupportChatThreadOptions) {
       if (run !== peekRun || owner !== key() || active.value) return;
       if (next) state.value = next;
     } catch (failure) {
-      if (run === peekRun && owner === key() && supportChatFailure(failure) === 'not_found') notFound.value = true;
+      if (run === peekRun && owner === key() && !active.value) onLoadFailure(failure);
     }
   }
   let peekTimer: ReturnType<typeof setTimeout> | null = null;
@@ -236,18 +269,19 @@ export function useSupportChatThread(options: SupportChatThreadOptions) {
   }
 
   async function loadOlder() {
-    if (!nextBefore.value || loadingOlder.value || !options.caseId.value) return;
+    if (!active.value || !nextBefore.value || loadingOlder.value || !options.caseId.value) return;
+    const epoch = scopeEpoch;
     const owner = key();
     loadingOlder.value = true;
     try {
       const page = await readPage(nextBefore.value);
-      if (owner !== key()) return;
+      if (epoch !== scopeEpoch || owner !== key()) return;
       merge(page.data);
       nextBefore.value = page.nextBefore;
     } catch (failure) {
-      if (owner === key()) onLoadFailure(failure);
+      if (epoch === scopeEpoch && owner === key()) onLoadFailure(failure);
     } finally {
-      loadingOlder.value = false;
+      if (epoch === scopeEpoch) loadingOlder.value = false;
     }
   }
 
@@ -255,15 +289,22 @@ export function useSupportChatThread(options: SupportChatThreadOptions) {
   async function markRead() {
     const id = options.caseId.value;
     if (!id || !active.value || readPending || !state.value?.unreadCount) return;
+    const epoch = scopeEpoch;
+    const owner = key();
+    const watermark = messages.value.at(-1)?.id;
     readPending = true;
     try {
       if (options.side === 'party') await supportChatApi.mineMarkRead(id);
       else await supportChatApi.markRead(id, channel.value!);
-      if (state.value) state.value = { ...state.value, unreadCount: 0 };
+      if (epoch === scopeEpoch && owner === key() && active.value && state.value
+        && watermark === messages.value.at(-1)?.id) state.value = { ...state.value, unreadCount: 0 };
     } catch {
       // Unread counts are advisory; the next read tries again.
     } finally {
-      readPending = false;
+      if (epoch === scopeEpoch) {
+        readPending = false;
+        if (owner === key() && active.value && watermark !== messages.value.at(-1)?.id) void markRead();
+      }
     }
   }
 
@@ -278,6 +319,9 @@ export function useSupportChatThread(options: SupportChatThreadOptions) {
     const id = options.caseId.value;
     if (!id) return;
     const owner = key();
+    const epoch = scopeEpoch;
+    const user = options.userId.value;
+    const at = draftKey();
     item.state = 'sending';
     item.error = '';
     pending.value = [...pending.value];
@@ -285,9 +329,9 @@ export function useSupportChatThread(options: SupportChatThreadOptions) {
       const result = options.side === 'party'
         ? await supportChatApi.mineSend(id, item.content, item.clientMessageId)
         : await supportChatApi.send(id, channel.value!, item.content, item.clientMessageId);
-      if (owner !== key()) {
-        // Sent while another thread is shown: drop the bubble from its own thread; the history has the message.
-        const at = `${options.userId.value ?? ''}|${owner}`;
+      if (epoch !== scopeEpoch || owner !== key()) {
+        // Never let a previous account's response alter the current account's pending messages.
+        if (sessionOwner !== (user ?? null)) return;
         const kept = (sessionPending.get(at) ?? []).filter((entry) => entry.clientMessageId !== item.clientMessageId);
         if (kept.length) sessionPending.set(at, kept);
         else sessionPending.delete(at);
@@ -296,13 +340,18 @@ export function useSupportChatThread(options: SupportChatThreadOptions) {
       merge([{ ...result.message, mine: true, clientMessageId: result.message.clientMessageId ?? item.clientMessageId }]);
       pending.value = pending.value.filter((entry) => entry.clientMessageId !== item.clientMessageId);
     } catch (failure) {
-      if (owner !== key()) {
+      if (epoch !== scopeEpoch || owner !== key()) {
         // The bubble stays in its own thread as failed; the person retries it there. Never sent again by itself.
         item.state = 'failed';
         item.error = 'Chưa gửi được. Bấm Gửi lại.';
         return;
       }
       const kind = supportChatFailure(failure);
+      if (kind === 'network') {
+        // The POST may have committed. Reconcile before offering an explicit same-id retry.
+        await load(true);
+        if (epoch !== scopeEpoch || owner !== key() || !pending.value.some(entry => entry.clientMessageId === item.clientMessageId)) return;
+      }
       item.state = 'failed';
       if (kind === 'rate_limited') {
         startRateLimit();
@@ -356,7 +405,7 @@ export function useSupportChatThread(options: SupportChatThreadOptions) {
   }
 
   function onSocketMessage(event: SupportChatMessageEvent) {
-    if (event.caseId !== options.caseId.value) return;
+    if (lostAccess.value || notFound.value || event.caseId !== options.caseId.value) return;
     if (!active.value) {
       // C01: a collapsed thread refreshes its unread count from the server, without the message itself.
       if (options.peekWhenInactive) schedulePeek();
@@ -370,10 +419,12 @@ export function useSupportChatThread(options: SupportChatThreadOptions) {
       return;
     }
     if (message.caseId !== options.caseId.value) return;
+    const duplicate = byId.value.has(message.id);
     merge([message]);
-    if (!own(message).mine) {
+    if (!duplicate && !own(message).mine) {
       if (state.value) state.value = { ...state.value, unreadCount: state.value.unreadCount + 1, lastMessage: { id: message.id, senderRole: message.senderRole, preview: message.content.slice(0, 120), createdAt: message.createdAt } };
-      void markRead();
+      const epoch = scopeEpoch;
+      void nextTick(() => { if (epoch === scopeEpoch) void markRead(); });
     }
   }
 
@@ -402,15 +453,22 @@ export function useSupportChatThread(options: SupportChatThreadOptions) {
     unsubscribe();
     if (rateTimer) clearTimeout(rateTimer);
     if (peekTimer) clearTimeout(peekTimer);
+    scopeEpoch += 1;
     generation += 1;
     peekRun += 1;
   });
 
-  watch([() => options.caseId.value, channel, () => options.userId.value], (_next, previous) => {
+  watch([() => options.caseId.value, channel, () => options.userId.value, () => options.sessionKey?.value], (_next, previous) => {
+    scopeEpoch += 1;
+    readPending = false;
     generation += 1;
     peekRun += 1;
-    const userChanged = previous && previous[2] !== options.userId.value;
+    rateLimitedUntil.value = 0;
+    if (rateTimer) clearTimeout(rateTimer);
+    const userChanged = previous && (previous[2] !== options.userId.value || previous[3] !== options.sessionKey?.value);
     if (userChanged) {
+      sessionDrafts.clear();
+      sessionPending.clear();
       claimSession(options.userId.value);
       draft.value = '';
       pending.value = [];
@@ -424,7 +482,12 @@ export function useSupportChatThread(options: SupportChatThreadOptions) {
     if (active.value) void load(true);
     else void peek();
   });
-  watch(active, (on) => { if (on) void load(true); else void peek(); }, { immediate: true });
+  watch(active, (on) => {
+    generation += 1;
+    peekRun += 1;
+    loading.value = false;
+    if (on) void load(true); else void peek();
+  }, { immediate: true });
 
   return {
     state, messages, pending, nextBefore, loading, loadingOlder, loadError, notFound, lostAccess,

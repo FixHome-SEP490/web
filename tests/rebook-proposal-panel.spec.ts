@@ -93,6 +93,7 @@ describe('RebookProposalPanel (B01/B03, SM)', () => {
     apiClientMock.post.mockImplementation((_url: string, body: { commandId: string }) => Promise.resolve(receipt(body, 'REBOOK_CASE_CLOSED')));
     const wrapper = mountPanel(workbench({ rebookProposal: proposal('ACCEPTED'), rebookServiceOrderId: NEW_ORDER, canCloseRebook: true }));
     expect(wrapper.get('[data-testid="rebook-new-order"]').attributes('href')).toBe(`/console/orders/${NEW_ORDER}`);
+    expect(wrapper.find('[data-testid="rebook-outcome-not-rebooked"]').exists()).toBe(false);
     await wrapper.get('[data-testid="rebook-outcome-rebooked"]').setValue(true);
     await wrapper.get('[data-testid="rebook-public-note"]').setValue('Đã có thợ mới nhận lịch hẹn');
     await wrapper.get('[data-testid="rebook-close-form"]').trigger('submit');

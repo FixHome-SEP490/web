@@ -328,7 +328,7 @@ export async function resolveCustomerNotificationPath(item: NotificationItem): P
     if (found.id !== item.referenceId) return null;
     // Opens "Hỗ trợ đơn này" on the order at this exact case (A04, see useOrderSupportAnchor).
     if (found.serviceOrderId) return orderSupportPath(`/app/orders/${encodeURIComponent(found.serviceOrderId)}`, found.id);
-    return found.bookingId ? `/app/bookings/${encodeURIComponent(found.bookingId)}` : null;
+    return found.bookingId ? orderSupportPath(`/app/bookings/${encodeURIComponent(found.bookingId)}`, found.id) : null;
   } catch {
     return null;
   }

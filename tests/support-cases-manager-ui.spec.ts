@@ -1472,7 +1472,9 @@ describe('SupportQueuePage', () => {
     const text = wrapper.text();
     expect(text).toContain('Cần xử lý ngay');
     expect(text).toContain('Quá hạn phản hồi');
-    expect(text).toContain('Đang giữ đơn');
+    // FINAL 19/12 §03: the hold reads "Tạm giữ bước hoàn tất", never that the work or the money stopped.
+    expect(text).toContain('Tạm giữ bước hoàn tất');
+    expect(text).not.toContain('Đang giữ đơn');
     expect(text).toContain('Hư hại hoặc mất tài sản');
   });
 

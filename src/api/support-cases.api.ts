@@ -39,7 +39,7 @@ export type SupportCaseContactSource = 'customer_call' | 'technician_call' | 'ma
 export const SUPPORT_CASE_CONTACT_SOURCES: readonly SupportCaseContactSource[] = ['customer_call', 'technician_call', 'manager_initiated', 'other'];
 /** Case types a manager may open from an order (B1). Types with their own workflow stay out. */
 export const MANAGER_OPENABLE_CASE_TYPES = [
-  'arrival_abnormal', 'cancellation_review', 'parts_dispute', 'warranty_dispute', 'property_damage',
+  'technician_replacement', 'arrival_abnormal', 'cancellation_review', 'parts_dispute', 'warranty_dispute', 'property_damage',
   'quality', 'pricing_dispute', 'conduct', 'other',
 ] as const satisfies readonly SupportCaseType[];
 export type ManagerOpenableCaseType = (typeof MANAGER_OPENABLE_CASE_TYPES)[number];
@@ -66,6 +66,7 @@ export interface TechnicianResponsibilityPayload {
 }
 
 export interface SupportCaseSummary {
+  unreadMessageCount?: number;
   resolutionExecutionKind?: ResolutionExecutionKind;
   needsManualAction?: boolean;
   nextActor?: 'service_manager' | 'admin' | null;
@@ -368,6 +369,7 @@ export interface SupportWorkbench {
   canProposeRebook: boolean;
   canWithdrawProposal: boolean;
   canCloseRebook: boolean;
+  canCloseAfterAdmin?: boolean;
   /** C05: the 20 latest calls, newest first. Missing on older servers: none. */
   contactAttempts: SupportContactAttempt[];
   /** C05: the earliest promised callback still in force; null once closed. */
@@ -692,6 +694,7 @@ function normalizeSummary(payload: unknown): SupportCaseSummary {
     resolvedAt: optionalString(payload, 'resolvedAt', 'Backend returned an invalid support case response.'),
     isUrgent: payload.isUrgent === true,
     respondBy: optionalString(payload, 'respondBy', 'Backend returned an invalid support case response.'),
+    unreadMessageCount: typeof payload.unreadMessageCount === 'number' && Number.isSafeInteger(payload.unreadMessageCount) && payload.unreadMessageCount >= 0 ? payload.unreadMessageCount : undefined,
     holdCompletion: payload.holdCompletion === true,
     requestIntent: payload.requestIntent == null ? null : payload.requestIntent as SupportCaseRequestIntent,
     ...(workflowVersion !== undefined ? { workflowVersion: workflowVersion as number } : {}),
@@ -955,6 +958,7 @@ function normalizeWorkbench(payload: unknown, row: SupportCaseDetail): SupportWo
     ...workbenchRebookConsent(payload),
     ...workbenchContacts(payload),
     ...workbenchSafetyPause(payload),
+    canCloseAfterAdmin: payload.canCloseAfterAdmin === true,
     adminResponse: readAdminResponse(payload.adminResponse),
     rebook: { state, bookingId, visitGroupId, status, targetServiceOrderId },
   };
@@ -964,13 +968,14 @@ function normalizeWorkbench(payload: unknown, row: SupportCaseDetail): SupportWo
 function workbenchRebookConsent(payload: Record<string, unknown>) {
   const proposal = readWorkbenchRebookProposal(payload.rebookProposal);
   const status = proposal?.status;
+  const linkedOrder = typeof payload.rebookServiceOrderId === 'string' && SAFE_ID.test(payload.rebookServiceOrderId)
+    ? payload.rebookServiceOrderId : null;
   return {
     rebookProposal: proposal,
-    rebookServiceOrderId: typeof payload.rebookServiceOrderId === 'string' && SAFE_ID.test(payload.rebookServiceOrderId)
-      ? payload.rebookServiceOrderId : null,
+    rebookServiceOrderId: linkedOrder,
     canProposeRebook: payload.canProposeRebook === true && (!proposal || status === 'INVALIDATED'),
     canWithdrawProposal: payload.canWithdrawProposal === true && status === 'PENDING',
-    canCloseRebook: payload.canCloseRebook === true && (status === 'ACCEPTED' || status === 'DECLINED'),
+    canCloseRebook: payload.canCloseRebook === true && ((status === 'ACCEPTED' && !!linkedOrder) || (status === 'DECLINED' && !linkedOrder)),
   };
 }
 
