@@ -25,6 +25,7 @@ import {
 } from '../../api/sm-directory.api';
 import { getHttpStatus } from '../../api/client';
 import { useAuthStore } from '../../stores/auth';
+import { SEARCH_MAX_LENGTH, useQueryChoice, useQueryPage, useQueryState } from '../../composables/useQueryState';
 import { userFacingError } from '../../utils/user-facing-error';
 import { vnDateString, vnDateTimeString, vnDayKey } from '../../utils/vn-time';
 
@@ -93,10 +94,11 @@ const principal = computed(() =>
   ].join('|'),
 );
 
-const search = ref('');
-const verificationStatus = ref('');
-const availability = ref<AvailabilityState | ''>('');
-const page = ref(1);
+// V3 A02: filters and page live in the address, so going back from an order or a case lands on the same list.
+const search = useQueryState<string>('q', raw => (raw ?? '').slice(0, SEARCH_MAX_LENGTH), value => value.trim() ? value : undefined);
+const verificationStatus = useQueryChoice<string>('verification', ['', 'verified', 'pending', 'rejected'], '');
+const availability = useQueryChoice<AvailabilityState | ''>('availability', ['', 'receiving', 'paused', 'off_hours', 'time_off', 'no_schedule'], '');
+const page = useQueryPage();
 const pageSize = 20;
 const rows = ref<TechnicianDirectoryRow[]>([]);
 const total = ref(0);
@@ -595,9 +597,18 @@ onBeforeUnmount(() => {
                     <span v-for="(count, status) in detail.orderCounts" :key="status" class="mr-2">{{ orderStatusLabel(status) }}: <span class="font-num">{{ count }}</span></span>
                   </p>
                   <ul v-if="detail.recentOrders?.length" class="mt-2 divide-y divide-ink-100 text-xs">
-                    <li v-for="order in detail.recentOrders" :key="order.id" class="flex flex-wrap items-center justify-between gap-2 py-2">
-                      <router-link :to="`/console/orders/${order.id}`" class="font-num text-brand-700 hover:underline">{{ order.code ?? 'Đơn chưa có mã' }}</router-link>
+                    <li v-for="order in detail.recentOrders" :key="order.id" class="flex flex-wrap items-center justify-between gap-2 py-2" data-testid="directory-order-row">
+                      <router-link :to="`/console/orders/${encodeURIComponent(order.id)}`" class="font-num text-brand-700 hover:underline">{{ order.code ?? 'Đơn chưa có mã' }}</router-link>
                       <span class="text-ink-500">{{ orderStatusLabel(order.status) }}<template v-if="order.createdAt"> · {{ vnDateString(order.createdAt) }}</template></span>
+                      <!-- V3 A02: one technician can hold several orders; each row filters the queue by its own ID. -->
+                      <router-link
+                        v-if="detail.availableSections.support"
+                        :to="`/console/support?serviceOrderId=${encodeURIComponent(order.id)}`"
+                        class="basis-full font-medium text-brand-700 hover:underline"
+                        data-testid="directory-order-support"
+                      >
+                        Xem yêu cầu liên quan
+                      </router-link>
                     </li>
                   </ul>
                   <p v-else class="mt-1 text-xs text-ink-500">Chưa có đơn gần đây.</p>
@@ -613,11 +624,12 @@ onBeforeUnmount(() => {
                   </ul>
                   <p v-else class="mt-1 text-xs text-ink-500">Chưa có yêu cầu hỗ trợ.</p>
                   <router-link
-                    v-if="detail.currentOrder"
-                    :to="`/console/support?serviceOrderId=${detail.currentOrder.id}`"
+                    v-if="detail.currentOrder && !detail.recentOrders?.some(order => order.id === detail?.currentOrder?.id)"
+                    :to="`/console/support?serviceOrderId=${encodeURIComponent(detail.currentOrder.id)}`"
                     class="mt-2 inline-block text-xs font-medium text-brand-700 hover:underline"
+                    data-testid="directory-current-order-support"
                   >
-                    Yêu cầu hỗ trợ cho đơn đang làm
+                    Xem yêu cầu liên quan · đơn {{ detail.currentOrder.code ?? 'đang làm' }}
                   </router-link>
                 </section>
 

@@ -988,3 +988,73 @@ describe('Service Manager customer directory page', () => {
     wrapper.unmount();
   });
 });
+
+// V3 A02 (S01/S02): each order row opens and filters by its own ID, a link never creates a case, and the filters
+// live in the address so going back keeps them.
+describe('V3 A02 directory entry points', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    setActivePinia(createPinia());
+    signIn('sm-a', ['user:read_all', 'support:read_all', 'strike:read_all']);
+  });
+
+  it('gives every customer order its own "Xem yêu cầu liên quan" link, never only the latest one', async () => {
+    listCustomers.mockResolvedValue(pageOf([customerRow]));
+    getCustomer.mockResolvedValue({ ...customerDetail, recentOrders: [
+      { ...customerDetail.recentOrders[0], id: 'o-new', code: 'FH-NEW' },
+      { ...customerDetail.recentOrders[0], id: 'o-old', code: 'FH-OLD' },
+    ] });
+    const wrapper = mountPage(SmCustomerDirectoryPage);
+    await flushPromises();
+    await wrapper.get('[data-testid="customer-row-c1"] button').trigger('click');
+    await flushPromises();
+
+    const rows = wrapper.findAll('[data-testid="directory-order-row"]');
+    expect(rows).toHaveLength(2);
+    expect(rows[1].get('[data-testid="directory-order-support"]').attributes('data-to')).toBe('/console/support?serviceOrderId=o-old');
+    expect(rows[1].get('[data-testid="directory-order-support"]').text()).toBe('Xem yêu cầu liên quan');
+    expect(rows[1].findAll('a')[0].attributes('data-to')).toBe('/console/orders/o-old');
+    expect(wrapper.text()).not.toContain('Yêu cầu hỗ trợ cho đơn này');
+    wrapper.unmount();
+  });
+
+  it('links each technician order on its own and keeps the current order link only when it is not listed', async () => {
+    listTechnicians.mockResolvedValue(pageOf([techRow]));
+    getTechnicianSchedule.mockResolvedValue(undefined as never);
+    getTechnician.mockResolvedValue({ ...techDetail, recentOrders: [
+      { ...techDetail.recentOrders[0], id: 'o9', code: 'FH-9' },
+      { ...techDetail.recentOrders[0], id: 'o1', code: 'FH-1' },
+    ] });
+    const wrapper = mountPage(SmTechnicianDirectoryPage);
+    await flushPromises();
+    await wrapper.get('[data-testid="technician-row-t1"] button').trigger('click');
+    await flushPromises();
+
+    const targets = wrapper.findAll('[data-testid="directory-order-support"]').map(link => link.attributes('data-to'));
+    expect(targets).toEqual(['/console/support?serviceOrderId=o9', '/console/support?serviceOrderId=o1']);
+    expect(wrapper.find('[data-testid="directory-current-order-support"]').exists()).toBe(false);
+    expect(wrapper.text()).not.toContain('Yêu cầu hỗ trợ cho đơn đang làm');
+    wrapper.unmount();
+  });
+
+  it('reads the search, status and page from the address and writes a change back', async () => {
+    const { createRouter, createMemoryHistory } = await import('vue-router');
+    const router = createRouter({ history: createMemoryHistory(), routes: [
+      { path: '/console/directory/customers', component: SmCustomerDirectoryPage },
+      { path: '/console/orders/:id', component: { template: '<div />' } },
+    ] });
+    await router.push('/console/directory/customers?q=Lan&status=active&page=3');
+    await router.isReady();
+    listCustomers.mockResolvedValue(pageOf([customerRow], 60));
+    const wrapper = mount(SmCustomerDirectoryPage, { global: { plugins: [router], stubs: { Teleport: true } } });
+    await flushPromises();
+    expect(listCustomers).toHaveBeenLastCalledWith(expect.objectContaining({ search: 'Lan', status: 'active', page: 3 }), expect.anything());
+
+    await wrapper.get('select[aria-label="Trạng thái tài khoản"]').setValue('locked');
+    await flushPromises();
+    expect(router.currentRoute.value.query).toMatchObject({ q: 'Lan', status: 'locked' });
+    expect(router.currentRoute.value.query.page).toBeUndefined();
+    wrapper.unmount();
+  });
+});
