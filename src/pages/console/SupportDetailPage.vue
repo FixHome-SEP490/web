@@ -82,6 +82,7 @@ import {
   supportExecutionLabel,
   CONTACT_SOURCE_LABELS,
   supportCaseRef,
+  stopOrReplaceTitle,
 } from './support-cases.utils';
 
 const route = useRoute();
@@ -585,8 +586,15 @@ async function submitResponsibilityDecision() {
   }
 }
 
-const startReview = () => canClaim.value
-  && runAction(() => supportCasesApi.startReview(supportCase.value!.id), 'Bạn đã nhận xử lý yêu cầu này.');
+// V4 B3: the claim carries the version last read (0 is valid). A 409 keeps drafts, reads the case again and never
+// sends the claim a second time by itself (runAction → onWriteConflict).
+const startReview = () => {
+  const current = supportCase.value;
+  if (!canClaim.value || !current) return false;
+  const version = current.workflowVersion;
+  const expected = typeof version === 'number' && Number.isSafeInteger(version) && version >= 0 ? version : undefined;
+  return runAction(() => supportCasesApi.startReview(current.id, expected), 'Bạn đã nhận xử lý yêu cầu này.');
+};
 
 const toggleHold = () => {
   const current = supportCase.value;
@@ -906,7 +914,7 @@ watch([caseId, principal], ([id]) => {
             <div class="min-w-0 flex-1">
               <div class="mb-1.5 flex flex-wrap items-center gap-2">
                 <h1 class="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
-                  {{ supportCase.requestIntent === 'stop_or_replace' ? 'Khách yêu cầu dừng sửa / Đổi thợ' : (supportCaseTypeLabels[supportCase.caseType] || 'Yêu cầu hỗ trợ') }}
+                  {{ supportCase.requestIntent === 'stop_or_replace' ? stopOrReplaceTitle(supportCase) : (supportCaseTypeLabels[supportCase.caseType] || 'Yêu cầu hỗ trợ') }}
                 </h1>
                 <SupportCaseCode :case-id="supportCase.id" class="text-sm" />
 
@@ -1077,7 +1085,7 @@ watch([caseId, principal], ([id]) => {
         :key="supportCase.id"
         :case-id="supportCase.id"
         :case-version="`${supportCase.status}:${supportCase.assignedManagerId ?? ''}:${supportCase.updatedAt}`"
-        :can-claim="canClaim && writeReady && !replacementLocked && !responsibilitySubmitting"
+        :can-claim="canClaim && writeReady && !replacementLocked && !responsibilitySubmitting && nextStepCta !== 'claim'"
         :case-closed="isTerminal"
         :claiming="actionBusy"
         @claim="startReview"

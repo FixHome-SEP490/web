@@ -22,6 +22,7 @@ import {
 import ConsoleLoadError from '../../components/console/ConsoleLoadError.vue';
 import ConsoleStatCard, { type ConsoleStatTone } from '../../components/console/ConsoleStatCard.vue';
 import ConsoleTitleArtwork from '../../components/console/ConsoleTitleArtwork.vue';
+import OrderPhoneLookup from '../../components/console/OrderPhoneLookup.vue';
 import { ordersApi, type ConsoleOrderBoardDateField, type ServiceOrderItem } from '../../api/orders.api';
 import { catalogApi, type ServiceItem } from '../../api/catalog.api';
 import { dashboardApi, type OperationalDashboard } from '../../api/dashboard.api';
@@ -187,6 +188,19 @@ const dateTo = useQueryState<string>(
   (value) => (isValidCalendarDayKey(value) ? value : undefined),
 );
 const routePage = useQueryPage();
+// V4 W3: "Mã / tên" keeps the board search; "Số điện thoại" is an exact lookup whose number never enters the address.
+const searchMode = useQueryChoice<'text' | 'phone'>('smode', ['text', 'phone'], 'text');
+const phoneLookupFilter = computed(() => {
+  const hasDateBounds = Boolean(dateFrom.value || dateTo.value);
+  return {
+    status: statusFilter.value === 'ALL' || statusFilter.value === 'IN_PROGRESS' ? undefined : statusFilter.value,
+    statuses: statusFilter.value === 'IN_PROGRESS' ? ['ACCEPTED', 'EN_ROUTE', 'UNDER_REPAIR'] : undefined,
+    serviceId: serviceIdFilter.value === 'ALL' ? undefined : serviceIdFilter.value,
+    dateField: hasDateBounds || dateFieldFilter.value === 'scheduledAt' ? dateFieldFilter.value : undefined,
+    dateFrom: dateFrom.value || undefined,
+    dateTo: dateTo.value || undefined,
+  };
+});
 
 // Track external route changes (back/forward) so restoring a URL keeps its page
 // while own filter changes still reset back to page 1.
@@ -420,7 +434,7 @@ watch(
 );
 
 const boardEnabled = computed(
-  () => canAccessBoard.value && effectiveDeniedState.value === 'none' && !isDateRangeReversed.value,
+  () => canAccessBoard.value && effectiveDeniedState.value === 'none' && !isDateRangeReversed.value && searchMode.value === 'text',
 );
 
 const {
@@ -916,10 +930,23 @@ function exportToCsv() {
       />
     </section>
 
+    <div class="flex flex-wrap gap-1.5" role="group" aria-label="Cách tìm đơn" data-testid="orders-search-mode">
+      <button
+        v-for="mode in ([{ key: 'text', label: 'Mã / tên' }, { key: 'phone', label: 'Số điện thoại' }] as const)"
+        :key="mode.key"
+        type="button"
+        :aria-pressed="searchMode === mode.key"
+        :data-testid="`orders-search-mode-${mode.key}`"
+        :class="searchMode === mode.key ? 'border-brand-200 bg-brand-50 text-brand-800' : 'border-ink-200 bg-white text-ink-700 hover:bg-ink-50'"
+        class="min-h-11 cursor-pointer rounded-full border px-3 text-sm font-medium focus-visible:ring-2 focus-visible:ring-brand-500"
+        @click="searchMode = mode.key"
+      >{{ mode.label }}</button>
+    </div>
+
     <!-- C. Thanh tìm kiếm và bộ lọc (Search and Filter bar) -->
     <section class="animate-slide-up-delay-2 relative z-20 flex flex-wrap items-center gap-3">
       <!-- 1. Search input -->
-      <div class="relative min-w-[260px] flex-1 max-w-sm">
+      <div v-if="searchMode === 'text'" class="relative min-w-[260px] flex-1 max-w-sm">
         <Search :size="16" class="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-400" aria-hidden="true" />
         <input
           v-model="searchQuery"
@@ -1121,6 +1148,8 @@ function exportToCsv() {
         Xóa lọc ngày
       </button>
     </div>
+
+    <OrderPhoneLookup v-else-if="searchMode === 'phone'" :filter="phoneLookupFilter" />
 
     <!-- Error State -->
     <ConsoleLoadError v-else-if="loadError" class="animate-slide-up" @retry="loadOrders" />
@@ -1386,7 +1415,7 @@ function exportToCsv() {
 
     <!-- E. Phân trang (Pagination) -->
     <div
-      v-if="effectiveDeniedState === 'none' && !isDateRangeReversed && !loadError && total != null && total > 0"
+      v-if="searchMode === 'text' && effectiveDeniedState === 'none' && !isDateRangeReversed && !loadError && total != null && total > 0"
       class="flex flex-wrap items-center justify-between gap-4 pt-2 text-sm text-ink-600"
     >
       <!-- Summary label on left -->
