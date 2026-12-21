@@ -220,7 +220,7 @@ export const SUPPORT_QUEUE_CASE_TYPES: readonly SupportCaseType[] = [
   'technician_replacement',
 ];
 export const SUPPORT_QUEUE_STATUSES: readonly SupportCaseStatus[] = ['open', 'in_review', 'resolved', 'rejected'];
-export const SUPPORT_QUEUE_SCOPES = ['all', 'mine', 'unassigned', 'overdue'] as const;
+export const SUPPORT_QUEUE_SCOPES = ['all', 'actionable', 'mine', 'unassigned', 'overdue'] as const;
 const QUEUE_SEARCH_MAX = 100;
 const QUEUE_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 

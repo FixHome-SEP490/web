@@ -173,3 +173,28 @@ describe('support helpers (W2/W3)', () => {
     expect(normalizeSupportQueueQuery({ tab: 'cases', status: 'open' })).toEqual({ tab: 'cases', status: 'open' });
   });
 });
+
+describe('V4b B1c · listCases actionable', () => {
+  beforeEach(() => { apiClientMock.get.mockReset(); });
+  const caseRow = { id: 'case-1', caseType: 'property_damage', status: 'open', reason: 'x', createdAt: '2026-12-21T07:00:00.000Z', updatedAt: '2026-12-21T07:00:00.000Z' };
+
+  it('sends actionable=true only when asked and reads the echo', async () => {
+    apiClientMock.get.mockResolvedValueOnce(envelope([caseRow], { page: 1, limit: 10, total: 1, totalPages: 1, appliedScope: 'actionable' }));
+    const scoped = await supportCasesApi.listCases({ actionable: true });
+    expect(apiClientMock.get).toHaveBeenLastCalledWith('/support/cases', { params: { actionable: true } });
+    expect(scoped.appliedScope).toBe('actionable');
+    apiClientMock.get.mockResolvedValueOnce(envelope([caseRow], { page: 1, limit: 10, total: 1, totalPages: 1 }));
+    const plain = await supportCasesApi.listCases({ actionable: false });
+    expect(apiClientMock.get).toHaveBeenLastCalledWith('/support/cases', { params: {} });
+    expect(plain.appliedScope).toBeNull();
+  });
+
+  it('any other echo is not a confirmation', async () => {
+    apiClientMock.get.mockResolvedValueOnce(envelope([caseRow], { page: 1, limit: 10, total: 1, totalPages: 1, appliedScope: 'all' }));
+    expect((await supportCasesApi.listCases({ actionable: true })).appliedScope).toBeNull();
+  });
+
+  it('keeps scope=actionable in the queue address carried to a case', () => {
+    expect(normalizeSupportQueueQuery({ tab: 'cases', scope: 'actionable' })).toMatchObject({ scope: 'actionable' });
+  });
+});

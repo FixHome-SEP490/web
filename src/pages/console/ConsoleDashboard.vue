@@ -1,3 +1,8 @@
+<script lang="ts">
+/** The chart period chosen in this browser session (a display choice only, nothing personal). */
+const trendRangeMemory = { value: 7 };
+</script>
+
 <script setup lang="ts">
 import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, ref, toValue, watch } from 'vue';
 import { useQuery, useQueryClient, type QueryKey } from '@tanstack/vue-query';
@@ -47,7 +52,9 @@ const dashboardEnabled = computed(() => pageActive.value && documentVisible.valu
 const verificationState = ref<'checking' | 'ready' | 'error' | 'paused'>('checking');
 const verifiedOps = ref<OperationalDashboard | null>(null);
 const verificationError = ref<unknown>(null);
-const selectedTrendRange = ref(7);
+// V4b: switching "Việc cần làm" ↔ "Tổng quan số liệu" unmounts this page; the chosen period comes back with it.
+const selectedTrendRange = ref(trendRangeMemory.value);
+watch(selectedTrendRange, (value) => { trendRangeMemory.value = value; });
 let verificationGeneration = 0;
 let refreshTimer: ReturnType<typeof setTimeout> | null = null;
 let wasDeactivated = false;

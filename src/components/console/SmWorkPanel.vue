@@ -21,7 +21,7 @@ interface CounterCard {
 
 const CARDS: CounterCard[] = [
   { key: 'unreadThreads', label: 'Hội thoại', hint: 'kênh chưa đọc', to: '/console/support?tab=inbox&iunread=1', icon: MessagesSquare },
-  { key: 'actionableCases', label: 'Hồ sơ', hint: 'đến lượt bạn', to: '/console/support?tab=cases', icon: FolderOpen },
+  { key: 'actionableCases', label: 'Hồ sơ', hint: 'đến lượt bạn', to: '/console/support?tab=cases&scope=actionable', icon: FolderOpen },
   { key: 'pendingProfileReviews', label: 'Duyệt hồ sơ', hint: 'chờ duyệt', to: '/console/admin/profile-reviews', icon: ClipboardCheck },
   { key: 'pendingReturns', label: 'Xin quay lại', hint: 'chờ quyết định', to: '/console/directory/technicians?tab=cooperation&cstate=EXITED&creturn=REQUESTED', icon: UserRoundCheck },
 ];
@@ -37,8 +37,18 @@ const firstLoad = computed(() => !work.summary.value && !work.failed.value);
 function itemLink(item: WorkItem): string {
   if (item.kind === 'SUPPORT_CASE') return `/console/support/${encodeURIComponent(item.refs.caseId!)}`;
   if (item.kind === 'RETURN_REQUEST') return '/console/directory/technicians?tab=cooperation&cstate=EXITED&creturn=REQUESTED';
-  return '/console/admin/profile-reviews';
+  // The exact profile when the server named it; the review page still checks access when it reads it.
+  return item.refs.technicianId
+    ? `/console/admin/profile-reviews?technicianId=${encodeURIComponent(item.refs.technicianId)}`
+    : '/console/admin/profile-reviews';
 }
+/** The verb of each row says what opens, instead of the same "Mở" everywhere. */
+function itemVerb(item: WorkItem): string {
+  if (item.kind === 'SUPPORT_CASE') return 'Mở hồ sơ';
+  if (item.kind === 'RETURN_REQUEST') return 'Xem yêu cầu';
+  return 'Duyệt';
+}
+const updatedAt = computed(() => work.summary.value?.generatedAt ?? null);
 
 function isOverdue(item: WorkItem): boolean {
   return !!item.dueAt && Date.parse(item.dueAt) < Date.now();
@@ -87,11 +97,15 @@ onMounted(() => { void work.refresh(); });
           <router-link
             :to="itemLink(item)"
             class="inline-flex min-h-11 items-center gap-1 rounded-lg px-2 text-sm font-semibold text-brand-700 hover:underline focus-visible:ring-2 focus-visible:ring-brand-500"
-            :aria-label="`Mở: ${item.label}`"
+            :aria-label="`${itemVerb(item)}: ${item.label}`"
             data-testid="sm-work-item-open"
-          >Mở<ArrowRight :size="14" aria-hidden="true" /></router-link>
+          >{{ itemVerb(item) }}<ArrowRight :size="14" aria-hidden="true" /></router-link>
         </li>
       </ul>
+      <p v-if="updatedAt && !work.failed.value" class="flex flex-wrap items-center gap-x-3 border-t border-ink-100 px-5 py-2 text-xs text-ink-500" data-testid="sm-work-updated">
+        <span>Lần cập nhật gần nhất <time class="font-num" :datetime="updatedAt">{{ formatDateTimeVN(updatedAt) }}</time></span>
+        <button type="button" class="min-h-11 cursor-pointer font-semibold text-brand-700 hover:underline focus-visible:ring-2 focus-visible:ring-brand-500" :disabled="work.loading.value" @click="work.refresh()">Tải lại</button>
+      </p>
     </section>
 
     <nav aria-label="Nhóm việc" class="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4" data-testid="sm-work-counters">
