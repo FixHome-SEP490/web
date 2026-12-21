@@ -27,6 +27,11 @@ vi.mock('../src/api/sm-directory.api', () => ({
   smDirectoryApi: { listTechnicians, getTechnician, getTechnicianSchedule, listCustomers, getCustomer },
 }));
 
+const cooperationList = vi.hoisted(() => vi.fn());
+vi.mock('../src/api/technician-cooperation.api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/api/technician-cooperation.api')>()),
+  technicianCooperationApi: { list: cooperationList, detail: vi.fn(), decide: vi.fn() },
+}));
 import SmTechnicianDirectoryPage from '../src/pages/console/SmTechnicianDirectoryPage.vue';
 import SmCustomerDirectoryPage from '../src/pages/console/SmCustomerDirectoryPage.vue';
 import { consoleNavigation } from '../src/components/console/console-navigation';
@@ -1055,6 +1060,44 @@ describe('V3 A02 directory entry points', () => {
     await flushPromises();
     expect(router.currentRoute.value.query).toMatchObject({ q: 'Lan', status: 'locked' });
     expect(router.currentRoute.value.query.page).toBeUndefined();
+    wrapper.unmount();
+  });
+});
+
+// V3 C05: the "Nghỉ & quay lại" tab sits beside the directory list, only for an account that may read it.
+describe('V3 C05 directory cooperation tab', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    setActivePinia(createPinia());
+    listTechnicians.mockResolvedValue(pageOf([techRow]));
+    cooperationList.mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 });
+  });
+
+  it('hides the tab without technician_cooperation:read and keeps the directory as it was', async () => {
+    signIn('sm-a', ['user:read_all']);
+    const wrapper = mountPage(SmTechnicianDirectoryPage);
+    await flushPromises();
+    expect(wrapper.find('[data-testid="directory-tab-cooperation"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="technician-row-t1"]').exists()).toBe(true);
+    expect(cooperationList).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  it('opens the tab from the address and keeps its own filters there', async () => {
+    signIn('sm-a', ['user:read_all', 'technician_cooperation:read']);
+    const { createRouter, createMemoryHistory } = await import('vue-router');
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/console/directory/technicians', component: SmTechnicianDirectoryPage }] });
+    await router.push('/console/directory/technicians?tab=cooperation&creturn=REQUESTED&cpage=2');
+    await router.isReady();
+    const wrapper = mount(SmTechnicianDirectoryPage, { global: { plugins: [router], stubs: { Teleport: true } } });
+    await flushPromises();
+    expect(wrapper.find('[data-testid="cooperation-tab"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="technician-row-t1"]').exists()).toBe(false);
+    expect(cooperationList).toHaveBeenLastCalledWith(expect.objectContaining({ returnStatus: 'REQUESTED', page: 2 }), expect.anything());
+    await wrapper.get('[data-testid="directory-tab-list"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[data-testid="technician-row-t1"]').exists()).toBe(true);
     wrapper.unmount();
   });
 });

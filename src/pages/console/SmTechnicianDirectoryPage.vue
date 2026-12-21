@@ -26,6 +26,8 @@ import {
 import { getHttpStatus } from '../../api/client';
 import { useAuthStore } from '../../stores/auth';
 import { SEARCH_MAX_LENGTH, useQueryChoice, useQueryPage, useQueryState } from '../../composables/useQueryState';
+import ConsoleTabs from '../../components/console/ConsoleTabs.vue';
+import TechnicianCooperationTab from '../../components/console/TechnicianCooperationTab.vue';
 import { userFacingError } from '../../utils/user-facing-error';
 import { vnDateString, vnDateTimeString, vnDayKey } from '../../utils/vn-time';
 
@@ -100,6 +102,14 @@ const verificationStatus = useQueryChoice<string>('verification', ['', 'verified
 const availability = useQueryChoice<AvailabilityState | ''>('availability', ['', 'receiving', 'paused', 'off_hours', 'time_off', 'no_schedule'], '');
 const page = useQueryPage();
 const pageSize = 20;
+// V3 C05: "Nghỉ & quay lại" only for an account that may read it; the tab says "Chưa khả dụng" when the server has no API.
+const canReadCooperation = computed(() => auth.hasPermission('technician_cooperation:read'));
+const tab = useQueryChoice<'list' | 'cooperation'>('tab', ['list', 'cooperation'], 'list');
+const showCooperation = computed(() => canReadCooperation.value && tab.value === 'cooperation');
+const directoryTabs = [
+  { key: 'list' as const, label: 'Danh sách KTV', testId: 'directory-tab-list' },
+  { key: 'cooperation' as const, label: 'Nghỉ & quay lại', testId: 'directory-tab-cooperation' },
+];
 const rows = ref<TechnicianDirectoryRow[]>([]);
 const total = ref(0);
 const state = ref<LoadState>('idle');
@@ -403,92 +413,97 @@ onBeforeUnmount(() => {
     <ConsolePageHeader
       class="animate-slide-up"
       title="Tra cứu thợ"
-      :count="state === 'ready' ? total : null"
+      :count="state === 'ready' && !showCooperation ? total : null"
       subtitle="Chỉ đọc: liên hệ đã được máy chủ che, không có CCCD, địa chỉ, ví hay tổng tiền."
     />
 
-    <div class="animate-slide-up-delay-1 flex flex-wrap items-center gap-2.5 rounded-[var(--radius-md)] border border-ink-200/90 bg-white p-3 shadow-(--shadow-e1)">
-      <ConsoleSearch v-model="search" :maxlength="100" placeholder="Tên (không dấu cũng được), số điện thoại hoặc mã" label="Tìm thợ" />
-      <select v-model="verificationStatus" :class="consoleField" aria-label="Trạng thái xác minh">
-        <option value="">Tất cả xác minh</option>
-        <option value="verified">Đã xác minh</option>
-        <option value="pending">Chờ xác minh</option>
-        <option value="rejected">Bị từ chối</option>
-      </select>
-      <select v-model="availability" :class="consoleField" aria-label="Trạng thái nhận việc">
-        <option value="">Tất cả nhận việc</option>
-        <option value="receiving">Đang nhận việc</option>
-        <option value="paused">Tạm dừng nhận việc</option>
-        <option value="off_hours">Ngoài giờ làm</option>
-        <option value="time_off">Đang nghỉ</option>
-        <option value="no_schedule">Chưa có lịch</option>
-      </select>
-      <button
-        v-if="hasFilters"
-        type="button"
-        class="inline-flex h-9 cursor-pointer items-center rounded-[var(--radius-sm)] border border-ink-200 bg-ink-50 px-3 text-xs font-semibold text-ink-700 transition-colors hover:bg-ink-100 hover:text-ink-900"
-        @click="resetFilters"
-      >
-        Đặt lại
-      </button>
-    </div>
-
-    <div class="animate-slide-up-delay-2 space-y-5">
-      <p
-        v-if="state === 'denied'"
-        role="alert"
-        class="rounded-[var(--radius-md)] border border-warning-200 bg-warning-50 px-5 py-8 text-center text-sm text-warning-800"
-        data-testid="technician-denied"
-      >
-        Bạn không có quyền tra cứu danh bạ thợ.
-      </p>
-      <ConsoleLoadError v-else-if="state === 'error'" :message="loadError" @retry="loadList" />
-      <template v-else>
-        <ConsoleTable
-          :columns="columns"
-          :rows="rows"
-          :loading="loading"
-          :row-test-id="(row: TechnicianDirectoryRow) => `technician-row-${row.id}`"
-          empty-text="Không tìm thấy thợ phù hợp."
+    <ConsoleTabs v-if="canReadCooperation" v-model="tab" :tabs="directoryTabs" aria-label="Danh bạ kỹ thuật viên" />
+    <TechnicianCooperationTab v-if="showCooperation" />
+    <template v-else>
+      <div class="animate-slide-up-delay-1 flex flex-wrap items-center gap-2.5 rounded-[var(--radius-md)] border border-ink-200/90 bg-white p-3 shadow-(--shadow-e1)">
+        <ConsoleSearch v-model="search" :maxlength="100" placeholder="Tên (không dấu cũng được), số điện thoại hoặc mã" label="Tìm thợ" />
+        <select v-model="verificationStatus" :class="consoleField" aria-label="Trạng thái xác minh">
+          <option value="">Tất cả xác minh</option>
+          <option value="verified">Đã xác minh</option>
+          <option value="pending">Chờ xác minh</option>
+          <option value="rejected">Bị từ chối</option>
+        </select>
+        <select v-model="availability" :class="consoleField" aria-label="Trạng thái nhận việc">
+          <option value="">Tất cả nhận việc</option>
+          <option value="receiving">Đang nhận việc</option>
+          <option value="paused">Tạm dừng nhận việc</option>
+          <option value="off_hours">Ngoài giờ làm</option>
+          <option value="time_off">Đang nghỉ</option>
+          <option value="no_schedule">Chưa có lịch</option>
+        </select>
+        <button
+          v-if="hasFilters"
+          type="button"
+          class="inline-flex h-9 cursor-pointer items-center rounded-[var(--radius-sm)] border border-ink-200 bg-ink-50 px-3 text-xs font-semibold text-ink-700 transition-colors hover:bg-ink-100 hover:text-ink-900"
+          @click="resetFilters"
         >
-          <template #cell-name="{ row }">
-            <button
-              type="button"
-              class="block max-w-full cursor-pointer truncate text-left font-semibold text-ink-900 transition-colors hover:text-brand-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
-              @click="openDetail(row)"
-            >
-              {{ row.fullName }}
-            </button>
-            <span class="block truncate font-num text-xs text-ink-500">{{ row.code }}</span>
-          </template>
-          <template #cell-contact="{ row }">
-            <span class="block truncate font-num text-ink-700">{{ row.maskedPhone ?? '—' }}</span>
-            <span class="block truncate text-xs text-ink-500">{{ row.maskedEmail ?? '—' }}</span>
-          </template>
-          <template #cell-account="{ row }">
-            <span class="block text-ink-800">{{ label(ACCOUNT_LABELS, row.accountStatus) }}</span>
-            <span class="block text-xs text-ink-500">{{ label(IDENTITY_LABELS, row.identityStatus) }}</span>
-          </template>
-          <template #cell-availability="{ row }">
-            <span v-if="row.availability.certainty === 'unknown'" class="text-ink-500">Chưa xác định</span>
-            <span v-else class="text-ink-800">{{ label(AVAILABILITY_LABELS, row.availability.state) }}</span>
-          </template>
-          <template #cell-rating="{ row }">
-            <span class="whitespace-nowrap font-num text-ink-800">
-              {{ row.averageRating !== null ? row.averageRating.toFixed(1) : '—' }}
-              <span class="text-xs text-ink-500">({{ row.ratingCount }})</span>
-            </span>
-          </template>
-          <template #cell-orders="{ row }">
-            <span class="font-num text-ink-800">{{ row.completedOrdersCount ?? '—' }}</span>
-          </template>
-          <template #cell-createdAt="{ row }">
-            <span class="whitespace-nowrap font-num text-ink-600">{{ vnDateString(row.createdAt) }}</span>
-          </template>
-        </ConsoleTable>
-        <ConsolePagination v-model:page="page" :total-pages="totalPages" :total="total" :page-size="pageSize" :disabled="loading" />
-      </template>
-    </div>
+          Đặt lại
+        </button>
+      </div>
+
+      <div class="animate-slide-up-delay-2 space-y-5">
+        <p
+          v-if="state === 'denied'"
+          role="alert"
+          class="rounded-[var(--radius-md)] border border-warning-200 bg-warning-50 px-5 py-8 text-center text-sm text-warning-800"
+          data-testid="technician-denied"
+        >
+          Bạn không có quyền tra cứu danh bạ thợ.
+        </p>
+        <ConsoleLoadError v-else-if="state === 'error'" :message="loadError" @retry="loadList" />
+        <template v-else>
+          <ConsoleTable
+            :columns="columns"
+            :rows="rows"
+            :loading="loading"
+            :row-test-id="(row: TechnicianDirectoryRow) => `technician-row-${row.id}`"
+            empty-text="Không tìm thấy thợ phù hợp."
+          >
+            <template #cell-name="{ row }">
+              <button
+                type="button"
+                class="block max-w-full cursor-pointer truncate text-left font-semibold text-ink-900 transition-colors hover:text-brand-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+                @click="openDetail(row)"
+              >
+                {{ row.fullName }}
+              </button>
+              <span class="block truncate font-num text-xs text-ink-500">{{ row.code }}</span>
+            </template>
+            <template #cell-contact="{ row }">
+              <span class="block truncate font-num text-ink-700">{{ row.maskedPhone ?? '—' }}</span>
+              <span class="block truncate text-xs text-ink-500">{{ row.maskedEmail ?? '—' }}</span>
+            </template>
+            <template #cell-account="{ row }">
+              <span class="block text-ink-800">{{ label(ACCOUNT_LABELS, row.accountStatus) }}</span>
+              <span class="block text-xs text-ink-500">{{ label(IDENTITY_LABELS, row.identityStatus) }}</span>
+            </template>
+            <template #cell-availability="{ row }">
+              <span v-if="row.availability.certainty === 'unknown'" class="text-ink-500">Chưa xác định</span>
+              <span v-else class="text-ink-800">{{ label(AVAILABILITY_LABELS, row.availability.state) }}</span>
+            </template>
+            <template #cell-rating="{ row }">
+              <span class="whitespace-nowrap font-num text-ink-800">
+                {{ row.averageRating !== null ? row.averageRating.toFixed(1) : '—' }}
+                <span class="text-xs text-ink-500">({{ row.ratingCount }})</span>
+              </span>
+            </template>
+            <template #cell-orders="{ row }">
+              <span class="font-num text-ink-800">{{ row.completedOrdersCount ?? '—' }}</span>
+            </template>
+            <template #cell-createdAt="{ row }">
+              <span class="whitespace-nowrap font-num text-ink-600">{{ vnDateString(row.createdAt) }}</span>
+            </template>
+          </ConsoleTable>
+          <ConsolePagination v-model:page="page" :total-pages="totalPages" :total="total" :page-size="pageSize" :disabled="loading" />
+        </template>
+      </div>
+
+    </template>
 
     <Teleport to="body">
       <Transition name="fh-drawer">

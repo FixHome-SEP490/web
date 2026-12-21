@@ -1,0 +1,460 @@
+<script setup lang="ts">
+// V3 C05 (design 7.6, decisions 21/12/2026): "Nghỉ & quay lại" in the technician directory. Technicians who stopped
+// cooperating, their exits, old obligations and reserve are read only; a Service Manager with
+// technician_cooperation:decide answers an open return request. A 409 reads again and never sends twice.
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { X } from 'lucide-vue-next';
+import { FhButton, FhConfirmDialog } from '..';
+import ConsoleLoadError from './ConsoleLoadError.vue';
+import ConsolePagination from './ConsolePagination.vue';
+import ConsoleSearch from './ConsoleSearch.vue';
+import ConsoleTable, { type ConsoleColumn } from './ConsoleTable.vue';
+import { CONSOLE_LOAD_ERROR, consoleField, consoleLabel, consoleTextarea } from './console-ui';
+import {
+  CooperationContractError,
+  cooperationErrorCode,
+  technicianCooperationApi,
+  type CooperationDetail,
+  type CooperationListRow,
+  type CooperationReturnRequest,
+  type CooperationState,
+  type ExitReserve,
+  type Obligations,
+  type ReturnDecision,
+  type ReturnStatus,
+} from '../../api/technician-cooperation.api';
+import { getHttpStatus } from '../../api/client';
+import { pageCount } from '../../api/paging';
+import { SEARCH_MAX_LENGTH, useQueryChoice, useQueryPage, useQueryState } from '../../composables/useQueryState';
+import { useAuthStore } from '../../stores/auth';
+import { UserRole } from '../../types';
+import { userFacingError } from '../../utils/user-facing-error';
+import { vnDateString, vnDateTimeString } from '../../utils/vn-time';
+
+type LoadState = 'idle' | 'loading' | 'ready' | 'denied' | 'unavailable' | 'error';
+
+const columns: ConsoleColumn[] = [
+  { key: 'technician', label: 'Kỹ thuật viên' },
+  { key: 'exitedAt', label: 'Ngày dừng' },
+  { key: 'request', label: 'Yêu cầu' },
+  { key: 'obligations', label: 'Nghĩa vụ còn', hideBelow: 'lg' },
+  { key: 'reserve', label: 'Bảo đảm', hideBelow: 'xl' },
+];
+
+const RETURN_LABELS: Record<string, string> = {
+  NONE: 'Chưa xin quay lại',
+  REQUESTED: 'Xin quay lại',
+  NEEDS_INFO: 'Cần bổ sung',
+  APPROVED: 'Đã duyệt',
+  REJECTED: 'Từ chối',
+};
+const REASON_LABELS: Record<string, string> = {
+  TEMPORARY_BREAK: 'Nghỉ tạm thời',
+  CHANGE_JOB: 'Đổi công việc',
+  OTHER: 'Lý do khác',
+};
+const RESERVE_LABELS: Record<string, string> = {
+  HELD: 'Đang giữ',
+  RELEASED: 'Đã trả lại',
+  OWNER_REVIEW: 'FixHome đang xem xét',
+};
+/** An unknown value reads neutrally, never as a decision. */
+const returnLabel = (status: string | null) => RETURN_LABELS[status ?? 'NONE'] ?? 'Đang đồng bộ';
+const reasonLabel = (code: string) => REASON_LABELS[code] ?? 'Chưa rõ lý do';
+
+function obligationsText(value: Obligations | null, clearedAt: string | null): string {
+  if (clearedAt) return 'Đã xong';
+  if (!value) return 'Chưa xác minh';
+  return `${value.activeOrders} đơn · ${value.activeWarranties} bảo hành · ${value.openClaims} claim`;
+}
+function reserveText(state: string | null, amount: number | null, quoteStatus?: string): string {
+  if (state && RESERVE_LABELS[state]) return RESERVE_LABELS[state];
+  if (quoteStatus === 'UNKNOWN') return 'Chưa xác minh';
+  // NONE, NOT_APPLIED or nothing: display only with the current flags.
+  return amount ? `Chưa áp dụng · ${amount.toLocaleString('vi-VN')}đ` : 'Chưa áp dụng';
+}
+const episodeReserveText = (reserve: ExitReserve | null) =>
+  reserve ? reserveText(reserve.state, reserve.amountVnd, reserve.quoteStatus) : 'Chưa áp dụng';
+
+const auth = useAuthStore();
+const canRead = computed(() => auth.hasPermission('technician_cooperation:read'));
+// The server lets only a Service Manager decide; the web's hasPermission is always true for ADMIN.
+const canDecide = computed(() => auth.userRole === UserRole.SERVICE_MANAGER && auth.hasPermission('technician_cooperation:decide'));
+const principal = computed(() => [auth.token ?? '', auth.user?.id ?? '', String(auth.userRole ?? ''), [...(auth.permissions ?? [])].sort().join(',')].join('|'));
+
+// Prefixed keys: the directory list keeps its own q/page in the same address.
+const search = useQueryState<string>('cq', raw => (raw ?? '').slice(0, SEARCH_MAX_LENGTH), value => value.trim() ? value : undefined);
+const stateFilter = useQueryChoice<CooperationState | ''>('cstate', ['', 'EXITED', 'RETURNED'], '');
+const returnFilter = useQueryChoice<ReturnStatus | ''>('creturn', ['', 'NONE', 'REQUESTED', 'NEEDS_INFO', 'APPROVED', 'REJECTED'], '');
+const page = useQueryPage('cpage');
+const pageSize = 20;
+
+const rows = ref<CooperationListRow[]>([]);
+const total = ref(0);
+const state = ref<LoadState>('idle');
+const loadError = ref('');
+const loading = computed(() => state.value === 'loading');
+const totalPages = computed(() => pageCount(total.value, pageSize));
+let listGeneration = 0;
+let listController: AbortController | null = null;
+
+async function loadList() {
+  if (!canRead.value) { state.value = 'denied'; return; }
+  const run = ++listGeneration;
+  listController?.abort();
+  const controller = new AbortController();
+  listController = controller;
+  state.value = 'loading';
+  loadError.value = '';
+  try {
+    const result = await technicianCooperationApi.list({
+      state: stateFilter.value, returnStatus: returnFilter.value, search: search.value, page: page.value, limit: pageSize,
+    }, { signal: controller.signal });
+    if (run !== listGeneration) return;
+    rows.value = result.items;
+    total.value = result.total;
+    state.value = 'ready';
+  } catch (reason) {
+    if (run !== listGeneration) return;
+    rows.value = [];
+    total.value = 0;
+    const status = getHttpStatus(reason);
+    // V3 C is not on this server yet: the tab says so, the directory stays usable.
+    if (status === 404) state.value = 'unavailable';
+    else if (status === 401 || status === 403) state.value = 'denied';
+    else {
+      state.value = 'error';
+      loadError.value = reason instanceof CooperationContractError ? 'Dữ liệu trả về chưa đúng định dạng. Thử lại sau.' : userFacingError(reason, CONSOLE_LOAD_ERROR);
+    }
+  } finally {
+    if (listController === controller) listController = null;
+  }
+}
+
+// ── Drawer ────────────────────────────────────────────────────────────────
+const selected = ref<CooperationListRow | null>(null);
+const detail = ref<CooperationDetail | null>(null);
+const detailLoading = ref(false);
+const detailError = ref('');
+const notice = ref<{ kind: 'success' | 'warning'; text: string } | null>(null);
+let detailGeneration = 0;
+let detailController: AbortController | null = null;
+
+async function loadDetail(technicianId: string) {
+  const run = ++detailGeneration;
+  detailController?.abort();
+  const controller = new AbortController();
+  detailController = controller;
+  detailLoading.value = true;
+  detailError.value = '';
+  try {
+    const value = await technicianCooperationApi.detail(technicianId, { signal: controller.signal });
+    if (run !== detailGeneration || value.technicianId !== technicianId) return;
+    detail.value = value;
+  } catch (reason) {
+    if (run !== detailGeneration) return;
+    detail.value = null;
+    detailError.value = getHttpStatus(reason) === 404 ? 'Không tìm thấy hồ sơ hợp tác của kỹ thuật viên này.' : userFacingError(reason, CONSOLE_LOAD_ERROR);
+  } finally {
+    if (run === detailGeneration) detailLoading.value = false;
+    if (detailController === controller) detailController = null;
+  }
+}
+
+function openDetail(row: CooperationListRow) {
+  selected.value = row;
+  detail.value = null;
+  notice.value = null;
+  resetDecision();
+  void loadDetail(row.technicianId);
+}
+
+function closeDrawer() {
+  ++detailGeneration;
+  detailController?.abort();
+  selected.value = null;
+  detail.value = null;
+  detailError.value = '';
+  notice.value = null;
+  resetDecision();
+}
+
+/** The open request of the current exit: the only one a decision can target. */
+const openRequest = computed<CooperationReturnRequest | null>(() => {
+  const value = detail.value;
+  if (!value || value.state !== 'EXITED' || !value.currentEpisodeId) return null;
+  const episode = value.episodes.find(item => item.episodeId === value.currentEpisodeId);
+  const latest = episode?.returnRequests.slice().sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0];
+  return latest && (latest.status === 'REQUESTED' || latest.status === 'NEEDS_INFO') ? latest : null;
+});
+
+// ── Decision ──────────────────────────────────────────────────────────────
+const DECISION_COPY: Record<ReturnDecision, { button: string; title: string; consequence: string; confirm: string }> = {
+  NEEDS_INFO: { button: 'Cần bổ sung', title: 'Yêu cầu kỹ thuật viên bổ sung?', confirm: 'Gửi yêu cầu bổ sung',
+    consequence: 'Kỹ thuật viên vẫn ở trạng thái dừng và nhận ghi chú công khai của bạn để trả lời.' },
+  REJECT: { button: 'Từ chối', title: 'Từ chối yêu cầu quay lại?', confirm: 'Từ chối',
+    consequence: 'Kỹ thuật viên vẫn ở trạng thái dừng. Họ đọc được ghi chú công khai và có thể gửi yêu cầu mới.' },
+  APPROVE: { button: 'Duyệt quay lại', title: 'Duyệt cho kỹ thuật viên quay lại?', confirm: 'Duyệt quay lại',
+    consequence: 'Kỹ thuật viên nhận việc mới trở lại. Xác minh danh tính, tạm khóa, trạng thái tài khoản và khoản bảo đảm giữ nguyên; lời mời cũ không mở lại.' },
+};
+const decision = ref<ReturnDecision | null>(null);
+const publicNote = ref('');
+const internalNote = ref('');
+const decisionError = ref('');
+const deciding = ref(false);
+/** One command id per content; a retry of the same content reuses it so the server never records twice. */
+let pending: { fingerprint: string; commandId: string } | null = null;
+
+const needsPublicNote = computed(() => decision.value === 'REJECT' || decision.value === 'NEEDS_INFO');
+const publicNoteValid = computed(() => {
+  const length = publicNote.value.trim().length;
+  return needsPublicNote.value ? length >= 5 && length <= 1000 : length === 0 || (length >= 5 && length <= 1000);
+});
+const internalNoteValid = computed(() => internalNote.value.trim().length <= 1000);
+
+function resetDecision() {
+  decision.value = null;
+  publicNote.value = '';
+  internalNote.value = '';
+  decisionError.value = '';
+  deciding.value = false;
+  pending = null;
+}
+
+function startDecision(kind: ReturnDecision) {
+  resetDecision();
+  notice.value = null;
+  decision.value = kind;
+}
+
+async function reloadAfterConflict(technicianId: string, text: string) {
+  resetDecision();
+  notice.value = { kind: 'warning', text };
+  await Promise.all([loadDetail(technicianId), loadList()]);
+}
+
+async function submitDecision() {
+  const request = openRequest.value;
+  const kind = decision.value;
+  const technicianId = detail.value?.technicianId;
+  if (!request || !kind || !technicianId || deciding.value || !canDecide.value) return;
+  if (!publicNoteValid.value || !internalNoteValid.value) {
+    decisionError.value = needsPublicNote.value ? 'Ghi chú gửi kỹ thuật viên cần từ 5 đến 1000 ký tự.' : 'Ghi chú cần từ 5 đến 1000 ký tự.';
+    return;
+  }
+  const fingerprint = JSON.stringify([request.id, request.version, kind, publicNote.value.trim(), internalNote.value.trim()]);
+  if (pending?.fingerprint !== fingerprint) pending = { fingerprint, commandId: crypto.randomUUID() };
+  deciding.value = true;
+  decisionError.value = '';
+  try {
+    await technicianCooperationApi.decide(request.id, {
+      decision: kind, publicNote: publicNote.value, internalNote: internalNote.value,
+      expectedVersion: request.version, commandId: pending.commandId,
+    });
+    resetDecision();
+    notice.value = { kind: 'success', text: kind === 'APPROVE' ? 'Đã duyệt cho kỹ thuật viên quay lại.'
+      : kind === 'REJECT' ? 'Đã từ chối yêu cầu quay lại.' : 'Đã gửi yêu cầu bổ sung cho kỹ thuật viên.' };
+    await Promise.all([loadDetail(technicianId), loadList()]);
+  } catch (reason) {
+    deciding.value = false;
+    const status = getHttpStatus(reason);
+    const code = cooperationErrorCode(reason);
+    if (code === 'COOPERATION_COMMAND_REUSED') {
+      pending = null;
+      decisionError.value = 'Lệnh này đã được gửi với nội dung khác. Kiểm tra ghi chú rồi gửi lại.';
+    } else if (status === 409 || status === 404) {
+      // Another manager answered first, or the exit ended: read again, never send again by itself.
+      await reloadAfterConflict(technicianId, 'Yêu cầu vừa được cập nhật hoặc đã được xử lý. Đã tải lại, xem lại trước khi quyết định.');
+    } else if (status === 403) {
+      decisionError.value = 'Tài khoản của bạn không có quyền xét yêu cầu quay lại.';
+    } else if (status === 400) {
+      decisionError.value = 'Ghi chú chưa hợp lệ (5–1000 ký tự).';
+    } else {
+      decisionError.value = 'Chưa gửi được. Bấm gửi lại, hệ thống không ghi hai lần.';
+    }
+  }
+}
+
+// ── Lifecycle ─────────────────────────────────────────────────────────────
+onMounted(() => { void loadList(); });
+watch(principal, () => { closeDrawer(); page.value = 1; void loadList(); });
+watch([search, stateFilter, returnFilter], () => {
+  if (page.value !== 1) page.value = 1;
+  else void loadList();
+});
+watch(page, (next, previous) => { if (next !== previous) void loadList(); });
+onBeforeUnmount(() => {
+  ++listGeneration;
+  ++detailGeneration;
+  listController?.abort();
+  detailController?.abort();
+});
+
+function resetFilters() {
+  search.value = '';
+  stateFilter.value = '';
+  returnFilter.value = '';
+}
+const hasFilters = computed(() => !!search.value.trim() || !!stateFilter.value || !!returnFilter.value);
+</script>
+
+<template>
+  <div class="space-y-5" data-testid="cooperation-tab">
+    <p v-if="state === 'unavailable'" class="rounded-[var(--radius-md)] border border-ink-200 bg-ink-50 px-5 py-8 text-center text-sm text-ink-700" data-testid="cooperation-unavailable">
+      Chưa khả dụng. Máy chủ hiện tại chưa hỗ trợ theo dõi kỹ thuật viên nghỉ và quay lại.
+    </p>
+    <p v-else-if="state === 'denied'" class="rounded-[var(--radius-md)] border border-warning-200 bg-warning-50 px-5 py-8 text-center text-sm text-warning-800" data-testid="cooperation-denied">
+      Bạn không có quyền xem kỹ thuật viên nghỉ và quay lại.
+    </p>
+    <template v-else>
+      <div class="flex flex-wrap items-center gap-2.5 rounded-[var(--radius-md)] border border-ink-200/90 bg-white p-3 shadow-(--shadow-e1)">
+        <ConsoleSearch v-model="search" :maxlength="100" placeholder="Tên, email hoặc số điện thoại" label="Tìm kỹ thuật viên" />
+        <select v-model="stateFilter" :class="consoleField" aria-label="Trạng thái hợp tác" data-testid="cooperation-state-filter">
+          <option value="">Tất cả lần dừng</option>
+          <option value="EXITED">Đang dừng</option>
+          <option value="RETURNED">Đã quay lại</option>
+        </select>
+        <select v-model="returnFilter" :class="consoleField" aria-label="Trạng thái yêu cầu" data-testid="cooperation-return-filter">
+          <option value="">Tất cả yêu cầu</option>
+          <option value="NONE">Chưa xin quay lại</option>
+          <option value="REQUESTED">Xin quay lại</option>
+          <option value="NEEDS_INFO">Cần bổ sung</option>
+          <option value="APPROVED">Đã duyệt</option>
+          <option value="REJECTED">Từ chối</option>
+        </select>
+        <button v-if="hasFilters" type="button" class="min-h-11 cursor-pointer text-sm font-medium text-brand-700 hover:underline" @click="resetFilters">Xoá lọc</button>
+      </div>
+
+      <ConsoleLoadError v-if="state === 'error'" :message="loadError" @retry="loadList" />
+      <template v-else>
+        <ConsoleTable
+          :columns="columns"
+          :rows="rows"
+          :loading="loading"
+          :row-test-id="(row: CooperationListRow) => `cooperation-row-${row.technicianId}`"
+          empty-text="Chưa có kỹ thuật viên nào dừng hợp tác."
+        >
+          <template #cell-technician="{ row }">
+            <button type="button"
+              class="block max-w-full cursor-pointer truncate text-left font-semibold text-ink-900 hover:text-brand-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+              @click="openDetail(row)">
+              {{ row.fullName || 'Kỹ thuật viên' }}
+            </button>
+            <span class="block truncate font-num text-xs text-ink-500">{{ row.receiptNo }}</span>
+          </template>
+          <template #cell-exitedAt="{ row }">
+            <span class="font-num text-ink-800">{{ vnDateString(row.confirmedAt) }}</span>
+            <span v-if="row.endedAt" class="block text-xs text-ink-500">Quay lại {{ vnDateString(row.endedAt) }}</span>
+          </template>
+          <template #cell-request="{ row }">
+            <span class="text-ink-800">{{ returnLabel(row.returnStatus) }}</span>
+          </template>
+          <template #cell-obligations="{ row }">
+            <span class="text-ink-700">{{ obligationsText(row.obligationsAtConfirm, row.obligationsClearedAt) }}</span>
+          </template>
+          <template #cell-reserve="{ row }">
+            <span class="text-ink-700">{{ reserveText(row.reserveState, row.reserveAmountVnd) }}</span>
+          </template>
+        </ConsoleTable>
+        <ConsolePagination v-model:page="page" :total-pages="totalPages" :total="total" :page-size="pageSize" :disabled="loading" />
+      </template>
+    </template>
+
+    <Teleport to="body">
+      <Transition name="fh-drawer">
+        <div v-if="selected" class="fixed inset-0 z-50 flex justify-end bg-ink-950/45 backdrop-blur-[1px]" role="dialog" aria-modal="true"
+          aria-labelledby="cooperation-title" data-testid="cooperation-drawer" @click.self="closeDrawer" @keydown.esc="closeDrawer">
+          <section class="fh-drawer-panel flex h-full w-full max-w-2xl flex-col overflow-y-auto overscroll-contain border-l border-ink-200 bg-white shadow-(--shadow-e3)">
+            <header class="sticky top-0 z-10 flex items-start justify-between gap-3 border-b border-ink-200/80 bg-ink-25/95 px-6 py-4 backdrop-blur">
+              <div class="min-w-0">
+                <h2 id="cooperation-title" class="truncate text-lg font-semibold text-ink-900">{{ selected.fullName || 'Kỹ thuật viên' }}</h2>
+                <p class="mt-0.5 text-xs text-ink-500">Nghỉ & quay lại · chỉ đọc{{ canDecide ? ', trừ quyết định yêu cầu quay lại' : '' }}</p>
+              </div>
+              <button type="button" class="cursor-pointer rounded-lg p-1.5 text-ink-400 hover:bg-ink-100 hover:text-ink-900" aria-label="Đóng" @click="closeDrawer">
+                <X :size="18" aria-hidden="true" />
+              </button>
+            </header>
+
+            <div class="space-y-5 px-6 py-5 text-sm">
+              <p v-if="notice" role="status" class="rounded-lg border px-3 py-2"
+                :class="notice.kind === 'success' ? 'border-success-200 bg-success-50 text-success-800' : 'border-warning-200 bg-warning-50 text-warning-800'"
+                data-testid="cooperation-notice">{{ notice.text }}</p>
+              <p v-if="detailLoading && !detail" role="status" class="text-ink-600">Đang tải…</p>
+              <div v-else-if="detailError" role="alert" class="space-y-2 text-danger-700">
+                <p>{{ detailError }}</p>
+                <button type="button" class="min-h-11 cursor-pointer font-semibold text-brand-700 hover:underline" @click="loadDetail(selected.technicianId)">Thử lại</button>
+              </div>
+
+              <template v-else-if="detail">
+                <section class="space-y-1">
+                  <h3 class="font-semibold text-ink-900">Hiện tại</h3>
+                  <p data-testid="cooperation-state">{{ detail.state === 'EXITED' ? 'Đang dừng hợp tác' : detail.state === 'ACTIVE' ? 'Đang hợp tác' : 'Đang đồng bộ' }}</p>
+                  <p class="text-ink-700">Nghĩa vụ đang mở: {{ obligationsText(detail.currentObligations, null) }}</p>
+                </section>
+
+                <section v-if="openRequest" class="space-y-3 rounded-xl border border-brand-100 bg-brand-50/60 p-4" data-testid="cooperation-open-request">
+                  <h3 class="font-semibold text-ink-900">Yêu cầu quay lại · {{ returnLabel(openRequest.status) }}</h3>
+                  <p class="whitespace-pre-line text-ink-800"><span class="font-medium">Kỹ thuật viên viết:</span> {{ openRequest.reason || '—' }}</p>
+                  <div v-if="canDecide" class="flex flex-wrap gap-2">
+                    <FhButton v-if="openRequest.status !== 'NEEDS_INFO'" size="sm" variant="secondary" data-testid="cooperation-decide-NEEDS_INFO" @click="startDecision('NEEDS_INFO')">{{ DECISION_COPY.NEEDS_INFO.button }}</FhButton>
+                    <FhButton size="sm" variant="secondary" data-testid="cooperation-decide-REJECT" @click="startDecision('REJECT')">{{ DECISION_COPY.REJECT.button }}</FhButton>
+                    <FhButton size="sm" data-testid="cooperation-decide-APPROVE" @click="startDecision('APPROVE')">{{ DECISION_COPY.APPROVE.button }}</FhButton>
+                  </div>
+                  <p v-else class="text-xs text-ink-600" data-testid="cooperation-read-only">Chỉ xem. Quản lý dịch vụ có quyền xét sẽ quyết định yêu cầu này.</p>
+                </section>
+
+                <section class="space-y-3">
+                  <h3 class="font-semibold text-ink-900">Các lần dừng</h3>
+                  <article v-for="episode in detail.episodes" :key="episode.episodeId" class="space-y-2 rounded-xl border border-ink-200 p-4" data-testid="cooperation-episode">
+                    <p class="flex flex-wrap items-center justify-between gap-2">
+                      <span class="font-num font-semibold text-ink-900">{{ episode.receiptNo }}</span>
+                      <span class="text-xs text-ink-500">Dừng {{ vnDateTimeString(episode.confirmedAt) }}<template v-if="episode.endedAt"> · quay lại {{ vnDateTimeString(episode.endedAt) }}</template></span>
+                    </p>
+                    <p class="text-ink-800"><span class="font-medium">Lý do kỹ thuật viên chọn:</span> {{ reasonLabel(episode.reasonCode) }}<template v-if="episode.reasonText"> · {{ episode.reasonText }}</template></p>
+                    <dl class="grid gap-1 text-xs text-ink-700 sm:grid-cols-2">
+                      <div><dt class="inline text-ink-500">Nghĩa vụ lúc dừng: </dt><dd class="inline">{{ obligationsText(episode.obligationsAtConfirm, null) }}</dd></div>
+                      <div><dt class="inline text-ink-500">Nghĩa vụ cũ: </dt><dd class="inline">{{ episode.obligationsClearedAt ? `Đã xong ${vnDateString(episode.obligationsClearedAt)}` : 'Chưa xong' }}</dd></div>
+                      <div><dt class="inline text-ink-500">Khoản bảo đảm: </dt><dd class="inline" data-testid="cooperation-reserve">{{ episodeReserveText(episode.reserve) }}</dd></div>
+                      <div><dt class="inline text-ink-500">Điều khoản: </dt><dd class="inline font-num">{{ episode.policyVersion || '—' }}</dd></div>
+                    </dl>
+                    <ul v-if="episode.returnRequests.length" class="space-y-2 border-t border-ink-100 pt-2">
+                      <li v-for="request in episode.returnRequests" :key="request.id" class="space-y-1" data-testid="cooperation-return-request">
+                        <p class="text-xs text-ink-500">{{ returnLabel(request.status) }} · gửi {{ vnDateTimeString(request.createdAt) }}<template v-if="request.decidedAt"> · xét {{ vnDateTimeString(request.decidedAt) }}</template></p>
+                        <p class="whitespace-pre-line text-ink-800"><span class="font-medium">Kỹ thuật viên viết:</span> {{ request.reason || '—' }}</p>
+                        <p v-if="request.publicNote" class="whitespace-pre-line text-ink-800" data-testid="cooperation-public-note"><span class="font-medium">Ghi chú công khai (kỹ thuật viên đọc được):</span> {{ request.publicNote }}</p>
+                        <p v-if="request.internalNote" class="whitespace-pre-line rounded-lg bg-ink-50 px-2 py-1 text-ink-700" data-testid="cooperation-internal-note"><span class="font-medium">Ghi chú nội bộ:</span> {{ request.internalNote }}</p>
+                      </li>
+                    </ul>
+                  </article>
+                  <p v-if="!detail.episodes.length" class="text-ink-600">Chưa có lần dừng nào.</p>
+                </section>
+              </template>
+            </div>
+          </section>
+        </div>
+      </Transition>
+    </Teleport>
+
+    <FhConfirmDialog
+      :open="!!decision"
+      :title="decision ? DECISION_COPY[decision].title : ''"
+      :consequence="decision ? DECISION_COPY[decision].consequence : ''"
+      :confirm-text="decision ? DECISION_COPY[decision].confirm : ''"
+      :danger="decision === 'REJECT'"
+      :loading="deciding"
+      :confirm-disabled="!publicNoteValid || !internalNoteValid"
+      @confirm="submitDecision"
+      @cancel="resetDecision"
+    >
+      <div class="space-y-3">
+        <label :class="consoleLabel">Ghi chú công khai (kỹ thuật viên đọc được){{ needsPublicNote ? ' *' : ', không bắt buộc' }}
+          <textarea v-model="publicNote" :class="consoleTextarea" rows="3" maxlength="1000" :disabled="deciding" data-testid="cooperation-public-note-input" />
+        </label>
+        <label :class="consoleLabel">Ghi chú nội bộ (chỉ nhân viên FixHome), không bắt buộc
+          <textarea v-model="internalNote" :class="consoleTextarea" rows="2" maxlength="1000" :disabled="deciding" data-testid="cooperation-internal-note-input" />
+        </label>
+        <p v-if="decisionError" role="alert" class="text-xs text-danger-700" data-testid="cooperation-decision-error">{{ decisionError }}</p>
+      </div>
+    </FhConfirmDialog>
+  </div>
+</template>
