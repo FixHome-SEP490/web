@@ -869,12 +869,15 @@ watch([caseId, principal], ([id]) => {
         <p v-else-if="!delayRefreshing && supportCase.technicianDelay" class="mt-2">Báo trễ này đã được thay bằng thông tin mới hơn trên đơn.</p>
       </div>
 
+      <!-- V3 A03 (S07): an Admin answering this case is not "read only"; the manager still owns and closes it. -->
       <div
         v-if="isAdmin"
         class="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700"
         role="status"
+        data-testid="admin-role-note"
       >
-        Chỉ xem. Quản lý dịch vụ thực hiện các thao tác xử lý.
+        <template v-if="canAdminRespond">Quản lý dịch vụ chuyển hồ sơ này cho quản trị viên. Trả kết quả cho quản lý ở bên dưới; quản lý dịch vụ chốt hồ sơ.</template>
+        <template v-else>Chỉ xem. Quản lý dịch vụ thực hiện các thao tác xử lý.</template>
       </div>
 
       <!-- Breadcrumb -->
@@ -1009,7 +1012,7 @@ watch([caseId, principal], ([id]) => {
             </ConsoleMoreMenu>
           </div>
         </div>
-        <SupportWorkbenchPanel v-if="workbench" :row="supportCase" :workbench="workbench"
+        <SupportWorkbenchPanel v-if="workbench" :row="supportCase" :workbench="workbench" :admin-responding="canAdminRespond"
           :refreshing="workbenchPending" @refresh="refreshRebookProgress">
           <template #cta>
             <!-- One primary action per next step (table D). Never a resolve-interruption command here. -->
@@ -1035,7 +1038,7 @@ watch([caseId, principal], ([id]) => {
           class="mt-2 inline-flex min-h-11 items-center rounded font-medium text-brand-700 underline focus-visible:ring-2 focus-visible:ring-brand-500">
           Trách nhiệm kỹ thuật viên vẫn cần đánh giá riêng
         </a>
-        <p v-if="readOnly && workbench?.nextAction !== 'READ_ONLY'" class="mt-2 text-sm text-ink-600">Chỉ xem. Hồ sơ đã có người phụ trách.</p>
+        <p v-if="readOnly && !canAdminRespond && workbench?.nextAction !== 'READ_ONLY'" class="mt-2 text-sm text-ink-600">Chỉ xem. Hồ sơ đã có người phụ trách.</p>
       </div>
 
       <!-- Feedback Alerts -->

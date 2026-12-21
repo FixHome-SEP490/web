@@ -101,11 +101,17 @@ watch(committedSearch, value => {
 const serviceOrderIdFilter = computed(() => typeof route.query.serviceOrderId === 'string' ? route.query.serviceOrderId.trim() : '');
 const page = useQueryPage();
 const pageSize = 10;
+// Light periodic read while the queue is on screen (S03); hidden tabs do not read.
+const QUEUE_POLL_MS = 30_000;
 const total = ref(0);
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)));
 const loading = ref(true);
 const error = ref('');
+// V3 A03 (S03): a background refresh that fails keeps the rows already read for the same view, with a notice.
+const refreshError = ref('');
 let latestRequest = 0;
+const viewKey = () => [principal.value, scope.value, caseTypeFilter.value, statusFilter.value, committedSearch.value, serviceOrderIdFilter.value, page.value].join('|');
+let rowsKey = '';
 
 function displayCaseTypeLabel(row: SupportCaseSummary): string {
   if (row.requestIntent === 'stop_or_replace') {
@@ -117,9 +123,12 @@ function displayCaseTypeLabel(row: SupportCaseSummary): string {
   return supportCaseTypeLabels[row.caseType];
 }
 
-async function loadCases() {
+async function loadCases(options: { background?: boolean } = {}) {
   const requestId = ++latestRequest;
-  loading.value = true;
+  const key = viewKey();
+  // A background refresh keeps the table (no skeleton, no focus move); a change of view shows the loader.
+  const background = !!options.background && rowsKey === key && !error.value;
+  if (!background) loading.value = true;
   error.value = '';
   try {
     const selectedType = caseTypeFilter.value;
@@ -141,14 +150,22 @@ async function loadCases() {
     if (requestId !== latestRequest) return;
     cases.value = response.data;
     total.value = response.meta.total;
+    rowsKey = key;
+    refreshError.value = '';
     // A page kept in the address can be past the end after cases were closed or claimed: go to the last one.
     const lastPage = Math.max(1, Math.ceil(response.meta.total / pageSize));
     if (response.data.length === 0 && page.value > lastPage) page.value = lastPage;
   } catch (failure) {
     if (requestId !== latestRequest) return;
+    const status = getHttpStatus(failure);
+    if (background && status !== 401 && status !== 403) {
+      refreshError.value = 'Chưa làm mới được danh sách. Đang hiển thị kết quả lần tải trước.';
+      return;
+    }
     cases.value = [];
     total.value = 0;
-    const status = getHttpStatus(failure);
+    rowsKey = '';
+    refreshError.value = '';
     const fallback = failure instanceof SupportCaseContractError
       ? 'Dữ liệu danh sách hỗ trợ không đúng định dạng. Thử lại; nếu vẫn lỗi, báo nhóm hỗ trợ kiểm tra phản hồi danh sách.'
       : 'Chưa tải được danh sách hỗ trợ. Kiểm tra kết nối rồi thử lại.';
@@ -173,13 +190,17 @@ function requestReload() {
 
 // Another account, role or permission set must never see the rows read for the previous one.
 const principal = computed(() => [auth.user?.id, auth.token, auth.userRole, [...(auth.permissions ?? [])].sort().join(',')].join('|'));
+// V3 A03 (S03): events, focus and reconnect refresh at once; while the screen is visible a light periodic read also
+// catches unread changes the server does not push (a first message before anyone claims). Never marks anything read.
 useSupportCaseRefresh({ scope: principal, enabled: computed(() => !loading.value && !!auth.user && auth.hasPermission('support:read_all')),
-  accepts: () => true, refresh: () => loadCases() });
+  accepts: () => true, refresh: () => loadCases({ background: true }), pollMs: QUEUE_POLL_MS });
 watch(principal, () => {
   ++latestRequest;
   cases.value = [];
   total.value = 0;
+  rowsKey = '';
   error.value = '';
+  refreshError.value = '';
   if (auth.user && auth.hasPermission('support:read_all')) requestReload();
   else loading.value = false;
 }, { flush: 'sync' });
@@ -308,7 +329,11 @@ watch(
     </form>
 
     <div class="animate-slide-up-delay-2 space-y-5">
-      <ConsoleLoadError v-if="error" :message="error" @retry="loadCases" />
+      <p v-if="refreshError && !error" role="status" class="flex flex-wrap items-center gap-x-3 text-sm text-warning-800" data-testid="support-queue-refresh-error">
+        <span>{{ refreshError }}</span>
+        <button type="button" class="min-h-11 cursor-pointer font-semibold text-brand-700 hover:underline focus-visible:ring-2 focus-visible:ring-brand-500" @click="loadCases()">Thử lại</button>
+      </p>
+      <ConsoleLoadError v-if="error" :message="error" @retry="loadCases()" />
       <ConsoleTable
         v-else
         :columns="columns"

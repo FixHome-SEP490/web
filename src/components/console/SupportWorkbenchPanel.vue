@@ -6,7 +6,7 @@ import type { SupportCaseDetail, SupportWorkbench } from '../../api/support-case
 import { bookingStatusLabel } from './console-labels';
 import { adminConclusionLabels, formatSupportDate } from '../../pages/console/support-cases.utils';
 
-const props = defineProps<{ row: SupportCaseDetail; workbench: SupportWorkbench; refreshing?: boolean }>();
+const props = defineProps<{ row: SupportCaseDetail; workbench: SupportWorkbench; refreshing?: boolean; adminResponding?: boolean }>();
 const emit = defineEmits<{ (e: 'refresh'): void }>();
 defineSlots<{ cta?: () => unknown }>();
 const slots = useSlots();
@@ -31,6 +31,9 @@ const headings: Record<SupportWorkbench['nextAction'], string> = {
   CONFIRM_AND_CLOSE: 'Đã có đơn mới: xác nhận và đóng hồ sơ',
   ADMIN_RESPONDED: 'Quản trị viên đã trả kết quả: chốt hồ sơ',
 };
+// V3 A03 (S07): an Admin whose answer panel is open is not "Chỉ xem".
+const heading = computed(() => props.adminResponding && props.workbench.nextAction === 'READ_ONLY'
+  ? 'Trả kết quả cho quản lý' : headings[props.workbench.nextAction]);
 const stopLabels = {
   NONE: '', STOPPED: 'Đã xác minh dừng việc',
   RECORDED: 'Có biên nhận dừng việc', UNVERIFIED: 'Chưa xác minh dừng việc',
@@ -102,7 +105,7 @@ const milestones = computed(() => [
     <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-brand-100 bg-brand-50/70 px-4 py-3" data-testid="next-step">
       <div class="min-w-0 flex-1 basis-60">
         <p class="text-xs font-semibold uppercase tracking-wide text-brand-700">Bước tiếp theo</p>
-        <h2 class="mt-0.5 font-semibold text-brand-900">{{ headings[workbench.nextAction] }}</h2>
+        <h2 class="mt-0.5 font-semibold text-brand-900">{{ heading }}</h2>
         <p class="mt-1 text-pretty">{{ workbench.reason }}</p>
         <p v-if="workbench.stopState !== 'NONE'" class="mt-1 font-medium">{{ stopLabels[workbench.stopState] }}. Không kết thúc đơn lần nữa.</p>
         <p v-if="workbench.rebook.state === 'AWAITING_CUSTOMER'" class="mt-1">Chờ khách xác nhận lịch và giá mới. Chưa gửi lời mời cho kỹ thuật viên.</p>

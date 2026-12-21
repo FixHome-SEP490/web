@@ -569,6 +569,18 @@ describe('SupportDetailPage for a complaint', () => {
       expect(wrapper.text()).toContain('Đã trả kết quả cho quản lý dịch vụ');
     });
 
+    it('V3 A03 (S07): an Admin with the answer panel open is never labelled "Chỉ xem"; a plain Admin view still is', async () => {
+      asAdmin();
+      const answering = await mountPage(escalated());
+      expect(answering.find('[data-testid="admin-response-form"]').exists()).toBe(true);
+      expect(answering.get('[data-testid="admin-role-note"]').text()).toContain('Trả kết quả cho quản lý');
+      expect(answering.text()).not.toContain('Chỉ xem');
+      answering.unmount();
+      const reading = await mountPage(escalated({ status: 'resolved' }));
+      expect(reading.get('[data-testid="admin-role-note"]').text()).toContain('Chỉ xem');
+      reading.unmount();
+    });
+
     it('no form for a manager without support:admin_respond, nor when the case is not escalated', async () => {
       // The web's hasPermission grants every permission to the ADMIN role; the server checks the real grant (403).
       expect((await mountPage(escalated())).find('[data-testid="admin-response-form"]').exists()).toBe(false);
@@ -1239,6 +1251,46 @@ describe('SupportDetailPage for a complaint', () => {
 });
 
 describe('SupportQueuePage', () => {
+  it('V3 A03 (S03): refreshes while visible, shows a first unread before a claim, keeps rows on a failed refresh', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+    try {
+      const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/console/support', component: SupportQueuePage }] });
+      const meta = { page: 2, limit: 10, total: 12, totalPages: 2 };
+      apiClientMock.get.mockResolvedValue(envelope([baseCase({ assignedManagerId: null })], meta));
+      await router.push('/console/support?status=open&page=2');
+      const wrapper = mount(SupportQueuePage, { global: { plugins: [router] } });
+      await flushPromises();
+      expect(apiClientMock.get).toHaveBeenCalledTimes(1);
+      expect(wrapper.text()).not.toContain('Có tin mới');
+
+      // A customer's first message, before anyone claims: no event reaches this manager, the periodic read finds it.
+      apiClientMock.get.mockResolvedValue(envelope([baseCase({ assignedManagerId: null, unreadMessageCount: 1 })], meta));
+      await vi.advanceTimersByTimeAsync(30_000 + 200);
+      await flushPromises();
+      expect(apiClientMock.get).toHaveBeenCalledTimes(2);
+      expect(apiClientMock.get).toHaveBeenLastCalledWith('/support/cases', { params: { page: 2, limit: 10, status: 'open', sort: 'priority' } });
+      expect(wrapper.text()).toContain('Có tin mới · Chưa có người nhận');
+      expect(router.currentRoute.value.query).toEqual({ status: 'open', page: '2' });
+
+      // Several signals at once are throttled into one read; a failed refresh keeps the rows with a notice.
+      apiClientMock.get.mockRejectedValue(new Error('offline'));
+      window.dispatchEvent(new Event('focus'));
+      window.dispatchEvent(new Event('online'));
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(apiClientMock.get).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(5_000);
+      await flushPromises();
+      expect(apiClientMock.get).toHaveBeenCalledTimes(3);
+      expect(wrapper.get('[data-testid="support-queue-refresh-error"]').text()).toContain('Đang hiển thị kết quả lần tải trước');
+      expect(wrapper.text()).toContain('Có tin mới · Chưa có người nhận');
+      // Nothing is marked read from the queue.
+      expect(apiClientMock.post).not.toHaveBeenCalled();
+      wrapper.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('A03: reads filters and page from the address, shows a copyable case code and carries the filters to the case', async () => {
     const caseId = '1a2b3c4d-0000-4000-8000-000000000001';
     const router = createRouter({ history: createMemoryHistory(), routes: [
