@@ -2,7 +2,7 @@
 // B7: one support case thread, for the manager (one tab per party) or for the customer or technician (their own
 // thread with "FixHome"). Text only. The booking chat (ChatThread) is a different feature and is not reused.
 import { computed, nextTick, ref, useId, watch } from 'vue';
-import { RotateCw } from 'lucide-vue-next';
+import { ArrowDown, RotateCw } from 'lucide-vue-next';
 import FhButton from '../FhButton.vue';
 import { SUPPORT_CHAT_MAX_LENGTH, type SupportChatMessage, type SupportChatReadOnlyReason } from '../../api/support-chat.api';
 import type { SupportChatThread } from '../../composables/useSupportChat';
@@ -17,6 +17,10 @@ const props = defineProps<{
   /** Staff: may claim the case from the unclaimed state. */
   canClaim?: boolean;
   claiming?: boolean;
+  /** V4b inbox: fill the given height (one scrolling timeline) instead of the fixed max height used elsewhere. */
+  workspace?: boolean;
+  /** V4b inbox: bump to move focus to the composer once it can be used. */
+  focusRequest?: number;
 }>();
 
 const emit = defineEmits<{ (e: 'claim'): void }>();
@@ -24,6 +28,7 @@ const emit = defineEmits<{ (e: 'claim'): void }>();
 const composerId = `support-chat-composer-${useId()}`;
 const counterId = `support-chat-count-${useId()}`;
 const list = ref<HTMLElement | null>(null);
+const composer = ref<HTMLTextAreaElement | null>(null);
 
 const t = computed(() => props.thread);
 // C04: the composable folds in a case the parent already saw closed.
@@ -61,13 +66,76 @@ const seenId = computed(() => {
 
 const showList = computed(() => t.value.messages.value.length > 0 || t.value.pending.value.length > 0);
 
-async function scrollToEnd() {
+// V4b: the timeline follows new messages only while the person is at the newest one (or just sent). Loading older
+// messages keeps the message being read in place. A message that arrives while older ones are read shows
+// "Có tin mới" instead of moving the view, and nothing is marked read until the newest message is in view.
+const NEAR_BOTTOM_PX = 48;
+const hasNewBelow = ref(false);
+function nearBottom(el: HTMLElement): boolean {
+  return el.scrollHeight - el.scrollTop - el.clientHeight <= NEAR_BOTTOM_PX;
+}
+function setAtLatest(value: boolean) {
+  t.value.viewAtLatest.value = value;
+  if (value) hasNewBelow.value = false;
+}
+function onScroll() {
+  if (!list.value) return;
+  const near = nearBottom(list.value);
+  setAtLatest(near);
+  if (near) void t.value.markRead();
+}
+async function jumpToLatest() {
   await nextTick();
   if (list.value) list.value.scrollTop = list.value.scrollHeight;
+  setAtLatest(true);
+  void t.value.markRead();
 }
-watch(() => t.value.messages.value.length + t.value.pending.value.length, () => void scrollToEnd());
+watch(
+  () => [t.value.messages.value.at(-1)?.id ?? '', t.value.messages.value[0]?.id ?? '', t.value.messages.value.length, t.value.pending.value.length] as const,
+  async ([lastId, firstId, count, pendingCount], previous) => {
+    const [prevLast, prevFirst, prevCount, prevPending] = previous ?? ['', '', 0, 0];
+    const el = list.value;
+    const wasNear = el ? nearBottom(el) : true;
+    const prevHeight = el?.scrollHeight ?? 0;
+    const prevTop = el?.scrollTop ?? 0;
+    const firstLoad = prevCount === 0 && prevPending === 0;
+    const prepended = !firstLoad && lastId === prevLast && firstId !== prevFirst && count > prevCount;
+    const appended = lastId !== prevLast && count >= prevCount;
+    const sentByMe = pendingCount > prevPending || (appended && t.value.messages.value.at(-1)?.mine === true);
+    if (appended && !wasNear && !sentByMe && !firstLoad) setAtLatest(false);
+    await nextTick();
+    const now = list.value;
+    if (!now) return;
+    if (prepended) {
+      now.scrollTop = prevTop + (now.scrollHeight - prevHeight);
+    } else if (firstLoad || sentByMe || (appended && wasNear)) {
+      now.scrollTop = now.scrollHeight;
+      setAtLatest(true);
+    } else if (appended) {
+      hasNewBelow.value = true;
+    }
+  },
+);
+
+let wantComposerFocus = false;
+async function applyComposerFocus() {
+  if (!wantComposerFocus) return;
+  await nextTick();
+  if (composer.value) {
+    composer.value.focus();
+    wantComposerFocus = false;
+  }
+}
+watch(() => props.focusRequest, (request) => {
+  if (!request) return;
+  wantComposerFocus = true;
+  void applyComposerFocus();
+}, { immediate: true });
+watch(() => t.value.canSend.value, () => void applyComposerFocus());
 
 function onKeydown(event: KeyboardEvent) {
+  // An input method (Vietnamese Telex/VNI, CJK…) is still composing: the keystroke belongs to it, never to "Gửi".
+  if (event.isComposing || event.keyCode === 229) return;
   if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
     event.preventDefault();
     void t.value.send();
@@ -76,8 +144,8 @@ function onKeydown(event: KeyboardEvent) {
 </script>
 
 <template>
-  <div class="flex min-h-0 flex-col gap-3 text-sm" data-testid="support-chat-thread">
-    <div class="flex items-center justify-end">
+  <div class="flex min-h-0 flex-col gap-3 text-sm" :class="workspace ? 'flex-1' : ''" data-testid="support-chat-thread">
+    <div class="flex shrink-0 items-center justify-end">
       <button
         type="button"
         class="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-sm font-medium text-brand-700 hover:underline focus-visible:ring-2 focus-visible:ring-brand-500 disabled:cursor-wait disabled:opacity-60"
@@ -109,7 +177,9 @@ function onKeydown(event: KeyboardEvent) {
 
       <p v-else-if="!showList" class="text-ink-600" data-testid="support-chat-empty">{{ emptyText }}</p>
 
-      <div v-else ref="list" class="max-h-96 space-y-2 overflow-y-auto pr-1" role="log" aria-live="polite" aria-relevant="additions">
+      <div v-if="workspace && (!showList || thread.lostAccess.value)" class="flex-1" aria-hidden="true" />
+      <div v-if="showList" class="relative" :class="workspace ? 'flex min-h-0 flex-1 flex-col' : ''">
+      <div ref="list" class="space-y-2 overflow-y-auto pr-1" :class="workspace ? 'min-h-0 flex-1' : 'max-h-96'" role="log" aria-live="polite" aria-relevant="additions" data-testid="support-chat-log" @scroll.passive="onScroll">
         <div v-if="thread.nextBefore.value" class="text-center">
           <button type="button" class="min-h-11 cursor-pointer text-xs font-medium text-brand-700 hover:underline disabled:opacity-60"
             :disabled="thread.loadingOlder.value" data-testid="support-chat-older" @click="thread.loadOlder()">
@@ -137,11 +207,20 @@ function onKeydown(event: KeyboardEvent) {
           </span>
         </div>
       </div>
+      <button
+        v-if="hasNewBelow"
+        type="button"
+        class="absolute bottom-2 left-1/2 inline-flex min-h-11 -translate-x-1/2 cursor-pointer items-center gap-1.5 rounded-full bg-brand-600 px-4 text-sm font-medium text-white shadow-(--shadow-e2) hover:bg-brand-700 focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2"
+        data-testid="support-chat-new-below"
+        @click="jumpToLatest"
+      ><ArrowDown :size="14" aria-hidden="true" />Có tin mới</button>
+      </div>
 
-      <form v-if="thread.canSend.value" class="space-y-1.5" @submit.prevent="thread.send()">
+      <form v-if="thread.canSend.value" class="shrink-0 space-y-1.5" @submit.prevent="thread.send()">
         <label :for="composerId" class="sr-only">{{ placeholder }}</label>
         <textarea
           :id="composerId"
+          ref="composer"
           :value="thread.draft.value"
           rows="2"
           :maxlength="SUPPORT_CHAT_MAX_LENGTH"
