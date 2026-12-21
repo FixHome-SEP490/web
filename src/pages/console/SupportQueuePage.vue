@@ -32,6 +32,7 @@ import {
   SUPPORT_QUEUE_STATUSES,
   encodeSupportQueueQuery,
   supportQueueSearchParams,
+  stopOrReplaceTitle,
 } from './support-cases.utils';
 import SupportCaseCode from '../../components/support/SupportCaseCode.vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -40,6 +41,9 @@ import { useAuthStore } from '../../stores/auth';
 import { getHttpStatus } from '../../api/client';
 import { userFacingError } from '../../utils/user-facing-error';
 
+// V4 W2: inside the support page's "Hồ sơ" tab the page header and tabs belong to the page; the count goes up.
+const props = withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false });
+const emit = defineEmits<{ (e: 'total', total: number | null): void }>();
 const router = useRouter();
 const route = useRoute();
 const auth = useAuthStore();
@@ -115,7 +119,7 @@ let rowsKey = '';
 
 function displayCaseTypeLabel(row: SupportCaseSummary): string {
   if (row.requestIntent === 'stop_or_replace') {
-    return 'Khách yêu cầu dừng sửa / Đổi thợ';
+    return stopOrReplaceTitle(row);
   }
   if (row.caseType === 'technician_replacement' && row.reasonCode) {
     return technicianReportCodeLabels[row.reasonCode] ?? supportCaseTypeLabels[row.caseType];
@@ -236,13 +240,14 @@ function resetFilters() {
   // The search box is not a watched filter, so a search-only reset must reload by itself.
   requestReload();
   if (serviceOrderIdFilter.value) {
-    void router.push('/console/support');
+    void router.push(props.embedded ? { path: '/console/support', query: { tab: 'cases' } } : '/console/support');
   }
 }
 
 // The filters in use right now, carried to the case so its "Yêu cầu hỗ trợ" link comes back to them.
 function currentQueueQuery(): Record<string, unknown> {
   return {
+    tab: props.embedded ? 'cases' : undefined,
     scope: scope.value,
     caseType: caseTypeQuery.value,
     stopOrReplace: stopOrReplaceQuery.value ? '1' : undefined,
@@ -264,6 +269,7 @@ function openCase(item: SupportCaseSummary) {
 onMounted(() => {
   void loadCases();
 });
+watch([loading, error, total], () => emit('total', loading.value || error.value ? null : total.value), { immediate: true });
 
 // Any change of what is asked (from the screen, back/forward or a link) reads the queue once.
 watch(
@@ -275,6 +281,7 @@ watch(
 <template>
   <div class="space-y-5">
     <ConsolePageHeader
+      v-if="!props.embedded"
       class="animate-slide-up"
       title="Yêu cầu hỗ trợ"
       artwork-src="/images/ui/console-support-desk.png"

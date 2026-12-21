@@ -176,7 +176,7 @@ function closeCase() {
         Ghi chú của khách: {{ proposal.declineNote }}
       </p>
       <div v-if="proposal.status === 'PENDING' && customerLink" class="space-y-1 border-t border-ink-100 pt-2" data-testid="rebook-customer-link">
-        <p class="text-xs text-ink-600">Khách dùng app chưa có nút xác nhận. Gửi khách link này để xác nhận trên web.</p>
+        <p class="text-xs text-ink-600">Khách xác nhận ngay trong app. Nếu khách cần mở trên web, gửi link này.</p>
         <button type="button" data-testid="rebook-copy-link"
           class="inline-flex min-h-11 items-center gap-1.5 font-medium text-brand-700 underline focus-visible:ring-2 focus-visible:ring-brand-500"
           @click="copyCustomerLink">

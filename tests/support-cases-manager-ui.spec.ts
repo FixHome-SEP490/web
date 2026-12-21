@@ -812,7 +812,8 @@ describe('SupportDetailPage for a complaint', () => {
     apiClientMock.post.mockResolvedValueOnce(envelope(baseCase({ status: 'in_review', assignedManagerId: 'sm-1' })));
     await button(wrapper, 'Nhận phụ trách')!.trigger('click');
     await flushPromises();
-    expect(apiClientMock.post).toHaveBeenCalledWith('/support/cases/case-1/review');
+    // V4 B3: the claim carries the workflow version last read.
+    expect(apiClientMock.post).toHaveBeenCalledWith('/support/cases/case-1/review', { expectedVersion: 1 });
     expect(wrapper.text()).toContain('Bạn đã nhận xử lý yêu cầu này');
     expect(button(wrapper, 'Nhận phụ trách')).toBeUndefined();
 
