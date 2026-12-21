@@ -378,21 +378,33 @@ function onProposalAnswered(row: MySupportCase, kind: 'accepted' | 'declined') {
   void loadCases();
 }
 
+/** The case is on this order, or on this booking when the page has no order yet. */
+function belongsHere(item: MySupportCase): boolean {
+  return props.orderId ? item.serviceOrderId === props.orderId : !!props.bookingId && item.bookingId === props.bookingId;
+}
+
 useSupportCaseRefresh({
   scope: viewKey,
   enabled: computed(() => !loading.value && !submitting.value && !followUp.busy.value),
-  accepts: id => id === pinnedCaseId.value || cases.value.some(item => item.id === id),
+  // V3 A03 (S08): an event for a case not on the card yet may be a case just opened on this order. The event carries
+  // only an ID, so the case is read with the party's own permission and kept only when it belongs to this order/booking.
+  accepts: () => true,
   refresh: async ids => {
     if (!ids) { await loadCases(); return; }
     const epoch = generation;
+    const read = readGeneration;
     for (const id of ids) {
+      const known = id === pinnedCaseId.value || cases.value.some(item => item.id === id);
       try {
         const item = await supportCasesApi.getMine(id);
-        if (epoch !== generation) return;
-        if (item.id !== id || (props.orderId ? item.serviceOrderId !== props.orderId : item.bookingId !== props.bookingId)) continue;
-        cases.value = cases.value.map(old => old.id === id ? item : old);
+        // Another account, order or a newer full read since: this answer is dropped.
+        if (epoch !== generation || read !== readGeneration) return;
+        if (item.id !== id || !belongsHere(item)) continue;
+        cases.value = known ? cases.value.map(old => old.id === id ? item : old) : [item, ...cases.value];
       } catch (failure) {
-        if (epoch !== generation) return;
+        if (epoch !== generation || read !== readGeneration) return;
+        // Not this party's case (or not readable): an unknown ID is ignored, never shown as an error.
+        if (!known) continue;
         if ([401, 403, 404].includes(getHttpStatus(failure) ?? 0)) cases.value = cases.value.filter(item => item.id !== id);
         else cases.value = cases.value.map(item => item.id === id ? { ...item, canFollowUp: false } : item);
         loadError.value = 'Chưa cập nhật được tiến độ hỗ trợ. Vui lòng tải lại.';

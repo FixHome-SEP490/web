@@ -22,6 +22,7 @@ const declineNote = ref('');
 const error = ref('');
 
 const proposal = computed(() => props.item.rebookProposal);
+const ACCEPT_HELD_TEXT = 'FixHome đang kiểm tra, đơn chưa thay đổi.';
 const pending = computed(() => proposal.value?.status === 'PENDING');
 
 watch(() => [props.item.id, proposal.value?.id, proposal.value?.version], () => {
@@ -59,7 +60,12 @@ async function accept() {
     commandId => supportCasesApi.acceptRebookProposal(caseId, target.id, { commandId, expectedVersion: target.version }));
   confirmOpen.value = false;
   if (result.ok) emit('updated', result.value.case, 'accepted');
-  else error.value = failureText(result.failure) ?? '';
+  else if (result.failure === 'unavailable') {
+    // V3 A03: an older server may still offer "Đồng ý" during a safety hold and refuse it (409). Read the case again;
+    // nothing is sent again by itself.
+    emit('conflict');
+    error.value = ACCEPT_HELD_TEXT;
+  } else error.value = failureText(result.failure) ?? '';
 }
 
 async function decline() {
@@ -99,7 +105,9 @@ async function decline() {
         <FhButton size="sm" variant="ghost" :disabled="command.busy.value" @click="declineOpen = false">Quay lại</FhButton>
       </div>
     </div>
-    <div v-else class="flex flex-wrap gap-2">
+    <p v-if="!proposal.canAccept && proposal.acceptUnavailableReason" class="text-xs text-ink-700" role="status"
+      data-testid="rebook-accept-unavailable">{{ proposal.acceptUnavailableReason }}</p>
+    <div v-if="!declineOpen" class="flex flex-wrap gap-2">
       <FhButton v-if="proposal.canAccept" size="sm" :disabled="command.busy.value" data-testid="rebook-accept" @click="confirmOpen = true">Đồng ý</FhButton>
       <FhButton v-if="proposal.canDecline" size="sm" variant="secondary" :disabled="command.busy.value" data-testid="rebook-decline" @click="declineOpen = true">Không đồng ý</FhButton>
     </div>
