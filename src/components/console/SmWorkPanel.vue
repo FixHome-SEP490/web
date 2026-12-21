@@ -85,15 +85,18 @@ onMounted(() => { void work.refresh(); });
         <li
           v-for="item in items"
           :key="`${item.kind}:${item.refs.caseId ?? item.refs.returnRequestId ?? item.refs.technicianId}`"
-          class="flex flex-wrap items-center gap-x-4 gap-y-1 px-5 py-3"
+          class="flex items-center gap-x-4 px-5 py-3"
           data-testid="sm-work-item"
         >
           <span class="min-w-0 flex-1">
             <span class="block truncate font-medium text-ink-900">{{ item.label }}</span>
-            <span class="block text-xs text-ink-600">{{ item.reason }}</span>
+            <!-- One reason per row; the deadline sits under it so the name and the link keep their room. -->
+            <span class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-ink-600">
+              <span>{{ item.reason }}</span>
+              <span v-if="isOverdue(item)" class="rounded-full border border-warning-200 bg-warning-50 px-2 py-0.5 font-medium text-warning-800" data-testid="sm-work-overdue">Quá hạn</span>
+              <span v-else-if="item.dueAt" class="whitespace-nowrap font-num">Hạn {{ formatDateTimeVN(item.dueAt) }}</span>
+            </span>
           </span>
-          <span v-if="isOverdue(item)" class="rounded-full border border-warning-200 bg-warning-50 px-2 py-0.5 text-xs font-medium text-warning-800" data-testid="sm-work-overdue">Quá hạn</span>
-          <span v-else-if="item.dueAt" class="whitespace-nowrap font-num text-xs text-ink-600">Hạn {{ formatDateTimeVN(item.dueAt) }}</span>
           <router-link
             :to="itemLink(item)"
             class="inline-flex min-h-11 items-center gap-1 rounded-lg px-2 text-sm font-semibold text-brand-700 hover:underline focus-visible:ring-2 focus-visible:ring-brand-500"

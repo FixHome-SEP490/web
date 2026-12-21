@@ -753,9 +753,13 @@ function trapFocus(event: KeyboardEvent) {
                 data-testid="inbox-back"
                 @click="backToList"
               ><ChevronLeft :size="16" aria-hidden="true" />Danh sách</button>
-              <h2 class="min-w-0 flex-1 truncate text-base font-semibold text-ink-900" data-testid="inbox-thread-title">
-                {{ selectedRow ? counterpartName(selectedRow) : ROLE_LABELS[selectedChannel as SupportInboxChannel] }}
-                <span class="ml-1 rounded-full bg-ink-100 px-2 py-0.5 align-middle text-xs font-medium text-ink-700">{{ ROLE_LABELS[selectedChannel as SupportInboxChannel] }}</span>
+              <h2 class="flex min-w-0 flex-1 items-center gap-1.5 text-base font-semibold text-ink-900" data-testid="inbox-thread-title">
+                <!-- A long name is cut; the role chip always stays. -->
+                <span class="min-w-0 truncate">{{ selectedRow ? counterpartName(selectedRow) : ROLE_LABELS[selectedChannel as SupportInboxChannel] }}</span>
+                <span class="shrink-0 rounded-full bg-ink-100 px-2 py-0.5 text-xs font-medium text-ink-700">
+                  <span class="sm:hidden">{{ selectedChannel === 'technician' ? 'Thợ' : 'Khách' }}</span>
+                  <span class="hidden sm:inline">{{ ROLE_LABELS[selectedChannel as SupportInboxChannel] }}</span>
+                </span>
               </h2>
               <FhButton
                 ref="detailButton"
@@ -766,7 +770,7 @@ function trapFocus(event: KeyboardEvent) {
                 aria-controls="inbox-details"
                 data-testid="inbox-open-details"
                 @click="detailOpen ? closeDetails() : openDetails()"
-              ><Info :size="16" aria-hidden="true" class="mr-1" />Chi tiết</FhButton>
+              ><Info :size="16" aria-hidden="true" class="sm:mr-1" /><span class="sr-only sm:not-sr-only">Chi tiết</span></FhButton>
             </div>
             <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5">
               <p class="min-w-0 flex-1 text-xs text-ink-700" data-testid="inbox-thread-states">

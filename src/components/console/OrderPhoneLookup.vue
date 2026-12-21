@@ -236,7 +236,7 @@ onBeforeUnmount(() => {
               <td class="px-4 py-3 text-right">
                 <router-link
                   :to="`/console/orders/${encodeURIComponent(row.id)}`"
-                  class="inline-flex min-h-11 items-center font-semibold text-brand-700 hover:underline focus-visible:ring-2 focus-visible:ring-brand-500"
+                  class="inline-flex min-h-11 items-center whitespace-nowrap font-semibold text-brand-700 hover:underline focus-visible:ring-2 focus-visible:ring-brand-500"
                   :aria-label="`Mở đơn ${row.code ?? ''}`"
                   data-testid="phone-lookup-open"
                 >Mở đơn</router-link>
