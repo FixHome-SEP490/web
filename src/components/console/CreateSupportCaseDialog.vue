@@ -85,7 +85,7 @@ function signature(): string {
 }
 
 function failureMessage(failure: unknown): { text: string; closeAfter?: boolean; unavailable?: boolean; newId?: boolean } {
-  if (failure instanceof SupportCaseContractError) return { text: 'Máy chủ trả kết quả không hợp lệ. Mở danh sách hỗ trợ của đơn để kiểm tra trước khi gửi lại.' };
+  if (failure instanceof SupportCaseContractError) return { text: 'Máy chủ trả kết quả không hợp lệ. Bấm “Xem yêu cầu liên quan” để kiểm tra trước khi gửi lại.' };
   const status = getHttpStatus(failure);
   const body = (failure as { response?: { data?: { message?: unknown; error?: { code?: unknown } } } } | null)?.response?.data;
   const code = typeof body?.error?.code === 'string' ? body.error.code : '';

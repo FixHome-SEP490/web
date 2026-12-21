@@ -815,7 +815,7 @@ function scrollToAudit() {
               :to="{ path: '/console/support', query: { serviceOrderId: order.id } }"
               class="inline-flex min-h-11 items-center text-sm font-semibold text-brand-700 hover:text-brand-800 hover:underline"
             >
-              Mở danh sách hỗ trợ
+              Xem yêu cầu liên quan
             </router-link>
             <FhButton v-if="canCreateSupportCase" size="sm" variant="secondary" data-testid="order-support-create" @click="createCaseOpen = true">
               Tạo hồ sơ
@@ -845,7 +845,7 @@ function scrollToAudit() {
         </div>
         <template v-else>
           <p v-if="partialSupport" class="text-sm text-ink-700" data-testid="order-support-preview">
-            Đang hiển thị {{ orderSupportCases.length }}/{{ supportTotal }} hồ sơ. Mở danh sách hỗ trợ để xem tất cả.
+            Đang hiển thị {{ orderSupportCases.length }}/{{ supportTotal }} hồ sơ. Bấm Xem yêu cầu liên quan để xem tất cả.
           </p>
         <ul class="divide-y divide-ink-100" data-testid="order-support-cases-panel">
           <li

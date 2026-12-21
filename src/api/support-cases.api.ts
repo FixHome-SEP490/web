@@ -158,6 +158,11 @@ export interface MyRebookProposal {
   decidedAt: string | null;
   canAccept: boolean;
   canDecline: boolean;
+  /**
+   * V3 A01 (Backend 07ec0f7): the public reason the customer cannot agree right now (safety hold, technician or
+   * manager change). Optional: an older server sends nothing, read as null. Declining stays independent.
+   */
+  acceptUnavailableReason: string | null;
 }
 
 /** The manager's view of the latest proposal of a case (an invalidated one is history). */
@@ -261,6 +266,8 @@ export interface MySupportCaseQuery {
   limit?: number;
   status?: SupportCaseStatus;
   serviceOrderId?: string;
+  /** V3 (Backend 67641ac): the reader's own cases of one booking. An older server refuses the param (400). */
+  bookingId?: string;
 }
 
 export interface SupportBookingContext {
@@ -758,6 +765,8 @@ function readMyRebookProposal(payload: unknown): MyRebookProposal | null {
     publicReason: raw.publicReason.trim(), proposedAt: raw.proposedAt,
     decidedAt: validDate(raw.decidedAt) ? raw.decidedAt : null,
     canAccept: pending && raw.canAccept === true, canDecline: pending && raw.canDecline === true,
+    acceptUnavailableReason: pending && raw.canAccept !== true && typeof raw.acceptUnavailableReason === 'string'
+      && raw.acceptUnavailableReason.trim() ? raw.acceptUnavailableReason.trim().slice(0, 500) : null,
   };
 }
 
@@ -1489,7 +1498,7 @@ export const supportCasesApi = {
 
   async listMine(query: MySupportCaseQuery = {}): Promise<{ data: MySupportCase[]; meta: PaginationMeta }> {
     const params: Record<string, unknown> = {};
-    for (const key of ['page', 'limit', 'status', 'serviceOrderId'] as const) {
+    for (const key of ['page', 'limit', 'status', 'serviceOrderId', 'bookingId'] as const) {
       const value = query[key];
       if (value !== undefined && value !== null && value !== '') params[key] = value;
     }

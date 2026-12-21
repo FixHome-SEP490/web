@@ -226,3 +226,35 @@ describe('support case thread', () => {
     scope.stop();
   });
 });
+
+// V3 A03 (S09): a booking-only case uses the same party chat when the server opens a thread; when it does not,
+// the booking page says why instead of showing nothing.
+describe('PartySupportChat on a booking-only case', () => {
+  beforeEach(() => {
+    Object.values(api).forEach((fn) => fn.mockReset());
+    socket.handlers = [];
+    socket.join = vi.fn().mockResolvedValue(true);
+    socket.leave = vi.fn();
+    resetSupportChatSession();
+    setActivePinia(createPinia());
+    useAuthStore().setAuth('token', { id: 'cus-1', fullName: 'Fixture', email: 'cus@example.test', status: 'ACTIVE', role: UserRole.CUSTOMER, permissions: [] });
+  });
+
+  it('renders the thread the server allows, else the reason given by the page', async () => {
+    const { default: PartySupportChat } = await import('../src/components/support/PartySupportChat.vue');
+    api.mineChannel.mockResolvedValueOnce(channelState({ unreadCount: 1 }));
+    const open = mount(PartySupportChat, { props: { caseId: CASE, caseOpen: true, unavailableText: 'Hồ sơ này chưa mở trò chuyện.' } });
+    await flushPromises();
+    expect(open.find('[data-testid="party-support-chat"]').exists()).toBe(true);
+    expect(open.find('[data-testid="party-support-chat-unavailable"]').exists()).toBe(false);
+    open.unmount();
+
+    resetSupportChatSession();
+    api.mineChannel.mockRejectedValueOnce({ response: { status: 404, data: { error: { code: 'NOT_FOUND' } } } });
+    const closed = mount(PartySupportChat, { props: { caseId: CASE, caseOpen: true, unavailableText: 'Hồ sơ này chưa mở trò chuyện.' } });
+    await flushPromises();
+    expect(closed.find('[data-testid="party-support-chat"]').exists()).toBe(false);
+    expect(closed.get('[data-testid="party-support-chat-unavailable"]').text()).toBe('Hồ sơ này chưa mở trò chuyện.');
+    closed.unmount();
+  });
+});

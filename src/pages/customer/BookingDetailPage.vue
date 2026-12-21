@@ -8,6 +8,7 @@ import { BookingMediaViewer, FhBackLink, FhButton, FhConfirmDialog, FhMoney, FhS
 import { deviceFactsText, readableScope } from '../../components/booking/booking-price';
 import BookingSessionPicker from '../../components/customer/BookingSessionPicker.vue';
 import OrderComplaintPanel from '../../components/customer/OrderComplaintPanel.vue';
+import PartySupportChat from '../../components/support/PartySupportChat.vue';
 import { readSupportCaseIdQuery } from '../../utils/support-link';
 import RebookDialog from '../../components/customer/RebookDialog.vue';
 import CustomerCancelledRebookAction from '../../components/customer/CustomerCancelledRebookAction.vue';
@@ -940,8 +941,15 @@ const confirmMatchingExtension = async () => {
       </p>
     </template>
 
-    <section v-if="booking && focusedSupportCaseId" id="order-support" class="scroll-mt-24">
-      <OrderComplaintPanel :key="booking.id" :booking-id="booking.id" order-status="" :focus-case-id="focusedSupportCaseId" read-only />
+    <!-- V3: the customer's own cases of this booking are found by bookingId; nothing shows while there are none. -->
+    <section v-if="booking" id="order-support" class="scroll-mt-24">
+      <OrderComplaintPanel :key="booking.id" :booking-id="booking.id" order-status="" :focus-case-id="focusedSupportCaseId" read-only hide-empty>
+        <!-- V3 A03 (S09): the same support chat as on an order, when the server opens a thread for this case. -->
+        <template #case-extra="{ item }">
+          <PartySupportChat :case-id="item.id" :case-open="item.status === 'open' || item.status === 'in_review'"
+            unavailable-text="Hồ sơ này chưa mở trò chuyện với FixHome. FixHome sẽ liên hệ bạn khi cần." />
+        </template>
+      </OrderComplaintPanel>
     </section>
 
     <!-- Dialogs -->

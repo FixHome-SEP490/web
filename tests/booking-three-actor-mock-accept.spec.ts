@@ -26,7 +26,7 @@ const Button = defineComponent({
   props: { disabled: Boolean, loading: Boolean },
   setup(props, { slots, attrs }) { return () => h('button', { ...attrs, disabled: props.disabled || props.loading }, slots.default?.()); },
 });
-const ui = { stubs: { FhButton: Button, FhCountdown: true, FhDatePicker: true, FhTimeScrollPicker: true, FhConfirmDialog: true, FhMoney: true, FhEmptyState: true, FhStatusPill: true } };
+const ui = { stubs: { FhButton: Button, FhCountdown: true, FhDatePicker: true, FhTimeScrollPicker: true, FhConfirmDialog: true, FhMoney: true, FhEmptyState: true, FhStatusPill: true, OrderComplaintPanel: true } };
 const bookingId = 'booking-synthetic';
 const orderId = 'service-order-issued-by-fake-backend';
 const privateDetail = 'PRIVATE_HOUSE_NUMBER_AND_DIAGNOSIS';
