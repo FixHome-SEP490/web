@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useSupportCaseRefresh } from '../../composables/useSupportCaseRefresh';
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { RotateCcw, Search } from 'lucide-vue-next';
 import { FhButton, FhStatusPill } from '../../components';
@@ -31,6 +32,7 @@ import {
   SUPPORT_QUEUE_STATUSES,
   encodeSupportQueueQuery,
   supportQueueSearchParams,
+  stopOrReplaceTitle,
 } from './support-cases.utils';
 import SupportCaseCode from '../../components/support/SupportCaseCode.vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -39,6 +41,9 @@ import { useAuthStore } from '../../stores/auth';
 import { getHttpStatus } from '../../api/client';
 import { userFacingError } from '../../utils/user-facing-error';
 
+// V4 W2: inside the support page's "Hồ sơ" tab the page header and tabs belong to the page; the count goes up.
+const props = withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false });
+const emit = defineEmits<{ (e: 'total', total: number | null): void }>();
 const router = useRouter();
 const route = useRoute();
 const auth = useAuthStore();
@@ -100,15 +105,21 @@ watch(committedSearch, value => {
 const serviceOrderIdFilter = computed(() => typeof route.query.serviceOrderId === 'string' ? route.query.serviceOrderId.trim() : '');
 const page = useQueryPage();
 const pageSize = 10;
+// Light periodic read while the queue is on screen (S03); hidden tabs do not read.
+const QUEUE_POLL_MS = 30_000;
 const total = ref(0);
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)));
 const loading = ref(true);
 const error = ref('');
+// V3 A03 (S03): a background refresh that fails keeps the rows already read for the same view, with a notice.
+const refreshError = ref('');
 let latestRequest = 0;
+const viewKey = () => [principal.value, scope.value, caseTypeFilter.value, statusFilter.value, committedSearch.value, serviceOrderIdFilter.value, page.value].join('|');
+let rowsKey = '';
 
 function displayCaseTypeLabel(row: SupportCaseSummary): string {
   if (row.requestIntent === 'stop_or_replace') {
-    return 'Khách yêu cầu dừng sửa / Đổi thợ';
+    return stopOrReplaceTitle(row);
   }
   if (row.caseType === 'technician_replacement' && row.reasonCode) {
     return technicianReportCodeLabels[row.reasonCode] ?? supportCaseTypeLabels[row.caseType];
@@ -116,9 +127,12 @@ function displayCaseTypeLabel(row: SupportCaseSummary): string {
   return supportCaseTypeLabels[row.caseType];
 }
 
-async function loadCases() {
+async function loadCases(options: { background?: boolean } = {}) {
   const requestId = ++latestRequest;
-  loading.value = true;
+  const key = viewKey();
+  // A background refresh keeps the table (no skeleton, no focus move); a change of view shows the loader.
+  const background = !!options.background && rowsKey === key && !error.value;
+  if (!background) loading.value = true;
   error.value = '';
   try {
     const selectedType = caseTypeFilter.value;
@@ -140,14 +154,22 @@ async function loadCases() {
     if (requestId !== latestRequest) return;
     cases.value = response.data;
     total.value = response.meta.total;
+    rowsKey = key;
+    refreshError.value = '';
     // A page kept in the address can be past the end after cases were closed or claimed: go to the last one.
     const lastPage = Math.max(1, Math.ceil(response.meta.total / pageSize));
     if (response.data.length === 0 && page.value > lastPage) page.value = lastPage;
   } catch (failure) {
     if (requestId !== latestRequest) return;
+    const status = getHttpStatus(failure);
+    if (background && status !== 401 && status !== 403) {
+      refreshError.value = 'Chưa làm mới được danh sách. Đang hiển thị kết quả lần tải trước.';
+      return;
+    }
     cases.value = [];
     total.value = 0;
-    const status = getHttpStatus(failure);
+    rowsKey = '';
+    refreshError.value = '';
     const fallback = failure instanceof SupportCaseContractError
       ? 'Dữ liệu danh sách hỗ trợ không đúng định dạng. Thử lại; nếu vẫn lỗi, báo nhóm hỗ trợ kiểm tra phản hồi danh sách.'
       : 'Chưa tải được danh sách hỗ trợ. Kiểm tra kết nối rồi thử lại.';
@@ -172,11 +194,17 @@ function requestReload() {
 
 // Another account, role or permission set must never see the rows read for the previous one.
 const principal = computed(() => [auth.user?.id, auth.token, auth.userRole, [...(auth.permissions ?? [])].sort().join(',')].join('|'));
+// V3 A03 (S03): events, focus and reconnect refresh at once; while the screen is visible a light periodic read also
+// catches unread changes the server does not push (a first message before anyone claims). Never marks anything read.
+useSupportCaseRefresh({ scope: principal, enabled: computed(() => !loading.value && !!auth.user && auth.hasPermission('support:read_all')),
+  accepts: () => true, refresh: () => loadCases({ background: true }), pollMs: QUEUE_POLL_MS });
 watch(principal, () => {
   ++latestRequest;
   cases.value = [];
   total.value = 0;
+  rowsKey = '';
   error.value = '';
+  refreshError.value = '';
   if (auth.user && auth.hasPermission('support:read_all')) requestReload();
   else loading.value = false;
 }, { flush: 'sync' });
@@ -212,13 +240,14 @@ function resetFilters() {
   // The search box is not a watched filter, so a search-only reset must reload by itself.
   requestReload();
   if (serviceOrderIdFilter.value) {
-    void router.push('/console/support');
+    void router.push(props.embedded ? { path: '/console/support', query: { tab: 'cases' } } : '/console/support');
   }
 }
 
 // The filters in use right now, carried to the case so its "Yêu cầu hỗ trợ" link comes back to them.
 function currentQueueQuery(): Record<string, unknown> {
   return {
+    tab: props.embedded ? 'cases' : undefined,
     scope: scope.value,
     caseType: caseTypeQuery.value,
     stopOrReplace: stopOrReplaceQuery.value ? '1' : undefined,
@@ -240,6 +269,7 @@ function openCase(item: SupportCaseSummary) {
 onMounted(() => {
   void loadCases();
 });
+watch([loading, error, total], () => emit('total', loading.value || error.value ? null : total.value), { immediate: true });
 
 // Any change of what is asked (from the screen, back/forward or a link) reads the queue once.
 watch(
@@ -251,6 +281,7 @@ watch(
 <template>
   <div class="space-y-5">
     <ConsolePageHeader
+      v-if="!props.embedded"
       class="animate-slide-up"
       title="Yêu cầu hỗ trợ"
       artwork-src="/images/ui/console-support-desk.png"
@@ -305,7 +336,11 @@ watch(
     </form>
 
     <div class="animate-slide-up-delay-2 space-y-5">
-      <ConsoleLoadError v-if="error" :message="error" @retry="loadCases" />
+      <p v-if="refreshError && !error" role="status" class="flex flex-wrap items-center gap-x-3 text-sm text-warning-800" data-testid="support-queue-refresh-error">
+        <span>{{ refreshError }}</span>
+        <button type="button" class="min-h-11 cursor-pointer font-semibold text-brand-700 hover:underline focus-visible:ring-2 focus-visible:ring-brand-500" @click="loadCases()">Thử lại</button>
+      </p>
+      <ConsoleLoadError v-if="error" :message="error" @retry="loadCases()" />
       <ConsoleTable
         v-else
         :columns="columns"
@@ -317,6 +352,7 @@ watch(
           <span class="font-medium text-ink-900">{{ displayCaseTypeLabel(row) }}</span>
           <span class="mt-0.5 block text-xs"><SupportCaseCode :case-id="row.id" label="Mã yêu cầu" /></span>
           <span class="mt-1 line-clamp-2 max-w-96 text-xs text-ink-700 [overflow-wrap:anywhere]" :title="row.description || row.reason">{{ row.reason }}</span>
+          <span v-if="row.unreadMessageCount" class="mt-1 block text-xs font-medium text-brand-700">Có tin mới{{ !row.assignedManagerId ? ' · Chưa có người nhận' : '' }}</span>
           <span v-if="row.contactSource" class="mt-1 block text-xs text-ink-600" data-testid="support-row-contact-source">Nguồn: {{ CONTACT_SOURCE_LABELS[row.contactSource] }}</span>
           <!-- Below md the waiting column is hidden: who holds the case and who it waits for stay on the row. -->
           <span class="mt-1 block text-xs text-ink-700 md:hidden" data-testid="support-row-waiting-compact">{{ supportOwnerLabel(row, auth.user?.id) }} · {{ supportWaitingLabel(row, auth.user?.id) }}</span>
@@ -351,7 +387,7 @@ watch(
             <FhStatusPill :status="row.status" :label="supportCaseStatusLabels[row.status]" />
             <span v-if="row.isUrgent && (row.status === 'open' || row.status === 'in_review')" class="rounded-full border border-danger-200 bg-danger-50 px-2 py-0.5 text-xs font-medium text-danger-700">Cần xử lý ngay</span>
             <span v-if="isResponseOverdue(row.status, row.respondBy)" class="rounded-full border border-warning-200 bg-warning-50 px-2 py-0.5 text-xs font-medium text-warning-800">Quá hạn phản hồi</span>
-            <span v-if="row.holdCompletion" class="rounded-full bg-info-50 px-2 py-0.5 text-xs font-medium text-info-600">Đang giữ đơn</span>
+            <span v-if="row.holdCompletion" class="rounded-full bg-info-50 px-2 py-0.5 text-xs font-medium text-info-600">Tạm giữ bước hoàn tất</span>
             <span v-if="row.resolutionCode || row.resolutionExecutionKind" class="text-xs text-ink-600">{{ supportExecutionLabel(row) }}</span>
           </div>
         </template>

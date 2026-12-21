@@ -85,7 +85,7 @@ function signature(): string {
 }
 
 function failureMessage(failure: unknown): { text: string; closeAfter?: boolean; unavailable?: boolean; newId?: boolean } {
-  if (failure instanceof SupportCaseContractError) return { text: 'Máy chủ trả kết quả không hợp lệ. Mở danh sách hỗ trợ của đơn để kiểm tra trước khi gửi lại.' };
+  if (failure instanceof SupportCaseContractError) return { text: 'Máy chủ trả kết quả không hợp lệ. Bấm “Xem yêu cầu liên quan” để kiểm tra trước khi gửi lại.' };
   const status = getHttpStatus(failure);
   const body = (failure as { response?: { data?: { message?: unknown; error?: { code?: unknown } } } } | null)?.response?.data;
   const code = typeof body?.error?.code === 'string' ? body.error.code : '';
@@ -159,7 +159,7 @@ const retrying = computed(() => !!error.value && !!requestId && requestFor === s
         >
           <header class="flex items-start justify-between gap-3 border-b border-ink-200/80 px-5 py-4">
             <div class="min-w-0">
-              <h2 :id="titleId" class="text-base font-semibold text-ink-900">Tạo hồ sơ hỗ trợ cho đơn</h2>
+              <h2 :id="titleId" class="text-base font-semibold text-ink-900">Ghi nhận cuộc gọi cho đơn</h2>
               <p class="mt-0.5 text-xs text-ink-600 [overflow-wrap:anywhere]">{{ orderSummary }}</p>
             </div>
             <button
@@ -225,7 +225,7 @@ const retrying = computed(() => !!error.value && !!requestId && requestFor === s
           <footer class="flex flex-col-reverse gap-2 border-t border-ink-200/80 px-5 py-4 sm:flex-row sm:justify-end">
             <FhButton type="button" variant="secondary" class="w-full sm:w-auto" :disabled="submitting" @click="close">Huỷ</FhButton>
             <FhButton type="submit" class="w-full sm:w-auto" :loading="submitting" :disabled="!canSubmit" data-testid="create-case-submit">
-              {{ submitting ? 'Đang tạo…' : retrying ? 'Thử lại' : 'Tạo hồ sơ' }}
+              {{ submitting ? 'Đang ghi nhận…' : retrying ? 'Thử lại' : 'Ghi nhận' }}
             </FhButton>
           </footer>
         </form>

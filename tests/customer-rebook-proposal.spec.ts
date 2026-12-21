@@ -9,6 +9,7 @@ vi.mock('../src/api/client', async (importOriginal) => ({
 
 import CustomerRebookProposalCard from '../src/components/customer/CustomerRebookProposalCard.vue';
 import { supportCasesApi, type MySupportCase } from '../src/api/support-cases.api';
+import fixtures from './fixtures/sm-v3-mine-case.fixtures.json';
 
 const CASE = '11111111-1111-4111-8111-111111111111';
 const PROPOSAL = '33333333-3333-4333-8333-333333333333';
@@ -115,6 +116,56 @@ describe('CustomerRebookProposalCard (B01)', () => {
     await flushPromises();
     expect(wrapper.emitted('conflict')).toHaveLength(1);
     expect(wrapper.get('[data-testid="rebook-proposal-error"]').text()).toContain('Phương án vừa thay đổi');
+    wrapper.unmount();
+  });
+});
+
+// V3 A01/A03 (Backend 07ec0f7): "Đồng ý" follows canAccept only; the server's public reason is shown and declining
+// stays open. An older server without the field reads as null; its 409 on accept reloads with a neutral notice.
+
+describe('V3 canAccept during a safety hold', () => {
+  beforeEach(() => vi.clearAllMocks());
+  afterEach(() => { document.body.innerHTML = ''; });
+
+  const fromFixture = async (name: keyof typeof fixtures) => {
+    apiClientMock.get.mockResolvedValueOnce(envelope(fixtures[name]));
+    return supportCasesApi.getMine(String((fixtures[name] as { id: string }).id));
+  };
+
+  it('reads every backend fixture state; the accept reason only rides on a pending proposal that cannot be accepted', async () => {
+    const names = Object.keys(fixtures).filter(name => name !== '_note') as Array<keyof typeof fixtures>;
+    expect(names.length).toBe(9);
+    for (const name of names) {
+      const row = await fromFixture(name);
+      const proposal = row.rebookProposal;
+      if (!proposal) continue;
+      if (proposal.canAccept || proposal.status !== 'PENDING') expect(proposal.acceptUnavailableReason).toBeNull();
+    }
+    const blocked = await fromFixture('customer_confirm_proposal_accept_blocked');
+    expect(blocked.rebookProposal).toMatchObject({ canAccept: false, canDecline: true });
+    expect(blocked.rebookProposal?.acceptUnavailableReason).toContain('FixHome đang kiểm tra');
+    // An older server sends no field at all.
+    expect((await mineCase()).rebookProposal?.acceptUnavailableReason).toBeNull();
+  });
+
+  it('blocked accept: no "Đồng ý", the reason is shown and "Không đồng ý" still works', async () => {
+    const wrapper = mount(CustomerRebookProposalCard, { props: { item: await fromFixture('customer_confirm_proposal_accept_blocked') }, attachTo: document.body });
+    expect(wrapper.find('[data-testid="rebook-accept"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="rebook-accept-unavailable"]').text()).toContain('vẫn có thể từ chối');
+    expect(wrapper.find('[data-testid="rebook-decline"]').exists()).toBe(true);
+    wrapper.unmount();
+  });
+
+  it('older server: a 409 on accept reads the case again and says nothing changed, without sending twice', async () => {
+    const wrapper = mount(CustomerRebookProposalCard, { props: { item: await mineCase() }, attachTo: document.body });
+    await wrapper.get('[data-testid="rebook-accept"]').trigger('click');
+    apiClientMock.post.mockRejectedValueOnce({ response: { status: 409, data: { error: { code: 'SUPPORT_ACTION_UNAVAILABLE' } } } });
+    const dialog = document.body.querySelector('[role="dialog"]')!;
+    [...dialog.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Đồng ý')!.click();
+    await flushPromises();
+    expect(apiClientMock.post).toHaveBeenCalledTimes(1);
+    expect(wrapper.emitted('conflict')).toHaveLength(1);
+    expect(wrapper.get('[data-testid="rebook-proposal-error"]').text()).toBe('FixHome đang kiểm tra, đơn chưa thay đổi.');
     wrapper.unmount();
   });
 });

@@ -18,7 +18,7 @@ export const complaintTypeLabels: Record<SupportCaseType, string> = {
   other: 'Vấn đề khác',
   cash_non_response: 'Không phản hồi xác nhận tiền mặt',
   warranty_dispute: 'Tranh chấp bảo hành',
-  technician_replacement: 'Cần thay đổi thợ (ngoài kỹ năng)',
+  technician_replacement: 'Yêu cầu đổi kỹ thuật viên',
 };
 
 const CUSTOMER_TYPES: Record<string, SupportCaseType[]> = {

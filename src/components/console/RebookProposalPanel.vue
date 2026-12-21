@@ -79,7 +79,7 @@ watch(() => props.workbench.caseId, () => {
   formError.value = '';
 });
 watch(() => props.workbench.rebookServiceOrderId, (id) => {
-  if (!id && closeOutcome.value === 'REBOOKED') closeOutcome.value = '';
+  if ((id && closeOutcome.value === 'NOT_REBOOKED') || (!id && closeOutcome.value === 'REBOOKED')) closeOutcome.value = '';
 });
 
 function failureText(failure: SupportCommandFailure | 'blocked' | 'busy'): string | null {
@@ -138,7 +138,9 @@ function withdraw() {
 function closeCase() {
   const note = publicNote.value.trim();
   const outcome = closeOutcome.value;
-  if (!outcome) {
+  if (!props.workbench.canCloseRebook || props.closeBlocked) return;
+  if (!outcome || (outcome === 'NOT_REBOOKED' && (props.workbench.rebookServiceOrderId || proposal.value?.status !== 'DECLINED'))
+    || (outcome === 'REBOOKED' && !props.workbench.rebookServiceOrderId)) {
     formError.value = 'Chọn kết quả đặt lại.';
     return;
   }
@@ -174,7 +176,7 @@ function closeCase() {
         Ghi chú của khách: {{ proposal.declineNote }}
       </p>
       <div v-if="proposal.status === 'PENDING' && customerLink" class="space-y-1 border-t border-ink-100 pt-2" data-testid="rebook-customer-link">
-        <p class="text-xs text-ink-600">Khách dùng app chưa có nút xác nhận. Gửi khách link này để xác nhận trên web.</p>
+        <p class="text-xs text-ink-600">Khách xác nhận ngay trong app. Nếu khách cần mở trên web, gửi link này.</p>
         <button type="button" data-testid="rebook-copy-link"
           class="inline-flex min-h-11 items-center gap-1.5 font-medium text-brand-700 underline focus-visible:ring-2 focus-visible:ring-brand-500"
           @click="copyCustomerLink">
@@ -212,7 +214,7 @@ function closeCase() {
           <input v-model="closeOutcome" type="radio" value="REBOOKED" :disabled="locked" data-testid="rebook-outcome-rebooked">
           Khách đã đặt lại và có kỹ thuật viên nhận
         </label>
-        <label class="flex min-h-11 items-center gap-2 text-sm text-ink-800">
+        <label v-if="!workbench.rebookServiceOrderId && proposal?.status === 'DECLINED'" class="flex min-h-11 items-center gap-2 text-sm text-ink-800">
           <input v-model="closeOutcome" type="radio" value="NOT_REBOOKED" :disabled="locked" data-testid="rebook-outcome-not-rebooked">
           Không đặt lại
         </label>

@@ -72,7 +72,8 @@ describe('RebookProposalPanel (B01/B03, SM)', () => {
     const wrapper = mountPanel(workbench({ rebookProposal: proposal('PENDING'), canWithdrawProposal: true }));
     expect(wrapper.get('[data-testid="rebook-close-hint"]').text()).toContain('Rút phương án trước');
     expect(wrapper.find('[data-testid="rebook-close-form"]').exists()).toBe(false);
-    expect(wrapper.get('[data-testid="rebook-customer-link"]').text()).toContain('Khách dùng app chưa có nút xác nhận');
+    expect(wrapper.get('[data-testid="rebook-customer-link"]').text()).toContain('Khách xác nhận ngay trong app');
+    expect(wrapper.text()).not.toContain('chưa có nút xác nhận');
     await wrapper.get('[data-testid="rebook-copy-link"]').trigger('click');
     await flushPromises();
     expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/app/orders/${ORDER}?supportCaseId=${CASE}#order-support`);
@@ -93,6 +94,7 @@ describe('RebookProposalPanel (B01/B03, SM)', () => {
     apiClientMock.post.mockImplementation((_url: string, body: { commandId: string }) => Promise.resolve(receipt(body, 'REBOOK_CASE_CLOSED')));
     const wrapper = mountPanel(workbench({ rebookProposal: proposal('ACCEPTED'), rebookServiceOrderId: NEW_ORDER, canCloseRebook: true }));
     expect(wrapper.get('[data-testid="rebook-new-order"]').attributes('href')).toBe(`/console/orders/${NEW_ORDER}`);
+    expect(wrapper.find('[data-testid="rebook-outcome-not-rebooked"]').exists()).toBe(false);
     await wrapper.get('[data-testid="rebook-outcome-rebooked"]').setValue(true);
     await wrapper.get('[data-testid="rebook-public-note"]').setValue('Đã có thợ mới nhận lịch hẹn');
     await wrapper.get('[data-testid="rebook-close-form"]').trigger('submit');

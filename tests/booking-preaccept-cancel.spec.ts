@@ -44,7 +44,8 @@ const linkedOrder = '[data-testid="booking-open-service-order"]';
 
 async function render() {
   const wrapper = mount(BookingDetailPage, {
-    global: { stubs: { FhDatePicker: true, FhTimeScrollPicker: true, FhConfirmDialog: ConfirmStub } },
+    // The support card reads its own endpoint (V3 bookingId filter); it is not part of cancellation.
+    global: { stubs: { FhDatePicker: true, FhTimeScrollPicker: true, FhConfirmDialog: ConfirmStub, OrderComplaintPanel: true } },
   });
   await flushPromises();
   return wrapper;

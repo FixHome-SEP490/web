@@ -20,6 +20,7 @@ import {
 } from '../../api/sm-directory.api';
 import { getHttpStatus } from '../../api/client';
 import { useAuthStore } from '../../stores/auth';
+import { SEARCH_MAX_LENGTH, useQueryChoice, useQueryPage, useQueryState } from '../../composables/useQueryState';
 import { userFacingError } from '../../utils/user-facing-error';
 import { vnDateString, vnDateTimeString } from '../../utils/vn-time';
 
@@ -67,8 +68,9 @@ const principal = computed(() =>
   ].join('|'),
 );
 
-const search = ref('');
-const status = ref<AccountStatus | ''>('');
+// V3 A02: search, status and page live in the address, so going back from an order or a case lands on the same list.
+const search = useQueryState<string>('q', raw => (raw ?? '').slice(0, SEARCH_MAX_LENGTH), value => value.trim() ? value : undefined);
+const status = useQueryChoice<AccountStatus | ''>('status', ['', 'active', 'suspended', 'locked', 'pending_verification'], '');
 const identityStatus = ref<IdentityStatus | ''>('');
 // The server refused this principal's identity filter, so it stays hidden and
 // unapplied for the rest of that principal's session.
@@ -76,7 +78,7 @@ const identityFilterUnavailable = ref(false);
 const showIdentityFilter = computed(
   () => canFilterIdentity.value && !identityFilterUnavailable.value,
 );
-const page = ref(1);
+const page = useQueryPage();
 const pageSize = 20;
 const rows = ref<CustomerDirectoryRow[]>([]);
 const total = ref(0);
@@ -494,19 +496,21 @@ onBeforeUnmount(() => {
                 <section v-if="detail.availableSections.orders">
                   <h3 class="font-semibold text-ink-900">Đơn sửa chữa gần đây</h3>
                   <ul v-if="detail.recentOrders?.length" class="mt-1 divide-y divide-ink-100 text-xs">
-                    <li v-for="order in detail.recentOrders" :key="order.id" class="flex flex-wrap items-center justify-between gap-2 py-2">
-                      <router-link :to="`/console/orders/${order.id}`" class="font-num text-brand-700 hover:underline">{{ order.code ?? 'Đơn chưa có mã' }}</router-link>
+                    <li v-for="order in detail.recentOrders" :key="order.id" class="flex flex-wrap items-center justify-between gap-2 py-2" data-testid="directory-order-row">
+                      <router-link :to="`/console/orders/${encodeURIComponent(order.id)}`" class="font-num text-brand-700 hover:underline">{{ order.code ?? 'Đơn chưa có mã' }}</router-link>
                       <span class="text-ink-500">{{ orderStatusLabel(order.status) }}<template v-if="order.createdAt"> · {{ vnDateString(order.createdAt) }}</template></span>
+                      <!-- V3 A02: each order row filters the queue by its own ID; opening the link creates nothing. -->
+                      <router-link
+                        v-if="detail.availableSections.support"
+                        :to="`/console/support?serviceOrderId=${encodeURIComponent(order.id)}`"
+                        class="basis-full font-medium text-brand-700 hover:underline"
+                        data-testid="directory-order-support"
+                      >
+                        Xem yêu cầu liên quan
+                      </router-link>
                     </li>
                   </ul>
                   <p v-else class="mt-1 text-xs text-ink-500">Chưa có đơn gần đây.</p>
-                  <router-link
-                    v-if="detail.recentOrders?.length && detail.availableSections.support"
-                    :to="`/console/support?serviceOrderId=${detail.recentOrders[0].id}`"
-                    class="mt-2 inline-block text-xs font-medium text-brand-700 hover:underline"
-                  >
-                    Yêu cầu hỗ trợ cho đơn này
-                  </router-link>
                 </section>
 
                 <section v-if="detail.availableSections.support">

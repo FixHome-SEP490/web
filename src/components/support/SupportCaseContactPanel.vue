@@ -18,6 +18,11 @@ const props = defineProps<{
   claiming: boolean;
   /** C04: the case is closed on the page's fresh read; writing stops at once. */
   caseClosed?: boolean;
+  /**
+   * V4 inbox: one row is one (case, channel). The panel shows that channel only, without its own heading or the
+   * channel tabs, and never switches to another channel by itself.
+   */
+  channel?: SupportChatChannel;
 }>();
 const emit = defineEmits<{
   (e: 'claim'): void;
@@ -27,12 +32,15 @@ const emit = defineEmits<{
 
 const auth = useAuthStore();
 const channels = ref<SupportChatChannelState[]>([]);
-const selected = ref<SupportChatChannel>('customer');
+const selected = ref<SupportChatChannel>(props.channel ?? 'customer');
+watch(() => props.channel, (channel) => { if (channel) selected.value = channel; });
 const loaded = ref(false);
 const hidden = ref(false);
 const listError = ref('');
 const liveFailed = ref(false);
 let generation = 0;
+let scopeEpoch = 0;
+const principal = computed(() => [auth.user?.id, auth.token, auth.userRole, [...(auth.permissions ?? [])].sort().join(',')].join('|'));
 
 const LABELS: Record<SupportChatChannel, string> = { customer: 'Khách hàng', technician: 'Kỹ thuật viên' };
 const current = computed(() => channels.value.find((item) => item.channel === selected.value) ?? null);
@@ -43,6 +51,7 @@ const thread = useSupportChatThread({
   side: 'staff',
   channel: selected,
   userId: computed(() => auth.user?.id),
+  sessionKey: computed(() => [auth.user?.id, auth.userRole, [...(auth.permissions ?? [])].sort().join(',')].join('|')),
   active: computed(() => loaded.value && !hidden.value && !!current.value),
   initialState: current,
   closed: computed(() => props.caseClosed === true),
@@ -59,12 +68,13 @@ async function loadChannels(pickUnread: boolean) {
     channels.value = list;
     hidden.value = list.length === 0;
     emit('availability', !hidden.value);
-    if (pickUnread || !list.some((item) => item.channel === selected.value)) {
+    if (!props.channel && (pickUnread || !list.some((item) => item.channel === selected.value))) {
       selected.value = list.find((item) => item.unreadCount > 0)?.channel ?? list[0]?.channel ?? 'customer';
     }
   } catch (failure) {
     if (run !== generation) return;
     const kind = supportChatFailure(failure);
+    if (kind === 'not_found' || kind === 'forbidden' || kind === 'unauthorized') channels.value = [];
     // L3: no thread on this case is not an error for the manager.
     if (kind === 'not_found') { hidden.value = true; emit('availability', false); }
     else listError.value = kind === 'forbidden' || kind === 'unauthorized' ? 'Bạn không còn quyền xem cuộc trò chuyện này.' : 'Không tải được tin nhắn.';
@@ -77,10 +87,11 @@ async function loadChannels(pickUnread: boolean) {
 async function join(): Promise<boolean> {
   if (hidden.value) return false;
   const caseId = props.caseId;
+  const epoch = scopeEpoch;
   const joined = await chatSocketService.supportChatJoin(caseId);
-  if (caseId !== props.caseId) {
+  if (epoch !== scopeEpoch || caseId !== props.caseId) {
     // The page moved to another case meanwhile: leave the old room, ignore this answer.
-    if (joined) chatSocketService.supportChatLeave(caseId);
+    if (joined && caseId !== props.caseId) chatSocketService.supportChatLeave(caseId);
     return false;
   }
   liveFailed.value = !joined && chatSocketService.connected;
@@ -91,12 +102,26 @@ async function join(): Promise<boolean> {
  * C02: after a (re)connect, join first, then read the channel list and the newest page over REST, so nothing
  * said while offline is missed and nothing is shown twice (messages merge by id). Nothing is sent again.
  */
+let reconcileFlight: { epoch: number; dirty: boolean; promise: Promise<void> } | null = null;
 async function rejoinAndReconcile() {
+  if (reconcileFlight?.epoch === scopeEpoch) {
+    reconcileFlight.dirty = true;
+    return reconcileFlight.promise;
+  }
+  const flight = { epoch: scopeEpoch, dirty: false, promise: Promise.resolve() };
+  reconcileFlight = flight;
   const caseId = props.caseId;
-  await join();
-  if (caseId !== props.caseId) return;
-  await loadChannels(false);
-  if (caseId === props.caseId) void thread.load(true);
+  flight.promise = (async () => {
+    do {
+      flight.dirty = false;
+      await join();
+      if (flight.epoch !== scopeEpoch || caseId !== props.caseId) return;
+      await loadChannels(false);
+      if (flight.epoch !== scopeEpoch || caseId !== props.caseId) return;
+      await thread.load(true);
+    } while (flight.dirty && flight.epoch === scopeEpoch);
+  })().finally(() => { if (reconcileFlight === flight) reconcileFlight = null; });
+  return flight.promise;
 }
 
 // C01: a message on the thread that is not shown refreshes the badges from the server (debounced).
@@ -114,29 +139,34 @@ const unsubscribe = chatSocketService.subscribe({
 });
 
 onMounted(async () => {
+  const epoch = scopeEpoch;
   await loadChannels(true);
-  await join();
+  if (epoch === scopeEpoch) await join();
 });
 onBeforeUnmount(() => {
+  ++scopeEpoch;
   unsubscribe();
   if (badgeTimer) clearTimeout(badgeTimer);
   generation += 1;
   chatSocketService.supportChatLeave(props.caseId);
 });
 
-watch(() => props.caseId, async (_next, previous) => {
-  if (previous) chatSocketService.supportChatLeave(previous);
+watch([() => props.caseId, principal], async (_next, previous) => {
+  const epoch = ++scopeEpoch;
+  ++generation;
+  if (previous?.[0]) chatSocketService.supportChatLeave(previous[0]);
   if (badgeTimer) clearTimeout(badgeTimer);
   loaded.value = false;
   hidden.value = false;
   channels.value = [];
   await loadChannels(true);
-  await join();
+  if (epoch === scopeEpoch) await join();
 });
 // The case changed (claim, close): read the threads and the shown thread's capability again.
 watch(() => props.caseVersion, async () => {
+  const epoch = scopeEpoch;
   await loadChannels(false);
-  void thread.load(true);
+  if (epoch === scopeEpoch) void thread.load(true);
 });
 
 function selectChannel(channel: SupportChatChannel) {
@@ -155,11 +185,13 @@ defineExpose({ focusChannel });
     v-if="!hidden"
     id="case-contact"
     tabindex="-1"
-    class="scroll-mt-24 rounded-2xl border border-slate-100 bg-white p-4 shadow-xs focus:outline-none sm:p-6"
-    aria-labelledby="case-contact-title"
+    class="scroll-mt-24 focus:outline-none"
+    :class="channel ? '' : 'rounded-2xl border border-slate-100 bg-white p-4 shadow-xs sm:p-6'"
+    :aria-labelledby="channel ? undefined : 'case-contact-title'"
+    :aria-label="channel ? 'Cuộc trò chuyện' : undefined"
     data-testid="case-contact-panel"
   >
-    <div class="mb-3 flex items-center gap-2.5">
+    <div v-if="!channel" class="mb-3 flex items-center gap-2.5">
       <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-600">
         <MessageSquare :size="18" aria-hidden="true" />
       </div>
@@ -172,7 +204,7 @@ defineExpose({ focusChannel });
       <button type="button" class="min-h-11 cursor-pointer font-medium text-brand-700 hover:underline" @click="loadChannels(false)">Tải lại</button>
     </div>
     <template v-else>
-      <div role="tablist" aria-label="Kênh liên hệ" class="mb-3 flex gap-1 border-b border-ink-100">
+      <div v-if="!channel" role="tablist" aria-label="Kênh liên hệ" class="mb-3 flex gap-1 border-b border-ink-100">
         <button
           v-for="item in channels"
           :id="`case-contact-tab-${item.channel}`"
@@ -193,7 +225,8 @@ defineExpose({ focusChannel });
         </button>
       </div>
       <p v-if="liveFailed" class="mb-2 text-xs text-ink-600" data-testid="case-contact-live-failed">Bấm Tải lại để xem tin mới.</p>
-      <div :id="`case-contact-panel-${selected}`" role="tabpanel" :aria-labelledby="`case-contact-tab-${selected}`">
+      <p v-if="channel && !current" class="text-sm text-ink-600" data-testid="case-contact-channel-missing">Kênh này chưa có cuộc trò chuyện.</p>
+      <div v-else :id="`case-contact-panel-${selected}`" :role="channel ? undefined : 'tabpanel'" :aria-labelledby="channel ? undefined : `case-contact-tab-${selected}`">
         <SupportChatThread
           :thread="thread"
           side="staff"

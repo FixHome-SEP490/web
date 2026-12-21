@@ -49,6 +49,8 @@ onBeforeUnmount(() => {
 const closeForRebook = computed(() => options.value?.actions.CLOSE_FOR_REBOOK);
 const reject = computed(() => options.value?.actions.REJECT_REQUEST);
 const reasonMessages: Record<string, string> = {
+  REBOOK_CONSENT_IN_FORCE: 'Hồ sơ đang theo dõi phương án đặt lại. Tiếp tục tại phương án của khách.',
+  CUSTOMER_CONSENT_REQUIRED: 'Cần gửi phương án và chờ khách đồng ý trước khi dừng đơn.',
   CASE_NOT_ACTIVE: 'Yêu cầu đã được xử lý.',
   ORDER_NOT_UNDER_REPAIR: 'Đơn không còn ở trạng thái đang sửa.',
   COMPLETION_REQUESTED: 'Đơn đã yêu cầu hoàn tất.',

@@ -125,6 +125,7 @@ export function isResponseOverdue(
  */
 /** B1: case types a manager may open from an order, in the manager's words. */
 export const MANAGER_CASE_TYPE_LABELS: Record<ManagerOpenableCaseType, string> = {
+  technician_replacement: 'Yêu cầu đổi kỹ thuật viên',
   arrival_abnormal: 'Thợ đến không đúng hẹn',
   cancellation_review: 'Xem lại việc huỷ đơn',
   parts_dispute: 'Tranh chấp linh kiện',
@@ -156,6 +157,17 @@ export function supportWaitingLabel(row: Pick<SupportCaseSummary, 'status' | 'as
 export function supportOwnerLabel(row: Pick<SupportCaseSummary, 'assignedManagerId'>, viewerId: string | null | undefined): string {
   if (!row.assignedManagerId) return 'Chưa có người nhận';
   return row.assignedManagerId === viewerId ? 'Bạn phụ trách' : 'Quản lý khác phụ trách';
+}
+
+/**
+ * V4 W3: title of a "dừng sửa / đổi thợ" case from its real source. "Khách yêu cầu" only when the customer opened it
+ * in the app (created by the customer, no call recorded); a case the manager recorded is not the customer's request.
+ */
+export function stopOrReplaceTitle(row: Pick<SupportCaseSummary, 'createdByUserId' | 'customerId' | 'contactSource'>): string {
+  if (!row.contactSource && row.createdByUserId && row.customerId && row.createdByUserId === row.customerId) {
+    return 'Khách yêu cầu dừng sửa / Đổi thợ';
+  }
+  return 'Dừng sửa / Đổi kỹ thuật viên';
 }
 
 export function isCashCase(caseType: SupportCaseType): boolean {
@@ -238,6 +250,23 @@ export function normalizeSupportQueueQuery(query: Record<string, unknown>): Reco
   if (Number.isInteger(page) && page > 1) out.page = String(page);
   const orderId = (firstString(query.serviceOrderId) ?? '').trim();
   if (QUEUE_ID_PATTERN.test(orderId)) out.serviceOrderId = orderId;
+  // V4 W2: the support page's tab (Hội thoại / Hồ sơ) and the inbox's own filters and open row, so going back from
+  // a case lands on the same view. Ids and enums only; never message text.
+  const tab = firstString(query.tab);
+  if (tab === 'inbox' || tab === 'cases') out.tab = tab;
+  const iq = (firstString(query.iq) ?? '').trim().slice(0, QUEUE_SEARCH_MAX);
+  if (iq) out.iq = iq;
+  if (firstString(query.iunread) === '1') out.iunread = '1';
+  const assignee = firstString(query.iassignee);
+  if (assignee === 'MINE' || assignee === 'UNASSIGNED') out.iassignee = assignee;
+  const ipage = Number(firstString(query.ipage));
+  if (Number.isInteger(ipage) && ipage > 1) out.ipage = String(ipage);
+  const icase = (firstString(query.icase) ?? '').trim();
+  const ichannel = firstString(query.ichannel);
+  if (QUEUE_ID_PATTERN.test(icase) && (ichannel === 'customer' || ichannel === 'technician')) {
+    out.icase = icase;
+    out.ichannel = ichannel;
+  }
   return out;
 }
 

@@ -48,7 +48,7 @@ import { catalogApi, type ServiceCategory } from '../../api/catalog.api';
 import { supportCasesApi, type OpenCaseFromOrderResult, type SupportCaseSummary } from '../../api/support-cases.api';
 import CreateSupportCaseDialog from '../../components/console/CreateSupportCaseDialog.vue';
 import { toast } from 'vue-sonner';
-import { supportCaseStatusLabels, supportCaseTypeLabels } from './support-cases.utils';
+import { stopOrReplaceTitle, supportCaseStatusLabels, supportCaseTypeLabels } from './support-cases.utils';
 import { categoryIcon } from '../../components/booking/service-icons';
 import { useAuthStore } from '../../stores/auth';
 import { getHttpStatus, type StaffKycRequestScope } from '../../api/client';
@@ -169,6 +169,11 @@ const displayStatus = computed(() => getCustomerOrderDisplayStatus(order.value))
 const openSupportCasesCount = computed(
   () => orderSupportCases.value.filter((item) => item.status === 'open' || item.status === 'in_review').length,
 );
+// Exactly one open case of this order: "Mở hồ sơ sẵn có" goes straight to it. Several: the filtered list link is enough.
+const openExistingCase = computed(() => {
+  const open = orderSupportCases.value.filter((item) => item.status === 'open' || item.status === 'in_review');
+  return open.length === 1 ? open[0] : null;
+});
 
 const additionalCostStatusLabels: Record<AdditionalCostRecord['status'], string> = {
   PENDING_APPROVAL: 'Chờ khách duyệt',
@@ -180,8 +185,9 @@ const additionalCostStatusLabels: Record<AdditionalCostRecord['status'], string>
 
 function onSupportCaseCreated(result: OpenCaseFromOrderResult) {
   createCaseOpen.value = false;
-  if (result.reused && result.reusedReason === 'open_case') toast.info('Đơn đã có hồ sơ đang mở, đã mở hồ sơ đó.');
-  else if (!result.reused) toast.success('Đã tạo hồ sơ.');
+  // V4 W3: recording a call only records it; it never claims the case or changes the order.
+  if (result.reused && result.reusedReason === 'open_case') toast.info('Đã có hồ sơ này. Đã mở hồ sơ đang xử lý.');
+  else if (!result.reused) toast.success('Đã ghi nhận cuộc gọi.');
   void router.push(`/console/support/${encodeURIComponent(result.case.id)}`);
 }
 
@@ -193,7 +199,7 @@ function retrySupportCases() {
 
 function supportCaseTitle(item: SupportCaseSummary): string {
   return item.requestIntent === 'stop_or_replace'
-    ? 'Khách yêu cầu dừng sửa / Đổi thợ'
+    ? stopOrReplaceTitle(item)
     : (supportCaseTypeLabels[item.caseType] || 'Yêu cầu hỗ trợ');
 }
 
@@ -815,10 +821,17 @@ function scrollToAudit() {
               :to="{ path: '/console/support', query: { serviceOrderId: order.id } }"
               class="inline-flex min-h-11 items-center text-sm font-semibold text-brand-700 hover:text-brand-800 hover:underline"
             >
-              Mở danh sách hỗ trợ
+              Xem yêu cầu liên quan
             </router-link>
+            <!-- V4 W3: an open case of this order comes first; a new record only when the call is about something else. -->
+            <router-link
+              v-if="supportLoaded && openExistingCase"
+              :to="`/console/support/${encodeURIComponent(openExistingCase.id)}`"
+              class="inline-flex min-h-11 items-center text-sm font-semibold text-brand-700 hover:text-brand-800 hover:underline"
+              data-testid="order-support-open-existing"
+            >Mở hồ sơ sẵn có</router-link>
             <FhButton v-if="canCreateSupportCase" size="sm" variant="secondary" data-testid="order-support-create" @click="createCaseOpen = true">
-              Tạo hồ sơ
+              Ghi nhận cuộc gọi
             </FhButton>
           </div>
         </div>
@@ -840,12 +853,12 @@ function scrollToAudit() {
         <p v-else-if="!supportLoaded" role="status" class="text-sm text-ink-600">Đang tải hồ sơ…</p>
         <div v-else-if="orderSupportCases.length === 0" class="space-y-1 text-sm text-ink-700" data-testid="order-support-empty">
           <p class="font-medium text-ink-900">Đơn này chưa có hồ sơ hỗ trợ.</p>
-          <p v-if="canCreateSupportCase">Khách hoặc thợ gọi báo vấn đề? Bấm Tạo hồ sơ để ghi nhận.</p>
+          <p v-if="canCreateSupportCase">Khách hoặc thợ gọi báo vấn đề? Bấm Ghi nhận cuộc gọi.</p>
           <p v-else>Khách hàng hoặc kỹ thuật viên gửi yêu cầu từ đơn của họ; hồ sơ sẽ hiện tại đây.</p>
         </div>
         <template v-else>
           <p v-if="partialSupport" class="text-sm text-ink-700" data-testid="order-support-preview">
-            Đang hiển thị {{ orderSupportCases.length }}/{{ supportTotal }} hồ sơ. Mở danh sách hỗ trợ để xem tất cả.
+            Đang hiển thị {{ orderSupportCases.length }}/{{ supportTotal }} hồ sơ. Bấm Xem yêu cầu liên quan để xem tất cả.
           </p>
         <ul class="divide-y divide-ink-100" data-testid="order-support-cases-panel">
           <li

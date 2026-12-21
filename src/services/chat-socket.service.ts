@@ -142,6 +142,7 @@ export interface SupportChatReadEvent {
 }
 
 export interface ChatSocketHandlers {
+  onSupportCaseUpdated?: (event: { caseId: string; version: number; at: string }) => void;
   onOrderUpdated?: (event: OrderUpdatedEvent) => void;
   onOrderLocation?: (event: OrderLocationEvent) => void;
   onWarrantyLocation?: (event: WarrantyLocationEvent) => void;
@@ -298,6 +299,7 @@ class ChatSocketService {
       socket.on('warranty:location', (e: WarrantyLocationEvent) => this.emitToHandlers('onWarrantyLocation', e));
       socket.on('booking:updated', (e: BookingUpdatedEvent) => this.emitToHandlers('onBookingUpdated', e));
       socket.on('invitation:updated', (e: InvitationUpdatedEvent) => this.emitToHandlers('onInvitationUpdated', e));
+      socket.on('support-case:updated', (e: { caseId: string; version: number; at: string }) => this.emitToHandlers('onSupportCaseUpdated', e));
       socket.on('notification:new', (e: NotificationNewEvent) => this.emitToHandlers('onNotificationNew', e));
       socket.on('wallet:updated', (e: { scope: 'technician' | 'customer' }) => this.emitToHandlers('onWalletUpdated', e));
       socket.on('realtime:resync', () => this.emitToHandlers('onRealtimeResync'));

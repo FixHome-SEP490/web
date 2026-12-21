@@ -8,7 +8,12 @@ import SupportChatThread from './SupportChatThread.vue';
 import { useSupportChatThread } from '../../composables/useSupportChat';
 import { useAuthStore } from '../../stores/auth';
 
-const props = defineProps<{ caseId: string; caseOpen: boolean }>();
+const props = defineProps<{
+  caseId: string;
+  caseOpen: boolean;
+  /** V3 A03 (S09): shown instead of nothing when the server has no thread for this party on this case. */
+  unavailableText?: string;
+}>();
 
 const auth = useAuthStore();
 const expanded = ref(false);
@@ -18,6 +23,7 @@ const thread = useSupportChatThread({
   caseId: computed(() => props.caseId),
   side: 'party',
   userId: computed(() => auth.user?.id),
+  sessionKey: computed(() => [auth.user?.id, auth.userRole, [...(auth.permissions ?? [])].sort().join(',')].join('|')),
   active: expanded,
   // C04: the case card already shows it closed; writing stops at once.
   closed: computed(() => !props.caseOpen),
@@ -29,7 +35,10 @@ const unread = computed(() => thread.state.value?.unreadCount ?? 0);
 </script>
 
 <template>
-  <div v-if="!thread.notFound.value" class="border-t border-ink-100 pt-2" data-testid="party-support-chat">
+  <p v-if="thread.notFound.value && unavailableText" class="border-t border-ink-100 pt-2 text-xs text-ink-600" data-testid="party-support-chat-unavailable">
+    {{ unavailableText }}
+  </p>
+  <div v-else-if="!thread.notFound.value" class="border-t border-ink-100 pt-2" data-testid="party-support-chat">
     <button
       type="button"
       class="inline-flex min-h-11 w-full cursor-pointer items-center justify-between gap-2 text-sm font-semibold text-brand-700 hover:text-brand-800 focus-visible:ring-2 focus-visible:ring-brand-500"

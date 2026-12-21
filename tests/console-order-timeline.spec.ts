@@ -111,7 +111,7 @@ describe('Service Manager console order timeline', () => {
     const empty = wrapper.get('[data-testid="order-support-empty"]');
     expect(empty.text()).toContain('Đơn này chưa có hồ sơ hỗ trợ');
     // B1: a manager with support:resolve opens the case from the order.
-    expect(empty.text()).toContain('Bấm Tạo hồ sơ');
+    expect(empty.text()).toContain('Bấm Ghi nhận cuộc gọi');
     expect(wrapper.find('[data-testid="order-support-create"]').exists()).toBe(true);
     expect(wrapper.find('[data-testid="order-support-load-error"]').exists()).toBe(false);
     wrapper.unmount();
@@ -335,6 +335,9 @@ describe('Service Manager console order timeline', () => {
         id: 'case-stop-1',
         caseType: 'mid_job_interruption',
         requestIntent: 'stop_or_replace',
+        // V4 W3: "Khách yêu cầu" only for a case the customer opened in the app.
+        customerId: 'customer-1',
+        createdByUserId: 'customer-1',
         status: 'open',
         reason: 'Khách yêu cầu đổi kỹ thuật viên khác',
         isUrgent: true,

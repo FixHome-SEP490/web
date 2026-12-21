@@ -208,7 +208,7 @@ describe('Departure warning and matching exhausted notifications', () => {
     found({});
     await expect(resolveCustomerNotificationPath(item)).resolves.toBe('/app/orders/order-9?supportCaseId=case-1#order-support');
     found({ serviceOrderId: null });
-    await expect(resolveCustomerNotificationPath(item)).resolves.toBe('/app/bookings/booking-9');
+    await expect(resolveCustomerNotificationPath(item)).resolves.toBe('/app/bookings/booking-9?supportCaseId=case-1#order-support');
     found({ id: 'another-case' });
     await expect(resolveCustomerNotificationPath(item)).resolves.toBeNull();
     read.mockRejectedValueOnce(new Error('forbidden'));
