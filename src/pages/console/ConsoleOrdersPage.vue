@@ -776,6 +776,8 @@ function getDetailedStatus(row: ServiceOrderItem): { orderStatus: string; paymen
 
 // Client-side Excel/CSV Export for the actual filtered current page (UTF-8 BOM)
 function exportToCsv() {
+  // V4b W2: the phone lookup shows its own results; this page's list is not what is on screen, so never export it.
+  if (searchMode.value !== 'text') return;
   if (effectiveDeniedState.value !== 'none' || isDateRangeReversed.value || loadError.value) return;
   const exportItems = orders.value;
   if (!exportItems || exportItems.length === 0) return;
@@ -930,21 +932,21 @@ function exportToCsv() {
       />
     </section>
 
-    <div class="flex flex-wrap gap-1.5" role="group" aria-label="Cách tìm đơn" data-testid="orders-search-mode">
-      <button
-        v-for="mode in ([{ key: 'text', label: 'Mã / tên' }, { key: 'phone', label: 'Số điện thoại' }] as const)"
-        :key="mode.key"
-        type="button"
-        :aria-pressed="searchMode === mode.key"
-        :data-testid="`orders-search-mode-${mode.key}`"
-        :class="searchMode === mode.key ? 'border-brand-200 bg-brand-50 text-brand-800' : 'border-ink-200 bg-white text-ink-700 hover:bg-ink-50'"
-        class="min-h-11 cursor-pointer rounded-full border px-3 text-sm font-medium focus-visible:ring-2 focus-visible:ring-brand-500"
-        @click="searchMode = mode.key"
-      >{{ mode.label }}</button>
-    </div>
-
     <!-- C. Thanh tìm kiếm và bộ lọc (Search and Filter bar) -->
     <section class="animate-slide-up-delay-2 relative z-20 flex flex-wrap items-center gap-3">
+      <!-- 0. How to search: code/name or a whole phone number, side by side with the field -->
+      <div class="flex shrink-0 gap-1.5" role="group" aria-label="Cách tìm đơn" data-testid="orders-search-mode">
+        <button
+          v-for="mode in ([{ key: 'text', label: 'Mã / tên' }, { key: 'phone', label: 'Số điện thoại' }] as const)"
+          :key="mode.key"
+          type="button"
+          :aria-pressed="searchMode === mode.key"
+          :data-testid="`orders-search-mode-${mode.key}`"
+          :class="searchMode === mode.key ? 'border-brand-200 bg-brand-50 text-brand-800' : 'border-ink-200 bg-white text-ink-700 hover:bg-ink-50'"
+          class="min-h-11 cursor-pointer rounded-full border px-3 text-sm font-medium focus-visible:ring-2 focus-visible:ring-brand-500"
+          @click="searchMode = mode.key"
+        >{{ mode.label }}</button>
+      </div>
       <!-- 1. Search input -->
       <div v-if="searchMode === 'text'" class="relative min-w-[260px] flex-1 max-w-sm">
         <Search :size="16" class="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-400" aria-hidden="true" />
@@ -1105,9 +1107,11 @@ function exportToCsv() {
         Đặt lại
       </button>
 
-      <!-- 5. Export button -->
+      <!-- 5. Export button (text search only: the phone lookup is never exported) -->
       <button
+        v-if="searchMode === 'text'"
         type="button"
+        data-testid="orders-export"
         :disabled="effectiveDeniedState !== 'none' || isDateRangeReversed || Boolean(loadError) || orders.length === 0"
         class="ml-auto inline-flex h-10 items-center gap-2 rounded-xl border border-brand-200 bg-brand-50/50 px-3.5 text-sm font-medium text-brand-700 transition-colors hover:border-brand-300 hover:bg-brand-50 disabled:cursor-not-allowed disabled:opacity-50"
         title="Xuất dữ liệu trang hiện tại ra file Excel (CSV chuẩn UTF-8)"

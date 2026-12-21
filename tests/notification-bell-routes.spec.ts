@@ -137,3 +137,64 @@ describe('Notification bell role-safe references', () => {
     await clickNotice('SERVICE_MANAGER', notification({ type: 'SKILL_VERIFICATION_RESUBMITTED', referenceType: 'technician_skill_verification', referenceId: 'rq-1' }), '/console/admin/skill-verifications');
   });
 });
+
+// V4b W3: a click awaits the exact case before it navigates. A newer click or an account switch during that await
+// wins; the older click must not navigate afterwards.
+describe('Notification bell click generation', () => {
+  async function setup(role: string, items: NotificationItem[]) {
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const auth = useAuthStore();
+    const roleRef = { value: role };
+    vi.spyOn(auth, 'userRole', 'get').mockImplementation(() => roleRef.value);
+    const store = useNotificationsStore();
+    vi.spyOn(store, 'startPolling').mockImplementation(() => undefined);
+    vi.spyOn(store, 'fetchNotifications').mockResolvedValue(undefined);
+    store.notifications = items;
+    const router = createRouter({ history: createMemoryHistory(), routes: [
+      { path: '/', component: { template: '<div />' } },
+      { path: '/:pathMatch(.*)*', component: { template: '<div />' } },
+    ] });
+    await router.push('/');
+    const wrapper = mount(NotificationBellDropdown, { global: { plugins: [pinia, router] } });
+    const click = async (title: string) => {
+      if (!wrapper.find('#fixhome-notifications-panel').exists()) {
+        await wrapper.get('#fixhome-global-bell-btn').trigger('click');
+        await flushPromises();
+      }
+      await wrapper.findAll('#fixhome-notifications-panel button').find(b => b.text().includes(title))!.trigger('click');
+    };
+    return { wrapper, router, click, roleRef };
+  }
+
+  it('lets only the newest click navigate when an older exact read answers last', async () => {
+    const pending = new Map<string, (v: MySupportCase) => void>();
+    vi.spyOn(supportCasesApi, 'getMine').mockImplementation((id: string) => new Promise((r) => { pending.set(id, r as (v: MySupportCase) => void); }));
+    const { wrapper, router, click } = await setup('CUSTOMER', [
+      notification({ id: 'n1', title: 'Notice A', referenceId: 'case-a' }),
+      notification({ id: 'n2', title: 'Notice B', referenceId: 'case-b' }),
+    ]);
+    try {
+      await click('Notice A');
+      await click('Notice B');
+      pending.get('case-b')!({ id: 'case-b', serviceOrderId: 'order-b', bookingId: null } as MySupportCase);
+      await flushPromises();
+      pending.get('case-a')!({ id: 'case-a', serviceOrderId: 'order-a', bookingId: null } as MySupportCase);
+      await flushPromises();
+      expect(router.currentRoute.value.fullPath).toBe('/app/orders/order-b?supportCaseId=case-b#order-support');
+    } finally { wrapper.unmount(); }
+  });
+
+  it('drops a click whose account changed while the case was being read', async () => {
+    let resolve!: (v: MySupportCase) => void;
+    vi.spyOn(supportCasesApi, 'getMine').mockImplementation(() => new Promise((r) => { resolve = r as (v: MySupportCase) => void; }));
+    const { wrapper, router, click, roleRef } = await setup('CUSTOMER', [notification({ title: 'Notice A' })]);
+    try {
+      await click('Notice A');
+      roleRef.value = 'TECHNICIAN';
+      resolve({ id: 'case-1', serviceOrderId: 'order-9', bookingId: null } as MySupportCase);
+      await flushPromises();
+      expect(router.currentRoute.value.fullPath).toBe('/');
+    } finally { wrapper.unmount(); }
+  });
+});

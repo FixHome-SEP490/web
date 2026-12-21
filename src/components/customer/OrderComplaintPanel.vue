@@ -54,6 +54,8 @@ const props = withDefaults(
 const emit = defineEmits<{
   /** B01: the customer agreed to book again, so the order stopped: the page reads the order again. */
   'order-changed': [];
+  /** V4b W3: the card itself shows the page's rebook action (on the case waiting for the new booking). */
+  'case-rebook': [shown: boolean];
 }>();
 
 defineSlots<{
@@ -102,6 +104,15 @@ const receiptCaseId = ref<string | null>(null);
 const pinnedReadFailed = ref(false);
 /** The linked case is not readable for this account (403/404): a neutral note, no details. */
 const focusUnavailable = ref(false);
+/** V4b W3: the list's own total (server meta), the last page read, and "Xem thêm" state. Only one case is open at a time. */
+const PAGE_SIZE = 20;
+const total = ref(0);
+const listPage = ref(1);
+const loadingMore = ref(false);
+const moreError = ref('');
+const showAll = ref(false);
+/** The case the reader picked from "Xem tất cả"; its thread is the only one on the card. */
+const selectedCaseId = ref<string | null>(null);
 
 const showForm = ref(false);
 const submitting = ref(false);
@@ -151,9 +162,9 @@ function progressLabel(item: MySupportCase): string {
  * V3: a booking without an order finds the reader's own cases by bookingId (Backend 67641ac). An older server
  * rejects the unknown param (400): the page then keeps the old behaviour (only the case from a link), no error.
  */
-async function listBookingCases(bookingId: string): Promise<{ data: MySupportCase[] }> {
+async function listBookingCases(bookingId: string, page = 1): Promise<{ data: MySupportCase[]; meta?: { total: number } }> {
   try {
-    return await supportCasesApi.listMine({ bookingId, limit: 20 });
+    return await supportCasesApi.listMine({ bookingId, limit: PAGE_SIZE, ...(page > 1 ? { page } : {}) });
   } catch (reason) {
     if (getHttpStatus(reason) === 400) return { data: [] };
     throw reason;
@@ -167,9 +178,11 @@ async function loadCases() {
   loading.value = true;
   loadError.value = '';
   try {
-    const result = props.orderId ? await supportCasesApi.listMine({ serviceOrderId: props.orderId, limit: 20 })
-      : props.bookingId ? await listBookingCases(props.bookingId) : { data: [] as MySupportCase[] };
+    const result: { data: MySupportCase[]; meta?: { total: number } } = await listPageOf(1);
     if (gen !== readGeneration || epoch !== generation) return;
+    listPage.value = 1;
+    moreError.value = '';
+    total.value = typeof result.meta?.total === 'number' ? result.meta.total : result.data.length;
     // The filter only narrows on the server: each row is checked against this order/booking before it is shown.
     let list = result.data.filter(belongsHere);
     if (pinned) {
@@ -207,6 +220,65 @@ async function loadCases() {
   } finally {
     if (gen === readGeneration && epoch === generation) loading.value = false;
   }
+}
+
+function listPageOf(page: number): Promise<{ data: MySupportCase[]; meta?: { total: number } }> {
+  if (props.orderId) return supportCasesApi.listMine({ serviceOrderId: props.orderId, limit: PAGE_SIZE, ...(page > 1 ? { page } : {}) });
+  if (props.bookingId) return listBookingCases(props.bookingId, page);
+  return Promise.resolve({ data: [] });
+}
+
+/** "Xem thêm": the next server page, merged by id so a case already on the card (pinned, live) is not doubled. */
+async function loadMore() {
+  if (loadingMore.value || loading.value || !hasMore.value) return;
+  const read = readGeneration;
+  const epoch = generation;
+  const next = listPage.value + 1;
+  loadingMore.value = true;
+  moreError.value = '';
+  try {
+    const result = await listPageOf(next);
+    if (read !== readGeneration || epoch !== generation) return;
+    const known = new Set(cases.value.map(item => item.id));
+    cases.value = [...cases.value, ...result.data.filter(item => belongsHere(item) && !known.has(item.id))];
+    listPage.value = next;
+    if (typeof result.meta?.total === 'number') total.value = result.meta.total;
+  } catch (reason) {
+    if (read !== readGeneration || epoch !== generation) return;
+    moreError.value = getSupportErrorMessage(reason, 'Chưa tải thêm được yêu cầu. Vui lòng thử lại.');
+  } finally {
+    if (read === readGeneration && epoch === generation) loadingMore.value = false;
+  }
+}
+
+/**
+ * V4b W3: one case is shown in full (with its thread); the others sit behind "Xem tất cả yêu cầu (n)".
+ * Order: the case the reader picked, the case a link/receipt points to, a case waiting for this reader, an open case, the newest.
+ */
+const featuredCase = computed<MySupportCase | null>(() => {
+  const list = cases.value;
+  if (!list.length) return null;
+  const byId = (id: string | null) => (id ? list.find(item => item.id === id) ?? null : null);
+  return byId(selectedCaseId.value)
+    ?? byId(pinnedCaseId.value)
+    ?? list.find(item => item.waitingOn === props.role)
+    ?? list.find(isOpenCase)
+    ?? list[0];
+});
+const featuredList = computed(() => (featuredCase.value ? [featuredCase.value] : []));
+const otherCases = computed(() => cases.value.filter(item => item.id !== featuredCase.value?.id));
+/** n in "Xem tất cả yêu cầu (n)": the server's total, never fewer than the cases already on the card. */
+const allCount = computed(() => Math.max(total.value, cases.value.length));
+/** True while the featured case shows the `rebook` slot; the page then drops its own copy of the same button. */
+const showsCaseRebook = computed(() => !loading.value && !loadError.value && featuredCase.value?.nextStep === 'CONFIRM_REBOOK');
+const hasMore = computed(() => listPage.value * PAGE_SIZE < total.value);
+
+function selectCase(id: string) {
+  selectedCaseId.value = id;
+  nextTick(() => {
+    const target = typeof document !== 'undefined' ? document.querySelector<HTMLElement>(`[data-featured-case="${CSS.escape(id)}"]`) : null;
+    target?.focus?.({ preventScroll: false });
+  });
 }
 
 // C06 (Backend cca89af): a party of a closed case asks again about it. The button follows canFollowUp only.
@@ -308,6 +380,12 @@ function resetView() {
   receiptCaseId.value = null;
   pinnedReadFailed.value = false;
   focusUnavailable.value = false;
+  total.value = 0;
+  listPage.value = 1;
+  loadingMore.value = false;
+  moreError.value = '';
+  showAll.value = false;
+  selectedCaseId.value = null;
   showForm.value = false;
   formError.value = '';
   followUp.reset();
@@ -411,17 +489,26 @@ useSupportCaseRefresh({
     const epoch = generation;
     const read = readGeneration;
     for (const id of ids) {
-      const known = id === pinnedCaseId.value || cases.value.some(item => item.id === id);
+      const pinned = id === pinnedCaseId.value;
+      const known = pinned || cases.value.some(item => item.id === id);
       try {
         const item = await supportCasesApi.getMine(id);
         // Another account, order or a newer full read since: this answer is dropped.
         if (epoch !== generation || read !== readGeneration) return;
         if (item.id !== id || !belongsHere(item)) continue;
-        cases.value = known ? cases.value.map(old => old.id === id ? item : old) : [item, ...cases.value];
+        // Upsert: the pinned case may not be on the card yet (its first read failed), so a good read adds it.
+        const present = cases.value.some(old => old.id === id);
+        cases.value = present ? cases.value.map(old => old.id === id ? item : old) : [item, ...cases.value];
+        if (pinned) { pinnedReadFailed.value = false; focusUnavailable.value = false; }
       } catch (failure) {
         if (epoch !== generation || read !== readGeneration) return;
         // Not this party's case (or not readable): an unknown ID is ignored, never shown as an error.
         if (!known) continue;
+        // The pinned case is not on the card: its own retry line says so; the list itself is fine.
+        if (pinned && !cases.value.some(item => item.id === id)) {
+          if (id === receiptCaseId.value) pinnedReadFailed.value = true;
+          continue;
+        }
         if ([401, 403, 404].includes(getHttpStatus(failure) ?? 0)) cases.value = cases.value.filter(item => item.id !== id);
         else cases.value = cases.value.map(item => item.id === id ? { ...item, canFollowUp: false } : item);
         loadError.value = 'Chưa cập nhật được tiến độ hỗ trợ. Vui lòng tải lại.';
@@ -432,6 +519,7 @@ useSupportCaseRefresh({
 defineExpose({ openForm, reload: loadCases, showReceipt });
 
 onMounted(loadCases);
+watch(showsCaseRebook, (shown) => emit('case-rebook', shown), { immediate: true });
 watch(viewKey, () => {
   resetView();
   void loadCases();
@@ -463,16 +551,22 @@ watch(viewKey, () => {
       </p>
 
       <div v-if="loading && !inline" aria-busy="true" aria-label="Đang tải"><FhSkeleton height="18px" :count="2" /></div>
-      <p v-else-if="loadError" role="alert" class="text-sm text-danger-700">{{ loadError }}</p>
-      <p v-else-if="cases.length === 0 && !inline" class="text-sm text-ink-600">
+      <div v-else-if="loadError" role="alert" class="flex flex-wrap items-center justify-between gap-2 text-sm text-danger-700" data-testid="support-list-error">
+        <span>{{ loadError }}</span>
+        <FhButton variant="secondary" size="sm" :loading="loading" data-testid="support-list-reload" @click="loadCases">Tải lại</FhButton>
+      </div>
+      <p v-if="!loading && !loadError && cases.length === 0 && !inline" class="text-sm text-ink-600">
         {{ copy.empty }}
       </p>
 
-      <ul v-else-if="cases.length > 0" class="space-y-2">
+      <!-- V4b W3: a list error keeps the cases already read on screen (actions stay locked until a fresh read). -->
+      <ul v-if="!loading && cases.length > 0" class="space-y-2">
         <li
-          v-for="item in cases"
+          v-for="item in featuredList"
           :key="item.id"
-          class="p-3 rounded-[var(--radius-sm)] border bg-white space-y-1.5"
+          tabindex="-1"
+          :data-featured-case="item.id"
+          class="p-3 rounded-[var(--radius-sm)] border bg-white space-y-1.5 focus:outline-none"
           :class="item.id === pinnedCaseId ? 'border-brand-300 ring-1 ring-brand-200' : 'border-ink-200'"
           :data-pinned="item.id === pinnedCaseId ? 'true' : undefined"
           data-testid="support-case-item"
@@ -541,6 +635,32 @@ watch(viewKey, () => {
           <slot name="case-extra" :item="item" />
         </li>
       </ul>
+
+      <div v-if="!loading && otherCases.length > 0" class="space-y-2" data-testid="support-case-others">
+        <button type="button" class="inline-flex min-h-11 items-center text-sm font-semibold text-brand-700 underline"
+          :aria-expanded="showAll" aria-controls="support-case-other-list" data-testid="support-case-show-all" @click="showAll = !showAll">
+          {{ showAll ? 'Thu gọn danh sách yêu cầu' : `Xem tất cả yêu cầu (${allCount})` }}
+        </button>
+        <ul v-if="showAll" id="support-case-other-list" class="divide-y divide-ink-100 rounded-[var(--radius-sm)] border border-ink-200 bg-white">
+          <li v-for="item in otherCases" :key="item.id" class="flex flex-wrap items-center justify-between gap-2 p-3" data-testid="support-case-item" data-compact="true">
+            <div class="min-w-0 space-y-0.5">
+              <p class="flex flex-wrap items-center gap-2">
+                <span class="font-medium text-ink-900">{{ complaintTypeLabel(item.caseType, role) }}</span>
+                <FhStatusPill :status="item.status" :label="supportCaseStatusLabels[item.status]" />
+              </p>
+              <p class="text-xs text-ink-700" data-testid="support-case-progress">{{ progressLabel(item) }}</p>
+              <p class="flex flex-wrap items-center gap-x-2 text-xs text-ink-500"><SupportCaseCode :case-id="item.id" label="Mã" /><span class="font-num">{{ formatDateTimeVN(item.createdAt) }}</span></p>
+            </div>
+            <FhButton variant="ghost" size="sm" data-testid="support-case-select" @click="selectCase(item.id)">Xem yêu cầu này</FhButton>
+          </li>
+        </ul>
+        <div v-if="showAll && (hasMore || moreError)" class="flex flex-wrap items-center gap-2">
+          <p v-if="moreError" role="alert" class="text-xs text-danger-700">{{ moreError }}</p>
+          <FhButton v-if="hasMore" variant="secondary" size="sm" :loading="loadingMore" data-testid="support-case-more" @click="loadMore">
+            {{ moreError ? 'Thử lại' : 'Xem thêm' }}
+          </FhButton>
+        </div>
+      </div>
 
       <div v-if="!inline" class="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-ink-100">
         <span class="text-sm text-ink-600 text-pretty">

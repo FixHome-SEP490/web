@@ -197,6 +197,10 @@ describe('OrderComplaintPanel', () => {
     const hidden = await mountPanel({ focusCaseId: 'case-hidden' });
     expect(hidden.get('[data-testid="support-focus-unavailable"]').text()).toContain('Không mở được yêu cầu');
     expect(hidden.find('[data-testid="support-receipt-retry"]').exists()).toBe(false);
+    // V4b W3: one case in full, the other 19 behind "Xem tất cả yêu cầu (n)" with the server's total.
+    expect(hidden.findAll('[data-testid="support-case-item"]')).toHaveLength(1);
+    expect(hidden.get('[data-testid="support-case-show-all"]').text()).toBe('Xem tất cả yêu cầu (21)');
+    await hidden.get('[data-testid="support-case-show-all"]').trigger('click');
     expect(hidden.findAll('[data-testid="support-case-item"]')).toHaveLength(20);
     hidden.unmount();
   });
@@ -274,6 +278,7 @@ describe('OrderComplaintPanel', () => {
     ], listMeta));
     const wrapper = await mountPanel();
     expect(wrapper.text()).toContain('Hỗ trợ đơn này');
+    await wrapper.get('[data-testid="support-case-show-all"]').trigger('click');
     const progress = wrapper.findAll('[data-testid="support-case-progress"]').map((p) => p.text());
     expect(progress).toEqual(['FixHome đang xử lý', 'Đang chờ FixHome tiếp nhận']);
     expect(wrapper.text()).not.toContain('Ghi chú nội bộ');

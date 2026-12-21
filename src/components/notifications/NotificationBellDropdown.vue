@@ -13,6 +13,7 @@ import { toast } from 'vue-sonner';
 import NotificationSemanticIcon from './NotificationSemanticIcon.vue';
 import { useAuthStore } from '../../stores/auth';
 import { useNotificationsStore } from '../../stores/notifications.store';
+import { useNotificationClickGuard } from '../../composables/useNotificationClickGuard';
 import { resolveCustomerNotificationPath, resolveTechnicianSupportPath, getNotificationCategory, type NotificationItem } from '../../api/notifications.api';
 import { vnRelativeTime } from '../../utils/vn-time';
 
@@ -88,9 +89,13 @@ const effectiveUnreadCount = computed(() => {
   return Math.max(notifStore.unreadCount, notifStore.unreadNotifications.length);
 });
 
+const beginClick = useNotificationClickGuard();
+
 const handleItemClick = async (item: NotificationItem) => {
+  const stillCurrent = beginClick();
   if (!item.isRead) {
     await notifStore.markAsRead(item.id);
+    if (!stillCurrent()) return;
   }
   isOpen.value = false;
 
@@ -105,9 +110,13 @@ const handleItemClick = async (item: NotificationItem) => {
       router.push(item.referenceId ? `/console/support/${encodeURIComponent(item.referenceId)}` : '/console/support');
     } else if (role === 'TECHNICIAN') {
       // A case the technician can no longer read keeps the job list, never a blank page.
-      router.push((await resolveTechnicianSupportPath(item)) ?? '/tech/jobs');
+      const path = await resolveTechnicianSupportPath(item);
+      if (!stillCurrent()) return;
+      router.push(path ?? '/tech/jobs');
     } else if (role === 'CUSTOMER') {
-      router.push((await resolveCustomerNotificationPath(item)) ?? '/app/notifications');
+      const path = await resolveCustomerNotificationPath(item);
+      if (!stillCurrent()) return;
+      router.push(path ?? '/app/notifications');
     } else {
       router.push('/403');
     }
@@ -210,6 +219,7 @@ const handleItemClick = async (item: NotificationItem) => {
     return;
   }
   const customerPath = await resolveCustomerNotificationPath(item);
+  if (!stillCurrent()) return;
   if (customerPath) {
     router.push(customerPath);
     return;

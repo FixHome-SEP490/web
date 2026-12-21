@@ -50,11 +50,21 @@ const auth = useAuthStore();
 const isAdmin = computed(() => auth.userRole === 'ADMIN');
 // Scope, type, status, search and page live in the address bar (A03), so going back from a case keeps them.
 const scope = useQueryChoice('scope', SUPPORT_QUEUE_SCOPES, 'all');
-const allScopes = { all: 'Tất cả', mine: 'Tôi phụ trách', unassigned: 'Chưa có người nhận', overdue: 'Quá hạn' } as const;
+const allScopes = { all: 'Tất cả', actionable: 'Đến lượt bạn', mine: 'Tôi phụ trách', unassigned: 'Chưa có người nhận', overdue: 'Quá hạn' } as const;
+// V4b B1c: "Đến lượt bạn" is the server's own filter, for an SM who can read and resolve. Never filtered here.
+const canActionable = computed(() => auth.userRole === 'SERVICE_MANAGER'
+  && auth.hasPermission('support:read_all') && auth.hasPermission('support:resolve'));
 // Admin only reads the queue and is never the assigned manager, so "mine" would always be empty.
-const scopes = computed(() => isAdmin.value
-  ? { all: allScopes.all, unassigned: allScopes.unassigned, overdue: allScopes.overdue }
-  : allScopes);
+const scopes = computed(() => {
+  if (isAdmin.value) return { all: allScopes.all, unassigned: allScopes.unassigned, overdue: allScopes.overdue };
+  if (canActionable.value) return allScopes;
+  return { all: allScopes.all, mine: allScopes.mine, unassigned: allScopes.unassigned, overdue: allScopes.overdue };
+});
+/**
+ * "Đến lượt bạn" was asked for but the server did not confirm it (no echo, an older server, 400 or 403). The rows
+ * are not shown under that label and nothing is filtered in the browser; the full list is one link away.
+ */
+const scopeUnconfirmed = ref(false);
 const ownScope = computed(() => scope.value === 'mine' && !isAdmin.value);
 // One way into a case per row (handoff 18/12): who holds it and who it waits for sit next to the button.
 const columns: ConsoleColumn[] = [
@@ -130,6 +140,16 @@ function displayCaseTypeLabel(row: SupportCaseSummary): string {
 async function loadCases(options: { background?: boolean } = {}) {
   const requestId = ++latestRequest;
   const key = viewKey();
+  const actionable = scope.value === 'actionable';
+  if (actionable && !canActionable.value) {
+    cases.value = [];
+    total.value = 0;
+    rowsKey = '';
+    error.value = '';
+    scopeUnconfirmed.value = true;
+    loading.value = false;
+    return;
+  }
   // A background refresh keeps the table (no skeleton, no focus move); a change of view shows the loader.
   const background = !!options.background && rowsKey === key && !error.value;
   if (!background) loading.value = true;
@@ -147,11 +167,21 @@ async function loadCases(options: { background?: boolean } = {}) {
       assignedManagerId: ownScope.value ? auth.user?.id : undefined,
       unassigned: scope.value === 'unassigned' || undefined,
       overdue: scope.value === 'overdue' || undefined,
+      actionable: actionable || undefined,
       serviceOrderId: serviceOrderIdFilter.value || undefined,
       ...supportQueueSearchParams(committedSearch.value),
       sort: 'priority',
     });
     if (requestId !== latestRequest) return;
+    if (actionable && response.appliedScope !== 'actionable') {
+      cases.value = [];
+      total.value = 0;
+      rowsKey = '';
+      refreshError.value = '';
+      scopeUnconfirmed.value = true;
+      return;
+    }
+    scopeUnconfirmed.value = false;
     cases.value = response.data;
     total.value = response.meta.total;
     rowsKey = key;
@@ -162,6 +192,14 @@ async function loadCases(options: { background?: boolean } = {}) {
   } catch (failure) {
     if (requestId !== latestRequest) return;
     const status = getHttpStatus(failure);
+    if (actionable && (status === 400 || status === 403)) {
+      cases.value = [];
+      total.value = 0;
+      rowsKey = '';
+      refreshError.value = '';
+      scopeUnconfirmed.value = true;
+      return;
+    }
     if (background && status !== 401 && status !== 403) {
       refreshError.value = 'Chưa làm mới được danh sách. Đang hiển thị kết quả lần tải trước.';
       return;
@@ -269,7 +307,8 @@ function openCase(item: SupportCaseSummary) {
 onMounted(() => {
   void loadCases();
 });
-watch([loading, error, total], () => emit('total', loading.value || error.value ? null : total.value), { immediate: true });
+watch([loading, error, total, scopeUnconfirmed], () => emit('total', loading.value || error.value || scopeUnconfirmed.value ? null : total.value), { immediate: true });
+watch(scope, () => { scopeUnconfirmed.value = false; });
 
 // Any change of what is asked (from the screen, back/forward or a link) reads the queue once.
 watch(
@@ -341,12 +380,22 @@ watch(
         <button type="button" class="min-h-11 cursor-pointer font-semibold text-brand-700 hover:underline focus-visible:ring-2 focus-visible:ring-brand-500" @click="loadCases()">Thử lại</button>
       </p>
       <ConsoleLoadError v-if="error" :message="error" @retry="loadCases()" />
+      <div
+        v-else-if="scope === 'actionable' && scopeUnconfirmed && !loading"
+        role="status"
+        class="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-[var(--radius-md)] border border-ink-200 bg-white px-5 py-4 text-sm text-ink-700 shadow-(--shadow-e1)"
+        data-testid="support-actionable-unconfirmed"
+      >
+        <span>Chưa lọc được hồ sơ đến lượt bạn.</span>
+        <button type="button" class="min-h-11 cursor-pointer font-semibold text-brand-700 hover:underline focus-visible:ring-2 focus-visible:ring-brand-500" @click="loadCases()">Tải lại</button>
+        <button type="button" class="min-h-11 cursor-pointer font-semibold text-brand-700 hover:underline focus-visible:ring-2 focus-visible:ring-brand-500" data-testid="support-actionable-all" @click="selectScope('all')">Xem danh sách hồ sơ</button>
+      </div>
       <ConsoleTable
         v-else
         :columns="columns"
         :rows="cases"
         :loading="loading"
-        empty-text="Không có yêu cầu nào phù hợp."
+        :empty-text="scope === 'actionable' ? 'Không có hồ sơ nào đến lượt bạn.' : 'Không có yêu cầu nào phù hợp.'"
       >
         <template #cell-type="{ row }">
           <span class="font-medium text-ink-900">{{ displayCaseTypeLabel(row) }}</span>

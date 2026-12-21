@@ -77,6 +77,8 @@ const route = useRoute();
 /** A04: the support case a notification points to; the card reads that exact case. */
 const linkedSupportCaseId = computed(() => readSupportCaseIdQuery(route.query?.supportCaseId));
 const showRebook = ref(false);
+/** V4b W3: the support card already shows the rebook action on its case; the header then does not repeat it. */
+const caseShowsRebook = ref(false);
 const router = useRouter();
 const chatStore = useChatStore();
 const orderId = route.params.id as string;
@@ -1286,7 +1288,7 @@ const parsedReview = computed(() => {
         >
           Đặt lại thợ
         </FhButton>
-        <CustomerCancelledRebookAction v-if="String(order.status).toUpperCase() === 'CANCELLED'" :booking-id="order.bookingId" :order-id="order.id" :status="order.status" @legacy="showRebook = true" />
+        <CustomerCancelledRebookAction v-if="String(order.status).toUpperCase() === 'CANCELLED' && !caseShowsRebook" :booking-id="order.bookingId" :order-id="order.id" :status="order.status" @legacy="showRebook = true" />
 
         <div v-if="hasMoreMenu" class="relative">
           <button
@@ -1554,6 +1556,7 @@ const parsedReview = computed(() => {
           ref="complaintPanel"
           :focus-case-id="linkedSupportCaseId"
           @order-changed="loadOrder(true)"
+          @case-rebook="caseShowsRebook = $event"
           :order-id="orderId"
           :order-status="order.status"
           :completed-at="order.completedAt"
