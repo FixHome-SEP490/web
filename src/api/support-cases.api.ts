@@ -1516,8 +1516,18 @@ export const supportCasesApi = {
     return normalizeMine(envelope.data);
   },
 
-  async startReview(id: string): Promise<SupportCaseDetail> {
-    const response = await apiClient.post<unknown>(`/support/cases/${encodeURIComponent(assertId(id))}/review`);
+  /**
+   * "Nhận phụ trách". V4 B3: `expectedVersion` is the `workflowVersion` last read (0 is valid); the server takes the
+   * case only when it still has that version, otherwise 409. Without it the call behaves as before.
+   */
+  async startReview(id: string, expectedVersion?: number): Promise<SupportCaseDetail> {
+    const path = `/support/cases/${encodeURIComponent(assertId(id))}/review`;
+    if (expectedVersion !== undefined && (!Number.isSafeInteger(expectedVersion) || expectedVersion < 0)) {
+      invalid('Invalid support case workflow version.');
+    }
+    const response = expectedVersion === undefined
+      ? await apiClient.post<unknown>(path)
+      : await apiClient.post<unknown>(path, { expectedVersion });
     const envelope = unwrapEnvelope(response.data, 'Backend returned an invalid support case review response.');
     return normalizeDetail(envelope.data);
   },

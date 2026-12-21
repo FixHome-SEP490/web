@@ -318,8 +318,9 @@ const routes: RouteRecordRaw[] = [
       {
         path: '',
         name: 'console-dashboard',
-        component: () => import('../pages/console/ConsoleDashboard.vue'),
-        meta: { title: 'Tổng quan', roles: ['SERVICE_MANAGER', 'ADMIN'] },
+        // V4 W1: SM lands on "Việc cần làm" (?tab=work|overview); Admin keeps the overview dashboard.
+        component: () => import('../pages/console/ConsoleHomePage.vue'),
+        meta: { title: 'Trang chủ', roles: ['SERVICE_MANAGER', 'ADMIN'] },
       },
       {
         path: 'orders',
@@ -394,8 +395,9 @@ const routes: RouteRecordRaw[] = [
       {
         path: 'support',
         name: 'support-queue',
-        component: () => import('../pages/console/SupportQueuePage.vue'),
-        meta: { title: 'Yêu cầu hỗ trợ', roles: ['SERVICE_MANAGER', 'ADMIN'], permission: 'support:read_all' },
+        // V4 W2: SM gets "Hội thoại" (?tab=inbox) and "Hồ sơ" (?tab=cases); Admin keeps the case queue.
+        component: () => import('../pages/console/SupportDeskPage.vue'),
+        meta: { title: 'Hỗ trợ', roles: ['SERVICE_MANAGER', 'ADMIN'], permission: 'support:read_all' },
       },
       {
         path: 'warranty',
