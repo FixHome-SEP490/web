@@ -31,7 +31,7 @@ import {
 const props = withDefaults(
   defineProps<{
     orderId?: string;
-    /** Booking-only notification: read just the pinned case, never treat a booking as an order. */
+    /** Booking-only page: the reader's cases of this booking (V3 bookingId filter), never treat a booking as an order. */
     bookingId?: string;
     orderStatus: string;
     completedAt?: string | null;
@@ -45,8 +45,10 @@ const props = withDefaults(
     focusCaseId?: string | null;
     /** A06: the order is in the technician's history: past cases stay readable; follow-up is controlled separately by the server capability. */
     readOnly?: boolean;
+    /** V3: the card stays hidden until a case exists (booking page found by bookingId); errors still show. */
+    hideEmpty?: boolean;
   }>(),
-  { role: 'customer', completedAt: null, inline: false, focusCaseId: null, readOnly: false },
+  { role: 'customer', completedAt: null, inline: false, focusCaseId: null, readOnly: false, hideEmpty: false },
 );
 
 const emit = defineEmits<{
@@ -145,6 +147,19 @@ function progressLabel(item: MySupportCase): string {
   return item.status === 'rejected' ? 'Đã đóng, không chấp nhận yêu cầu' : 'Đã có kết quả';
 }
 
+/**
+ * V3: a booking without an order finds the reader's own cases by bookingId (Backend 67641ac). An older server
+ * rejects the unknown param (400): the page then keeps the old behaviour (only the case from a link), no error.
+ */
+async function listBookingCases(bookingId: string): Promise<{ data: MySupportCase[] }> {
+  try {
+    return await supportCasesApi.listMine({ bookingId, limit: 20 });
+  } catch (reason) {
+    if (getHttpStatus(reason) === 400) return { data: [] };
+    throw reason;
+  }
+}
+
 async function loadCases() {
   const gen = ++readGeneration;
   const epoch = generation;
@@ -152,9 +167,11 @@ async function loadCases() {
   loading.value = true;
   loadError.value = '';
   try {
-    const result = props.orderId ? await supportCasesApi.listMine({ serviceOrderId: props.orderId, limit: 20 }) : { data: [] as MySupportCase[] };
+    const result = props.orderId ? await supportCasesApi.listMine({ serviceOrderId: props.orderId, limit: 20 })
+      : props.bookingId ? await listBookingCases(props.bookingId) : { data: [] as MySupportCase[] };
     if (gen !== readGeneration || epoch !== generation) return;
-    let list = result.data;
+    // The filter only narrows on the server: each row is checked against this order/booking before it is shown.
+    let list = result.data.filter(belongsHere);
     if (pinned) {
       // The pinned case may sit past the first 20 rows: read it by id instead of taking the first one.
       let exact = list.find(item => item.id === pinned) ?? null;
@@ -422,7 +439,8 @@ watch(viewKey, () => {
 </script>
 
 <template>
-  <FhCard v-if="!inline || cases.length > 0 || notice || loadError || receiptCaseId || focusUnavailable" :title="inline ? 'Báo cáo đã gửi' : copy.title">
+  <FhCard v-if="(!inline && !hideEmpty) || cases.length > 0 || notice || loadError || receiptCaseId || focusUnavailable || (hideEmpty && loading && !!pinnedCaseId)"
+    :title="inline ? 'Báo cáo đã gửi' : bookingId && !orderId ? 'Hỗ trợ lịch hẹn này' : copy.title">
     <div class="space-y-3 text-sm">
       <p
         v-if="notice"

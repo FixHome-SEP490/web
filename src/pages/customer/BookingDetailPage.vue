@@ -941,8 +941,9 @@ const confirmMatchingExtension = async () => {
       </p>
     </template>
 
-    <section v-if="booking && focusedSupportCaseId" id="order-support" class="scroll-mt-24">
-      <OrderComplaintPanel :key="booking.id" :booking-id="booking.id" order-status="" :focus-case-id="focusedSupportCaseId" read-only>
+    <!-- V3: the customer's own cases of this booking are found by bookingId; nothing shows while there are none. -->
+    <section v-if="booking" id="order-support" class="scroll-mt-24">
+      <OrderComplaintPanel :key="booking.id" :booking-id="booking.id" order-status="" :focus-case-id="focusedSupportCaseId" read-only hide-empty>
         <!-- V3 A03 (S09): the same support chat as on an order, when the server opens a thread for this case. -->
         <template #case-extra="{ item }">
           <PartySupportChat :case-id="item.id" :case-open="item.status === 'open' || item.status === 'in_review'"

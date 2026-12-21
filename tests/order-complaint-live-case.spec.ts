@@ -97,4 +97,32 @@ describe('OrderComplaintPanel V3 A03 (S08) new case on an open page', () => {
     expect(wrapper.text()).not.toContain('Hồ sơ của đơn trước');
     wrapper.unmount();
   });
+
+  it('V3 bookingId filter: lists the booking own cases and still checks each row before showing it', async () => {
+    apiClientMock.get.mockImplementation((url: string, config?: { params?: Record<string, unknown> }) => {
+      if (url === '/support/cases/mine') {
+        expect(config?.params).toEqual({ bookingId: 'booking-1', limit: 20 });
+        return Promise.resolve(envelope([
+          mineRow({ id: 'case-b1', serviceOrderId: null, caseType: 'matching_exhausted', reason: 'Ca của lịch này' }),
+          mineRow({ id: 'case-b2', bookingId: 'booking-2', serviceOrderId: null, caseType: 'matching_exhausted', reason: 'Ca của lịch khác' }),
+        ], { page: 1, limit: 20, total: 2, totalPages: 1 }));
+      }
+      return Promise.resolve(emptyList);
+    });
+    const wrapper = mount(OrderComplaintPanel, { props: { bookingId: 'booking-1', orderStatus: '', readOnly: true, hideEmpty: true } });
+    await flushPromises();
+    expect(wrapper.text()).toContain('Hỗ trợ lịch hẹn này');
+    expect(wrapper.text()).toContain('Ca của lịch này');
+    expect(wrapper.text()).not.toContain('Ca của lịch khác');
+    wrapper.unmount();
+  });
+
+  it('V3 bookingId filter on an older server (400): no error and no card, as before', async () => {
+    apiClientMock.get.mockRejectedValue({ response: { status: 400, data: { error: { code: 'VALIDATION_ERROR' } } } });
+    const wrapper = mount(OrderComplaintPanel, { props: { bookingId: 'booking-1', orderStatus: '', readOnly: true, hideEmpty: true } });
+    await flushPromises();
+    expect(wrapper.html()).not.toContain('Hỗ trợ lịch hẹn này');
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
 });

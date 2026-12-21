@@ -266,6 +266,8 @@ export interface MySupportCaseQuery {
   limit?: number;
   status?: SupportCaseStatus;
   serviceOrderId?: string;
+  /** V3 (Backend 67641ac): the reader's own cases of one booking. An older server refuses the param (400). */
+  bookingId?: string;
 }
 
 export interface SupportBookingContext {
@@ -1496,7 +1498,7 @@ export const supportCasesApi = {
 
   async listMine(query: MySupportCaseQuery = {}): Promise<{ data: MySupportCase[]; meta: PaginationMeta }> {
     const params: Record<string, unknown> = {};
-    for (const key of ['page', 'limit', 'status', 'serviceOrderId'] as const) {
+    for (const key of ['page', 'limit', 'status', 'serviceOrderId', 'bookingId'] as const) {
       const value = query[key];
       if (value !== undefined && value !== null && value !== '') params[key] = value;
     }
