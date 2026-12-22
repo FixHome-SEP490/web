@@ -181,7 +181,8 @@ watch(
       <div class="flex items-center gap-3 sm:gap-5 min-w-0">
         <router-link to="/" class="inline-flex items-center gap-2.5 shrink-0 group" aria-label="FixHome — Trang chủ">
           <img :src="'/logo.png'" alt="" class="w-9 h-9 object-contain rounded-xl group-hover:scale-105 transition-transform" />
-          <span class="text-xl font-bold tracking-tight whitespace-nowrap"><span class="text-brand-600">Fix</span><span class="text-success-600">Home</span></span>
+          <!-- Below 440px the logo alone names the site, so the menu and actions keep their room (no overlap at 390). -->
+          <span class="hidden min-[440px]:inline text-xl font-bold tracking-tight whitespace-nowrap"><span class="text-brand-600">Fix</span><span class="text-success-600">Home</span></span>
         </router-link>
 
         <nav
@@ -321,7 +322,8 @@ watch(
           @click="router.push('/app/bookings/ai')"
         >
           <Bot :size="16" class="text-brand-600" />
-          <span class="hidden sm:inline lg:hidden xl:inline whitespace-nowrap">Chẩn đoán bằng AI</span>
+          <!-- Icon only below xl: at 200% zoom (≈720px) the two labels no longer push the menu under the buttons. -->
+          <span class="hidden xl:inline whitespace-nowrap">Chẩn đoán bằng AI</span>
         </FhButton>
 
         <span class="hidden sm:block h-5 w-px bg-ink-200 mx-0.5" aria-hidden="true" />
