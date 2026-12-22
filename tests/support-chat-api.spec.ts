@@ -49,6 +49,18 @@ describe('support chat api', () => {
     expect(apiClientMock.post).not.toHaveBeenCalled();
   });
 
+  it('V5: marks read through one message only when its id is real; otherwise reads up to now without a body', async () => {
+    apiClientMock.post.mockResolvedValue(ok(null));
+    await supportChatApi.markRead(CASE, 'customer', MSG);
+    expect(apiClientMock.post).toHaveBeenLastCalledWith(`/support/cases/${CASE}/chat/customer/read`, { throughMessageId: MSG });
+    await supportChatApi.mineMarkRead(CASE, MSG);
+    expect(apiClientMock.post).toHaveBeenLastCalledWith(`/support/cases/mine/${CASE}/chat/read`, { throughMessageId: MSG });
+    await supportChatApi.markRead(CASE, 'technician', 'local-1');
+    expect(apiClientMock.post).toHaveBeenLastCalledWith(`/support/cases/${CASE}/chat/technician/read`);
+    await supportChatApi.mineMarkRead(CASE);
+    expect(apiClientMock.post).toHaveBeenLastCalledWith(`/support/cases/mine/${CASE}/chat/read`);
+  });
+
   it('classifies failures for the UI', () => {
     expect(supportChatFailure(httpError(403, 'SUPPORT_CHAT_READ_ONLY'))).toBe('read_only');
     expect(supportChatFailure(httpError(429, 'TOO_MANY_REQUESTS'))).toBe('rate_limited');

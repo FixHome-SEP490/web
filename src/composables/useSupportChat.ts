@@ -299,8 +299,9 @@ export function useSupportChatThread(options: SupportChatThreadOptions) {
     const watermark = messages.value.at(-1)?.id;
     readPending = true;
     try {
-      if (options.side === 'party') await supportChatApi.mineMarkRead(id);
-      else await supportChatApi.markRead(id, channel.value!);
+      // V5: read only up to the newest message on screen; one that arrives meanwhile stays unread.
+      if (options.side === 'party') await supportChatApi.mineMarkRead(id, watermark);
+      else await supportChatApi.markRead(id, channel.value!, watermark);
       if (epoch === scopeEpoch && owner === key() && active.value && state.value
         && watermark === messages.value.at(-1)?.id) state.value = { ...state.value, unreadCount: 0 };
     } catch {

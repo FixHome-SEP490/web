@@ -292,7 +292,7 @@ describe('V4b · inbox workspace thread', () => {
     await wrapper.get('[data-testid="support-chat-new-below"]').trigger('click');
     await flushPromises();
     expect(wrapper.find('[data-testid="support-chat-new-below"]').exists()).toBe(false);
-    expect(api.markRead).toHaveBeenCalledWith(CASE, 'customer');
+    expect(api.markRead).toHaveBeenCalledWith(CASE, 'customer', 'm-7'); // V5: read only through the newest message on screen
     wrapper.unmount();
   });
 

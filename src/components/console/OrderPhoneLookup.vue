@@ -49,10 +49,21 @@ const filterKey = computed(() => JSON.stringify(props.filter));
 /** The draft differs from what the results are for: they are hidden until "Tìm" is pressed again. */
 const draftChanged = computed(() => !!submitted.value
   && (normalizeLookupPhone(phone.value) !== submitted.value.phone || match.value !== submitted.value.match));
+/**
+ * V5: rows belong to one key (account, number, role, board filters, page). While another key loads, the rows on
+ * screen are for something else: they stay dimmed and inert, with no "Mở đơn", until the new answer replaces them.
+ */
+function keyOf(query: { phone: string; match: PhoneLookupMatch }, targetPage: number) {
+  return JSON.stringify([principal.value, query.phone, query.match, filterKey.value, targetPage]);
+}
+const rowsKey = ref('');
+const currentKey = computed(() => (submitted.value ? keyOf(submitted.value, page.value) : ''));
+const rowsCurrent = computed(() => state.value === 'ready' && rowsKey.value !== '' && rowsKey.value === currentKey.value);
 
 function resetResults() {
   rows.value = [];
   total.value = 0;
+  rowsKey.value = '';
 }
 
 /** Looks up the submitted number only; a late answer, another account or a newer lookup drops it. */
@@ -66,6 +77,7 @@ async function lookup(targetPage = 1) {
   const ctrl = new AbortController();
   controller = ctrl;
   page.value = targetPage;
+  const key = keyOf(query, targetPage);
   state.value = 'loading';
   try {
     const result = await smConsoleApi.phoneLookup(query.phone, {
@@ -74,9 +86,10 @@ async function lookup(targetPage = 1) {
     if (own !== run || scope !== principal.value) return;
     rows.value = result.items;
     total.value = result.total;
+    rowsKey.value = key;
     state.value = 'ready';
     // Back restores exactly this query: the values sent, never the field as it reads now.
-    Object.assign(memory, { principal: scope, phone: query.phone, match: query.match, page: targetPage });
+    Object.assign(memory, { principal: scope, phone: query.phone, match: query.match, page: targetPage, filter: JSON.stringify(filter) });
   } catch (failure) {
     if (own !== run || ctrl.signal.aborted || scope !== principal.value) return;
     resetResults();
@@ -124,7 +137,8 @@ onMounted(() => {
     phone.value = memory.phone;
     match.value = memory.match;
     submitted.value = { phone: memory.phone, match: memory.match };
-    void lookup(memory.page);
+    // The page number only means something under the filters it was read with.
+    void lookup(memory.filter === filterKey.value ? memory.page : 1);
   } else if (memory.principal !== principal.value) {
     clearPhoneLookupMemory();
   }
@@ -205,10 +219,13 @@ onBeforeUnmount(() => {
       class="overflow-hidden rounded-2xl border border-ink-100 bg-white shadow-xs"
       :aria-busy="state === 'loading'"
     >
+      <p v-if="!rowsCurrent" role="status" class="border-b border-ink-100 bg-ink-25 px-5 py-2 text-xs text-ink-600" data-testid="phone-lookup-refreshing">
+        Đang tải kết quả mới…
+      </p>
       <p v-if="state === 'ready' && rows.length === 0" class="px-5 py-8 text-center text-sm text-ink-600" data-testid="phone-lookup-empty">
         Không có đơn nào khớp số này trong bộ lọc đang chọn.
       </p>
-      <div v-else class="overflow-x-auto">
+      <div v-else class="overflow-x-auto" :class="rowsCurrent ? '' : 'pointer-events-none opacity-50'" :inert="!rowsCurrent || undefined">
         <table class="w-full text-left text-sm" data-testid="phone-lookup-table">
           <thead class="bg-ink-25 text-xs text-ink-600">
             <tr>
@@ -235,11 +252,13 @@ onBeforeUnmount(() => {
               <td class="px-4 py-3 text-ink-800">{{ row.status ? orderStatusLabel(row.status) : '—' }}</td>
               <td class="px-4 py-3 text-right">
                 <router-link
+                  v-if="rowsCurrent"
                   :to="`/console/orders/${encodeURIComponent(row.id)}`"
                   class="inline-flex min-h-11 items-center whitespace-nowrap font-semibold text-brand-700 hover:underline focus-visible:ring-2 focus-visible:ring-brand-500"
                   :aria-label="`Mở đơn ${row.code ?? ''}`"
                   data-testid="phone-lookup-open"
                 >Mở đơn</router-link>
+                <span v-else class="inline-flex min-h-11 items-center whitespace-nowrap text-ink-500" aria-hidden="true">Mở đơn</span>
               </td>
             </tr>
           </tbody>
@@ -247,7 +266,7 @@ onBeforeUnmount(() => {
       </div>
     </div>
     <ConsolePagination
-      v-if="state === 'ready' && !draftChanged && totalPages > 1"
+      v-if="rowsCurrent && !draftChanged && totalPages > 1"
       :page="page"
       :total-pages="totalPages"
       @update:page="onPage"

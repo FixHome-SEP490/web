@@ -36,7 +36,14 @@ const firstLoad = computed(() => !work.summary.value && !work.failed.value);
 
 function itemLink(item: WorkItem): string {
   if (item.kind === 'SUPPORT_CASE') return `/console/support/${encodeURIComponent(item.refs.caseId!)}`;
-  if (item.kind === 'RETURN_REQUEST') return '/console/directory/technicians?tab=cooperation&cstate=EXITED&creturn=REQUESTED';
+  if (item.kind === 'RETURN_REQUEST') {
+    // V5: the exact technician, exit and request; the tab checks they are still current before any decision.
+    const query = new URLSearchParams({ tab: 'cooperation', cstate: 'EXITED', creturn: 'REQUESTED' });
+    if (item.refs.technicianId) query.set('ctech', item.refs.technicianId);
+    if (item.refs.episodeId) query.set('cepisode', item.refs.episodeId);
+    if (item.refs.returnRequestId) query.set('creq', item.refs.returnRequestId);
+    return `/console/directory/technicians?${query.toString()}`;
+  }
   // The exact profile when the server named it; the review page still checks access when it reads it.
   return item.refs.technicianId
     ? `/console/admin/profile-reviews?technicianId=${encodeURIComponent(item.refs.technicianId)}`
