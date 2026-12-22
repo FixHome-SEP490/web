@@ -213,6 +213,10 @@ onBeforeUnmount(() => {
     <p v-else-if="draftChanged" role="status" class="rounded-2xl border border-ink-200 bg-ink-25 px-5 py-3 text-sm text-ink-700" data-testid="phone-lookup-pending">
       Số hoặc vai đã đổi. Bấm Tìm để áp dụng.
     </p>
+    <!-- V6: searching reads differently from "no order" and from "could not load". -->
+    <p v-else-if="state === 'loading' && !rows.length" role="status" class="text-sm text-ink-600" data-testid="phone-lookup-loading">
+      Đang tìm đơn theo số này…
+    </p>
 
     <div
       v-if="!draftChanged && (state === 'ready' || (state === 'loading' && rows.length))"

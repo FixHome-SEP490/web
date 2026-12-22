@@ -85,10 +85,14 @@ export function useWorkSummary() {
   };
 }
 
-/** Badge text for a counter: hidden at 0, when hidden or not read yet; "99+" above 99. Errors are never "0". */
-export function workBadge(value: WorkCounter | null): { text: string; label: string } | null {
+/**
+ * Badge for a counter: hidden at 0, when hidden or not read yet; "99+" above 99. V6: a counter that could not be read
+ * shows a neutral "!" read as "Chưa tải được số", so it is never mistaken for 0 nor for work waiting.
+ */
+export function workBadge(value: WorkCounter | null): { text: string; label: string; tone: 'alert' | 'unknown' } | null {
+  if (value?.state === 'unavailable') return { text: '!', label: 'Chưa tải được số', tone: 'unknown' };
   if (!value || value.state !== 'ok' || value.count <= 0) return null;
-  return { text: value.count > 99 ? '99+' : String(value.count), label: value.count > 99 ? 'hơn 99' : String(value.count) };
+  return { text: value.count > 99 ? '99+' : String(value.count), label: value.count > 99 ? 'hơn 99' : String(value.count), tone: 'alert' };
 }
 
 /** Called once by the console layout: reads on sign-in, focus, reconnect, support events and every minute. */

@@ -82,13 +82,14 @@ describe('W1 · menu 16/16', () => {
     expect(consoleNavigation('ADMIN')[0].group).toBe('Vận hành');
   });
 
-  it('badges: hidden at 0, failed or hidden counters; 99+ above 99 with a spoken label', () => {
+  it('badges: hidden at 0 or hidden counters; a failed counter is a neutral "!" never 0; 99+ above 99 with a spoken label', () => {
     expect(workBadge({ state: 'ok', count: 0 })).toBeNull();
-    expect(workBadge({ state: 'unavailable' })).toBeNull();
+    // V6: "could not read" differs from 0 and from work waiting.
+    expect(workBadge({ state: 'unavailable' })).toEqual({ text: '!', label: 'Chưa tải được số', tone: 'unknown' });
     expect(workBadge({ state: 'hidden' })).toBeNull();
     expect(workBadge(null)).toBeNull();
-    expect(workBadge({ state: 'ok', count: 7 })).toEqual({ text: '7', label: '7' });
-    expect(workBadge({ state: 'ok', count: 120 })).toEqual({ text: '99+', label: 'hơn 99' });
+    expect(workBadge({ state: 'ok', count: 7 })).toEqual({ text: '7', label: '7', tone: 'alert' });
+    expect(workBadge({ state: 'ok', count: 120 })).toEqual({ text: '99+', label: 'hơn 99', tone: 'alert' });
   });
 });
 
@@ -786,6 +787,23 @@ describe('W3 · phone lookup', () => {
     ({ wrapper } = await mountLookup());
     expect((wrapper.get('[data-testid="phone-lookup-input"]').element as HTMLInputElement).value).toBe('');
     expect(apiClientMock.post).not.toHaveBeenCalled();
+  });
+
+  it('V6: searching, no order and a failure read as three different states', async () => {
+    signIn(UserRole.SERVICE_MANAGER);
+    let release: (value: unknown) => void = () => {};
+    apiClientMock.post.mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }));
+    const { wrapper } = await mountLookup();
+    await wrapper.get('[data-testid="phone-lookup-input"]').setValue('0901112233');
+    await wrapper.get('form').trigger('submit');
+    await flushPromises();
+    expect(wrapper.find('[data-testid="phone-lookup-loading"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="phone-lookup-empty"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="phone-lookup-error"]').exists()).toBe(false);
+    release(envelope([], { total: 0, page: 1, pageSize: 20 }));
+    await flushPromises();
+    expect(wrapper.find('[data-testid="phone-lookup-loading"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="phone-lookup-empty"]').exists()).toBe(true);
   });
 
   it('no order is its own state', async () => {
