@@ -22,7 +22,7 @@ interface CounterCard {
 const CARDS: CounterCard[] = [
   { key: 'unreadThreads', label: 'Hội thoại', hint: 'kênh chưa đọc', to: '/console/support?tab=inbox&iunread=1', icon: MessagesSquare },
   { key: 'actionableCases', label: 'Hồ sơ', hint: 'đến lượt bạn', to: '/console/support?tab=cases&scope=actionable', icon: FolderOpen },
-  { key: 'pendingProfileReviews', label: 'Duyệt hồ sơ', hint: 'chờ duyệt', to: '/console/admin/profile-reviews', icon: ClipboardCheck },
+  { key: 'pendingProfileReviews', label: 'Duyệt hồ sơ', hint: 'chờ duyệt', to: '/console/admin/profile-reviews?card=WAITING_SKILL', icon: ClipboardCheck },
   { key: 'pendingReturns', label: 'Xin quay lại', hint: 'chờ quyết định', to: '/console/directory/technicians?tab=cooperation&cstate=EXITED&creturn=REQUESTED', icon: UserRoundCheck },
 ];
 

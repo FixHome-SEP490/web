@@ -23,6 +23,8 @@ export interface NavItem {
   badge?: string | number | null | (() => string | number | null);
   /** Spoken name of the badge, e.g. "3 hội thoại chưa đọc". */
   badgeLabel?: string;
+  /** V6: 'alert' (red) is work waiting; 'unknown' (neutral) is a counter that could not be read. Default: brand. */
+  badgeTone?: 'alert' | 'unknown';
 }
 
 export interface NavGroup {
@@ -132,6 +134,8 @@ onBeforeUnmount(() => {
 const hoveredItem = ref<{ label: string, top: number } | null>(null);
 
 const getItemPath = (item: NavItem): string => item.path || item.to || '';
+const badgeClass = (item: NavItem) =>
+  item.badgeTone === 'alert' ? 'bg-danger-600 text-white' : item.badgeTone === 'unknown' ? 'bg-ink-200 text-ink-800' : 'bg-brand-600 text-white';
 const getGroupTitle = (group: NavGroup): string => group.group || group.title || '';
 
 const getBadge = (item: NavItem): string | null => {
@@ -263,7 +267,7 @@ const isActive = (item: NavItem) => {
               :to="getItemPath(item)"
               class="nav-item group"
               :class="{ 'active': isActive(item) }"
-              @mouseenter="(e) => { showTooltip(e, item.label, getBadge(item)); prefetchRoute(getItemPath(item)); }"
+              @mouseenter="(e) => { showTooltip(e, item.label, item.badgeLabel ?? getBadge(item)); prefetchRoute(getItemPath(item)); }"
               @focus="prefetchRoute(getItemPath(item))"
               @mouseleave="hideTooltip"
             >
@@ -271,20 +275,25 @@ const isActive = (item: NavItem) => {
                 <component :is="item.icon" :size="20" stroke-width="2.25" />
                 <span
                   v-if="isCollapsed && getBadge(item)"
-                  class="absolute -top-1.5 -right-1.5 min-w-4 h-4 px-1 rounded-full bg-brand-600 text-white text-[10px] font-bold inline-flex items-center justify-center ring-2 ring-white"
+                  class="absolute -top-1.5 -right-1.5 min-w-4 h-4 px-1 rounded-full text-[10px] font-bold inline-flex items-center justify-center ring-2 ring-white"
+                  :class="badgeClass(item)"
+                  data-testid="sidebar-badge"
                 >
-                  {{ getBadge(item) }}
+                  <span aria-hidden="true">{{ getBadge(item) }}</span>
+                  <span v-if="item.badgeLabel" class="sr-only">{{ item.badgeLabel }}</span>
                 </span>
               </div>
               <span
                 class="flex-1 whitespace-nowrap overflow-hidden truncate transition-opacity duration-150"
-                :class="isCollapsed ? 'hidden' : 'opacity-100'"
+                :class="isCollapsed ? 'sr-only' : 'opacity-100'"
               >
                 {{ item.label }}
               </span>
               <span
                 v-if="!isCollapsed && getBadge(item)"
-                class="min-w-5 h-5 px-1.5 rounded-full bg-brand-600 text-white text-[11px] font-semibold font-num inline-flex items-center justify-center shrink-0 ml-auto"
+                class="min-w-5 h-5 px-1.5 rounded-full text-[11px] font-semibold font-num inline-flex items-center justify-center shrink-0 ml-auto"
+                :class="badgeClass(item)"
+                data-testid="sidebar-badge"
               >
                 <span aria-hidden="true">{{ getBadge(item) }}</span>
                 <span v-if="item.badgeLabel" class="sr-only">{{ item.badgeLabel }}</span>

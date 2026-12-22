@@ -151,12 +151,43 @@ describe('AdminProfileReviewsPage UI & Bug Fixes', () => {
     expect(text).toContain('Đã đặt lịch');
     expect(text).toContain('Chờ duyệt kỹ năng');
 
-    // Numbers: 2 waiting booking (tech-1, tech-4), 1 booked (tech-2), 1 waiting skill (tech-3)
+    // V6 WEB-02: one rule per card from the server stage. tech-4 has no stage yet: in the total only, in no card.
     const statButtons = wrapper.findAll('button[title*="Nhấn để lọc hồ sơ"]');
     expect(statButtons.length).toBe(3);
-    expect(statButtons[0].text()).toContain('2'); // Chờ đặt lịch
+    expect(statButtons[0].text()).toContain('1'); // Chờ đặt lịch (tech-1)
     expect(statButtons[1].text()).toContain('1'); // Đã đặt lịch
     expect(statButtons[2].text()).toContain('1'); // Chờ duyệt kỹ năng
+  });
+
+  it('V6 WEB-02: each card opens exactly the rows its number counts, also above one page', async () => {
+    const many = [
+      ...Array.from({ length: 13 }, (_, i) => ({ ...sampleRows[2], technicianId: `skill-${i}` })),
+      ...Array.from({ length: 4 }, (_, i) => ({ ...sampleRows[1], technicianId: `booked-${i}` })),
+      { ...sampleRows[3] },
+    ];
+    listReviews.mockResolvedValue(many);
+    const wrapper = mount(AdminProfileReviewsPage, { global: { stubs: { teleport: true }, provide: { 'Symbol(router)': { push: vi.fn() } } } });
+    await flushPromises();
+    const cards = () => wrapper.findAll('button[title*="Nhấn để lọc hồ sơ"]');
+    expect(cards()[2].text()).toContain('13');
+    await cards()[2].trigger('click');
+    await flushPromises();
+    // 13 rows: one full page of 10 and the pager says 13 in all.
+    expect(wrapper.findAll('tbody tr')).toHaveLength(10);
+    expect(wrapper.text()).toMatch(/13/);
+    expect(wrapper.text()).not.toContain('booked-0');
+    expect(cards()[1].text()).toContain('4');
+    expect(cards()[0].text()).toContain('0'); // no row is at visit_required; the stage-less one is not "Chờ đặt lịch"
+  });
+
+  it('V6 WEB-02: a failed list never shows 0 in the cards', async () => {
+    listReviews.mockRejectedValue(new Error('mất kết nối'));
+    const wrapper = mount(AdminProfileReviewsPage, { global: { stubs: { teleport: true }, provide: { 'Symbol(router)': { push: vi.fn() } } } });
+    await flushPromises();
+    for (const card of wrapper.findAll('button[title*="Nhấn để lọc hồ sơ"]')) {
+      expect(card.text()).toContain('Chưa tải được');
+      expect(card.text()).not.toMatch(/\b0\b/);
+    }
   });
 
   it('fixes loading bug: only clicked profile shows spinner, others remain active', async () => {
@@ -530,6 +561,10 @@ describe('AdminProfileReviewsPage UI & Bug Fixes', () => {
     await flushPromises();
     expect(wrapper.text()).toContain('Đang hiển thị tối đa 200 hồ sơ.');
     expect(wrapper.text()).toContain('trên 200 hồ sơ');
+    // V6 WEB-02: no trusted number above the cap: each group says so instead of a low count.
+    const statButtons = wrapper.findAll('button[title*="Nhấn để lọc hồ sơ"]');
+    for (const button of statButtons) expect(button.text()).toContain('Chưa tải được');
+    expect(wrapper.text()).toContain('200+');
   });
 
   it('passes a masked identity number to the technician verification drawer', async () => {

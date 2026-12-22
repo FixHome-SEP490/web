@@ -46,6 +46,7 @@ import ProfileSkillGroups from '../../../components/console/ProfileSkillGroups.v
 import StaffSupplementalEvidencePanel from '../../../components/console/StaffSupplementalEvidencePanel.vue';
 import { useCanDecideReview } from '../../../composables/useCanDecideReview';
 import { useAuthStore } from '../../../stores/auth';
+import { useQueryChoice } from '../../../composables/useQueryState';
 import { getHttpStatus, type StaffKycRequestScope } from '../../../api/client';
 
 const router = useRouter();
@@ -63,34 +64,36 @@ const error = ref('');
 const successMessage = ref('');
 const busy = ref(false);
 
-// Stats cards counters computed across all actual data rows
-const stats = computed(() => {
-  let waitingBooking = 0;
-  let booked = 0;
-  let waitingSkillApproval = 0;
-
-  for (const r of rows.value) {
-    if (r.stage === 'profile_review' || r.visit?.status === 'attended') {
-      waitingSkillApproval++;
-    } else if (r.stage === 'visit_scheduled' || r.visit?.status === 'scheduled') {
-      booked++;
-    } else {
-      waitingBooking++;
-    }
-  }
-
-  return {
-    waitingBooking,
-    booked,
-    waitingSkillApproval,
-  };
-});
+/**
+ * V6 WEB-02: one rule for each card, from the stage the server derived (never guessed from the visit). The count, the
+ * filter a card applies and the "chờ duyệt" badge (server: stage profile_review) all use it. Other stages count
+ * only in the total.
+ */
+type ReviewCard = 'WAITING_BOOKING' | 'BOOKED' | 'WAITING_SKILL';
+const CARD_STAGE: Record<ReviewCard, ReviewStage> = {
+  WAITING_BOOKING: 'visit_required',
+  BOOKED: 'visit_scheduled',
+  WAITING_SKILL: 'profile_review',
+};
+const inCard = (row: ProfileReviewRow, card: ReviewCard) => row.stage === CARD_STAGE[card];
+/** Counts are trusted only for a complete list: a failed read or a list at the cap says so instead of a low number. */
+const countsTrusted = computed(() => !loading.value && !loadError.value && !isListCapped.value);
+const COUNT_UNAVAILABLE = 'Chưa tải được';
+const cardCount = (card: ReviewCard) =>
+  countsTrusted.value ? rows.value.filter((row) => inCard(row, card)).length : COUNT_UNAVAILABLE;
+const stats = computed(() => ({
+  total: loadError.value ? COUNT_UNAVAILABLE : isListCapped.value ? `${PROFILE_REVIEW_LIST_LIMIT}+` : rows.value.length,
+  waitingBooking: cardCount('WAITING_BOOKING'),
+  booked: cardCount('BOOKED'),
+  waitingSkillApproval: cardCount('WAITING_SKILL'),
+}));
 
 // Search and filters
 const searchQuery = ref('');
 const stageFilter = ref<'ALL' | ReviewStage>('ALL');
 const appointmentFilter = ref<'ALL' | 'HAS_VISIT' | 'NO_VISIT'>('ALL');
-const activeCardFilter = ref<'ALL' | 'WAITING_BOOKING' | 'BOOKED' | 'WAITING_SKILL'>('ALL');
+// The card is kept in the address (?card=), so a counter link opens the same rule and Back keeps it.
+const activeCardFilter = useQueryChoice<'ALL' | ReviewCard>('card', ['ALL', 'WAITING_BOOKING', 'BOOKED', 'WAITING_SKILL'], 'ALL');
 
 const hasFilters = computed(
   () =>
@@ -114,17 +117,10 @@ const filterByCard = (type: 'ALL' | 'WAITING_BOOKING' | 'BOOKED' | 'WAITING_SKIL
     stageFilter.value = 'ALL';
     appointmentFilter.value = 'ALL';
   } else {
+    // A card is its own rule: the dropdowns are cleared so the rows match the card's number exactly.
     activeCardFilter.value = type;
-    if (type === 'WAITING_BOOKING') {
-      stageFilter.value = 'ALL';
-      appointmentFilter.value = 'NO_VISIT';
-    } else if (type === 'BOOKED') {
-      stageFilter.value = 'ALL';
-      appointmentFilter.value = 'HAS_VISIT';
-    } else if (type === 'WAITING_SKILL') {
-      stageFilter.value = 'profile_review';
-      appointmentFilter.value = 'ALL';
-    }
+    stageFilter.value = 'ALL';
+    appointmentFilter.value = 'ALL';
   }
   page.value = 1;
 };
@@ -132,17 +128,8 @@ const filterByCard = (type: 'ALL' | 'WAITING_BOOKING' | 'BOOKED' | 'WAITING_SKIL
 const filteredRows = computed(() => {
   const q = searchQuery.value.trim().toLowerCase();
   return rows.value.filter((r) => {
-    // Card active filter
-    if (activeCardFilter.value === 'WAITING_BOOKING') {
-      const isWaiting = r.stage === 'visit_required' || (!r.visit && r.stage !== 'profile_review' && r.stage !== 'visit_scheduled');
-      if (!isWaiting) return false;
-    } else if (activeCardFilter.value === 'BOOKED') {
-      const isBooked = r.stage === 'visit_scheduled' || Boolean(r.visit && r.visit.status === 'scheduled');
-      if (!isBooked) return false;
-    } else if (activeCardFilter.value === 'WAITING_SKILL') {
-      const isWaitingSkill = r.stage === 'profile_review' || Boolean(r.visit && r.visit.status === 'attended');
-      if (!isWaitingSkill) return false;
-    }
+    // Card active filter: the same rule as its count.
+    if (activeCardFilter.value !== 'ALL' && !inCard(r, activeCardFilter.value)) return false;
 
     // Dropdown Stage filter
     if (stageFilter.value !== 'ALL' && r.stage !== stageFilter.value) return false;
@@ -168,17 +155,9 @@ const paginatedRows = computed(() => {
   return filteredRows.value.slice(start, start + pageSize.value);
 });
 
-const matchesCardPreset = (card: typeof activeCardFilter.value) => {
-  if (card === 'WAITING_BOOKING') return stageFilter.value === 'ALL' && appointmentFilter.value === 'NO_VISIT';
-  if (card === 'BOOKED') return stageFilter.value === 'ALL' && appointmentFilter.value === 'HAS_VISIT';
-  if (card === 'WAITING_SKILL') return stageFilter.value === 'profile_review' && appointmentFilter.value === 'ALL';
-  return stageFilter.value === 'ALL' && appointmentFilter.value === 'ALL';
-};
-
-watch([stageFilter, appointmentFilter], () => {
-  if (activeCardFilter.value !== 'ALL' && !matchesCardPreset(activeCardFilter.value)) {
-    activeCardFilter.value = 'ALL';
-  }
+// Choosing a dropdown leaves the card: what is shown is then the dropdowns' rule, and no card claims its number.
+watch([stageFilter, appointmentFilter], ([stage, appointment]) => {
+  if (activeCardFilter.value !== 'ALL' && (stage !== 'ALL' || appointment !== 'ALL')) activeCardFilter.value = 'ALL';
   page.value = 1;
 });
 
@@ -255,15 +234,16 @@ const getStageDotTone = (stage: ReviewStage | null) => {
   return 'bg-amber-500';
 };
 
+// V6: the row says the same group as the cards (stage only), so a row never reads as a group it is not counted in.
 const getProfileStatusBadge = (row: ProfileReviewRow) => {
-  if (row.stage === 'profile_review' || row.visit?.status === 'attended') {
+  if (row.stage === 'profile_review') {
     return {
       label: 'Chờ duyệt kỹ năng',
       tone: 'blue' as const,
       icon: Award,
     };
   }
-  if (row.stage === 'visit_scheduled' || row.visit?.status === 'scheduled') {
+  if (row.stage === 'visit_scheduled') {
     return {
       label: 'Đã xác nhận lịch',
       tone: 'emerald' as const,
@@ -292,7 +272,7 @@ const getProfileStatusBadge = (row: ProfileReviewRow) => {
     };
   }
   return {
-    label: 'Chờ đặt lịch',
+    label: row.stage === 'visit_required' ? 'Chờ đặt lịch' : reviewStageLabel(row.stage),
     tone: 'amber' as const,
     icon: ShieldAlert,
   };
@@ -664,10 +644,14 @@ const act = async (
     // A canceled or superseded request never closes, reloads or notifies the drawer that replaced it.
     if (!isCurrentReviewAction(context)) return false;
     if (options.closeOnSuccess) closeDetail();
-    await refreshDetail();
+    else await openDetail(context.technicianId);
+    // V6 WEB-01: the drawer generation after the reload. Opening another dossier or closing the drawer while the list
+    // reloads moves it on, and then this result is never shown, neither in that dossier nor on the list.
+    const settled = latestDetailRequestId;
+    await load();
     // The reload intentionally aborts the old signal, so only the staff session and target are checked again.
-    if (!isSameReviewStaff(context)) return false;
-    if (detail.value && detail.value.technicianId !== context.technicianId) return false;
+    if (!isSameReviewStaff(context) || latestDetailRequestId !== settled) return false;
+    if (options.closeOnSuccess ? detail.value !== null : detail.value?.technicianId !== context.technicianId) return false;
     successMessage.value = success;
     return true;
   } catch (reason) {
@@ -917,7 +901,7 @@ const confirmReject = async () => {
         :active="activeCardFilter === 'ALL' && stageFilter === 'ALL' && appointmentFilter === 'ALL'"
         :loading="loading"
         label="Tổng hồ sơ"
-        :value="rows.length"
+        :value="stats.total"
         sublabel="Hồ sơ đang theo dõi"
         :icon="FileText"
         tone="brand"
@@ -936,7 +920,11 @@ const confirmReject = async () => {
         tone="warning"
         title="Nhấn để lọc hồ sơ chờ đặt lịch"
         @click="filterByCard('WAITING_BOOKING')"
-      />
+      >
+        <template v-if="typeof stats.waitingBooking === 'string'" #default>
+          <span class="font-sans text-base font-semibold tracking-normal text-ink-600" data-testid="profile-count-unavailable">{{ stats.waitingBooking }}</span>
+        </template>
+      </ConsoleStatCard>
 
       <ConsoleStatCard
         interactive
@@ -949,7 +937,11 @@ const confirmReject = async () => {
         tone="success"
         title="Nhấn để lọc hồ sơ đã đặt lịch"
         @click="filterByCard('BOOKED')"
-      />
+      >
+        <template v-if="typeof stats.booked === 'string'" #default>
+          <span class="font-sans text-base font-semibold tracking-normal text-ink-600" data-testid="profile-count-unavailable">{{ stats.booked }}</span>
+        </template>
+      </ConsoleStatCard>
 
       <ConsoleStatCard
         interactive
@@ -962,11 +954,15 @@ const confirmReject = async () => {
         tone="brand"
         title="Nhấn để lọc hồ sơ chờ duyệt kỹ năng"
         @click="filterByCard('WAITING_SKILL')"
-      />
+      >
+        <template v-if="typeof stats.waitingSkillApproval === 'string'" #default>
+          <span class="font-sans text-base font-semibold tracking-normal text-ink-600" data-testid="profile-count-unavailable">{{ stats.waitingSkillApproval }}</span>
+        </template>
+      </ConsoleStatCard>
     </div>
 
     <p v-if="isListCapped" role="status" class="rounded-xl border border-warning-200 bg-warning-50 px-4 py-3 text-sm text-warning-800">
-      Đang hiển thị tối đa 200 hồ sơ. Số liệu thống kê phản ánh danh sách đã tải và có thể còn hồ sơ khác.
+      Đang hiển thị tối đa 200 hồ sơ. Có thể còn hồ sơ khác nên chưa đếm được từng nhóm; dùng tìm kiếm để tìm đúng hồ sơ.
     </p>
 
     <!-- Thanh tìm kiếm và bộ lọc: cùng 1 hàng, cân đối, bố trí hiện đại -->
