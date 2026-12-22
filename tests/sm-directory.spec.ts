@@ -28,9 +28,10 @@ vi.mock('../src/api/sm-directory.api', () => ({
 }));
 
 const cooperationList = vi.hoisted(() => vi.fn());
+const cooperationDetail = vi.hoisted(() => vi.fn());
 vi.mock('../src/api/technician-cooperation.api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/api/technician-cooperation.api')>()),
-  technicianCooperationApi: { list: cooperationList, detail: vi.fn(), decide: vi.fn() },
+  technicianCooperationApi: { list: cooperationList, detail: cooperationDetail, decide: vi.fn() },
 }));
 import SmTechnicianDirectoryPage from '../src/pages/console/SmTechnicianDirectoryPage.vue';
 import SmCustomerDirectoryPage from '../src/pages/console/SmCustomerDirectoryPage.vue';
@@ -1098,6 +1099,42 @@ describe('V3 C05 directory cooperation tab', () => {
     await wrapper.get('[data-testid="directory-tab-list"]').trigger('click');
     await flushPromises();
     expect(wrapper.find('[data-testid="technician-row-t1"]').exists()).toBe(true);
+    wrapper.unmount();
+  });
+  // V5: the "Xin quay lại" row on Trang chủ names the technician, the exit and the request.
+  const linkedDetail = (requestId: string) => ({
+    technicianId: 't9', fullName: 'Trần Bình', state: 'EXITED', version: 4, currentEpisodeId: 'e-1', currentObligations: null,
+    episodes: [{
+      episodeId: 'e-1', receiptNo: 'R-1', confirmedAt: '2026-12-01T00:00:00.000Z', reasonCode: 'PERSONAL', reasonText: null, policyVersion: 'v1',
+      obligationsAtConfirm: null, obligationsClearedAt: null, endedAt: null, reserve: null,
+      returnRequests: [{ id: requestId, episodeId: 'e-1', status: 'REQUESTED', reason: 'Muốn làm lại', publicNote: null, internalNote: null,
+        decidedBy: null, createdAt: '2026-12-20T00:00:00.000Z', decidedAt: null, version: 1 }],
+    }],
+  });
+  async function mountLinked(url: string) {
+    const { createRouter, createMemoryHistory } = await import('vue-router');
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/console/directory/technicians', component: SmTechnicianDirectoryPage }] });
+    await router.push(url);
+    await router.isReady();
+    const wrapper = mount(SmTechnicianDirectoryPage, { global: { plugins: [router], stubs: { Teleport: true } } });
+    await flushPromises();
+    return { wrapper, router };
+  }
+
+  it('V5: a link with ctech opens that technician even off this page; a request that moved on is said, never decided blindly', async () => {
+    signIn('sm-a', ['user:read_all', 'technician_cooperation:read']);
+    cooperationDetail.mockResolvedValue(linkedDetail('r-1'));
+    let { wrapper, router } = await mountLinked('/console/directory/technicians?tab=cooperation&cstate=EXITED&creturn=REQUESTED&ctech=t9&cepisode=e-1&creq=r-1');
+    expect(cooperationDetail).toHaveBeenCalledWith('t9', expect.anything());
+    expect(wrapper.find('[data-testid="cooperation-drawer"]').exists()).toBe(true);
+    expect(wrapper.get('[data-testid="cooperation-drawer"]').text()).toContain('Trần Bình');
+    expect(wrapper.find('[data-testid="cooperation-notice"]').exists()).toBe(false);
+    wrapper.unmount();
+
+    cooperationDetail.mockResolvedValue(linkedDetail('r-2'));
+    ({ wrapper, router } = await mountLinked('/console/directory/technicians?tab=cooperation&ctech=t9&cepisode=e-1&creq=r-1'));
+    expect(wrapper.get('[data-testid="cooperation-notice"]').text()).toContain('Yêu cầu trong liên kết đã thay đổi');
+    expect(router.currentRoute.value.query).toMatchObject({ ctech: 't9', creq: 'r-1' });
     wrapper.unmount();
   });
 });

@@ -413,7 +413,8 @@ const nextStep = computed<NextStep | null>(() => {
     case 'CONTACT_CUSTOMER':
       return current.caseType === 'technician_delay' ? { kind: 'status', text: 'Đang xử lý' }
         : { kind: 'contact', channel: 'customer', label: 'Nhắn khách hàng' };
-    case 'CONTACT_AFTER_DECLINE': return { kind: 'contact', channel: 'customer', label: 'Gọi lại cho khách' };
+    // It moves focus to the chat: the label says "Nhắn", never "Gọi lại" (that word is kept for logged callbacks).
+    case 'CONTACT_AFTER_DECLINE': return { kind: 'contact', channel: 'customer', label: 'Nhắn khách' };
     case 'CHECK_REPLACEMENT':
       return advice.canProposeRebook
         ? { kind: 'link', label: 'Đề xuất đặt lại cho khách', hash: 'case-rebook' }
@@ -425,8 +426,10 @@ const nextStep = computed<NextStep | null>(() => {
       return advice.canCloseRebook ? { kind: 'link', label: 'Xác nhận và đóng hồ sơ', hash: 'case-rebook' }
         : { kind: 'status', text: 'Đang chờ khách chọn lịch hoặc kỹ thuật viên nhận' };
     case 'ADMIN_RESPONDED':
+      // V5: "chốt" only when the server says this SM may close after the admin's answer.
+      if (advice.canCloseAfterAdmin) return { kind: 'link', label: 'Chốt và báo kết quả', hash: 'case-resolve' };
       return advice.canCloseRebook ? { kind: 'link', label: 'Xác nhận và đóng hồ sơ', hash: 'case-rebook' }
-        : { kind: 'link', label: 'Xem trả lời và chốt hồ sơ', hash: null };
+        : { kind: 'link', label: 'Xem kết quả', hash: null };
     default: return { kind: 'status', text: 'Chỉ xem' };
   }
 });

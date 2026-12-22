@@ -87,6 +87,12 @@ const search = useQueryState<string>('cq', raw => (raw ?? '').slice(0, SEARCH_MA
 const stateFilter = useQueryChoice<CooperationState | ''>('cstate', ['', 'EXITED', 'RETURNED'], '');
 const returnFilter = useQueryChoice<ReturnStatus | ''>('creturn', ['', 'NONE', 'REQUESTED', 'NEEDS_INFO', 'APPROVED', 'REJECTED'], '');
 const page = useQueryPage('cpage');
+// V5: "Việc cần làm" opens one technician's request (?ctech=&cepisode=&creq=). Ids only, never names or phones.
+const LINK_ID = /^[A-Za-z0-9_-]{1,64}$/;
+const linkId = (raw: string | null | undefined) => (raw && LINK_ID.test(raw) ? raw : '');
+const linkedTechnician = useQueryState<string>('ctech', linkId, value => value || undefined);
+const linkedEpisode = useQueryState<string>('cepisode', linkId, value => value || undefined);
+const linkedRequest = useQueryState<string>('creq', linkId, value => value || undefined);
 const pageSize = 20;
 
 const rows = ref<CooperationListRow[]>([]);
@@ -151,6 +157,7 @@ async function loadDetail(technicianId: string) {
     const value = await technicianCooperationApi.detail(technicianId, { signal: controller.signal });
     if (run !== detailGeneration || value.technicianId !== technicianId) return;
     detail.value = value;
+    checkLinkedRequest(value);
   } catch (reason) {
     if (run !== detailGeneration) return;
     detail.value = null;
@@ -169,7 +176,36 @@ function openDetail(row: CooperationListRow) {
   void loadDetail(row.technicianId);
 }
 
+/**
+ * Opened from a link: the server's current episode and open request must be the ones the link named. If they moved
+ * on (decided, a newer request, another exit), say so; the drawer shows the fresh state and decides only on it.
+ */
+function checkLinkedRequest(value: CooperationDetail) {
+  if (!linkedTechnician.value || linkedTechnician.value !== value.technicianId) return;
+  if (selected.value && !selected.value.fullName && value.fullName) selected.value = { ...selected.value, fullName: value.fullName };
+  const episodeMoved = !!linkedEpisode.value && value.currentEpisodeId !== linkedEpisode.value;
+  const requestMoved = !!linkedRequest.value && openRequest.value?.id !== linkedRequest.value;
+  if (episodeMoved || requestMoved) {
+    notice.value = { kind: 'warning', text: 'Yêu cầu trong liên kết đã thay đổi hoặc đã được xử lý. Đang hiển thị trạng thái mới nhất.' };
+  }
+}
+
+function openLinked() {
+  const technicianId = linkedTechnician.value;
+  if (!technicianId || selected.value?.technicianId === technicianId) return;
+  const row = rows.value.find(item => item.technicianId === technicianId);
+  // The drawer needs only the id and a name; the name comes with the detail when the row is on another page.
+  selected.value = row ?? ({ technicianId, fullName: '' } as CooperationListRow);
+  detail.value = null;
+  notice.value = null;
+  resetDecision();
+  void loadDetail(technicianId);
+}
+
 function closeDrawer() {
+  linkedTechnician.value = '';
+  linkedEpisode.value = '';
+  linkedRequest.value = '';
   ++detailGeneration;
   detailController?.abort();
   selected.value = null;
@@ -276,7 +312,11 @@ async function submitDecision() {
 }
 
 // ── Lifecycle ─────────────────────────────────────────────────────────────
-onMounted(() => { void loadList(); });
+onMounted(() => {
+  void loadList();
+  if (canRead.value) openLinked();
+});
+watch(linkedTechnician, () => { if (canRead.value) openLinked(); });
 watch(principal, () => { closeDrawer(); page.value = 1; void loadList(); });
 watch([search, stateFilter, returnFilter], () => {
   if (page.value !== 1) page.value = 1;

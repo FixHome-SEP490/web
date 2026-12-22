@@ -129,7 +129,7 @@ describe('W1 · landing', () => {
       },
       items: [
         { kind: 'SUPPORT_CASE', refs: { caseId: 'case-1' }, label: 'Hỗ trợ · FH-3012', reason: 'Chưa có người phụ trách', dueAt: '2020-01-01T00:00:00.000Z', updatedAt: null },
-        { kind: 'RETURN_REQUEST', refs: { technicianId: 't-1', returnRequestId: 'r-1' }, label: 'Xin quay lại · KTV', reason: 'Xin hợp tác lại', dueAt: null, updatedAt: null },
+        { kind: 'RETURN_REQUEST', refs: { technicianId: 't-1', episodeId: 'e-1', returnRequestId: 'r-1' }, label: 'Xin quay lại · KTV', reason: 'Xin hợp tác lại', dueAt: null, updatedAt: null },
       ],
       generatedAt: null,
     }));
@@ -144,7 +144,7 @@ describe('W1 · landing', () => {
     expect(wrapper.find('[data-testid="sm-work-counter-pendingReturns"]').exists()).toBe(false);
     expect(wrapper.get('[data-testid="sm-work-counter-unreadThreads"]').attributes('href')).toBe('/console/support?tab=inbox&iunread=1');
     const links = wrapper.findAll('[data-testid="sm-work-item-open"]').map((link) => link.attributes('href'));
-    expect(links).toEqual(['/console/support/case-1', '/console/directory/technicians?tab=cooperation&cstate=EXITED&creturn=REQUESTED']);
+    expect(links).toEqual(['/console/support/case-1', '/console/directory/technicians?tab=cooperation&cstate=EXITED&creturn=REQUESTED&ctech=t-1&cepisode=e-1&creq=r-1']);
     expect(wrapper.find('[data-testid="sm-work-overdue"]').exists()).toBe(true);
     expect(wrapper.find('[data-testid="sm-work-find-order"]').exists()).toBe(true);
     // Reading the summary never writes anything.
@@ -393,6 +393,31 @@ describe('W2/W3 · inbox thread', () => {
     expect(next.attributes('href')).toContain('#case-resolve');
   });
 
+  it('V5: after the Admin answers, "Chốt" shows only when the server allows it; after a decline the button says "Nhắn khách"', async () => {
+    signIn(UserRole.SERVICE_MANAGER);
+    const owned = caseDetail({ status: 'in_review', assignedManagerId: 'sm-1', workflowVersion: 3 });
+    const cases: Array<[Record<string, unknown>, string, string | null]> = [
+      [{ nextAction: 'ADMIN_RESPONDED', canCloseAfterAdmin: true }, 'Chốt và báo kết quả', '#case-resolve'],
+      [{ nextAction: 'ADMIN_RESPONDED', canCloseAfterAdmin: false }, 'Xem kết quả', null],
+    ];
+    for (const [over, label, hash] of cases) {
+      routeGets([row()], () => owned, (d) => adviceFor(d, over));
+      const { wrapper } = await mountInbox('/console/support?tab=inbox&icase=case-1&ichannel=customer');
+      const next = wrapper.get('[data-testid="inbox-next-step"]');
+      expect(next.text()).toBe(label);
+      if (hash) expect(next.attributes('href')).toContain(hash);
+      else expect(next.attributes('href')).not.toContain('#');
+      expect(wrapper.text()).not.toContain('Xem trả lời và chốt hồ sơ');
+      wrapper.unmount();
+    }
+    routeGets([row()], () => owned, (d) => adviceFor(d, { nextAction: 'CONTACT_AFTER_DECLINE' }));
+    const { wrapper } = await mountInbox('/console/support?tab=inbox&icase=case-1&ichannel=customer');
+    expect(wrapper.get('[data-testid="inbox-next-contact"]').text()).toBe('Nhắn khách');
+    expect(wrapper.text()).not.toContain('Gọi lại cho khách');
+    expect(apiClientMock.post).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
   it('a 409 on claim reads the case again, explains, and never claims a second time by itself', async () => {
     signIn(UserRole.SERVICE_MANAGER);
     let reads = 0;
@@ -595,10 +620,10 @@ describe('W2/W3 · inbox thread', () => {
 });
 
 describe('W3 · phone lookup', () => {
-  async function mountLookup() {
+  async function mountLookup(filter: Record<string, unknown> = { status: 'en_route' }) {
     const router = makeRouter('/console/orders', OrderPhoneLookup);
     await router.push('/console/orders?smode=phone');
-    const wrapper = mount(OrderPhoneLookup, { props: { filter: { status: 'en_route' } }, global: { plugins: [router] } });
+    const wrapper = mount(OrderPhoneLookup, { props: { filter }, global: { plugins: [router] } });
     await flushPromises();
     return { wrapper, router };
   }
@@ -698,6 +723,54 @@ describe('W3 · phone lookup', () => {
     expect((wrapper.get('[data-testid="phone-lookup-input"]').element as HTMLInputElement).value).toBe('0902222222');
     expect(apiClientMock.post).toHaveBeenLastCalledWith('/service-orders/board/phone-lookup', expect.objectContaining({ phone: '0902222222' }), expect.anything());
     expect(wrapper.get('[data-testid="phone-lookup-row"]').text()).toContain('FH-B');
+  });
+
+  it('V5: while another page or filter loads, the rows on screen cannot be opened; a late answer for them is dropped', async () => {
+    signIn(UserRole.SERVICE_MANAGER);
+    const pending: Array<(value: unknown) => void> = [];
+    apiClientMock.post.mockResolvedValueOnce(envelope([lookupRow('order-a', 'FH-A')], { total: 45, page: 1, pageSize: 20 }));
+    const { wrapper } = await mountLookup();
+    await wrapper.get('[data-testid="phone-lookup-input"]').setValue('0901112233');
+    await wrapper.get('form').trigger('submit');
+    await flushPromises();
+    expect(wrapper.findAll('[data-testid="phone-lookup-open"]')).toHaveLength(1);
+    apiClientMock.post.mockImplementation(() => new Promise((resolve) => { pending.push(resolve); }));
+    // Page 2 is loading: page 1's rows stay visible but dimmed and inert, without "Mở đơn" or paging.
+    await wrapper.findComponent({ name: 'ConsolePagination' }).vm.$emit('update:page', 2);
+    await flushPromises();
+    expect(wrapper.find('[data-testid="phone-lookup-refreshing"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="phone-lookup-open"]').exists()).toBe(false);
+    expect(wrapper.findComponent({ name: 'ConsolePagination' }).exists()).toBe(false);
+    // The filters change before page 2 answers: page 2's answer is for an old key and never shows.
+    await wrapper.setProps({ filter: { status: 'completed' } });
+    await flushPromises();
+    pending[0](envelope([lookupRow('order-p2', 'FH-P2')], { total: 45, page: 2, pageSize: 20 }));
+    await flushPromises();
+    expect(wrapper.text()).not.toContain('FH-P2');
+    expect(wrapper.find('[data-testid="phone-lookup-open"]').exists()).toBe(false);
+    pending[1](envelope([lookupRow('order-c', 'FH-C')], { total: 1, page: 1, pageSize: 20 }));
+    await flushPromises();
+    expect(wrapper.find('[data-testid="phone-lookup-refreshing"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="phone-lookup-open"]').attributes('href')).toBe('/console/orders/order-c');
+    wrapper.unmount();
+  });
+
+  it('V5: Back restores the page only under the filters it was read with', async () => {
+    signIn(UserRole.SERVICE_MANAGER);
+    apiClientMock.post.mockResolvedValue(envelope([lookupRow('order-a', 'FH-A')], { total: 45, page: 1, pageSize: 20 }));
+    let { wrapper } = await mountLookup();
+    await wrapper.get('[data-testid="phone-lookup-input"]').setValue('0901112233');
+    await wrapper.get('form').trigger('submit');
+    await flushPromises();
+    await wrapper.findComponent({ name: 'ConsolePagination' }).vm.$emit('update:page', 2);
+    await flushPromises();
+    wrapper.unmount();
+    ({ wrapper } = await mountLookup());
+    expect(apiClientMock.post).toHaveBeenLastCalledWith('/service-orders/board/phone-lookup', expect.objectContaining({ page: 2, status: 'en_route' }), expect.anything());
+    wrapper.unmount();
+    ({ wrapper } = await mountLookup({ status: 'completed' }));
+    expect(apiClientMock.post).toHaveBeenLastCalledWith('/service-orders/board/phone-lookup', expect.objectContaining({ page: 1, status: 'completed' }), expect.anything());
+    wrapper.unmount();
   });
 
   it('V4b: another account starts empty and never sees the previous number', async () => {
