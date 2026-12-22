@@ -13,6 +13,11 @@ export type ReviewStage =
   | 'identity_rejected'
   | 'profile_rejected';
 
+/** V6: whole-queue counts; a stage left out of `stages` is 0. */
+export type ProfileReviewSummary =
+  | { state: 'ok'; total: number; stages: Partial<Record<ReviewStage, number>> }
+  | { state: 'unavailable' };
+
 /** How the current review attempt is verified: online, or after a meeting at the office. Unknown/absent keeps the legacy visit workflow. */
 export type ReviewMode = 'online' | 'in_person';
 
@@ -185,8 +190,27 @@ export const adminOfficeVisitsApi = {
     await apiClient.post(`/admin/technician-office-visits/technicians/${technicianId}/reset`);
   },
 
-  async listReviews(): Promise<ProfileReviewRow[]> {
-    return unwrap((await apiClient.get<Wrapped<ProfileReviewRow[]>>('/admin/technician-profile-reviews')).data);
+  /** Without a stage: the first 200 of the queue. V6: with a stage, the server pages the whole queue for that stage (≤200). */
+  async listReviews(query: { stage?: ReviewStage } = {}): Promise<ProfileReviewRow[]> {
+    const config = query.stage ? { params: { stage: query.stage } } : undefined;
+    return unwrap((await apiClient.get<Wrapped<ProfileReviewRow[]>>('/admin/technician-profile-reviews', config)).data);
+  },
+  /** V6: counts over the whole queue, by the same stage as each row. `unavailable` (too large to count) is never 0. */
+  async reviewSummary(): Promise<ProfileReviewSummary> {
+    const raw = unwrap((await apiClient.get<Wrapped<unknown>>('/admin/technician-profile-reviews/summary')).data) as Record<string, unknown> | null;
+    if (!raw || raw.state !== 'ok') return { state: 'unavailable' };
+    const count = (value: unknown) => (typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : null);
+    const total = count(raw.total);
+    if (total === null) return { state: 'unavailable' };
+    const stages: Partial<Record<ReviewStage, number>> = {};
+    if (raw.stages && typeof raw.stages === 'object') {
+      for (const [key, value] of Object.entries(raw.stages as Record<string, unknown>)) {
+        const n = count(value);
+        if (n === null) return { state: 'unavailable' };
+        stages[key as ReviewStage] = n;
+      }
+    }
+    return { state: 'ok', total, stages };
   },
   async getReview(technicianId: string, scope?: StaffKycRequestScope): Promise<ProfileReviewDetail> {
     return unwrap((await apiClient.get<Wrapped<ProfileReviewDetail>>(

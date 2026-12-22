@@ -14,11 +14,12 @@ function deferred<T>() {
 
 // QA 22/11/2026: sau khi mở lại hồ sơ, khung chi tiết vẫn hiện "Duyệt hồ sơ" dù thợ chưa gặp lại;
 // bấm vào chỉ ra lỗi chung. Nút duyệt chỉ có khi hồ sơ đang ở bước duyệt (đã gặp trực tiếp).
-const { listReviews, getReview, approveReview, setReviewMode, reopenReview, rejectReview } = vi.hoisted(() => ({
+const { listReviews, reviewSummary, getReview, approveReview, setReviewMode, reopenReview, rejectReview } = vi.hoisted(() => ({
+  reviewSummary: vi.fn(() => Promise.resolve({ state: 'unavailable' })),
   listReviews: vi.fn(), getReview: vi.fn(), approveReview: vi.fn(), setReviewMode: vi.fn(), reopenReview: vi.fn(), rejectReview: vi.fn(),
 }));
 vi.mock('../src/api/admin-office-visits.api', () => ({
-  adminOfficeVisitsApi: { listReviews, getReview, approveReview, reopenReview, rejectReview, setReviewMode },
+  adminOfficeVisitsApi: { listReviews, reviewSummary, getReview, approveReview, reopenReview, rejectReview, setReviewMode },
 }));
 vi.mock('../src/api/admin-verifications.api', () => ({ adminVerificationsApi: { getDocumentAccess: vi.fn() } }));
 

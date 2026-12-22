@@ -38,6 +38,7 @@ import { adminVerificationsApi, type TechnicianVerification } from '../../../api
 import {
   adminOfficeVisitsApi,
   type ProfileReviewDetail,
+  type ProfileReviewSummary,
   type ProfileReviewRow,
   type ReviewMode,
   type ReviewStage,
@@ -76,17 +77,33 @@ const CARD_STAGE: Record<ReviewCard, ReviewStage> = {
   WAITING_SKILL: 'profile_review',
 };
 const inCard = (row: ProfileReviewRow, card: ReviewCard) => row.stage === CARD_STAGE[card];
-/** Counts are trusted only for a complete list: a failed read or a list at the cap says so instead of a low number. */
-const countsTrusted = computed(() => !loading.value && !loadError.value && !isListCapped.value);
+/**
+ * V6: the cards count the whole queue from `/summary` (same stage rule as the rows). A failed or `unavailable`
+ * summary reads "Chưa tải được", never 0. The total falls back to the unfiltered list only: its own length, or "200+".
+ */
+const summary = ref<ProfileReviewSummary | 'error' | null>(null);
 const COUNT_UNAVAILABLE = 'Chưa tải được';
-const cardCount = (card: ReviewCard) =>
-  countsTrusted.value ? rows.value.filter((row) => inCard(row, card)).length : COUNT_UNAVAILABLE;
-const stats = computed(() => ({
-  total: loadError.value ? COUNT_UNAVAILABLE : isListCapped.value ? `${PROFILE_REVIEW_LIST_LIMIT}+` : rows.value.length,
-  waitingBooking: cardCount('WAITING_BOOKING'),
-  booked: cardCount('BOOKED'),
-  waitingSkillApproval: cardCount('WAITING_SKILL'),
-}));
+const cardCount = (card: ReviewCard): number | string => {
+  const value = summary.value;
+  if (value === null) return '';
+  return value !== 'error' && value.state === 'ok' ? value.stages[CARD_STAGE[card]] ?? 0 : COUNT_UNAVAILABLE;
+};
+const stats = computed(() => {
+  const value = summary.value;
+  let total: number | string = COUNT_UNAVAILABLE;
+  if (value === null) total = '';
+  else if (value !== 'error' && value.state === 'ok') total = value.total;
+  else if (listStage.value === null && !loadError.value && !loading.value) {
+    total = isListCapped.value ? `${PROFILE_REVIEW_LIST_LIMIT}+` : rows.value.length;
+  }
+  return {
+    total,
+    waitingBooking: cardCount('WAITING_BOOKING'),
+    booked: cardCount('BOOKED'),
+    waitingSkillApproval: cardCount('WAITING_SKILL'),
+  };
+});
+const summaryLoading = computed(() => summary.value === null);
 
 // Search and filters
 const searchQuery = ref('');
@@ -165,18 +182,45 @@ watch(searchQuery, () => {
   page.value = 1;
 });
 
-const load = async () => {
+/** V6: a card or a stage chosen in the dropdown is asked of the server, so the rows cover the whole queue. */
+const requestedStage = computed<ReviewStage | null>(() =>
+  activeCardFilter.value !== 'ALL' ? CARD_STAGE[activeCardFilter.value] : stageFilter.value !== 'ALL' ? stageFilter.value : null);
+/** The stage the rows on screen were read for (null: the unfiltered first 200). */
+const listStage = ref<ReviewStage | null>(null);
+let listRun = 0;
+let summaryRun = 0;
+const loadList = async () => {
+  const own = ++listRun;
+  const stage = requestedStage.value;
   loading.value = true;
   loadError.value = '';
   try {
-    rows.value = (await adminOfficeVisitsApi.listReviews()).slice(0, PROFILE_REVIEW_LIST_LIMIT);
+    const result = await adminOfficeVisitsApi.listReviews(stage ? { stage } : {});
+    if (own !== listRun) return; // a newer filter asked again; this answer is for an old one
+    rows.value = result.slice(0, PROFILE_REVIEW_LIST_LIMIT);
+    listStage.value = stage;
   } catch (reason) {
+    if (own !== listRun) return;
     rows.value = [];
+    listStage.value = stage;
     loadError.value = userFacingError(reason, CONSOLE_LOAD_ERROR);
   } finally {
-    loading.value = false;
+    if (own === listRun) loading.value = false;
   }
 };
+const loadSummary = async () => {
+  const own = ++summaryRun;
+  try {
+    const result = await adminOfficeVisitsApi.reviewSummary();
+    if (own === summaryRun) summary.value = result;
+  } catch {
+    if (own === summaryRun) summary.value = 'error';
+  }
+};
+const load = async () => {
+  await Promise.all([loadList(), loadSummary()]);
+};
+watch(requestedStage, () => { void loadList(); });
 onMounted(() => {
   void load();
   // V4b W2: "Việc cần làm" opens the exact profile (?technicianId=). A read only; the server checks access again.
@@ -899,7 +943,7 @@ const confirmReject = async () => {
       <ConsoleStatCard
         interactive
         :active="activeCardFilter === 'ALL' && stageFilter === 'ALL' && appointmentFilter === 'ALL'"
-        :loading="loading"
+        :loading="summaryLoading"
         label="Tổng hồ sơ"
         :value="stats.total"
         sublabel="Hồ sơ đang theo dõi"
@@ -912,7 +956,7 @@ const confirmReject = async () => {
       <ConsoleStatCard
         interactive
         :active="activeCardFilter === 'WAITING_BOOKING'"
-        :loading="loading"
+        :loading="summaryLoading"
         label="Chờ đặt lịch"
         :value="stats.waitingBooking"
         sublabel="Chưa xếp lịch trụ sở"
@@ -929,7 +973,7 @@ const confirmReject = async () => {
       <ConsoleStatCard
         interactive
         :active="activeCardFilter === 'BOOKED'"
-        :loading="loading"
+        :loading="summaryLoading"
         label="Đã đặt lịch"
         :value="stats.booked"
         sublabel="Có lịch hẹn trụ sở"
@@ -946,7 +990,7 @@ const confirmReject = async () => {
       <ConsoleStatCard
         interactive
         :active="activeCardFilter === 'WAITING_SKILL'"
-        :loading="loading"
+        :loading="summaryLoading"
         label="Chờ duyệt kỹ năng"
         :value="stats.waitingSkillApproval"
         sublabel="Hồ sơ đủ điều kiện duyệt"
@@ -962,7 +1006,8 @@ const confirmReject = async () => {
     </div>
 
     <p v-if="isListCapped" role="status" class="rounded-xl border border-warning-200 bg-warning-50 px-4 py-3 text-sm text-warning-800">
-      Đang hiển thị tối đa 200 hồ sơ. Có thể còn hồ sơ khác nên chưa đếm được từng nhóm; dùng tìm kiếm để tìm đúng hồ sơ.
+      <template v-if="listStage">Đang hiển thị 200 hồ sơ đầu của nhóm này. Dùng tìm kiếm để tìm đúng hồ sơ.</template>
+      <template v-else>Đang hiển thị tối đa 200 hồ sơ. Chọn một nhóm hoặc dùng tìm kiếm để tìm đúng hồ sơ.</template>
     </p>
 
     <!-- Thanh tìm kiếm và bộ lọc: cùng 1 hàng, cân đối, bố trí hiện đại -->

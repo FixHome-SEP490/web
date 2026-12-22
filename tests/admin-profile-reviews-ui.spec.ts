@@ -4,8 +4,9 @@ import { createPinia, setActivePinia } from 'pinia';
 import { flushPromises, mount } from '@vue/test-utils';
 import { useAuthStore } from '../src/stores/auth';
 
-const { listReviews, getReview, approveReview, getVerifications, getVerification, getDocumentAccess, getSkillDocumentAccess, listSupplementalDocuments } = vi.hoisted(() => ({
+const { listReviews, reviewSummary, getReview, approveReview, getVerifications, getVerification, getDocumentAccess, getSkillDocumentAccess, listSupplementalDocuments } = vi.hoisted(() => ({
   listReviews: vi.fn(),
+  reviewSummary: vi.fn(),
   getReview: vi.fn(),
   approveReview: vi.fn(),
   getVerifications: vi.fn(),
@@ -18,6 +19,7 @@ const { listReviews, getReview, approveReview, getVerifications, getVerification
 vi.mock('../src/api/admin-office-visits.api', () => ({
   adminOfficeVisitsApi: {
     listReviews,
+    reviewSummary,
     getReview,
     approveReview,
     reopenReview: vi.fn(),
@@ -117,6 +119,9 @@ function deferred<T>() {
 
 describe('AdminProfileReviewsPage UI & Bug Fixes', () => {
   beforeEach(() => {
+    reviewSummary.mockReset();
+    // V6: whole-queue counts; sampleRows has one row per stage and one without a stage (total only).
+    reviewSummary.mockResolvedValue({ state: 'ok', total: 4, stages: { visit_required: 1, visit_scheduled: 1, profile_review: 1 } });
     setActivePinia(createPinia());
     useAuthStore().setAuth('token', {
       id: 'admin-1',
@@ -159,29 +164,44 @@ describe('AdminProfileReviewsPage UI & Bug Fixes', () => {
     expect(statButtons[2].text()).toContain('1'); // Chờ duyệt kỹ năng
   });
 
-  it('V6 WEB-02: each card opens exactly the rows its number counts, also above one page', async () => {
-    const many = [
-      ...Array.from({ length: 13 }, (_, i) => ({ ...sampleRows[2], technicianId: `skill-${i}` })),
-      ...Array.from({ length: 4 }, (_, i) => ({ ...sampleRows[1], technicianId: `booked-${i}` })),
-      { ...sampleRows[3] },
-    ];
-    listReviews.mockResolvedValue(many);
+  it('V6 WEB-02: the cards count the whole queue from the summary and a card asks the server for its stage', async () => {
+    reviewSummary.mockResolvedValue({ state: 'ok', total: 1250, stages: { profile_review: 340, visit_scheduled: 12 } });
+    listReviews.mockImplementation((query: { stage?: string } = {}) => Promise.resolve(query.stage === 'profile_review'
+      ? Array.from({ length: 200 }, (_, i) => ({ ...sampleRows[2], technicianId: `skill-${i}` }))
+      : sampleRows));
     const wrapper = mount(AdminProfileReviewsPage, { global: { stubs: { teleport: true }, provide: { 'Symbol(router)': { push: vi.fn() } } } });
     await flushPromises();
     const cards = () => wrapper.findAll('button[title*="Nhấn để lọc hồ sơ"]');
-    expect(cards()[2].text()).toContain('13');
+    expect(cards()[0].text()).toContain('0'); // a stage left out of the summary is 0, not "Chưa tải được"
+    expect(cards()[1].text()).toContain('12');
+    expect(cards()[2].text()).toContain('340');
+    expect(wrapper.text()).toContain('1.250');
     await cards()[2].trigger('click');
     await flushPromises();
-    // 13 rows: one full page of 10 and the pager says 13 in all.
+    expect(listReviews).toHaveBeenLastCalledWith({ stage: 'profile_review' });
     expect(wrapper.findAll('tbody tr')).toHaveLength(10);
-    expect(wrapper.text()).toMatch(/13/);
-    expect(wrapper.text()).not.toContain('booked-0');
-    expect(cards()[1].text()).toContain('4');
-    expect(cards()[0].text()).toContain('0'); // no row is at visit_required; the stage-less one is not "Chờ đặt lịch"
+    expect(wrapper.text()).toContain('Đang hiển thị 200 hồ sơ đầu của nhóm này.');
+    expect(cards()[2].text()).toContain('340'); // the number stays the whole-queue count
   });
 
-  it('V6 WEB-02: a failed list never shows 0 in the cards', async () => {
+  it('V6 WEB-02: an answer for the previous card is dropped', async () => {
+    let releaseAll: (value: unknown) => void = () => {};
+    listReviews.mockImplementation((query: { stage?: string } = {}) => (query.stage
+      ? Promise.resolve([{ ...sampleRows[1], technicianId: 'booked-x', fullName: 'Người Đã Hẹn' }])
+      : new Promise((resolve) => { releaseAll = resolve; })));
+    const wrapper = mount(AdminProfileReviewsPage, { global: { stubs: { teleport: true }, provide: { 'Symbol(router)': { push: vi.fn() } } } });
+    await flushPromises();
+    await wrapper.findAll('button[title*="Nhấn để lọc hồ sơ"]')[1].trigger('click');
+    await flushPromises();
+    releaseAll(sampleRows);
+    await flushPromises();
+    expect(wrapper.text()).toContain('Người Đã Hẹn');
+    expect(wrapper.text()).not.toContain('Phạm Văn D');
+  });
+
+  it('V6 WEB-02: a failed summary never shows 0 in the cards or the total', async () => {
     listReviews.mockRejectedValue(new Error('mất kết nối'));
+    reviewSummary.mockRejectedValue(new Error('mất kết nối'));
     const wrapper = mount(AdminProfileReviewsPage, { global: { stubs: { teleport: true }, provide: { 'Symbol(router)': { push: vi.fn() } } } });
     await flushPromises();
     for (const card of wrapper.findAll('button[title*="Nhấn để lọc hồ sơ"]')) {
@@ -555,13 +575,14 @@ describe('AdminProfileReviewsPage UI & Bug Fixes', () => {
     listReviews.mockResolvedValue(Array.from({ length: 205 }, (_, index) => ({
       ...sampleRows[0], technicianId: `tech-${index}`,
     })));
+    reviewSummary.mockResolvedValue({ state: 'unavailable' });
     const wrapper = mount(AdminProfileReviewsPage, {
       global: { stubs: { teleport: true }, provide: { 'Symbol(router)': { push: vi.fn() } } },
     });
     await flushPromises();
     expect(wrapper.text()).toContain('Đang hiển thị tối đa 200 hồ sơ.');
     expect(wrapper.text()).toContain('trên 200 hồ sơ');
-    // V6 WEB-02: no trusted number above the cap: each group says so instead of a low count.
+    // V6 WEB-02: the summary could not count: each group says so instead of a low number; the unfiltered list says 200+.
     const statButtons = wrapper.findAll('button[title*="Nhấn để lọc hồ sơ"]');
     for (const button of statButtons) expect(button.text()).toContain('Chưa tải được');
     expect(wrapper.text()).toContain('200+');
