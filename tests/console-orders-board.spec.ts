@@ -609,6 +609,29 @@ describe('R5-51 Console Orders Server Board Filtering', () => {
   });
 
   describe('5. CSV export reflects actual filtered current page', () => {
+    it('V4b W2: the phone lookup mode never offers or runs the export of the list it hides', async () => {
+      signInStaff();
+      vi.spyOn(dashboardApi, 'getOperational').mockResolvedValue({ ordersByStatus: [], activeOrders: 0, matchingBookings: 0, pendingCancellations: 0 });
+      vi.spyOn(catalogApi, 'getServices').mockResolvedValue({ data: [], meta: { page: 1, limit: 100, total: 0, totalPages: 0 } });
+      vi.spyOn(ordersApi, 'getConsoleOrdersBoardPage').mockResolvedValue({
+        items: [makeOrder('csv-text', { code: 'FH-TEXT-ONLY' })], total: 1, page: 1, pageSize: 20,
+      });
+      const createObjectURL = vi.spyOn(URL, 'createObjectURL').mockImplementation(() => 'blob:mock-csv');
+      const { wrapper, router } = await mountWithRouter('/console/orders');
+      expect(wrapper.find('[data-testid="orders-export"]').exists()).toBe(true);
+      await wrapper.get('[data-testid="orders-search-mode-phone"]').trigger('click');
+      await flushPromises();
+      expect(router.currentRoute.value.query.smode).toBe('phone');
+      expect(wrapper.find('[data-testid="order-phone-lookup"]').exists()).toBe(true);
+      expect(wrapper.find('[data-testid="orders-export"]').exists()).toBe(false);
+      expect(wrapper.findAll('button').some((b) => b.text().includes('Xuất dữ liệu'))).toBe(false);
+      expect(createObjectURL).not.toHaveBeenCalled();
+      // Back to text search: the export of the visible list is as before.
+      await wrapper.get('[data-testid="orders-search-mode-text"]').trigger('click');
+      await flushPromises();
+      expect(wrapper.find('[data-testid="orders-export"]').exists()).toBe(true);
+    });
+
     it('exports only the current filtered server page with UTF-8 BOM, ICT timestamps and catalog service name', async () => {
       vi.useFakeTimers();
       vi.setSystemTime(new Date('2026-12-12T20:00:00Z')); // 2026-12-13 03:00 ICT

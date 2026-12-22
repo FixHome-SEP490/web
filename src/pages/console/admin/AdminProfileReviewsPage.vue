@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
-import { useRouter } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import {
   AlertTriangle,
   Award,
@@ -49,6 +49,7 @@ import { useAuthStore } from '../../../stores/auth';
 import { getHttpStatus, type StaffKycRequestScope } from '../../../api/client';
 
 const router = useRouter();
+const route = useRoute();
 const canDecide = useCanDecideReview();
 const auth = useAuthStore();
 
@@ -197,7 +198,12 @@ const load = async () => {
     loading.value = false;
   }
 };
-onMounted(() => void load());
+onMounted(() => {
+  void load();
+  // V4b W2: "Việc cần làm" opens the exact profile (?technicianId=). A read only; the server checks access again.
+  const linked = route?.query?.technicianId;
+  if (typeof linked === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(linked)) void openDetail(linked);
+});
 
 const stageTone = (stage: ReviewStage | null) =>
   stage === 'profile_review' ? 'PENDING_APPROVAL' : stage === 'visit_blocked' || stage === 'profile_rejected' ? 'REJECTED' : 'PENDING';

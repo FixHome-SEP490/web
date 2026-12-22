@@ -21,6 +21,8 @@ export interface NavItem {
   icon: Component;
   exact?: boolean;
   badge?: string | number | null | (() => string | number | null);
+  /** Spoken name of the badge, e.g. "3 hội thoại chưa đọc". */
+  badgeLabel?: string;
 }
 
 export interface NavGroup {
@@ -284,7 +286,8 @@ const isActive = (item: NavItem) => {
                 v-if="!isCollapsed && getBadge(item)"
                 class="min-w-5 h-5 px-1.5 rounded-full bg-brand-600 text-white text-[11px] font-semibold font-num inline-flex items-center justify-center shrink-0 ml-auto"
               >
-                {{ getBadge(item) }}
+                <span aria-hidden="true">{{ getBadge(item) }}</span>
+                <span v-if="item.badgeLabel" class="sr-only">{{ item.badgeLabel }}</span>
               </span>
             </router-link>
           </div>

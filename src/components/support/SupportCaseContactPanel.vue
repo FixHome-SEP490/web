@@ -18,6 +18,15 @@ const props = defineProps<{
   claiming: boolean;
   /** C04: the case is closed on the page's fresh read; writing stops at once. */
   caseClosed?: boolean;
+  /**
+   * V4 inbox: one row is one (case, channel). The panel shows that channel only, without its own heading or the
+   * channel tabs, and never switches to another channel by itself.
+   */
+  channel?: SupportChatChannel;
+  /** V4b inbox: the thread fills the height it is given (one scrolling timeline, the composer always in view). */
+  workspace?: boolean;
+  /** V4b inbox: bump to move focus to this channel's composer (the "Nhắn khách hàng" next step). */
+  focusComposer?: number;
 }>();
 const emit = defineEmits<{
   (e: 'claim'): void;
@@ -27,7 +36,8 @@ const emit = defineEmits<{
 
 const auth = useAuthStore();
 const channels = ref<SupportChatChannelState[]>([]);
-const selected = ref<SupportChatChannel>('customer');
+const selected = ref<SupportChatChannel>(props.channel ?? 'customer');
+watch(() => props.channel, (channel) => { if (channel) selected.value = channel; });
 const loaded = ref(false);
 const hidden = ref(false);
 const listError = ref('');
@@ -62,7 +72,7 @@ async function loadChannels(pickUnread: boolean) {
     channels.value = list;
     hidden.value = list.length === 0;
     emit('availability', !hidden.value);
-    if (pickUnread || !list.some((item) => item.channel === selected.value)) {
+    if (!props.channel && (pickUnread || !list.some((item) => item.channel === selected.value))) {
       selected.value = list.find((item) => item.unreadCount > 0)?.channel ?? list[0]?.channel ?? 'customer';
     }
   } catch (failure) {
@@ -179,11 +189,13 @@ defineExpose({ focusChannel });
     v-if="!hidden"
     id="case-contact"
     tabindex="-1"
-    class="scroll-mt-24 rounded-2xl border border-slate-100 bg-white p-4 shadow-xs focus:outline-none sm:p-6"
-    aria-labelledby="case-contact-title"
+    class="scroll-mt-24 focus:outline-none"
+    :class="[channel ? '' : 'rounded-2xl border border-slate-100 bg-white p-4 shadow-xs sm:p-6', workspace ? 'flex min-h-0 flex-1 flex-col' : '']"
+    :aria-labelledby="channel ? undefined : 'case-contact-title'"
+    :aria-label="channel ? 'Cuộc trò chuyện' : undefined"
     data-testid="case-contact-panel"
   >
-    <div class="mb-3 flex items-center gap-2.5">
+    <div v-if="!channel" class="mb-3 flex items-center gap-2.5">
       <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-600">
         <MessageSquare :size="18" aria-hidden="true" />
       </div>
@@ -196,7 +208,7 @@ defineExpose({ focusChannel });
       <button type="button" class="min-h-11 cursor-pointer font-medium text-brand-700 hover:underline" @click="loadChannels(false)">Tải lại</button>
     </div>
     <template v-else>
-      <div role="tablist" aria-label="Kênh liên hệ" class="mb-3 flex gap-1 border-b border-ink-100">
+      <div v-if="!channel" role="tablist" aria-label="Kênh liên hệ" class="mb-3 flex gap-1 border-b border-ink-100">
         <button
           v-for="item in channels"
           :id="`case-contact-tab-${item.channel}`"
@@ -217,7 +229,9 @@ defineExpose({ focusChannel });
         </button>
       </div>
       <p v-if="liveFailed" class="mb-2 text-xs text-ink-600" data-testid="case-contact-live-failed">Bấm Tải lại để xem tin mới.</p>
-      <div :id="`case-contact-panel-${selected}`" role="tabpanel" :aria-labelledby="`case-contact-tab-${selected}`">
+      <p v-if="channel && !current" class="text-sm text-ink-600" data-testid="case-contact-channel-missing">Kênh này chưa có cuộc trò chuyện.</p>
+      <div v-else :id="`case-contact-panel-${selected}`" :role="channel ? undefined : 'tabpanel'" :aria-labelledby="channel ? undefined : `case-contact-tab-${selected}`"
+        :class="workspace ? 'flex min-h-0 flex-1 flex-col' : ''">
         <SupportChatThread
           :thread="thread"
           side="staff"
@@ -225,6 +239,8 @@ defineExpose({ focusChannel });
           :placeholder="selected === 'customer' ? 'Nhắn khách hàng…' : 'Nhắn kỹ thuật viên…'"
           :can-claim="canClaim"
           :claiming="claiming"
+          :workspace="workspace"
+          :focus-request="focusComposer"
           @claim="emit('claim')"
         />
       </div>

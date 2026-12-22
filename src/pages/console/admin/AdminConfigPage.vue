@@ -30,6 +30,8 @@ interface ConfigDefinition {
   enumValues?: string[];
   /** One short line shown under the setting and in its edit box. */
   help?: string;
+  /** Shown but never editable here (V3 C: real money holding stays off until D01–D03 are settled). */
+  locked?: boolean;
 }
 
 // Ranges the server enforces (admin-config.service KEY_VALIDATION) for settings this page
@@ -45,6 +47,7 @@ const SERVER_LIMITS: Record<string, { min?: number; max?: number; maxLength?: nu
   'office.visit_days_ahead': { min: 1, max: 30 },
   'office.min_notice_hours': { min: 0, max: 72 },
   'inspection_fee.amount_vnd': { min: 5000, max: 1_000_000 },
+  'wallet.technician_cooperation_security_reserve_vnd': { min: 0, max: 100_000_000 },
 };
 
 const INSPECTION_FEE_HELP = 'Chỉ áp dụng cho lượt đặt mới; lượt đã đặt giữ mức đã đồng ý.';
@@ -55,7 +58,17 @@ interface ConfigRow extends ConfigDefinition {
   available: boolean;
 }
 
+// V3 C (decisions 21/12/2026): "Hợp tác kỹ thuật viên". Exit off by default, the reserve is display only (D01 has no
+// real amount) and holding real money stays off: the server accepts only "off" for it.
+const COOPERATION_KEYS = ['technician.cooperation_exit_enabled', 'wallet.technician_cooperation_security_reserve_vnd', 'technician.cooperation_reserve_live'];
 const configDefinitions: ConfigDefinition[] = [
+  { key: 'technician.cooperation_exit_enabled', valueType: 'enum', effectStatus: 'ACTIVE', enumValues: ['off', 'on'],
+    description: 'Cho phép tạo lần dừng mới', help: 'Tắt không đảo lần dừng đã có và không dừng việc xem biên nhận, xin quay lại.' },
+  { key: 'wallet.technician_cooperation_security_reserve_vnd', valueType: 'bigint', effectStatus: 'ACTIVE',
+    ...SERVER_LIMITS['wallet.technician_cooperation_security_reserve_vnd'],
+    description: 'Khoản bảo đảm khi dừng (VND)', help: 'Tách khỏi mức tối thiểu nhận việc. Hiện chỉ để hiển thị, chưa giữ tiền.' },
+  { key: 'technician.cooperation_reserve_live', valueType: 'enum', effectStatus: 'NOT_IMPLEMENTED', enumValues: ['off'], locked: true,
+    description: 'Giữ tiền thật', help: 'Đang khóa ở Tắt cho tới khi chốt mức tiền và cách xử lý số dư.' },
   { key: 'matching.max_shortlist', valueType: 'int', effectStatus: 'NOT_IMPLEMENTED', min: 1, max: 2, description: 'Số kỹ thuật viên khách được chọn (cố định 1 đến 2, chỉ để tham khảo).' },
   { key: 'matching.mode', valueType: 'enum', effectStatus: 'STALE_REVIEW', enumValues: ['SEQUENTIAL'], description: 'Cách mời kỹ thuật viên.' },
   { key: 'matching.invitation_ttl_minutes', valueType: 'int', effectStatus: 'ACTIVE', min: 5, max: 1440, description: 'Thời gian lời mời còn hiệu lực (phút).' },
@@ -111,19 +124,23 @@ const VALUE_LABELS: Record<string, string> = {
   LIVE: 'Thật',
   true: 'Bật',
   false: 'Tắt',
+  on: 'Bật',
+  off: 'Tắt',
 };
 const valueLabel = (value: string) => VALUE_LABELS[value] ?? value;
 const foldText = (value: string) => toBankAccountName(value).toLowerCase();
 
-type ConfigCategory = 'ALL' | 'MATCHING_GPS' | 'STRIKE_CANCEL' | 'OTHER';
+type ConfigCategory = 'ALL' | 'MATCHING_GPS' | 'STRIKE_CANCEL' | 'COOPERATION' | 'OTHER';
 const selectedCategory = ref<ConfigCategory>('ALL');
 const CATEGORY_PILLS: { key: ConfigCategory; label: string }[] = [
   { key: 'ALL', label: 'Tất cả' },
   { key: 'MATCHING_GPS', label: 'Ghép thợ & GPS' },
   { key: 'STRIKE_CANCEL', label: 'Kỷ luật & Huỷ' },
+  { key: 'COOPERATION', label: 'Hợp tác kỹ thuật viên' },
   { key: 'OTHER', label: 'Bằng chứng & Khác' },
 ];
 function categoryOf(key: string): Exclude<ConfigCategory, 'ALL'> {
+  if (COOPERATION_KEYS.includes(key)) return 'COOPERATION';
   if (key.startsWith('matching.') || key.startsWith('geofence.') || key.startsWith('order.')) return 'MATCHING_GPS';
   if (key.startsWith('strike.') || key.includes('suspension') || key.startsWith('cancel.')) return 'STRIKE_CANCEL';
   return 'OTHER';
@@ -152,6 +169,8 @@ const configRows = computed<ConfigRow[]>(() => {
       consumerEvidence: remote?.consumerEvidence ?? definition.consumerEvidence ?? null,
       updatedAt: remote?.updatedAt ?? '',
       available: Boolean(remote),
+      // A locked setting keeps its local choices and stays read-only whatever the server reports.
+      ...(definition.locked ? { enumValues: definition.enumValues, effectStatus: definition.effectStatus } : {}),
     };
   });
   const unknownRows = remoteConfigs.value
@@ -172,7 +191,7 @@ const configRows = computed<ConfigRow[]>(() => {
   // PO 12/11/2026: a setting the server does not apply yet (TO_WIRE, NOT_IMPLEMENTED,
   // STALE_REVIEW) would save and change nothing, so the page lists only applied settings.
   return [...knownRows, ...unknownRows].filter((row) =>
-    row.available && row.effectStatus === 'ACTIVE'
+    row.available && (row.effectStatus === 'ACTIVE' || ('locked' in row && row.locked === true))
     && (selectedCategory.value === 'ALL' || categoryOf(row.key) === selectedCategory.value)
     && (!query || foldText(`${row.key} ${row.description} ${STATUS_LABELS[row.effectStatus] ?? ''}`).includes(query)),
   );
@@ -204,7 +223,7 @@ const saveLoading = ref(false);
 const validationError = ref('');
 
 const canEdit = (config: ConfigRow) =>
-  config.available && config.effectStatus !== 'STALE_REVIEW' && config.effectStatus !== 'NOT_IMPLEMENTED';
+  !config.locked && config.available && config.effectStatus !== 'STALE_REVIEW' && config.effectStatus !== 'NOT_IMPLEMENTED';
 
 const openEdit = (config: ConfigRow) => {
   if (!canEdit(config) || config.value === null) return;
@@ -348,6 +367,7 @@ const statusClass = (status: ConfigEffectStatus) => ({
           <FhButton v-if="canEdit(row)" variant="secondary" size="sm" @click="openEdit(row)">
             <Pencil :size="13" aria-hidden="true" /> Sửa
           </FhButton>
+          <span v-else-if="row.locked" class="whitespace-nowrap text-xs font-medium text-ink-500" :data-testid="`config-locked-${row.key}`">Đã khóa</span>
         </template>
       </ConsoleTable>
     </div>

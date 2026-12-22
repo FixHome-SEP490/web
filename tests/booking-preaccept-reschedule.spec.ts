@@ -43,7 +43,7 @@ async function render(value = booking()) {
     return envelope(current);
   });
   patch.mockResolvedValue(envelope(value));
-  wrapper = mount(BookingDetailPage, { global: { stubs: { FhConfirmDialog: true, BookingMediaViewer: true } } });
+  wrapper = mount(BookingDetailPage, { global: { stubs: { FhConfirmDialog: true, BookingMediaViewer: true, OrderComplaintPanel: true } } });
   await flushPromises();
   return wrapper;
 }

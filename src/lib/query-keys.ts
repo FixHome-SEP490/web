@@ -161,7 +161,8 @@ export const affectedBy = {
 } satisfies Record<string, readonly QueryKey[]>;
 
 /** Mutations that change no cached data (sign-in, chat, uploads before a save, AI, public tracking). */
-const NO_CACHED_EFFECT = /^\/(auth|messages|conversations|media|ai|service-orders\/public)(\/|$)/;
+// The board phone lookup is a POST only so the number stays out of the address; it changes nothing.
+const NO_CACHED_EFFECT = /^\/(auth|messages|conversations|media|ai|service-orders\/public|service-orders\/board\/phone-lookup)(\/|$)/;
 
 /** Which cached data a successful write to `url` may have changed. */
 const WRITE_EFFECTS: ReadonlyArray<readonly [RegExp, readonly QueryKey[]]> = [

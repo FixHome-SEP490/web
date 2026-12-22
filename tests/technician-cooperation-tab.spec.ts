@@ -1,0 +1,210 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { flushPromises, mount } from '@vue/test-utils';
+import { createPinia, setActivePinia } from 'pinia';
+
+// V3 C05 (design 7.6, Backend hoang_sm_r2 37309ec): the "Nghỉ & quay lại" tab. Read only except the decision on an
+// open return request; publicNote required for REJECT/NEEDS_INFO; 409 reads again and never sends twice.
+const apiClientMock = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
+vi.mock('../src/api/client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/api/client')>()),
+  default: apiClientMock,
+}));
+
+import TechnicianCooperationTab from '../src/components/console/TechnicianCooperationTab.vue';
+import { technicianCooperationApi } from '../src/api/technician-cooperation.api';
+import { useAuthStore } from '../src/stores/auth';
+import { UserRole } from '../src/types';
+
+const TECH = '00000000-0000-4000-8000-0000000000t1'.replace('t1', 'a1');
+const EPISODE = '00000000-0000-4000-8000-0000000000e1';
+const REQUEST = '00000000-0000-4000-8000-0000000000f1';
+const envelope = (data: unknown, meta?: unknown) => ({ data: { success: true, statusCode: 200, message: 'OK', data, ...(meta ? { meta } : {}) } });
+const obligations = { activeOrders: 0, activeWarranties: 1, openClaims: 0, observedAt: '2026-12-21T02:00:00.000Z' };
+const listRow = (over: Record<string, unknown> = {}) => ({
+  technicianId: TECH, fullName: 'Nguyễn Văn Thợ', episodeId: EPISODE, receiptNo: 'EXIT-2026-000012',
+  confirmedAt: '2026-12-21T02:00:00.000Z', endedAt: null, reasonCode: 'TEMPORARY_BREAK', obligationsAtConfirm: obligations,
+  obligationsClearedAt: null, returnRequestId: REQUEST, returnStatus: 'REQUESTED', returnRequestedAt: '2026-12-21T03:00:00.000Z',
+  returnVersion: 1, reserveState: 'NONE', reserveAmountVnd: 0, ...over,
+});
+const request = (over: Record<string, unknown> = {}) => ({
+  id: REQUEST, episodeId: EPISODE, status: 'REQUESTED', reason: 'Tôi đã sắp xếp xong việc gia đình, xin nhận việc lại.',
+  publicNote: null, internalNote: null, decidedBy: null, createdAt: '2026-12-21T03:00:00.000Z', decidedAt: null, version: 1, ...over,
+});
+const detail = (over: Record<string, unknown> = {}, requests: unknown[] = [request()]) => ({
+  technicianId: TECH, fullName: 'Nguyễn Văn Thợ', state: 'EXITED', version: 2, currentEpisodeId: EPISODE, currentObligations: obligations,
+  episodes: [{
+    episodeId: EPISODE, receiptNo: 'EXIT-2026-000012', confirmedAt: '2026-12-21T02:00:00.000Z', reasonCode: 'OTHER',
+    reasonText: 'Chuyển nhà', policyVersion: '2026-12', obligationsAtConfirm: obligations, obligationsClearedAt: null, endedAt: null,
+    reserve: { state: 'NONE', amountVnd: 0, live: false, quoteStatus: 'NOT_APPLIED', heldAt: null, releasedAt: null },
+    returnRequests: requests,
+  }],
+  ...over,
+});
+const listMeta = { total: 1, page: 1, limit: 20, totalPages: 1 };
+
+function signIn(role: UserRole, permissions: string[]) {
+  useAuthStore().setAuth('token-x', { id: 'staff-1', email: 'staff@example.test', fullName: 'Nhân viên', role, status: 'active', permissions });
+}
+function routeGets(detailBody: () => unknown = () => detail()) {
+  apiClientMock.get.mockImplementation((url: string) => {
+    if (url === '/service-manager/technician-cooperation') return Promise.resolve(envelope([listRow()], listMeta));
+    if (url === `/service-manager/technician-cooperation/${TECH}`) return Promise.resolve(envelope(detailBody()));
+    return Promise.reject(new Error(`unexpected ${url}`));
+  });
+}
+async function mountTab() {
+  const wrapper = mount(TechnicianCooperationTab, { attachTo: document.body });
+  await flushPromises();
+  return wrapper;
+}
+async function openDrawer(wrapper: Awaited<ReturnType<typeof mountTab>>) {
+  await wrapper.get(`[data-testid="cooperation-row-${TECH}"] button`).trigger('click');
+  await flushPromises();
+}
+/** The confirmation box, not the drawer (both are dialogs and share button words). */
+const dialogButton = (label: string) => [...document.body.querySelectorAll('[role="dialog"]:not([data-testid="cooperation-drawer"]) button')]
+  .find(button => button.textContent?.trim() === label) as HTMLButtonElement | undefined;
+const typeInto = async (testId: string, value: string) => {
+  const input = document.body.querySelector(`[data-testid="${testId}"]`) as HTMLTextAreaElement;
+  input.value = value;
+  input.dispatchEvent(new Event('input'));
+  await flushPromises();
+};
+
+describe('technicianCooperationApi', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('sends filters and reads paging from meta', async () => {
+    apiClientMock.get.mockResolvedValueOnce(envelope([listRow()], { total: 41, page: 3, limit: 20, totalPages: 3 }));
+    const page = await technicianCooperationApi.list({ state: 'EXITED', returnStatus: 'REQUESTED', search: ' Thợ ', page: 3 });
+    expect(apiClientMock.get).toHaveBeenCalledWith('/service-manager/technician-cooperation', {
+      params: { page: 3, limit: 20, state: 'EXITED', returnStatus: 'REQUESTED', search: 'Thợ' }, signal: undefined });
+    expect(page).toMatchObject({ total: 41, page: 3, pageSize: 20 });
+    expect(page.items[0]).toMatchObject({ receiptNo: 'EXIT-2026-000012', returnVersion: 1 });
+  });
+
+  it('a partial obligations read is unknown, never "nothing left"', async () => {
+    apiClientMock.get.mockResolvedValueOnce(envelope(detail({ currentObligations: { activeOrders: 0 } })));
+    expect((await technicianCooperationApi.detail(TECH)).currentObligations).toBeNull();
+  });
+});
+
+describe('TechnicianCooperationTab', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    setActivePinia(createPinia());
+  });
+  afterEach(() => { document.body.innerHTML = ''; });
+
+  it('lists exits with their request, old obligations and display-only reserve', async () => {
+    signIn(UserRole.SERVICE_MANAGER, ['technician_cooperation:read', 'technician_cooperation:decide']);
+    routeGets();
+    const wrapper = await mountTab();
+    const row = wrapper.get(`[data-testid="cooperation-row-${TECH}"]`);
+    expect(row.text()).toContain('Nguyễn Văn Thợ');
+    expect(row.text()).toContain('EXIT-2026-000012');
+    expect(row.text()).toContain('Xin quay lại');
+    expect(row.text()).toContain('0 đơn · 1 bảo hành · 0 claim');
+    expect(row.text()).toContain('Chưa áp dụng');
+    wrapper.unmount();
+  });
+
+  it('shows the technician reason, public and internal notes apart, all read only', async () => {
+    signIn(UserRole.SERVICE_MANAGER, ['technician_cooperation:read', 'technician_cooperation:decide']);
+    routeGets(() => detail({}, [request(), request({ id: '00000000-0000-4000-8000-0000000000f0', status: 'REJECTED',
+      publicNote: 'Cần hoàn tất bảo hành đang mở trước.', internalNote: 'Đã gọi xác nhận lúc 9h.', createdAt: '2026-12-20T03:00:00.000Z',
+      decidedAt: '2026-12-20T05:00:00.000Z', version: 2 })]));
+    const wrapper = await mountTab();
+    await openDrawer(wrapper);
+    const drawer = document.body.querySelector('[data-testid="cooperation-drawer"]')!;
+    expect(drawer.textContent).toContain('Lý do khác · Chuyển nhà');
+    expect(drawer.querySelector('[data-testid="cooperation-public-note"]')!.textContent).toContain('Cần hoàn tất bảo hành đang mở trước.');
+    expect(drawer.querySelector('[data-testid="cooperation-internal-note"]')!.textContent).toContain('Đã gọi xác nhận lúc 9h.');
+    expect(drawer.querySelector('[data-testid="cooperation-reserve"]')!.textContent).toBe('Chưa áp dụng');
+    expect(drawer.querySelectorAll('[data-testid^="cooperation-decide-"]')).toHaveLength(3);
+    wrapper.unmount();
+  });
+
+  it('REJECT needs a public note, then sends expectedVersion and a commandId once', async () => {
+    signIn(UserRole.SERVICE_MANAGER, ['technician_cooperation:read', 'technician_cooperation:decide']);
+    routeGets();
+    apiClientMock.post.mockResolvedValueOnce(envelope(request({ status: 'REJECTED', version: 2, publicNote: 'Chưa đủ điều kiện quay lại.' })));
+    const wrapper = await mountTab();
+    await openDrawer(wrapper);
+    (document.body.querySelector('[data-testid="cooperation-decide-REJECT"]') as HTMLButtonElement).click();
+    await flushPromises();
+    expect(dialogButton('Từ chối')!.disabled).toBe(true);
+    await typeInto('cooperation-public-note-input', 'Chưa đủ điều kiện quay lại.');
+    await typeInto('cooperation-internal-note-input', 'Còn một bảo hành mở.');
+    expect(dialogButton('Từ chối')!.disabled).toBe(false);
+    dialogButton('Từ chối')!.click();
+    await flushPromises();
+    expect(apiClientMock.post).toHaveBeenCalledTimes(1);
+    const [url, body] = apiClientMock.post.mock.calls[0];
+    expect(url).toBe(`/service-manager/technician-cooperation/return-requests/${REQUEST}/decision`);
+    expect(body).toMatchObject({ decision: 'REJECT', expectedVersion: 1, publicNote: 'Chưa đủ điều kiện quay lại.', internalNote: 'Còn một bảo hành mở.' });
+    expect(body.commandId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(document.body.querySelector('[data-testid="cooperation-notice"]')!.textContent).toContain('Đã từ chối');
+    wrapper.unmount();
+  });
+
+  it('409: reads the case again with a notice and never sends a second time', async () => {
+    signIn(UserRole.SERVICE_MANAGER, ['technician_cooperation:read', 'technician_cooperation:decide']);
+    let answered = false;
+    routeGets(() => answered ? detail({ state: 'ACTIVE', currentEpisodeId: null }, [request({ status: 'APPROVED', version: 2 })]) : detail());
+    apiClientMock.post.mockImplementationOnce(() => { answered = true;
+      return Promise.reject({ response: { status: 409, data: { error: { code: 'COOPERATION_VERSION_CHANGED' } } } }); });
+    const wrapper = await mountTab();
+    await openDrawer(wrapper);
+    (document.body.querySelector('[data-testid="cooperation-decide-APPROVE"]') as HTMLButtonElement).click();
+    await flushPromises();
+    dialogButton('Duyệt quay lại')!.click();
+    await flushPromises();
+    expect(apiClientMock.post).toHaveBeenCalledTimes(1);
+    expect(document.body.querySelector('[data-testid="cooperation-notice"]')!.textContent).toContain('Đã tải lại');
+    expect(document.body.querySelector('[data-testid="cooperation-open-request"]')).toBeNull();
+    expect(document.body.querySelector('[data-testid="cooperation-state"]')!.textContent).toBe('Đang hợp tác');
+    wrapper.unmount();
+  });
+
+  it('a lost answer keeps the same commandId when the manager presses again', async () => {
+    signIn(UserRole.SERVICE_MANAGER, ['technician_cooperation:read', 'technician_cooperation:decide']);
+    routeGets();
+    apiClientMock.post.mockRejectedValueOnce(new Error('network lost'))
+      .mockResolvedValueOnce(envelope(request({ status: 'APPROVED', version: 2 })));
+    const wrapper = await mountTab();
+    await openDrawer(wrapper);
+    (document.body.querySelector('[data-testid="cooperation-decide-APPROVE"]') as HTMLButtonElement).click();
+    await flushPromises();
+    dialogButton('Duyệt quay lại')!.click();
+    await flushPromises();
+    expect(document.body.querySelector('[data-testid="cooperation-decision-error"]')!.textContent).toContain('không ghi hai lần');
+    dialogButton('Duyệt quay lại')!.click();
+    await flushPromises();
+    expect(apiClientMock.post).toHaveBeenCalledTimes(2);
+    expect(apiClientMock.post.mock.calls[1][1].commandId).toBe(apiClientMock.post.mock.calls[0][1].commandId);
+    wrapper.unmount();
+  });
+
+  it('read permission only (or an Admin): no decision buttons', async () => {
+    for (const [role, permissions] of [[UserRole.SERVICE_MANAGER, ['technician_cooperation:read']], [UserRole.ADMIN, []]] as const) {
+      setActivePinia(createPinia());
+      signIn(role, [...permissions]);
+      routeGets();
+      const wrapper = await mountTab();
+      await openDrawer(wrapper);
+      expect(document.body.querySelector('[data-testid^="cooperation-decide-"]')).toBeNull();
+      expect(document.body.querySelector('[data-testid="cooperation-read-only"]')).not.toBeNull();
+      wrapper.unmount();
+      document.body.innerHTML = '';
+    }
+  });
+
+  it('an older server without the API (404): says "Chưa khả dụng" instead of failing', async () => {
+    signIn(UserRole.SERVICE_MANAGER, ['technician_cooperation:read']);
+    apiClientMock.get.mockRejectedValue({ response: { status: 404, data: { error: { code: 'NOT_FOUND' } } } });
+    const wrapper = await mountTab();
+    expect(wrapper.get('[data-testid="cooperation-unavailable"]').text()).toContain('Chưa khả dụng');
+    wrapper.unmount();
+  });
+});

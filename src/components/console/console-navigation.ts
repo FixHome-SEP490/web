@@ -6,6 +6,7 @@ import {
   CreditCard,
   FolderKanban,
   Gauge,
+  Home,
   LayoutDashboard,
   LifeBuoy,
   ListFilter,
@@ -76,36 +77,30 @@ export function consoleNavigation(
     // BUG 261: with the account permissions given, a page whose permission the admin
     // turned off for this account (or for the role) is not listed.
     const allowed = (i: ConsoleNavItem) => !permissions || !i.permission || permissions.includes(i.permission);
-    // Handoff 18/12: the two daily ways in (a case to handle, an order code read on the phone) come first.
+    // V4 (21/12, file 04): "Trang chủ" stands alone, then five groups by job; the same 16 pages, each listed once.
+    // No "Khác" group. A query that switches a tab inside a page never changes the active item.
     const groups: ConsoleNavGroup[] = [
+      { group: '', items: [item('Trang chủ', overview.path, Home)] },
+      // The group is "Hỗ trợ" with its one page of the same name: no heading repeating the item.
+      { group: '', items: [item('Hỗ trợ', support.path, support.icon, 'support:read_all')] },
       {
-        group: 'Việc hằng ngày',
+        group: 'Đơn hàng & điều phối',
+        items: [orders, matchingQueue, checkinFaces, serviceAreas],
+      },
+      {
+        group: 'Hồ sơ & kỹ thuật viên',
+        items: [profileReview, identityReview, skillReview, officeVisits, technicianDirectory],
+      },
+      {
+        group: 'Khách hàng & hậu mãi',
         items: [
-          overview,
-          item('Xử lý yêu cầu', support.path, support.icon, 'support:read_all'),
-          item('Tìm đơn sửa chữa', orders.path, orders.icon),
-        ],
-      },
-      {
-        group: 'Vận hành',
-        items: [matchingQueue, checkinFaces, payouts, serviceAreas],
-      },
-      {
-        group: 'Kỹ thuật viên',
-        items: [identityReview, profileReview, officeVisits, skillReview],
-      },
-      {
-        group: 'Tra cứu',
-        items: [technicianDirectory, customerDirectory],
-      },
-      {
-        group: 'Hỗ trợ',
-        items: [
+          customerDirectory,
           item(warranty.label, warranty.path, warranty.icon, 'support:read_all'),
           item('Huỷ đơn', '/console/cancellations', Ban),
           item('Điểm uy tín', '/console/reputation', Gauge, 'strike:read_all'),
         ],
       },
+      { group: 'Tài chính', items: [payouts] },
     ];
     return groups.map((g) => ({ ...g, items: g.items.filter(allowed) })).filter((g) => g.items.length > 0);
   }

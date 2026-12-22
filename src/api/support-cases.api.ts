@@ -158,6 +158,11 @@ export interface MyRebookProposal {
   decidedAt: string | null;
   canAccept: boolean;
   canDecline: boolean;
+  /**
+   * V3 A01 (Backend 07ec0f7): the public reason the customer cannot agree right now (safety hold, technician or
+   * manager change). Optional: an older server sends nothing, read as null. Declining stays independent.
+   */
+  acceptUnavailableReason: string | null;
 }
 
 /** The manager's view of the latest proposal of a case (an invalidated one is history). */
@@ -261,6 +266,8 @@ export interface MySupportCaseQuery {
   limit?: number;
   status?: SupportCaseStatus;
   serviceOrderId?: string;
+  /** V3 (Backend 67641ac): the reader's own cases of one booking. An older server refuses the param (400). */
+  bookingId?: string;
 }
 
 export interface SupportBookingContext {
@@ -473,6 +480,8 @@ export interface SupportCaseQuery {
   /** A03: exact case id/order id, #8-hex case code, or order code. Filtered on the server before paging. */
   code?: string;
   sort?: 'newest' | 'priority';
+  /** V4b B1c: "Đến lượt bạn" (SM with support:read_all + support:resolve). Sent only as `actionable=true`. */
+  actionable?: boolean;
 }
 
 export interface SupportCaseResolvePayload {
@@ -537,6 +546,8 @@ export interface ResolveInterruptionResult {
 export interface SupportCaseListResponse {
   data: SupportCaseSummary[];
   meta: PaginationMeta;
+  /** V4b B1c: the server's echo that "Đến lượt bạn" was applied; null on every other list or an older server. */
+  appliedScope: 'actionable' | null;
 }
 
 const CASE_TYPES: readonly SupportCaseType[] = [
@@ -758,6 +769,8 @@ function readMyRebookProposal(payload: unknown): MyRebookProposal | null {
     publicReason: raw.publicReason.trim(), proposedAt: raw.proposedAt,
     decidedAt: validDate(raw.decidedAt) ? raw.decidedAt : null,
     canAccept: pending && raw.canAccept === true, canDecline: pending && raw.canDecline === true,
+    acceptUnavailableReason: pending && raw.canAccept !== true && typeof raw.acceptUnavailableReason === 'string'
+      && raw.acceptUnavailableReason.trim() ? raw.acceptUnavailableReason.trim().slice(0, 500) : null,
   };
 }
 
@@ -1168,6 +1181,7 @@ function normalizeQuery(query: SupportCaseQuery): Record<string, unknown> {
     if (value !== undefined && value !== null && value !== '') params[key] = value;
   }
   if (query.unassigned === true) params.unassigned = true;
+  if (query.actionable === true) params.actionable = true;
   if (query.overdue === true) params.overdue = true;
   if (query.stopOrReplace === true) {
     params.stopOrReplace = true;
@@ -1242,6 +1256,7 @@ export const supportCasesApi = {
     return {
       data: envelope.data.map(normalizeSummary),
       meta: normalizePagination(envelope.meta),
+      appliedScope: isRecord(envelope.meta) && envelope.meta.appliedScope === 'actionable' ? 'actionable' : null,
     };
   },
 
@@ -1489,7 +1504,7 @@ export const supportCasesApi = {
 
   async listMine(query: MySupportCaseQuery = {}): Promise<{ data: MySupportCase[]; meta: PaginationMeta }> {
     const params: Record<string, unknown> = {};
-    for (const key of ['page', 'limit', 'status', 'serviceOrderId'] as const) {
+    for (const key of ['page', 'limit', 'status', 'serviceOrderId', 'bookingId'] as const) {
       const value = query[key];
       if (value !== undefined && value !== null && value !== '') params[key] = value;
     }
@@ -1507,8 +1522,18 @@ export const supportCasesApi = {
     return normalizeMine(envelope.data);
   },
 
-  async startReview(id: string): Promise<SupportCaseDetail> {
-    const response = await apiClient.post<unknown>(`/support/cases/${encodeURIComponent(assertId(id))}/review`);
+  /**
+   * "Nhận phụ trách". V4 B3: `expectedVersion` is the `workflowVersion` last read (0 is valid); the server takes the
+   * case only when it still has that version, otherwise 409. Without it the call behaves as before.
+   */
+  async startReview(id: string, expectedVersion?: number): Promise<SupportCaseDetail> {
+    const path = `/support/cases/${encodeURIComponent(assertId(id))}/review`;
+    if (expectedVersion !== undefined && (!Number.isSafeInteger(expectedVersion) || expectedVersion < 0)) {
+      invalid('Invalid support case workflow version.');
+    }
+    const response = expectedVersion === undefined
+      ? await apiClient.post<unknown>(path)
+      : await apiClient.post<unknown>(path, { expectedVersion });
     const envelope = unwrapEnvelope(response.data, 'Backend returned an invalid support case review response.');
     return normalizeDetail(envelope.data);
   },

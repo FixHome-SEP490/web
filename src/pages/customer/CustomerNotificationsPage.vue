@@ -12,6 +12,7 @@ import NotificationSemanticIcon from '../../components/notifications/Notificatio
 import { useNotificationsStore } from '../../stores/notifications.store';
 import { resolveCustomerNotificationPath, getNotificationCategory, notificationsApi, type NotificationItem } from '../../api/notifications.api';
 import { usePagedList } from '../../composables/usePagedList';
+import { useNotificationClickGuard } from '../../composables/useNotificationClickGuard';
 import { useCacheUpdates } from '../../composables/useCachedQuery';
 import { affectedBy, queryKeys } from '../../lib/query-keys';
 import { toast } from 'vue-sonner';
@@ -84,15 +85,21 @@ const groupedNotifications = computed(() => {
     .map((label) => ({ label, items: buckets.get(label)! }));
 });
 
+const beginClick = useNotificationClickGuard();
+
 const handleItemClick = async (item: NotificationItem) => {
+  const stillCurrent = beginClick();
   if (!item.isRead) {
     await notifStore.markAsRead(item.id);
+    if (!stillCurrent()) return;
     item.isRead = true;
     cache.markChanged(affectedBy.notificationsRead);
     // The bell keeps its own short list; read the count again so both agree.
     void notifStore.fetchUnreadCount();
   }
   const path = await resolveCustomerNotificationPath(item);
+  // A newer click, another account or leaving the page wins: this click no longer navigates.
+  if (!stillCurrent()) return;
   if (path) router.push(path);
   else if (item.referenceId) toast.error('Chưa mở được nội dung của thông báo này. Vui lòng xem trong Đơn của tôi.');
 };

@@ -1,3 +1,8 @@
+<script lang="ts">
+/** The chart period chosen in this browser session (a display choice only, nothing personal). */
+const trendRangeMemory = { value: 7 };
+</script>
+
 <script setup lang="ts">
 import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, ref, toValue, watch } from 'vue';
 import { useQuery, useQueryClient, type QueryKey } from '@tanstack/vue-query';
@@ -28,6 +33,9 @@ import { vnDateString, vnTimeString } from '../../utils/vn-time';
 import { getServiceArtworkUrl } from '../../utils/service-presentation';
 import { useAuthStore } from '../../stores/auth';
 
+// V4 W1: under the SM landing's "Tổng quan số liệu" tab the page title and the daily entry links belong to the
+// landing; the KPI, charts, recent orders and attention rows stay exactly as before.
+const props = withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false });
 const authStore = useAuthStore();
 const canReadMatchingQueue = computed(() => authStore.hasPermission('booking:read_all'));
 // SM Support Desk P0: two daily entry points. The support queue link follows the same
@@ -44,7 +52,9 @@ const dashboardEnabled = computed(() => pageActive.value && documentVisible.valu
 const verificationState = ref<'checking' | 'ready' | 'error' | 'paused'>('checking');
 const verifiedOps = ref<OperationalDashboard | null>(null);
 const verificationError = ref<unknown>(null);
-const selectedTrendRange = ref(7);
+// V4b: switching "Việc cần làm" ↔ "Tổng quan số liệu" unmounts this page; the chosen period comes back with it.
+const selectedTrendRange = ref(trendRangeMemory.value);
+watch(selectedTrendRange, (value) => { trendRangeMemory.value = value; });
 let verificationGeneration = 0;
 let refreshTimer: ReturnType<typeof setTimeout> | null = null;
 let wasDeactivated = false;
@@ -437,7 +447,7 @@ function formatAppointmentTime(row: DashboardRecentOrder): string {
 <template>
   <div class="mx-auto max-w-7xl space-y-6 pb-12 font-sans">
     <!-- Header -->
-    <header class="animate-slide-up flex flex-col-reverse justify-between gap-4 sm:flex-row sm:items-center">
+    <header v-if="!props.embedded" class="animate-slide-up flex flex-col-reverse justify-between gap-4 sm:flex-row sm:items-center">
       <div class="space-y-1">
         <h1 class="text-2xl font-bold tracking-tight text-ink-900 sm:text-3xl">
           Tổng quan
@@ -452,7 +462,7 @@ function formatAppointmentTime(row: DashboardRecentOrder): string {
     </header>
 
     <nav
-      v-if="isServiceManager"
+      v-if="isServiceManager && !props.embedded"
       aria-label="Việc hằng ngày"
       class="grid grid-cols-1 gap-3 sm:grid-cols-2"
       data-testid="dashboard-sm-entry"

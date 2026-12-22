@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useSupportCaseRefresh } from '../../composables/useSupportCaseRefresh';
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
   AlertTriangle,
   Banknote,
@@ -82,6 +82,7 @@ import {
   supportExecutionLabel,
   CONTACT_SOURCE_LABELS,
   supportCaseRef,
+  stopOrReplaceTitle,
 } from './support-cases.utils';
 
 const route = useRoute();
@@ -478,6 +479,21 @@ const nextStepCta = computed<'claim' | 'resolve' | 'replacement' | 'escalate' | 
   }
   return null;
 });
+// V4b: the inbox's next step links here with an anchor (#case-resolve, #case-rebook…). The router scrolls before the
+// case is read, so once its advice is in, bring that part into view and move focus to it, once per visit. A part
+// this page does not show for the case leaves the page at the top with its own next step.
+const NEXT_STEP_ANCHORS = new Set(['#case-resolve', '#case-replacement', '#case-escalate', '#case-rebook', '#case-contact']);
+let anchoredFor = '';
+watch(() => [route.fullPath, workbench.value] as const, async ([path, advice]) => {
+  if (!advice || !NEXT_STEP_ANCHORS.has(route.hash) || anchoredFor === path) return;
+  anchoredFor = path;
+  await nextTick();
+  const target = typeof document !== 'undefined' ? document.getElementById(route.hash.slice(1)) : null;
+  if (!target) return;
+  const reduce = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  target.scrollIntoView?.({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+  target.focus?.({ preventScroll: true });
+});
 const nextStepLinkClass = 'inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-brand-600 px-4 font-medium text-white hover:bg-brand-700 focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2 sm:w-auto';
 async function onReplacementDone(message: string) {
   const id = supportCase.value?.id;
@@ -585,8 +601,15 @@ async function submitResponsibilityDecision() {
   }
 }
 
-const startReview = () => canClaim.value
-  && runAction(() => supportCasesApi.startReview(supportCase.value!.id), 'Bạn đã nhận xử lý yêu cầu này.');
+// V4 B3: the claim carries the version last read (0 is valid). A 409 keeps drafts, reads the case again and never
+// sends the claim a second time by itself (runAction → onWriteConflict).
+const startReview = () => {
+  const current = supportCase.value;
+  if (!canClaim.value || !current) return false;
+  const version = current.workflowVersion;
+  const expected = typeof version === 'number' && Number.isSafeInteger(version) && version >= 0 ? version : undefined;
+  return runAction(() => supportCasesApi.startReview(current.id, expected), 'Bạn đã nhận xử lý yêu cầu này.');
+};
 
 const toggleHold = () => {
   const current = supportCase.value;
@@ -869,12 +892,15 @@ watch([caseId, principal], ([id]) => {
         <p v-else-if="!delayRefreshing && supportCase.technicianDelay" class="mt-2">Báo trễ này đã được thay bằng thông tin mới hơn trên đơn.</p>
       </div>
 
+      <!-- V3 A03 (S07): an Admin answering this case is not "read only"; the manager still owns and closes it. -->
       <div
         v-if="isAdmin"
         class="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700"
         role="status"
+        data-testid="admin-role-note"
       >
-        Chỉ xem. Quản lý dịch vụ thực hiện các thao tác xử lý.
+        <template v-if="canAdminRespond">Quản lý dịch vụ chuyển hồ sơ này cho quản trị viên. Trả kết quả cho quản lý ở bên dưới; quản lý dịch vụ chốt hồ sơ.</template>
+        <template v-else>Chỉ xem. Quản lý dịch vụ thực hiện các thao tác xử lý.</template>
       </div>
 
       <!-- Breadcrumb -->
@@ -903,7 +929,7 @@ watch([caseId, principal], ([id]) => {
             <div class="min-w-0 flex-1">
               <div class="mb-1.5 flex flex-wrap items-center gap-2">
                 <h1 class="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
-                  {{ supportCase.requestIntent === 'stop_or_replace' ? 'Khách yêu cầu dừng sửa / Đổi thợ' : (supportCaseTypeLabels[supportCase.caseType] || 'Yêu cầu hỗ trợ') }}
+                  {{ supportCase.requestIntent === 'stop_or_replace' ? stopOrReplaceTitle(supportCase) : (supportCaseTypeLabels[supportCase.caseType] || 'Yêu cầu hỗ trợ') }}
                 </h1>
                 <SupportCaseCode :case-id="supportCase.id" class="text-sm" />
 
@@ -1009,7 +1035,7 @@ watch([caseId, principal], ([id]) => {
             </ConsoleMoreMenu>
           </div>
         </div>
-        <SupportWorkbenchPanel v-if="workbench" :row="supportCase" :workbench="workbench"
+        <SupportWorkbenchPanel v-if="workbench" :row="supportCase" :workbench="workbench" :admin-responding="canAdminRespond"
           :refreshing="workbenchPending" @refresh="refreshRebookProgress">
           <template #cta>
             <!-- One primary action per next step (table D). Never a resolve-interruption command here. -->
@@ -1035,7 +1061,7 @@ watch([caseId, principal], ([id]) => {
           class="mt-2 inline-flex min-h-11 items-center rounded font-medium text-brand-700 underline focus-visible:ring-2 focus-visible:ring-brand-500">
           Trách nhiệm kỹ thuật viên vẫn cần đánh giá riêng
         </a>
-        <p v-if="readOnly && workbench?.nextAction !== 'READ_ONLY'" class="mt-2 text-sm text-ink-600">Chỉ xem. Hồ sơ đã có người phụ trách.</p>
+        <p v-if="readOnly && !canAdminRespond && workbench?.nextAction !== 'READ_ONLY'" class="mt-2 text-sm text-ink-600">Chỉ xem. Hồ sơ đã có người phụ trách.</p>
       </div>
 
       <!-- Feedback Alerts -->
@@ -1074,7 +1100,7 @@ watch([caseId, principal], ([id]) => {
         :key="supportCase.id"
         :case-id="supportCase.id"
         :case-version="`${supportCase.status}:${supportCase.assignedManagerId ?? ''}:${supportCase.updatedAt}`"
-        :can-claim="canClaim && writeReady && !replacementLocked && !responsibilitySubmitting"
+        :can-claim="canClaim && writeReady && !replacementLocked && !responsibilitySubmitting && nextStepCta !== 'claim'"
         :case-closed="isTerminal"
         :claiming="actionBusy"
         @claim="startReview"
