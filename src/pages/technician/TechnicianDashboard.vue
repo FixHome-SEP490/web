@@ -618,7 +618,7 @@ const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible
                 <span class="block text-xs text-ink-500 truncate" :title="job.addressSummary">{{ job.addressSummary }}</span>
               </span>
               <span class="text-right shrink-0 space-y-1">
-                <span class="block text-base font-bold text-ink-900 font-num whitespace-nowrap">+{{ money(job.laborTotal || job.grandTotal || 0) }}</span>
+                <span class="block text-base font-bold text-ink-900 font-num whitespace-nowrap">+{{ money(job.grandTotal || job.laborTotal || 0) }}</span>
                 <span
                   class="inline-block px-2 py-0.5 rounded-md text-xs font-semibold whitespace-nowrap"
                   :class="isPaid(job) ? 'bg-success-50 text-success-700' : 'bg-warning-50 text-warning-700'"

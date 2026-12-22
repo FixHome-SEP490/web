@@ -44,6 +44,7 @@ import { ordersApi, type OrderEvidenceRecord } from '../../api/orders.api';
 import { getHttpStatus } from '../../api/client';
 import { warrantyManagerApi, type WarrantyClaimDetail, type WarrantyEvidenceItem } from '../../api/warranty-claims.api';
 import { useAuthStore } from '../../stores/auth';
+import SmWarrantyMoneyBlock from '../../components/console/SmWarrantyMoneyBlock.vue';
 import {
   managerClaimDisplayMeta,
   claimOutcomeLabels,
@@ -1066,6 +1067,16 @@ onUnmounted(() => { loadGeneration++; activeController?.abort(); });
         <FhTimeline :steps="historySteps" />
       </div>
     </template>
+
+    <SmWarrantyMoneyBlock
+      v-if="claim"
+      class="mt-4"
+      :order-id="claim.order.id"
+      :claim-id="claim.id"
+      :access-token="authStore.token"
+      :session-key="sessionKey"
+      :can-read="canRead && authStore.hasPermission('order:read_related') && authStore.hasPermission('invoice:read_related')"
+    />
 
     <WarrantyDecisionModal
       v-if="claim"

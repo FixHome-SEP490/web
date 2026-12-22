@@ -61,3 +61,26 @@ describe('SM finance trace API', () => {
     expect(trace.refunds.supportCases).toEqual([]);
   });
 });
+
+describe('SM finance trace API (21/12/2026 fields)', () => {
+  it('reads the fee, wallet direction, warranty claims and parts, and defaults them on an older backend', async () => {
+    get.mockResolvedValueOnce({ data: { data: baseTrace({
+      invoice: { ...invoice, partsWarrantyOpsFee: 3000, partsWarrantyOpsRateSnapshot: 0.015 },
+      technicianWalletTransactions: [{ id: 'w1', type: 'ADJUSTMENT', amount: 5, source: 'service_order', direction: 'debit', createdAt: null }],
+      warranty: { claims: [{ id: 'c1', status: 'resolved', handoverCount: 1, refundAmount: 7, handovers: [{ sequence: 1, advanceAmount: 9, charged: true, refundedAt: null, platformCoveredAmount: 4 }], walletTransactions: [{ id: 't', kind: 'parts_charge', direction: 'debit', amount: 3, createdAt: null }] }] },
+      parts: [{ id: 'p', name: 'Tụ', status: 'installed', referencePriceVnd: 8, billed: true, warrantyClaimId: null }],
+    }) } });
+    const trace = await smFinanceTraceApi.get(orderId, scope, false);
+    expect(trace.invoice).toMatchObject({ partsWarrantyOpsFee: 3000, partsWarrantyOpsRateSnapshot: 0.015 });
+    expect(trace.technicianWalletTransactions[0].direction).toBe('debit');
+    expect(trace.warranty.claims[0]).toMatchObject({ id: 'c1', refundAmount: 7 });
+    expect(trace.warranty.claims[0].walletTransactions[0].kind).toBe('parts_charge');
+    expect(trace.parts[0]).toMatchObject({ name: 'Tụ', billed: true });
+
+    get.mockResolvedValueOnce({ data: { data: baseTrace({ invoice }) } });
+    const old = await smFinanceTraceApi.get(orderId, scope, false);
+    expect(old.invoice?.partsWarrantyOpsFee).toBeNull();
+    expect(old.warranty.claims).toEqual([]);
+    expect(old.parts).toEqual([]);
+  });
+});

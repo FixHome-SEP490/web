@@ -21,6 +21,8 @@ export interface FinanceTraceInvoice {
   customerShippingShare: number | null; technicianShippingShare: number | null; grandTotal: number | null;
   commissionBase: string | null; commissionRateSnapshot: number | null; commissionAmount: number | null;
   voucherDiscount: null; amountDue: null; items: FinanceTraceInvoiceItem[];
+  /** PO 21/12/2026: withheld from the technician's payout, never part of grandTotal. Null on an older backend. */
+  partsWarrantyOpsFee: number | null; partsWarrantyOpsRateSnapshot: number | null;
 }
 export interface FinanceTracePaymentAttempt {
   id: string; source: string; purpose: string | null; amount: number | null; currency: string | null; mode: string | null;
@@ -46,13 +48,21 @@ export interface FinanceTraceDue {
 }
 export interface FinanceTraceWalletEntry {
   id: string; type: string | null; amount: number | null; source: string; referenceType?: string; referenceId?: string; createdAt: string | null;
+  direction: 'credit' | 'debit' | null;
 }
 export interface FinanceTraceRefund {
   totalRefundedVnd: null;
-  customerWalletTransactions: Array<{ id: string; amount: number | null; createdAt: string | null }>;
+  customerWalletTransactions: Array<{ id: string; amount: number | null; createdAt: string | null; warrantyClaimId: string | null }>;
   supportCasesAvailable: boolean;
   supportCases: Array<{ id: string; caseType: string | null; status: string | null; resolutionCode: string | null; amount: number | null; voucherGrossRefundVnd: number | null; liableParty: string | null; resolvedAt: string | null }>;
 }
+export type FinanceTraceWarrantyKind = 'handover_advance' | 'handover_refund' | 'replacement_payout' | 'replacement_visit' | 'unfixed_charge' | 'parts_charge';
+export interface FinanceTraceWarrantyClaim {
+  id: string; status: string | null; handoverCount: number | null; refundAmount: number | null;
+  handovers: Array<{ sequence: number | null; advanceAmount: number | null; charged: boolean; refundedAt: string | null; platformCoveredAmount: number | null }>;
+  walletTransactions: Array<{ id: string; kind: FinanceTraceWarrantyKind | null; direction: 'credit' | 'debit' | null; amount: number | null; createdAt: string | null }>;
+}
+export interface FinanceTracePart { id: string; name: string; status: string | null; referencePriceVnd: number | null; billed: boolean; warrantyClaimId: string | null }
 export interface FinanceTraceVoucherLink {
   id: string; scopeKind: FinanceTraceScope; rail: string | null; originalGrossVnd?: number | null;
   eligibleBaseVnd?: number | null; subsidyVnd?: number | null; customerDueVnd?: number | null;
@@ -66,6 +76,8 @@ export interface FinanceTrace {
   dues: { commissionDues: FinanceTraceDue[]; platformDues: FinanceTraceDue[] };
   technicianWalletTransactions: FinanceTraceWalletEntry[];
   refunds: FinanceTraceRefund;
+  warranty: { claims: FinanceTraceWarrantyClaim[] };
+  parts: FinanceTracePart[];
   voucherFunding: { available: boolean; link: FinanceTraceVoucherLink | null; entries: Array<{ id: string; invoiceId: string; kind: string | null; amountVnd: number | null; createdAt: string | null }> };
   dataAvailability: { voucherLedgerAvailable: boolean };
 }
@@ -134,7 +146,7 @@ function invoice(value: unknown): FinanceTraceInvoice {
   if (policy !== null && !['LEGACY_100_0', 'W3_70_30_V1'].includes(policy)) throw new Error('Invalid finance trace invoice shippingPolicyVersion.');
   if (commissionBase !== null && !['LABOR', 'LABOR_AND_FIXHOME_PARTS'].includes(commissionBase)) throw new Error('Invalid finance trace invoice commissionBase.');
   if (x.voucherDiscount !== null || x.amountDue !== null) throw new Error('Invalid finance trace invoice nullable totals.');
-  return { id: string(x.id, 'invoice id'), issuedAt: nullableDate(x.issuedAt, 'invoice issuedAt'), paidAt: nullableDate(x.paidAt, 'invoice paidAt'), paymentStatus: nullableString(x.paymentStatus, 'invoice paymentStatus'), laborTotal: nullableAmount(x.laborTotal, 'invoice laborTotal'), partsTotal: nullableAmount(x.partsTotal, 'invoice partsTotal'), fixHomePartsTotal: nullableAmount(x.fixHomePartsTotal, 'invoice fixHomePartsTotal'), technicianPartsTotal: nullableAmount(x.technicianPartsTotal, 'invoice technicianPartsTotal'), technicianPartWarrantyFeeTotal: nullableAmount(x.technicianPartWarrantyFeeTotal, 'invoice technicianPartWarrantyFeeTotal'), shippingFee: nullableAmount(x.shippingFee, 'invoice shippingFee'), shippingPolicyVersion: policy, customerShippingShare: nullableAmount(x.customerShippingShare, 'invoice customerShippingShare'), technicianShippingShare: nullableAmount(x.technicianShippingShare, 'invoice technicianShippingShare'), grandTotal: nullableAmount(x.grandTotal, 'invoice grandTotal'), commissionBase, commissionRateSnapshot: nullableRate(x.commissionRateSnapshot, 'invoice commissionRateSnapshot'), commissionAmount: nullableAmount(x.commissionAmount, 'invoice commissionAmount'), voucherDiscount: null, amountDue: null, items: list(x.items, 'invoice items', invoiceItem) };
+  return { id: string(x.id, 'invoice id'), issuedAt: nullableDate(x.issuedAt, 'invoice issuedAt'), paidAt: nullableDate(x.paidAt, 'invoice paidAt'), paymentStatus: nullableString(x.paymentStatus, 'invoice paymentStatus'), laborTotal: nullableAmount(x.laborTotal, 'invoice laborTotal'), partsTotal: nullableAmount(x.partsTotal, 'invoice partsTotal'), fixHomePartsTotal: nullableAmount(x.fixHomePartsTotal, 'invoice fixHomePartsTotal'), technicianPartsTotal: nullableAmount(x.technicianPartsTotal, 'invoice technicianPartsTotal'), technicianPartWarrantyFeeTotal: nullableAmount(x.technicianPartWarrantyFeeTotal, 'invoice technicianPartWarrantyFeeTotal'), shippingFee: nullableAmount(x.shippingFee, 'invoice shippingFee'), shippingPolicyVersion: policy, customerShippingShare: nullableAmount(x.customerShippingShare, 'invoice customerShippingShare'), technicianShippingShare: nullableAmount(x.technicianShippingShare, 'invoice technicianShippingShare'), grandTotal: nullableAmount(x.grandTotal, 'invoice grandTotal'), commissionBase, commissionRateSnapshot: nullableRate(x.commissionRateSnapshot, 'invoice commissionRateSnapshot'), commissionAmount: nullableAmount(x.commissionAmount, 'invoice commissionAmount'), voucherDiscount: null, amountDue: null, items: list(x.items, 'invoice items', invoiceItem), partsWarrantyOpsFee: null, partsWarrantyOpsRateSnapshot: null };
 }
 function paymentAttempt(value: unknown): FinanceTracePaymentAttempt {
   const x = object(value, 'payment attempt');
@@ -160,12 +172,12 @@ function walletEntry(value: unknown): FinanceTraceWalletEntry {
   const x = object(value, 'wallet entry');
   const source = string(x.source, 'wallet source');
   if (source !== 'service_order' && source !== 'voucher_funding') throw new Error('Invalid finance trace wallet source.');
-  return { id: string(x.id, 'wallet entry id'), type: nullableString(x.type, 'wallet type'), amount: nullableAmount(x.amount, 'wallet amount'), source, ...(x.referenceType !== undefined ? { referenceType: string(x.referenceType, 'wallet referenceType') } : {}), ...(x.referenceId !== undefined ? { referenceId: string(x.referenceId, 'wallet referenceId') } : {}), createdAt: nullableDate(x.createdAt, 'wallet createdAt') };
+  return { id: string(x.id, 'wallet entry id'), type: nullableString(x.type, 'wallet type'), amount: nullableAmount(x.amount, 'wallet amount'), source, ...(x.referenceType !== undefined ? { referenceType: string(x.referenceType, 'wallet referenceType') } : {}), ...(x.referenceId !== undefined ? { referenceId: string(x.referenceId, 'wallet referenceId') } : {}), createdAt: nullableDate(x.createdAt, 'wallet createdAt'), direction: null };
 }
 function refund(value: unknown): FinanceTraceRefund {
   const x = object(value, 'refunds');
   if (x.totalRefundedVnd !== null || typeof x.supportCasesAvailable !== 'boolean') throw new Error('Invalid finance trace refunds.');
-  return { totalRefundedVnd: null, customerWalletTransactions: list(x.customerWalletTransactions, 'refund wallet entries', row => { const r = object(row, 'refund wallet entry'); return { id: string(r.id, 'refund wallet entry id'), amount: nullableAmount(r.amount, 'refund amount'), createdAt: nullableDate(r.createdAt, 'refund createdAt') }; }), supportCasesAvailable: x.supportCasesAvailable, supportCases: list(x.supportCases, 'support cases', row => { const r = object(row, 'support case'); return { id: string(r.id, 'support case id'), caseType: nullableString(r.caseType, 'support case type'), status: nullableString(r.status, 'support case status'), resolutionCode: nullableString(r.resolutionCode, 'support resolution'), amount: nullableAmount(r.amount, 'support amount'), voucherGrossRefundVnd: nullableAmount(r.voucherGrossRefundVnd, 'support voucher gross refund'), liableParty: nullableString(r.liableParty, 'support liable party'), resolvedAt: nullableDate(r.resolvedAt, 'support resolvedAt') }; }) };
+  return { totalRefundedVnd: null, customerWalletTransactions: list(x.customerWalletTransactions, 'refund wallet entries', row => { const r = object(row, 'refund wallet entry'); return { id: string(r.id, 'refund wallet entry id'), amount: nullableAmount(r.amount, 'refund amount'), createdAt: nullableDate(r.createdAt, 'refund createdAt'), warrantyClaimId: null }; }), supportCasesAvailable: x.supportCasesAvailable, supportCases: list(x.supportCases, 'support cases', row => { const r = object(row, 'support case'); return { id: string(r.id, 'support case id'), caseType: nullableString(r.caseType, 'support case type'), status: nullableString(r.status, 'support case status'), resolutionCode: nullableString(r.resolutionCode, 'support resolution'), amount: nullableAmount(r.amount, 'support amount'), voucherGrossRefundVnd: nullableAmount(r.voucherGrossRefundVnd, 'support voucher gross refund'), liableParty: nullableString(r.liableParty, 'support liable party'), resolvedAt: nullableDate(r.resolvedAt, 'support resolvedAt') }; }) };
 }
 function voucherFunding(value: unknown): FinanceTrace['voucherFunding'] {
   const x = object(value, 'voucher funding');
@@ -186,7 +198,7 @@ function normalizeFinanceTrace(value: unknown, expectedOrderId: string, includeS
   const refunds = refund(x.refunds);
   if (!includeSupport) { refunds.supportCasesAvailable = false; refunds.supportCases = []; }
   else if (!refunds.supportCasesAvailable) refunds.supportCases = [];
-  return {
+  const result: FinanceTrace = {
     orderId, orderCode: string(x.orderCode, 'orderCode'), orderStatus: nullableString(x.orderStatus, 'orderStatus'), paymentStatus: nullableString(x.paymentStatus, 'paymentStatus'), scope: x.scope,
     visitGroupId: nullableString(x.visitGroupId, 'visitGroupId'), invoice: x.invoice === null ? null : invoice(x.invoice), paymentAttempts: list(x.paymentAttempts, 'payment attempts', paymentAttempt),
     cashSettlement: x.cashSettlement === null ? null : cashSettlement(x.cashSettlement), cashIntents: list(x.cashIntents, 'cash intents', cashIntent),
@@ -194,7 +206,34 @@ function normalizeFinanceTrace(value: unknown, expectedOrderId: string, includeS
     dues: { commissionDues: list(dues.commissionDues, 'commission dues', due), platformDues: list(dues.platformDues, 'platform dues', due) },
     technicianWalletTransactions: list(x.technicianWalletTransactions, 'technician wallet entries', walletEntry), refunds,
     voucherFunding: voucherFunding(x.voucherFunding), dataAvailability: { voucherLedgerAvailable: availability.voucherLedgerAvailable },
+    warranty: { claims: [] }, parts: [],
   };
+  // Fields added 21/12/2026 are read leniently so an older backend still renders.
+  const raw = (value: unknown): Record<string, unknown> => (value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {});
+  const amount = (value: unknown): number | null => (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null);
+  const text = (value: unknown): string | null => (typeof value === 'string' && value ? value : null);
+  const dir = (value: unknown): 'credit' | 'debit' | null => (value === 'credit' || value === 'debit' ? value : null);
+  if (result.invoice) {
+    const inv = raw(x.invoice);
+    result.invoice.partsWarrantyOpsFee = amount(inv.partsWarrantyOpsFee);
+    result.invoice.partsWarrantyOpsRateSnapshot = typeof inv.partsWarrantyOpsRateSnapshot === 'number' && inv.partsWarrantyOpsRateSnapshot >= 0 && inv.partsWarrantyOpsRateSnapshot <= 1 ? inv.partsWarrantyOpsRateSnapshot : null;
+  }
+  const rawWallet = Array.isArray(x.technicianWalletTransactions) ? x.technicianWalletTransactions : [];
+  result.technicianWalletTransactions.forEach((row, i) => { row.direction = dir(raw(rawWallet[i]).direction); });
+  const rawRefunds = Array.isArray(raw(x.refunds).customerWalletTransactions) ? raw(x.refunds).customerWalletTransactions as unknown[] : [];
+  result.refunds.customerWalletTransactions.forEach((row, i) => { row.warrantyClaimId = text(raw(rawRefunds[i]).warrantyClaimId); });
+  const kinds = ['handover_advance', 'handover_refund', 'replacement_payout', 'replacement_visit', 'unfixed_charge', 'parts_charge'];
+  const claims = Array.isArray(raw(x.warranty).claims) ? raw(x.warranty).claims as unknown[] : [];
+  result.warranty = { claims: claims.map(c => {
+    const k = raw(c);
+    return {
+      id: text(k.id) ?? '', status: text(k.status), handoverCount: amount(k.handoverCount), refundAmount: amount(k.refundAmount),
+      handovers: (Array.isArray(k.handovers) ? k.handovers : []).map(h => { const o = raw(h); return { sequence: amount(o.sequence), advanceAmount: amount(o.advanceAmount), charged: o.charged === true, refundedAt: text(o.refundedAt), platformCoveredAmount: amount(o.platformCoveredAmount) }; }),
+      walletTransactions: (Array.isArray(k.walletTransactions) ? k.walletTransactions : []).map(t => { const o = raw(t); return { id: text(o.id) ?? '', kind: kinds.includes(String(o.kind)) ? o.kind as FinanceTraceWarrantyKind : null, direction: dir(o.direction), amount: amount(o.amount), createdAt: text(o.createdAt) }; }),
+    };
+  }).filter(c => c.id) };
+  result.parts = (Array.isArray(x.parts) ? x.parts : []).map(p => { const o = raw(p); return { id: text(o.id) ?? '', name: text(o.name) ?? '', status: text(o.status), referencePriceVnd: amount(o.referencePriceVnd), billed: o.billed === true, warrantyClaimId: text(o.warrantyClaimId) }; }).filter(p => p.id);
+  return result;
 }
 
 export const smFinanceTraceApi = {
