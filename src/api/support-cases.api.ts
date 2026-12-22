@@ -480,6 +480,8 @@ export interface SupportCaseQuery {
   /** A03: exact case id/order id, #8-hex case code, or order code. Filtered on the server before paging. */
   code?: string;
   sort?: 'newest' | 'priority';
+  /** V4b B1c: "Đến lượt bạn" (SM with support:read_all + support:resolve). Sent only as `actionable=true`. */
+  actionable?: boolean;
 }
 
 export interface SupportCaseResolvePayload {
@@ -544,6 +546,8 @@ export interface ResolveInterruptionResult {
 export interface SupportCaseListResponse {
   data: SupportCaseSummary[];
   meta: PaginationMeta;
+  /** V4b B1c: the server's echo that "Đến lượt bạn" was applied; null on every other list or an older server. */
+  appliedScope: 'actionable' | null;
 }
 
 const CASE_TYPES: readonly SupportCaseType[] = [
@@ -1177,6 +1181,7 @@ function normalizeQuery(query: SupportCaseQuery): Record<string, unknown> {
     if (value !== undefined && value !== null && value !== '') params[key] = value;
   }
   if (query.unassigned === true) params.unassigned = true;
+  if (query.actionable === true) params.actionable = true;
   if (query.overdue === true) params.overdue = true;
   if (query.stopOrReplace === true) {
     params.stopOrReplace = true;
@@ -1251,6 +1256,7 @@ export const supportCasesApi = {
     return {
       data: envelope.data.map(normalizeSummary),
       meta: normalizePagination(envelope.meta),
+      appliedScope: isRecord(envelope.meta) && envelope.meta.appliedScope === 'actionable' ? 'actionable' : null,
     };
   },
 

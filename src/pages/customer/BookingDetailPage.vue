@@ -9,7 +9,7 @@ import { deviceFactsText, readableScope } from '../../components/booking/booking
 import BookingSessionPicker from '../../components/customer/BookingSessionPicker.vue';
 import OrderComplaintPanel from '../../components/customer/OrderComplaintPanel.vue';
 import PartySupportChat from '../../components/support/PartySupportChat.vue';
-import { readSupportCaseIdQuery } from '../../utils/support-link';
+import { readSupportCaseIdQuery, useOrderSupportAnchor } from '../../composables/useOrderSupportAnchor';
 import RebookDialog from '../../components/customer/RebookDialog.vue';
 import CustomerCancelledRebookAction from '../../components/customer/CustomerCancelledRebookAction.vue';
 import { bookingsApi, type BookingItem, type BookingMedia } from '../../api/bookings.api';
@@ -35,6 +35,8 @@ const loadError = ref('');
 const saving = ref(false);
 const saveError = ref('');
 const booking = ref<BookingItem | null>(null);
+// A support notification lands on "#order-support"; the card mounts only after the booking is read, so focus it then.
+useOrderSupportAnchor(booking);
 const bookingMedia = computed<BookingMedia[]>(() => {
   if (booking.value?.media?.length) return booking.value.media;
   return (booking.value?.mediaUrls ?? []).map((url, index) => ({
@@ -942,7 +944,7 @@ const confirmMatchingExtension = async () => {
     </template>
 
     <!-- V3: the customer's own cases of this booking are found by bookingId; nothing shows while there are none. -->
-    <section v-if="booking" id="order-support" class="scroll-mt-24">
+    <section v-if="booking" id="order-support" tabindex="-1" class="scroll-mt-24 focus:outline-none">
       <OrderComplaintPanel :key="booking.id" :booking-id="booking.id" order-status="" :focus-case-id="focusedSupportCaseId" read-only hide-empty>
         <!-- V3 A03 (S09): the same support chat as on an order, when the server opens a thread for this case. -->
         <template #case-extra="{ item }">

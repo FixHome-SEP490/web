@@ -236,7 +236,7 @@ async function respond(decision: 'agree' | 'dispute') {
         {{ notCoveredReasonLabels[claim.inspection.reasonCode as NotCoveredReason] ?? 'Lý do khác' }}
       </p>
       <div v-if="faultyRows.length" class="space-y-1.5" data-testid="claim-faulty-lines">
-        <p class="text-xs font-semibold text-ink-600">Hạng mục bị lỗi</p>
+        <p class="text-xs font-semibold text-ink-600">{{ claim.inspection.result === 'covered_part' ? 'Công được bảo hành' : 'Hạng mục bị lỗi' }}</p>
         <ul class="space-y-1.5">
           <li v-for="row in faultyRows" :key="row.id" class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 rounded-lg border border-ink-200/70 bg-white px-3 py-2 text-sm">
             <span class="font-medium text-ink-900"><span v-if="row.kind" class="mr-1.5 text-xs font-normal text-ink-500">{{ row.kind }} ·</span>{{ row.name }}</span>

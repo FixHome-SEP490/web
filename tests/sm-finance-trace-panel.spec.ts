@@ -11,7 +11,7 @@ const trace = (extra: Record<string, unknown> = {}) => ({
   invoice: null, paymentAttempts: [], cashSettlement: null, cashIntents: [], visitGroupPayment: null,
   dues: { commissionDues: [], platformDues: [] }, technicianWalletTransactions: [],
   refunds: { totalRefundedVnd: null, customerWalletTransactions: [], supportCasesAvailable: false, supportCases: [] },
-  voucherFunding: { available: true, link: null, entries: [] }, dataAvailability: { voucherLedgerAvailable: true }, ...extra,
+  warranty: { claims: [] }, parts: [], voucherFunding: { available: true, link: null, entries: [] }, dataAvailability: { voucherLedgerAvailable: true }, ...extra,
 });
 const mountPanel = (props: Record<string, unknown> = {}) => mount(SmFinanceTracePanel, {
   props: { orderId, accessToken: 'token-a', sessionKey: 'principal-a:token-a', canRead: true, canReadSupport: false, ...props },
@@ -150,5 +150,25 @@ describe('SM finance trace panel', () => {
     expect(allowed.text()).toContain('Đã ghi nhận hoàn tiền');
     expect(allowed.text()).toContain('0 ₫');
     expect(allowed.text()).not.toContain('private-case-id');
+  });
+
+  it('shows the warranty-operations fee, the technician net payout, billed parts and the warranty money flow', async () => {
+    get.mockResolvedValueOnce(trace({
+      invoice: { id: 'inv', paymentStatus: 'paid', issuedAt: null, paidAt: null, laborTotal: 500000, partsTotal: 200000, fixHomePartsTotal: 0, technicianPartsTotal: 200000, technicianPartWarrantyFeeTotal: 0, shippingFee: 0, shippingPolicyVersion: null, customerShippingShare: null, technicianShippingShare: null, grandTotal: 700000, commissionBase: 'LABOR', commissionRateSnapshot: 0.1, commissionAmount: 50000, voucherDiscount: null, amountDue: null, partsWarrantyOpsFee: 3000, partsWarrantyOpsRateSnapshot: 0.015, items: [] },
+      parts: [{ id: 'p1', name: 'Tụ đề', status: 'installed', referencePriceVnd: 200000, billed: true, warrantyClaimId: null }, { id: 'p2', name: 'Tụ thay', status: 'installed', referencePriceVnd: 250000, billed: false, warrantyClaimId: 'c1' }],
+      technicianWalletTransactions: [{ id: 'w1', type: 'ONLINE_EARNING', amount: 647000, source: 'service_order', direction: 'credit', createdAt: null }],
+      warranty: { claims: [{ id: 'c1c1c1c1-0000', status: 'resolved', handoverCount: 1, refundAmount: null, handovers: [{ sequence: 1, advanceAmount: 100000, charged: true, refundedAt: null, platformCoveredAmount: 250000 }], walletTransactions: [{ id: 't1', kind: 'replacement_payout', direction: 'credit', amount: 550000, createdAt: null }] }] },
+    }));
+    const wrapper = mountPanel();
+    await wrapper.get('button').trigger('click');
+    await flushPromises();
+    const text = wrapper.text();
+    expect(text).toContain('Phí vận hành bảo hành');
+    expect(text).toContain('647000');
+    expect(text).toContain('Đã tính vào tổng hóa đơn');
+    expect(text).toContain('Thay trong bảo hành, không tính tiền');
+    expect(text).toContain('Cộng ví');
+    expect(text).toContain('Trả thợ mới (công và linh kiện)');
+    expect(text).toContain('FixHome chịu');
   });
 });

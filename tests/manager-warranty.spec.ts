@@ -221,7 +221,7 @@ describe('WarrantyDecisionModal', () => {
   it('demands a customer note for not covered and a written reason for changing the technician proposal', async () => {
     const wrapper = mountModal('approve');
     await wrapper.findAll('button').find((b) => b.text().includes('Đổi kết luận'))!.trigger('click');
-    await wrapper.findAll('input[type="radio"]')[1].setValue();
+    await wrapper.get('input[type="radio"][value="not_covered"]').setValue();
     expect(wrapper.find('#warranty-override-reason').exists()).toBe(true);
     await submit(wrapper).trigger('click');
     expect(apiClientMock.post).not.toHaveBeenCalled();
@@ -243,6 +243,25 @@ describe('WarrantyDecisionModal', () => {
       customerNote: 'Linh kiện đã hao mòn tự nhiên theo thời gian.',
       overrideReason: 'Ảnh cho thấy linh kiện mòn đều theo thời gian.',
     });
+    wrapper.unmount();
+  });
+
+  it('lets a manager approve a part fault as proposed and shows how many parts the technician named', async () => {
+    const proposed = claim({ visit: { ...claim().visit!, faultyPartIds: ['part-a', 'part-b'] } as never });
+    const wrapper = mountModal('approve', proposed);
+    expect(wrapper.get('[data-testid="faulty-part-count"]').text()).toContain('2');
+    await wrapper.findAll('button').find((b) => b.text().includes('Đổi kết luận'))!.trigger('click');
+    const values = wrapper.findAll('input[type="radio"]').map((r) => (r.element as HTMLInputElement).value);
+    expect(values).toEqual(['covered_workmanship', 'covered_part', 'not_covered']);
+    wrapper.unmount();
+  });
+
+  it('does not offer a part fault when the technician proposed something else', async () => {
+    const proposed = claim({ visit: { ...claim().visit!, proposedResult: 'covered_workmanship' } as never });
+    const wrapper = mountModal('approve', proposed);
+    await wrapper.findAll('button').find((b) => b.text().includes('Đổi kết luận'))!.trigger('click');
+    const values = wrapper.findAll('input[type="radio"]').map((r) => (r.element as HTMLInputElement).value);
+    expect(values).toEqual(['covered_workmanship', 'not_covered']);
     wrapper.unmount();
   });
 
@@ -268,6 +287,34 @@ describe('WarrantyDecisionModal', () => {
       valid: false,
       note: 'Lịch của kỹ thuật viên còn trống hôm đó.',
     });
+    wrapper.unmount();
+  });
+
+  it('hands a claim to another technician: loads the eligible list for the claim and posts the chosen one', async () => {
+    apiClientMock.get.mockResolvedValueOnce({ data: { data: [{ id: 'tech-2', fullName: 'Kỹ thuật viên B' }] } });
+    const wrapper = mountModal('assign', claim({ status: 'accepted', technicianLocked: true }));
+    await flushPromises();
+    expect(apiClientMock.get).toHaveBeenCalledWith('/service-manager/warranty-claims/eligible-technicians', expect.objectContaining({ params: { claimId: 'claim-1' } }));
+    expect(wrapper.text()).toContain('Giao lại cho kỹ thuật viên khác');
+    expect(wrapper.text()).toContain('đã bị khóa');
+
+    await submit(wrapper).trigger('click');
+    expect(apiClientMock.post).not.toHaveBeenCalled();
+    expect(wrapper.text()).toContain('Chọn kỹ thuật viên');
+
+    apiClientMock.post.mockResolvedValueOnce({ data: { data: claim({ status: 'submitted' }) } });
+    await wrapper.get('#warranty-assign-tech').setValue('tech-2');
+    await submit(wrapper).trigger('click');
+    await flushPromises();
+    expect(apiClientMock.post).toHaveBeenCalledWith('/service-manager/warranty-claims/claim-1/assign', { technicianId: 'tech-2' }, expect.anything());
+    wrapper.unmount();
+  });
+
+  it('shows the reason the technician reported when judging it', () => {
+    const wrapper = mountModal('review', claim({ status: 'accepted', declineReview: 'pending', declineReasonCode: 'sick', declineNote: 'Ốm sốt cao', declineEvidenceRefs: ['https://res.cloudinary.com/x/giay-kham.jpg'] }));
+    expect(wrapper.text()).toContain('Bị ốm');
+    expect(wrapper.text()).toContain('Ốm sốt cao');
+    expect(wrapper.find('button[aria-label^="Bằng chứng của kỹ thuật viên 1/1"]').exists()).toBe(true);
     wrapper.unmount();
   });
 

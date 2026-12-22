@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useSupportCaseRefresh } from '../../composables/useSupportCaseRefresh';
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
   AlertTriangle,
   Banknote,
@@ -478,6 +478,21 @@ const nextStepCta = computed<'claim' | 'resolve' | 'replacement' | 'escalate' | 
     return canEscalateIncident.value ? 'escalate' : null;
   }
   return null;
+});
+// V4b: the inbox's next step links here with an anchor (#case-resolve, #case-rebook…). The router scrolls before the
+// case is read, so once its advice is in, bring that part into view and move focus to it, once per visit. A part
+// this page does not show for the case leaves the page at the top with its own next step.
+const NEXT_STEP_ANCHORS = new Set(['#case-resolve', '#case-replacement', '#case-escalate', '#case-rebook', '#case-contact']);
+let anchoredFor = '';
+watch(() => [route.fullPath, workbench.value] as const, async ([path, advice]) => {
+  if (!advice || !NEXT_STEP_ANCHORS.has(route.hash) || anchoredFor === path) return;
+  anchoredFor = path;
+  await nextTick();
+  const target = typeof document !== 'undefined' ? document.getElementById(route.hash.slice(1)) : null;
+  if (!target) return;
+  const reduce = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  target.scrollIntoView?.({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+  target.focus?.({ preventScroll: true });
 });
 const nextStepLinkClass = 'inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-brand-600 px-4 font-medium text-white hover:bg-brand-700 focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2 sm:w-auto';
 async function onReplacementDone(message: string) {

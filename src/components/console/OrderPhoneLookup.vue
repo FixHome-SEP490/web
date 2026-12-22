@@ -33,10 +33,12 @@ const principal = computed(() => [auth.user?.id, auth.token, auth.userRole].join
 const inputId = `phone-lookup-${useId()}`;
 const hintId = `${inputId}-hint`;
 
+// What is being typed (draft) is not what was looked up (submitted). Pages and the page's filters always use the
+// submitted number and role; editing the draft sends nothing and hides results that no longer match it.
 const phone = ref('');
 const match = ref<PhoneLookupMatch>('BOTH');
+const submitted = ref<{ phone: string; match: PhoneLookupMatch } | null>(null);
 const page = ref(1);
-const searched = ref<string | null>(null);
 const rows = ref<PhoneLookupRow[]>([]);
 const total = ref(0);
 const state = ref<'idle' | 'loading' | 'ready' | 'invalid' | 'forbidden' | 'error'>('idle');
@@ -44,37 +46,53 @@ let run = 0;
 let controller: AbortController | null = null;
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)));
 const filterKey = computed(() => JSON.stringify(props.filter));
+/** The draft differs from what the results are for: they are hidden until "Tìm" is pressed again. */
+const draftChanged = computed(() => !!submitted.value
+  && (normalizeLookupPhone(phone.value) !== submitted.value.phone || match.value !== submitted.value.match));
+/**
+ * V5: rows belong to one key (account, number, role, board filters, page). While another key loads, the rows on
+ * screen are for something else: they stay dimmed and inert, with no "Mở đơn", until the new answer replaces them.
+ */
+function keyOf(query: { phone: string; match: PhoneLookupMatch }, targetPage: number) {
+  return JSON.stringify([principal.value, query.phone, query.match, filterKey.value, targetPage]);
+}
+const rowsKey = ref('');
+const currentKey = computed(() => (submitted.value ? keyOf(submitted.value, page.value) : ''));
+const rowsCurrent = computed(() => state.value === 'ready' && rowsKey.value !== '' && rowsKey.value === currentKey.value);
 
+function resetResults() {
+  rows.value = [];
+  total.value = 0;
+  rowsKey.value = '';
+}
+
+/** Looks up the submitted number only; a late answer, another account or a newer lookup drops it. */
 async function lookup(targetPage = 1) {
-  const normalized = normalizeLookupPhone(phone.value);
-  if (!normalized) {
-    // A partial number is never sent.
-    state.value = 'invalid';
-    rows.value = [];
-    total.value = 0;
-    searched.value = null;
-    return;
-  }
+  const query = submitted.value;
+  if (!query) return;
   const own = ++run;
+  const scope = principal.value;
+  const filter = props.filter;
   controller?.abort();
   const ctrl = new AbortController();
   controller = ctrl;
   page.value = targetPage;
+  const key = keyOf(query, targetPage);
   state.value = 'loading';
   try {
-    const result = await smConsoleApi.phoneLookup(normalized, {
-      match: match.value, page: targetPage, pageSize: PAGE_SIZE, filter: props.filter, signal: ctrl.signal,
+    const result = await smConsoleApi.phoneLookup(query.phone, {
+      match: query.match, page: targetPage, pageSize: PAGE_SIZE, filter, signal: ctrl.signal,
     });
-    if (own !== run) return;
+    if (own !== run || scope !== principal.value) return;
     rows.value = result.items;
     total.value = result.total;
-    searched.value = normalized;
+    rowsKey.value = key;
     state.value = 'ready';
-    Object.assign(memory, { principal: principal.value, phone: phone.value, match: match.value, page: targetPage });
+    // Back restores exactly this query: the values sent, never the field as it reads now.
+    Object.assign(memory, { principal: scope, phone: query.phone, match: query.match, page: targetPage, filter: JSON.stringify(filter) });
   } catch (failure) {
-    if (own !== run || ctrl.signal.aborted) return;
-    rows.value = [];
-    total.value = 0;
+    if (own !== run || ctrl.signal.aborted || scope !== principal.value) return;
+    resetResults();
     const status = getHttpStatus(failure);
     state.value = status === 400 ? 'invalid' : status === 403 || status === 401 ? 'forbidden' : 'error';
   } finally {
@@ -83,6 +101,17 @@ async function lookup(targetPage = 1) {
 }
 
 function submit() {
+  const normalized = normalizeLookupPhone(phone.value);
+  if (!normalized) {
+    // A partial number is never sent.
+    ++run;
+    controller?.abort();
+    submitted.value = null;
+    resetResults();
+    state.value = 'invalid';
+    return;
+  }
+  submitted.value = { phone: normalized, match: match.value };
   void lookup(1);
 }
 function onPage(next: number) {
@@ -92,22 +121,24 @@ function clearNumber() {
   ++run;
   controller?.abort();
   phone.value = '';
-  rows.value = [];
-  total.value = 0;
-  searched.value = null;
+  match.value = 'BOTH';
+  submitted.value = null;
+  resetResults();
   state.value = 'idle';
   clearPhoneLookupMemory();
 }
 
-// The page's filters changed: the same number is looked up again from page 1.
-watch(filterKey, () => { if (searched.value) void lookup(1); });
+// The page's filters changed: the submitted number is looked up again from page 1 (never the draft).
+watch(filterKey, () => { if (submitted.value) void lookup(1); });
 watch(principal, (next, previous) => { if (next !== previous) clearNumber(); });
 
 onMounted(() => {
   if (memory.principal && memory.principal === principal.value && memory.phone) {
     phone.value = memory.phone;
     match.value = memory.match;
-    void lookup(memory.page);
+    submitted.value = { phone: memory.phone, match: memory.match };
+    // The page number only means something under the filters it was read with.
+    void lookup(memory.filter === filterKey.value ? memory.page : 1);
   } else if (memory.principal !== principal.value) {
     clearPhoneLookupMemory();
   }
@@ -139,7 +170,7 @@ onBeforeUnmount(() => {
           @click="match = key"
         >{{ MATCH_LABELS[key] }}</button>
       </fieldset>
-      <div class="min-w-[14rem] flex-1">
+      <div class="w-full min-w-0 sm:w-auto sm:min-w-[14rem] sm:flex-1">
         <label :for="inputId" class="mb-1 block text-xs font-medium text-ink-600">Số điện thoại đầy đủ</label>
         <input
           :id="inputId"
@@ -159,13 +190,13 @@ onBeforeUnmount(() => {
         <Search :size="16" aria-hidden="true" class="mr-1" />Tìm
       </FhButton>
       <button
-        v-if="phone || searched"
+        v-if="phone || submitted"
         type="button"
         class="min-h-11 cursor-pointer px-2 text-sm font-medium text-ink-600 hover:underline"
         data-testid="phone-lookup-clear"
         @click="clearNumber"
       >Xoá số</button>
-      <p :id="hintId" class="basis-full text-xs text-ink-500">Nhập đủ số (0…, +84… hoặc 84…). Kết quả theo bộ lọc trạng thái, dịch vụ và thời gian đang chọn.</p>
+      <p :id="hintId" class="basis-full text-xs text-ink-500">Nhập số đầy đủ (0…, +84… hoặc 84…) và chọn số của khách hay thợ hiện tại. Kết quả theo bộ lọc trạng thái, dịch vụ và thời gian đang chọn.</p>
     </form>
 
     <p v-if="state === 'invalid'" role="alert" class="rounded-2xl border border-warning-200 bg-warning-50 px-5 py-3 text-sm text-warning-800" data-testid="phone-lookup-invalid">
@@ -179,21 +210,31 @@ onBeforeUnmount(() => {
       <button type="button" class="min-h-11 cursor-pointer font-semibold text-brand-700 hover:underline" @click="lookup(page)">Thử lại</button>
     </p>
     <p v-else-if="state === 'idle'" class="text-sm text-ink-600" data-testid="phone-lookup-idle">Nhập số điện thoại rồi bấm Tìm.</p>
+    <p v-else-if="draftChanged" role="status" class="rounded-2xl border border-ink-200 bg-ink-25 px-5 py-3 text-sm text-ink-700" data-testid="phone-lookup-pending">
+      Số hoặc vai đã đổi. Bấm Tìm để áp dụng.
+    </p>
+    <!-- V6: searching reads differently from "no order" and from "could not load". -->
+    <p v-else-if="state === 'loading' && !rows.length" role="status" class="text-sm text-ink-600" data-testid="phone-lookup-loading">
+      Đang tìm đơn theo số này…
+    </p>
 
     <div
-      v-if="state === 'ready' || (state === 'loading' && rows.length)"
+      v-if="!draftChanged && (state === 'ready' || (state === 'loading' && rows.length))"
       class="overflow-hidden rounded-2xl border border-ink-100 bg-white shadow-xs"
       :aria-busy="state === 'loading'"
     >
+      <p v-if="!rowsCurrent" role="status" class="border-b border-ink-100 bg-ink-25 px-5 py-2 text-xs text-ink-600" data-testid="phone-lookup-refreshing">
+        Đang tải kết quả mới…
+      </p>
       <p v-if="state === 'ready' && rows.length === 0" class="px-5 py-8 text-center text-sm text-ink-600" data-testid="phone-lookup-empty">
         Không có đơn nào khớp số này trong bộ lọc đang chọn.
       </p>
-      <div v-else class="overflow-x-auto">
+      <div v-else class="overflow-x-auto" :class="rowsCurrent ? '' : 'pointer-events-none opacity-50'" :inert="!rowsCurrent || undefined">
         <table class="w-full text-left text-sm" data-testid="phone-lookup-table">
           <thead class="bg-ink-25 text-xs text-ink-600">
             <tr>
               <th scope="col" class="px-4 py-3 font-medium">Mã đơn</th>
-              <th scope="col" class="px-4 py-3 font-medium">Khách</th>
+              <th scope="col" class="hidden px-4 py-3 font-medium sm:table-cell">Khách</th>
               <th scope="col" class="hidden px-4 py-3 font-medium md:table-cell">Thợ hiện tại</th>
               <th scope="col" class="hidden px-4 py-3 font-medium lg:table-cell">Giờ hẹn</th>
               <th scope="col" class="px-4 py-3 font-medium">Trạng thái</th>
@@ -204,21 +245,24 @@ onBeforeUnmount(() => {
             <tr v-for="row in rows" :key="row.id" data-testid="phone-lookup-row">
               <td class="px-4 py-3">
                 <span class="font-num font-medium text-ink-900">{{ row.code ?? '—' }}</span>
+                <span class="block text-sm text-ink-800 sm:hidden">{{ row.customerName ?? '—' }}</span>
                 <span class="block text-xs text-ink-600">
                   Khớp: {{ row.matchedRoles.map((role) => ROLE_LABELS[role]).join(', ') || '—' }}<template v-if="row.maskedPhone"> · <span class="font-num">{{ row.maskedPhone }}</span></template>
                 </span>
               </td>
-              <td class="px-4 py-3 text-ink-800">{{ row.customerName ?? '—' }}</td>
+              <td class="hidden px-4 py-3 text-ink-800 sm:table-cell">{{ row.customerName ?? '—' }}</td>
               <td class="hidden px-4 py-3 text-ink-800 md:table-cell">{{ row.currentTechnicianName ?? 'Chưa có' }}</td>
               <td class="hidden whitespace-nowrap px-4 py-3 font-num text-ink-700 lg:table-cell">{{ row.scheduledAt ? formatDateTimeVN(row.scheduledAt) : '—' }}</td>
               <td class="px-4 py-3 text-ink-800">{{ row.status ? orderStatusLabel(row.status) : '—' }}</td>
               <td class="px-4 py-3 text-right">
                 <router-link
+                  v-if="rowsCurrent"
                   :to="`/console/orders/${encodeURIComponent(row.id)}`"
-                  class="inline-flex min-h-11 items-center font-semibold text-brand-700 hover:underline focus-visible:ring-2 focus-visible:ring-brand-500"
-                  :aria-label="`Xem đơn ${row.code ?? ''}`"
+                  class="inline-flex min-h-11 items-center whitespace-nowrap font-semibold text-brand-700 hover:underline focus-visible:ring-2 focus-visible:ring-brand-500"
+                  :aria-label="`Mở đơn ${row.code ?? ''}`"
                   data-testid="phone-lookup-open"
-                >Xem đơn</router-link>
+                >Mở đơn</router-link>
+                <span v-else class="inline-flex min-h-11 items-center whitespace-nowrap text-ink-500" aria-hidden="true">Mở đơn</span>
               </td>
             </tr>
           </tbody>
@@ -226,7 +270,7 @@ onBeforeUnmount(() => {
       </div>
     </div>
     <ConsolePagination
-      v-if="state === 'ready' && totalPages > 1"
+      v-if="rowsCurrent && !draftChanged && totalPages > 1"
       :page="page"
       :total-pages="totalPages"
       @update:page="onPage"

@@ -88,6 +88,7 @@ const configDefinitions: ConfigDefinition[] = [
   { key: 'compensation.arrival.amount', valueType: 'bigint', effectStatus: 'STALE_REVIEW', min: 0, max: 0, description: 'Tiền bù khi thợ đã đến nơi (không còn dùng).' },
   { key: 'commission.base', valueType: 'enum', effectStatus: 'TO_WIRE', enumValues: ['LABOR'], description: 'Hoa hồng tính trên phần nào của đơn (chỉ tiền công).' },
   { key: 'commission.rate_bps', valueType: 'int', effectStatus: 'ACTIVE', min: 0, max: 5000, description: 'Tỷ lệ hoa hồng, tính theo phần vạn (1000 = 10%).' },
+  { key: 'parts.warranty_ops_fee_bps', valueType: 'int', effectStatus: 'ACTIVE', min: 0, max: 500, description: 'Phí vận hành bảo hành thu trên tiền linh kiện, trừ vào tiền thợ nhận, tính theo phần vạn (150 = 1,5%).' },
   { key: 'additional_cost.approval_ttl_minutes', valueType: 'int', effectStatus: 'STALE_REVIEW', min: 5, max: 1440, description: 'Thời gian chờ khách duyệt chi phí phát sinh (phút).' },
   { key: 'warranty.default_days', valueType: 'int', effectStatus: 'TO_WIRE', min: 0, max: 3650, description: 'Thời hạn bảo hành mặc định (ngày).' },
   { key: 'warranty.max_days', valueType: 'int', effectStatus: 'TO_WIRE', min: 0, max: 3650, description: 'Thời hạn bảo hành tối đa (ngày).' },

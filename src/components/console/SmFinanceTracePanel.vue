@@ -47,6 +47,16 @@ const shippingPolicyLabels: Record<string, string> = { LEGACY_100_0: 'Chính sá
 function label(map: Record<string, string>, value: string | null | undefined, fallback = 'Chưa xác định') {
   return value ? map[value] ?? fallback : 'Chưa có dữ liệu';
 }
+const warrantyKindLabels: Record<string, string> = {
+  handover_advance: 'Tạm ứng công thợ cũ khi giao thợ khác', handover_refund: 'Hoàn tạm ứng cho thợ cũ', replacement_payout: 'Trả thợ mới (công và linh kiện)',
+  replacement_visit: 'Phí đi lại thợ mới', unfixed_charge: 'Trừ thợ gốc do không khắc phục được', parts_charge: 'Thu thợ cũ tiền linh kiện',
+};
+const directionLabels: Record<string, string> = { credit: 'Cộng ví', debit: 'Trừ ví' };
+/** The technician's share of the invoice: grand total less commission, the warranty-operations fee, FixHome parts and shipping (same formula as the backend snapshot). */
+function netPayout(inv: NonNullable<FinanceTrace['invoice']>): number | null {
+  if (inv.grandTotal == null || inv.commissionAmount == null || inv.partsWarrantyOpsFee == null) return null;
+  return inv.grandTotal - inv.commissionAmount - inv.partsWarrantyOpsFee - (inv.fixHomePartsTotal ?? 0) - (inv.shippingFee ?? 0);
+}
 function rateLabel(value: number | null) {
   return value === null ? 'Chưa có dữ liệu' : `${new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 2 }).format(value * 100)}%`;
 }
@@ -158,12 +168,22 @@ onUnmounted(invalidate);
                 { label: 'Cơ sở tính hoa hồng snapshot', value: label(baseLabels, trace.invoice.commissionBase) },
                 { label: 'Tỷ lệ hoa hồng snapshot', value: rateLabel(trace.invoice.commissionRateSnapshot) },
                 { label: 'Hoa hồng snapshot', amount: trace.invoice.commissionAmount },
+                { label: 'Phí vận hành bảo hành (trừ vào tiền thợ nhận, không cộng vào tổng)', amount: trace.invoice.partsWarrantyOpsFee },
+                { label: 'Tỷ lệ phí vận hành bảo hành snapshot', value: rateLabel(trace.invoice.partsWarrantyOpsRateSnapshot) },
+                { label: 'Tiền thợ thực nhận = tổng − hoa hồng − phí vận hành − linh kiện FixHome − giao hàng', amount: netPayout(trace.invoice) },
                 { label: 'Chính sách giao hàng', value: label(shippingPolicyLabels, trace.invoice.shippingPolicyVersion) },
               ]" :key="entry.label" class="rounded-xl border border-ink-100 bg-ink-25/60 p-3">
                 <dt class="text-xs text-ink-600">{{ entry.label }}</dt>
                 <dd class="mt-1 text-sm font-semibold text-ink-900"><FhMoney v-if="'amount' in entry && entry.amount !== null" :amount="entry.amount" /><span v-else>{{ 'value' in entry ? entry.value : 'Chưa có dữ liệu' }}</span></dd>
               </div>
             </dl>
+            <div class="space-y-2" data-testid="finance-parts">
+              <h5 class="text-sm font-semibold text-ink-800">Linh kiện thợ khai</h5>
+              <p v-if="!trace.parts.length" class="text-sm text-ink-500">Đơn không có linh kiện khai báo.</p>
+              <ul v-else class="divide-y divide-ink-100 rounded-xl border border-ink-100">
+                <li v-for="part in trace.parts" :key="part.id" class="flex flex-wrap items-center justify-between gap-2 p-3 text-sm"><span>{{ part.name }} · {{ part.warrantyClaimId ? 'Thay trong bảo hành, không tính tiền' : part.billed ? 'Đã tính vào tổng hóa đơn' : 'Không tính tiền (khai trước 21/12/2026)' }}</span><span class="font-num"><FhMoney v-if="part.referencePriceVnd !== null" :amount="part.referencePriceVnd" /></span></li>
+              </ul>
+            </div>
             <div class="space-y-2">
               <h5 class="text-sm font-semibold text-ink-800">Dòng hóa đơn đã lưu</h5>
               <p v-if="!trace.invoice.items.length" class="text-sm text-ink-500">Hóa đơn không có dòng chi tiết.</p>
@@ -260,8 +280,22 @@ onUnmounted(invalidate);
           <h4 id="finance-wallet-title" class="font-semibold text-ink-900">Giao dịch ví đã lưu</h4>
           <p v-if="!trace.technicianWalletTransactions.length" class="text-sm text-ink-500">Chưa có giao dịch ví thuộc nguồn đơn này.</p>
           <ul v-else class="space-y-2">
-            <li v-for="entry in trace.technicianWalletTransactions" :key="entry.id" class="flex flex-wrap justify-between gap-2 rounded-xl border border-ink-100 p-3 text-sm"><span>{{ label(dueTypeLabels, entry.type) }}<span v-if="entry.source === 'voucher_funding'"> · Từ sổ voucher</span></span><span class="font-num"><FhMoney v-if="entry.amount !== null" :amount="entry.amount" /><span v-else>Chưa có dữ liệu</span> · {{ formatDate(entry.createdAt) }}</span></li>
+            <li v-for="entry in trace.technicianWalletTransactions" :key="entry.id" class="flex flex-wrap justify-between gap-2 rounded-xl border border-ink-100 p-3 text-sm"><span>{{ label(dueTypeLabels, entry.type) }}<span v-if="entry.direction"> · {{ directionLabels[entry.direction] }}</span><span v-if="entry.source === 'voucher_funding'"> · Từ sổ voucher</span></span><span class="font-num"><FhMoney v-if="entry.amount !== null" :amount="entry.amount" /><span v-else>Chưa có dữ liệu</span> · {{ formatDate(entry.createdAt) }}</span></li>
           </ul>
+        </section>
+
+        <section v-if="trace.warranty.claims.length" class="space-y-3" aria-labelledby="finance-warranty-title" data-testid="finance-warranty">
+          <h4 id="finance-warranty-title" class="font-semibold text-ink-900">Bảo hành</h4>
+          <article v-for="claim in trace.warranty.claims" :key="claim.id" class="space-y-2 rounded-xl border border-ink-100 p-3 text-sm">
+            <p class="font-medium text-ink-900">Yêu cầu {{ claim.id.slice(0, 8) }} · {{ claim.status ?? 'Chưa có dữ liệu' }} · Giao thợ khác {{ claim.handoverCount ?? 0 }} lần</p>
+            <p v-if="claim.refundAmount !== null" class="text-xs text-ink-600">Đã hoàn cho khách: <FhMoney :amount="claim.refundAmount" /></p>
+            <ul v-if="claim.handovers.length" class="space-y-1 text-xs">
+              <li v-for="h in claim.handovers" :key="h.sequence ?? 0">Lần giao {{ h.sequence }}: tạm ứng <FhMoney v-if="h.advanceAmount !== null" :amount="h.advanceAmount" />{{ h.refundedAt ? ' (đã hoàn)' : h.charged ? '' : ' (không thu)' }}<span v-if="h.platformCoveredAmount"> · FixHome chịu <FhMoney :amount="h.platformCoveredAmount" /></span></li>
+            </ul>
+            <ul class="space-y-1">
+              <li v-for="t in claim.walletTransactions" :key="t.id" class="flex flex-wrap justify-between gap-2 text-xs"><span>{{ label(warrantyKindLabels, t.kind) }}<span v-if="t.direction"> · {{ directionLabels[t.direction] }}</span></span><span class="font-num"><FhMoney v-if="t.amount !== null" :amount="t.amount" /> · {{ formatDate(t.createdAt) }}</span></li>
+            </ul>
+          </article>
         </section>
 
         <section class="space-y-3" aria-labelledby="finance-refunds-title">
@@ -269,7 +303,7 @@ onUnmounted(invalidate);
           <p class="text-xs text-ink-600">Không có tổng hoàn tiền xác định từ các nguồn này; chỉ xem từng bản ghi riêng.</p>
           <p v-if="!trace.refunds.customerWalletTransactions.length" class="text-sm text-ink-500">Chưa có giao dịch hoàn tiền vào ví khách hàng được ghi nhận.</p>
           <ul v-else class="space-y-2">
-            <li v-for="refund in trace.refunds.customerWalletTransactions" :key="refund.id" class="flex justify-between gap-2 rounded-xl border border-ink-100 p-3 text-sm"><span>Hoàn vào ví khách hàng · {{ formatDate(refund.createdAt) }}</span><span class="font-num"><FhMoney v-if="refund.amount !== null" :amount="refund.amount" /><span v-else>Chưa có dữ liệu</span></span></li>
+            <li v-for="refund in trace.refunds.customerWalletTransactions" :key="refund.id" class="flex justify-between gap-2 rounded-xl border border-ink-100 p-3 text-sm"><span>Hoàn vào ví khách hàng<span v-if="refund.warrantyClaimId"> · Bảo hành không khắc phục được</span> · {{ formatDate(refund.createdAt) }}</span><span class="font-num"><FhMoney v-if="refund.amount !== null" :amount="refund.amount" /><span v-else>Chưa có dữ liệu</span></span></li>
           </ul>
           <div v-if="canReadSupport" class="rounded-xl border border-ink-100 p-3">
             <h5 class="text-sm font-medium text-ink-900">Chứng từ hỗ trợ</h5>

@@ -285,17 +285,23 @@ export function useSupportChatThread(options: SupportChatThreadOptions) {
     }
   }
 
+  /**
+   * V4b: set by the view. False while the person reads older messages or the newest one rendered is not in view;
+   * nothing is marked read then. The view calls markRead again once the newest message is in view.
+   */
+  const viewAtLatest = ref(true);
   let readPending = false;
   async function markRead() {
     const id = options.caseId.value;
-    if (!id || !active.value || readPending || !state.value?.unreadCount) return;
+    if (!id || !active.value || !viewAtLatest.value || readPending || !state.value?.unreadCount) return;
     const epoch = scopeEpoch;
     const owner = key();
     const watermark = messages.value.at(-1)?.id;
     readPending = true;
     try {
-      if (options.side === 'party') await supportChatApi.mineMarkRead(id);
-      else await supportChatApi.markRead(id, channel.value!);
+      // V5: read only up to the newest message on screen; one that arrives meanwhile stays unread.
+      if (options.side === 'party') await supportChatApi.mineMarkRead(id, watermark);
+      else await supportChatApi.markRead(id, channel.value!, watermark);
       if (epoch === scopeEpoch && owner === key() && active.value && state.value
         && watermark === messages.value.at(-1)?.id) state.value = { ...state.value, unreadCount: 0 };
     } catch {
@@ -461,6 +467,7 @@ export function useSupportChatThread(options: SupportChatThreadOptions) {
   watch([() => options.caseId.value, channel, () => options.userId.value, () => options.sessionKey?.value], (_next, previous) => {
     scopeEpoch += 1;
     readPending = false;
+    viewAtLatest.value = true;
     generation += 1;
     peekRun += 1;
     rateLimitedUntil.value = 0;
@@ -490,7 +497,7 @@ export function useSupportChatThread(options: SupportChatThreadOptions) {
   }, { immediate: true });
 
   return {
-    state, messages, pending, nextBefore, loading, loadingOlder, loadError, notFound, lostAccess,
+    state, messages, pending, nextBefore, loading, loadingOlder, loadError, notFound, lostAccess, viewAtLatest,
     draft, draftLength, draftTooLong, canSend, rateLimited, readOnlyReason,
     load, loadOlder, send, retry, discard, markRead, setDraft, peek,
   };

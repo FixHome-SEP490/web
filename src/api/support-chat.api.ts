@@ -60,6 +60,10 @@ const SENDER_ROLES: readonly SupportChatSenderRole[] = ['manager', 'customer', '
 const READ_ONLY_REASONS: readonly SupportChatReadOnlyReason[] = ['case_closed', 'unclaimed', 'not_your_case', 'admin_read_only',
   'technician_replaced'];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** The body is sent only for a real message id, so the old "read up to now" call stays unchanged. */
+function readBody(throughMessageId?: string | null): [] | [{ throughMessageId: string }] {
+  return typeof throughMessageId === 'string' && UUID.test(throughMessageId) ? [{ throughMessageId }] : [];
+}
 const CLIENT_MESSAGE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 function invalid(message = 'Backend returned an invalid support chat response.'): never {
@@ -214,8 +218,9 @@ export const supportChatApi = {
     const response = await apiClient.post<unknown>(`/support/cases/${caseId(id)}/chat/${channelOf(channel)}/messages`, sendBody(content, clientMessageId));
     return sent(response.data);
   },
-  async markRead(id: string, channel: SupportChatChannel): Promise<void> {
-    await apiClient.post<unknown>(`/support/cases/${caseId(id)}/chat/${channelOf(channel)}/read`);
+  /** V5: with `throughMessageId` the read mark moves only up to that message; a missing or bad id reads up to now. */
+  async markRead(id: string, channel: SupportChatChannel, throughMessageId?: string | null): Promise<void> {
+    await apiClient.post<unknown>(`/support/cases/${caseId(id)}/chat/${channelOf(channel)}/read`, ...readBody(throughMessageId));
   },
 
   // ------------------------------------------------------- customer / technician
@@ -231,7 +236,7 @@ export const supportChatApi = {
     const response = await apiClient.post<unknown>(`/support/cases/mine/${caseId(id)}/chat/messages`, sendBody(content, clientMessageId));
     return sent(response.data);
   },
-  async mineMarkRead(id: string): Promise<void> {
-    await apiClient.post<unknown>(`/support/cases/mine/${caseId(id)}/chat/read`);
+  async mineMarkRead(id: string, throughMessageId?: string | null): Promise<void> {
+    await apiClient.post<unknown>(`/support/cases/mine/${caseId(id)}/chat/read`, ...readBody(throughMessageId));
   },
 };

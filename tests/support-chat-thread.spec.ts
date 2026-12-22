@@ -227,6 +227,93 @@ describe('support case thread', () => {
   });
 });
 
+// V4b W1: the inbox workspace thread, rendered for real (panel + composable + view).
+describe('V4b · inbox workspace thread', () => {
+  beforeEach(() => {
+    Object.values(api).forEach((fn) => fn.mockReset());
+    socket.handlers = [];
+    socket.join = vi.fn().mockResolvedValue(true);
+    socket.leave = vi.fn();
+    resetSupportChatSession();
+    setActivePinia(createPinia());
+    useAuthStore().setAuth('token-sm', { id: 'sm-1', email: 'sm@example.test', fullName: 'SM', role: UserRole.SERVICE_MANAGER, status: 'active', permissions: ['support:read_all', 'support:resolve'] });
+    api.markRead.mockResolvedValue(undefined);
+  });
+  afterEach(() => { document.body.innerHTML = ''; });
+
+  const customerMsg = (id: string, minute: number) => message(id, { senderRole: 'customer', senderId: 'cus-1', senderName: null, content: `Tin ${id}`, createdAt: `2026-12-18T02:${String(minute).padStart(2, '0')}:00.000Z` });
+
+  async function mountWorkspace() {
+    const wrapper = mount(SupportCaseContactPanel, {
+      props: { caseId: CASE, caseVersion: 'v1', canClaim: false, claiming: false, channel: 'customer', workspace: true },
+      attachTo: document.body,
+    });
+    await flushPromises();
+    return wrapper;
+  }
+  /** happy-dom has no layout: each message is 100 px tall, the view shows 300 px. */
+  function fakeLayout(el: HTMLElement) {
+    Object.defineProperty(el, 'scrollHeight', { configurable: true, get: () => el.querySelectorAll('[data-testid="support-chat-message"]').length * 100 });
+    Object.defineProperty(el, 'clientHeight', { configurable: true, get: () => 300 });
+  }
+
+  it('never sends while an input method is composing; Ctrl+Enter sends once composing ends', async () => {
+    api.channels.mockResolvedValue([channelState()]);
+    api.messages.mockResolvedValue({ data: [], nextBefore: null });
+    api.send.mockResolvedValue({ message: message('m-9', { mine: true }), duplicate: false });
+    const wrapper = await mountWorkspace();
+    const input = wrapper.get('[data-testid="support-chat-input"]');
+    await input.setValue('Dạ em đang kiểm tra');
+    await input.trigger('keydown', { key: 'Enter', ctrlKey: true, isComposing: true });
+    await input.trigger('keydown', { key: 'Enter', ctrlKey: true, keyCode: 229 });
+    await flushPromises();
+    expect(api.send).not.toHaveBeenCalled();
+    await input.trigger('keydown', { key: 'Enter', ctrlKey: true });
+    await flushPromises();
+    expect(api.send).toHaveBeenCalledTimes(1);
+    // The workspace timeline fills its column instead of the fixed 24 rem used elsewhere.
+    wrapper.unmount();
+  });
+
+  it('a message arriving while older ones are read shows "Có tin mới", stays unread, and is marked read once in view', async () => {
+    api.channels.mockResolvedValue([channelState({ unreadCount: 0 })]);
+    api.messages.mockResolvedValue({ data: [1, 2, 3, 4, 5, 6].map((n) => customerMsg(`m-${n}`, n)), nextBefore: null });
+    const wrapper = await mountWorkspace();
+    const log = wrapper.get('[data-testid="support-chat-log"]');
+    expect(log.classes()).not.toContain('max-h-96');
+    fakeLayout(log.element as HTMLElement);
+    (log.element as HTMLElement).scrollTop = 0; // reading the oldest messages
+    await log.trigger('scroll');
+    emitSocket('onSupportChatMessage', { caseId: CASE, channel: 'customer', message: customerMsg('m-7', 7) });
+    await flushPromises();
+    expect(wrapper.find('[data-testid="support-chat-new-below"]').exists()).toBe(true);
+    expect((log.element as HTMLElement).scrollTop).toBe(0); // the view did not jump
+    expect(api.markRead).not.toHaveBeenCalled();
+    await wrapper.get('[data-testid="support-chat-new-below"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[data-testid="support-chat-new-below"]').exists()).toBe(false);
+    expect(api.markRead).toHaveBeenCalledWith(CASE, 'customer', 'm-7'); // V5: read only through the newest message on screen
+    wrapper.unmount();
+  });
+
+  it('loading older messages keeps the message being read in place', async () => {
+    api.channels.mockResolvedValue([channelState()]);
+    api.messages.mockImplementation(async (...args: unknown[]) => (JSON.stringify(args).includes('cursor-1')
+      ? { data: [1, 2, 3, 4].map((n) => customerMsg(`m-${n}`, n)), nextBefore: null }
+      : { data: [5, 6, 7, 8].map((n) => customerMsg(`m-${n}`, n)), nextBefore: 'cursor-1' }));
+    const wrapper = await mountWorkspace();
+    const log = wrapper.get('[data-testid="support-chat-log"]');
+    fakeLayout(log.element as HTMLElement);
+    (log.element as HTMLElement).scrollTop = 20;
+    await log.trigger('scroll');
+    await wrapper.get('[data-testid="support-chat-older"]').trigger('click');
+    await flushPromises();
+    // Four messages (400 px) were added above: the same message is still under the eye.
+    expect((log.element as HTMLElement).scrollTop).toBe(420);
+    wrapper.unmount();
+  });
+});
+
 // V3 A03 (S09): a booking-only case uses the same party chat when the server opens a thread; when it does not,
 // the booking page says why instead of showing nothing.
 describe('PartySupportChat on a booking-only case', () => {

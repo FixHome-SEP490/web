@@ -18,6 +18,7 @@ import ConsoleHomePage from '../src/pages/console/ConsoleHomePage.vue';
 import SmWorkPanel from '../src/components/console/SmWorkPanel.vue';
 import SupportDeskPage from '../src/pages/console/SupportDeskPage.vue';
 import SupportInboxPanel from '../src/components/support/SupportInboxPanel.vue';
+import SupportQueuePage from '../src/pages/console/SupportQueuePage.vue';
 import OrderPhoneLookup from '../src/components/console/OrderPhoneLookup.vue';
 import { useAuthStore } from '../src/stores/auth';
 import { UserRole } from '../src/types';
@@ -43,6 +44,9 @@ function makeRouter(path: string, component: unknown) {
 beforeEach(() => {
   setActivePinia(createPinia());
   vi.clearAllMocks();
+  // Queued answers of one test never leak into the next.
+  apiClientMock.get.mockReset();
+  apiClientMock.post.mockReset();
   resetWorkSummaryForTests();
   clearPhoneLookupMemory();
 });
@@ -78,13 +82,14 @@ describe('W1 · menu 16/16', () => {
     expect(consoleNavigation('ADMIN')[0].group).toBe('Vận hành');
   });
 
-  it('badges: hidden at 0, failed or hidden counters; 99+ above 99 with a spoken label', () => {
+  it('badges: hidden at 0 or hidden counters; a failed counter is a neutral "!" never 0; 99+ above 99 with a spoken label', () => {
     expect(workBadge({ state: 'ok', count: 0 })).toBeNull();
-    expect(workBadge({ state: 'unavailable' })).toBeNull();
+    // V6: "could not read" differs from 0 and from work waiting.
+    expect(workBadge({ state: 'unavailable' })).toEqual({ text: '!', label: 'Chưa tải được số', tone: 'unknown' });
     expect(workBadge({ state: 'hidden' })).toBeNull();
     expect(workBadge(null)).toBeNull();
-    expect(workBadge({ state: 'ok', count: 7 })).toEqual({ text: '7', label: '7' });
-    expect(workBadge({ state: 'ok', count: 120 })).toEqual({ text: '99+', label: 'hơn 99' });
+    expect(workBadge({ state: 'ok', count: 7 })).toEqual({ text: '7', label: '7', tone: 'alert' });
+    expect(workBadge({ state: 'ok', count: 120 })).toEqual({ text: '99+', label: 'hơn 99', tone: 'alert' });
   });
 });
 
@@ -125,7 +130,7 @@ describe('W1 · landing', () => {
       },
       items: [
         { kind: 'SUPPORT_CASE', refs: { caseId: 'case-1' }, label: 'Hỗ trợ · FH-3012', reason: 'Chưa có người phụ trách', dueAt: '2020-01-01T00:00:00.000Z', updatedAt: null },
-        { kind: 'RETURN_REQUEST', refs: { technicianId: 't-1', returnRequestId: 'r-1' }, label: 'Xin quay lại · KTV', reason: 'Xin hợp tác lại', dueAt: null, updatedAt: null },
+        { kind: 'RETURN_REQUEST', refs: { technicianId: 't-1', episodeId: 'e-1', returnRequestId: 'r-1' }, label: 'Xin quay lại · KTV', reason: 'Xin hợp tác lại', dueAt: null, updatedAt: null },
       ],
       generatedAt: null,
     }));
@@ -140,7 +145,7 @@ describe('W1 · landing', () => {
     expect(wrapper.find('[data-testid="sm-work-counter-pendingReturns"]').exists()).toBe(false);
     expect(wrapper.get('[data-testid="sm-work-counter-unreadThreads"]').attributes('href')).toBe('/console/support?tab=inbox&iunread=1');
     const links = wrapper.findAll('[data-testid="sm-work-item-open"]').map((link) => link.attributes('href'));
-    expect(links).toEqual(['/console/support/case-1', '/console/directory/technicians?tab=cooperation&cstate=EXITED&creturn=REQUESTED']);
+    expect(links).toEqual(['/console/support/case-1', '/console/directory/technicians?tab=cooperation&cstate=EXITED&creturn=REQUESTED&ctech=t-1&cepisode=e-1&creq=r-1']);
     expect(wrapper.find('[data-testid="sm-work-overdue"]').exists()).toBe(true);
     expect(wrapper.find('[data-testid="sm-work-find-order"]').exists()).toBe(true);
     // Reading the summary never writes anything.
@@ -156,6 +161,90 @@ describe('W1 · landing', () => {
     await flushPromises();
     expect(wrapper.get('[data-testid="sm-work-error"]').text()).toContain('Chưa tải được dữ liệu');
     expect(wrapper.get('[data-testid="sm-work-counter-unavailable-unreadThreads"]').exists()).toBe(true);
+  });
+});
+
+describe('V4b · "Đến lượt bạn" (B1c)', () => {
+  const summaryRow = (over: Record<string, unknown> = {}) => ({
+    id: 'case-7', caseType: 'property_damage', status: 'open', reason: 'Vỡ gạch', assignedManagerId: null,
+    createdAt: '2026-12-21T07:00:00.000Z', updatedAt: '2026-12-21T07:00:00.000Z', ...over,
+  });
+  async function mountQueue(url: string) {
+    const router = makeRouter('/console/support', SupportQueuePage);
+    await router.push(url);
+    const wrapper = mount(SupportQueuePage, { props: { embedded: true }, global: { plugins: [router] } });
+    await flushPromises();
+    return { wrapper, router };
+  }
+  const listCall = () => apiClientMock.get.mock.calls.find(([url]) => url === '/support/cases');
+
+  it('the counter and each row open the right place; rows say what opens; the last update can be read again', async () => {
+    signIn(UserRole.SERVICE_MANAGER);
+    apiClientMock.get.mockResolvedValue(envelope({
+      counters: { unreadThreads: { state: 'ok', count: 0 }, actionableCases: { state: 'ok', count: 2 }, pendingProfileReviews: { state: 'ok', count: 1 }, pendingReturns: { state: 'hidden' } },
+      items: [
+        { kind: 'SUPPORT_CASE', refs: { caseId: 'case-1' }, label: 'Hỗ trợ · FH-1', reason: 'Đến hạn gọi lại', dueAt: null, updatedAt: null },
+        { kind: 'PROFILE_REVIEW', refs: { technicianId: 'tech-9' }, label: 'Duyệt hồ sơ · KTV', reason: 'Hồ sơ chờ duyệt', dueAt: null, updatedAt: null },
+      ],
+      generatedAt: '2026-12-21T07:05:00.000Z',
+    }));
+    const router = makeRouter('/console', SmWorkPanel);
+    await router.push('/console');
+    const wrapper = mount(SmWorkPanel, { global: { plugins: [router] } });
+    await flushPromises();
+    expect(wrapper.get('[data-testid="sm-work-counter-actionableCases"]').attributes('href')).toBe('/console/support?tab=cases&scope=actionable');
+    const open = wrapper.findAll('[data-testid="sm-work-item-open"]');
+    expect(open.map((link) => link.text())).toEqual(['Mở hồ sơ', 'Duyệt']);
+    expect(open[1]!.attributes('href')).toBe('/console/admin/profile-reviews?technicianId=tech-9');
+    expect(wrapper.findAll('[data-testid="sm-work-item"]')[0]!.text()).toContain('Đến hạn gọi lại');
+    expect(wrapper.get('[data-testid="sm-work-updated"]').text()).toContain('Lần cập nhật gần nhất');
+  });
+
+  it('asks the server with actionable=true and shows rows only when it echoes appliedScope', async () => {
+    signIn(UserRole.SERVICE_MANAGER);
+    apiClientMock.get.mockResolvedValue(envelope([summaryRow()], { page: 1, limit: 10, total: 1, totalPages: 1, appliedScope: 'actionable' }));
+    const { wrapper } = await mountQueue('/console/support?tab=cases&scope=actionable');
+    expect(listCall()?.[1]).toMatchObject({ params: expect.objectContaining({ actionable: true }) });
+    expect(listCall()?.[1].params).not.toHaveProperty('assignedManagerId');
+    expect(wrapper.get('[data-testid="support-scope-actionable"]').attributes('aria-pressed')).toBe('true');
+    expect(wrapper.find('[data-testid="support-actionable-unconfirmed"]').exists()).toBe(false);
+    expect(wrapper.text()).toContain('Vỡ gạch');
+  });
+
+  it('an older server (no echo) shows no rows under the label and links to the full list; nothing filtered here', async () => {
+    signIn(UserRole.SERVICE_MANAGER);
+    apiClientMock.get.mockResolvedValue(envelope([summaryRow(), summaryRow({ id: 'case-8', reason: 'Ca của người khác' })], { page: 1, limit: 10, total: 2, totalPages: 1 }));
+    const { wrapper, router } = await mountQueue('/console/support?tab=cases&scope=actionable');
+    expect(wrapper.get('[data-testid="support-actionable-unconfirmed"]').text()).toContain('Chưa lọc được hồ sơ đến lượt bạn');
+    expect(wrapper.text()).not.toContain('Vỡ gạch');
+    expect(wrapper.text()).not.toContain('Ca của người khác');
+    await wrapper.get('[data-testid="support-actionable-all"]').trigger('click');
+    await flushPromises();
+    expect(router.currentRoute.value.query.scope).toBeUndefined();
+    expect(wrapper.text()).toContain('Ca của người khác');
+  });
+
+  it.each([400, 403])('a %s on the scoped list reads as "not filtered", not as an empty list', async (status) => {
+    signIn(UserRole.SERVICE_MANAGER);
+    apiClientMock.get.mockRejectedValue(httpError(status));
+    const { wrapper } = await mountQueue('/console/support?tab=cases&scope=actionable');
+    expect(wrapper.find('[data-testid="support-actionable-unconfirmed"]').exists()).toBe(true);
+    expect(wrapper.text()).not.toContain('Không có hồ sơ nào đến lượt bạn');
+  });
+
+  it('Admin and an SM without support:resolve neither see the choice nor send the parameter', async () => {
+    signIn(UserRole.ADMIN, ['support:read_all'], 'admin-1');
+    apiClientMock.get.mockResolvedValue(envelope([summaryRow()], { page: 1, limit: 10, total: 1, totalPages: 1 }));
+    let { wrapper } = await mountQueue('/console/support?tab=cases&scope=actionable');
+    expect(wrapper.find('[data-testid="support-scope-actionable"]').exists()).toBe(false);
+    expect(listCall()).toBeUndefined();
+    expect(wrapper.find('[data-testid="support-actionable-unconfirmed"]').exists()).toBe(true);
+    wrapper.unmount();
+    apiClientMock.get.mockClear();
+    signIn(UserRole.SERVICE_MANAGER, ['support:read_all'], 'sm-ro');
+    ({ wrapper } = await mountQueue('/console/support?tab=cases'));
+    expect(wrapper.find('[data-testid="support-scope-actionable"]').exists()).toBe(false);
+    expect(listCall()?.[1].params).not.toHaveProperty('actionable');
   });
 });
 
@@ -221,10 +310,26 @@ describe('W2/W3 · inbox thread', () => {
     customerId: 'customer-1', createdByUserId: 'customer-1', assignedManagerId: null, workflowVersion: 0,
     createdAt: '2026-12-21T07:00:00.000Z', updatedAt: '2026-12-21T07:00:00.000Z', ...over,
   });
-  function routeGets(rows: unknown[], detailFor: () => unknown = () => caseDetail()) {
+  // The case's workbench (read-only advice), matching the case last read unless a test says otherwise.
+  const adviceFor = (d: Record<string, unknown>, over: Record<string, unknown> = {}) => ({
+    caseId: d.id, workflowVersion: d.workflowVersion, assignedManagerId: d.assignedManagerId ?? null,
+    nextAction: d.status === 'open' && !d.assignedManagerId ? 'CLAIM' : d.status === 'in_review' && d.assignedManagerId === 'sm-1' ? 'REVIEW' : 'READ_ONLY',
+    reason: 'Theo dõi', canEscalate: false, verifiedStop: false, stopState: 'NONE', evidenceCount: 0,
+    rebook: { state: 'NOT_APPLICABLE' }, ...over,
+  });
+  let lastDetail: Record<string, unknown> = {};
+  function routeGets(rows: unknown[], detailFor: () => unknown = () => caseDetail(), advice: (d: Record<string, unknown>) => unknown = (d) => adviceFor(d)) {
     apiClientMock.get.mockImplementation((url: string) => {
       if (url === '/support/cases/inbox') return Promise.resolve(envelope(rows, { page: 1, limit: 20, total: rows.length, totalPages: 1 }));
-      if (url === '/support/cases/case-1') return Promise.resolve(envelope(detailFor()));
+      if (url === '/support/cases/case-1') {
+        try {
+          lastDetail = detailFor() as Record<string, unknown>;
+        } catch (failure) {
+          return Promise.reject(failure);
+        }
+        return Promise.resolve(envelope(lastDetail));
+      }
+      if (url === '/support/cases/case-1/workbench') return Promise.resolve(envelope(advice(lastDetail)));
       return Promise.reject(new Error(`unexpected ${url}`));
     });
   }
@@ -265,8 +370,9 @@ describe('W2/W3 · inbox thread', () => {
 
   it('opens the thread of the chosen channel with one claim action, sends the version and keeps the address', async () => {
     signIn(UserRole.SERVICE_MANAGER);
-    routeGets([row(), row({ channel: 'technician' })]);
-    apiClientMock.post.mockResolvedValueOnce(envelope(caseDetail({ status: 'in_review', assignedManagerId: 'sm-1', workflowVersion: 1 })));
+    const claimed = caseDetail({ status: 'in_review', assignedManagerId: 'sm-1', workflowVersion: 1 });
+    routeGets([row(), row({ channel: 'technician' })], () => (apiClientMock.post.mock.calls.length ? claimed : caseDetail()));
+    apiClientMock.post.mockResolvedValueOnce(envelope(claimed));
     const { wrapper, router } = await mountInbox();
     await wrapper.get('[data-testid="inbox-row-case-1-technician"]').trigger('click');
     await flushPromises();
@@ -281,7 +387,36 @@ describe('W2/W3 · inbox thread', () => {
     expect(apiClientMock.post).toHaveBeenCalledWith('/support/cases/case-1/review', { expectedVersion: 0 });
     expect(wrapper.get('[data-testid="inbox-notice"]').text()).toContain('Bạn đã nhận phụ trách');
     expect(wrapper.find('[data-testid="inbox-claim"]').exists()).toBe(false);
-    expect(wrapper.get('[data-testid="inbox-open-case"]').attributes('href')).toContain('/console/support/case-1?queue=');
+    // Now the owner: the next step says what to do and lands on that part of the existing case page.
+    const next = wrapper.get('[data-testid="inbox-next-step"]');
+    expect(next.text()).toBe('Ghi nhận kết quả');
+    expect(next.attributes('href')).toContain('/console/support/case-1?queue=');
+    expect(next.attributes('href')).toContain('#case-resolve');
+  });
+
+  it('V5: after the Admin answers, "Chốt" shows only when the server allows it; after a decline the button says "Nhắn khách"', async () => {
+    signIn(UserRole.SERVICE_MANAGER);
+    const owned = caseDetail({ status: 'in_review', assignedManagerId: 'sm-1', workflowVersion: 3 });
+    const cases: Array<[Record<string, unknown>, string, string | null]> = [
+      [{ nextAction: 'ADMIN_RESPONDED', canCloseAfterAdmin: true }, 'Chốt và báo kết quả', '#case-resolve'],
+      [{ nextAction: 'ADMIN_RESPONDED', canCloseAfterAdmin: false }, 'Xem kết quả', null],
+    ];
+    for (const [over, label, hash] of cases) {
+      routeGets([row()], () => owned, (d) => adviceFor(d, over));
+      const { wrapper } = await mountInbox('/console/support?tab=inbox&icase=case-1&ichannel=customer');
+      const next = wrapper.get('[data-testid="inbox-next-step"]');
+      expect(next.text()).toBe(label);
+      if (hash) expect(next.attributes('href')).toContain(hash);
+      else expect(next.attributes('href')).not.toContain('#');
+      expect(wrapper.text()).not.toContain('Xem trả lời và chốt hồ sơ');
+      wrapper.unmount();
+    }
+    routeGets([row()], () => owned, (d) => adviceFor(d, { nextAction: 'CONTACT_AFTER_DECLINE' }));
+    const { wrapper } = await mountInbox('/console/support?tab=inbox&icase=case-1&ichannel=customer');
+    expect(wrapper.get('[data-testid="inbox-next-contact"]').text()).toBe('Nhắn khách');
+    expect(wrapper.text()).not.toContain('Gọi lại cho khách');
+    expect(apiClientMock.post).not.toHaveBeenCalled();
+    wrapper.unmount();
   });
 
   it('a 409 on claim reads the case again, explains, and never claims a second time by itself', async () => {
@@ -327,13 +462,169 @@ describe('W2/W3 · inbox thread', () => {
     expect(wrapper.find('[data-stub="contact"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="inbox-claim"]').exists()).toBe(false);
   });
+
+  // ---- V4b W1
+  it('V4b: a 409 while the case is still unassigned re-reads it, then the button works again and sends only when pressed', async () => {
+    signIn(UserRole.SERVICE_MANAGER);
+    let reads = 0;
+    routeGets([row()], () => caseDetail({ workflowVersion: ++reads === 1 ? 0 : 3, updatedAt: `2026-12-21T07:0${reads}:00.000Z` }));
+    apiClientMock.post.mockRejectedValueOnce(httpError(409));
+    const { wrapper } = await mountInbox('/console/support?tab=inbox&icase=case-1&ichannel=customer');
+    await wrapper.get('[data-testid="inbox-claim"]').trigger('click');
+    await wrapper.get('[data-testid="inbox-claim"]').trigger('click'); // double click while sending: one command
+    await flushPromises();
+    expect(apiClientMock.post).toHaveBeenCalledTimes(1);
+    expect(reads).toBe(2);
+    expect(wrapper.get('[data-testid="inbox-conflict"]').text()).toBe('Hồ sơ vừa thay đổi. Kiểm tra trạng thái mới trước khi thao tác lại.');
+    const button = wrapper.get('[data-testid="inbox-claim"]');
+    expect(button.attributes('disabled')).toBeUndefined();
+    apiClientMock.post.mockResolvedValueOnce(envelope(caseDetail({ status: 'in_review', assignedManagerId: 'sm-1', workflowVersion: 4 })));
+    await button.trigger('click');
+    await flushPromises();
+    expect(apiClientMock.post).toHaveBeenCalledTimes(2);
+    expect(apiClientMock.post).toHaveBeenLastCalledWith('/support/cases/case-1/review', { expectedVersion: 3 });
+  });
+
+  it('V4b: a 409 whose re-read fails keeps the claim locked behind "Thử tải lại", never sending again', async () => {
+    signIn(UserRole.SERVICE_MANAGER);
+    let reads = 0;
+    routeGets([row()], () => {
+      reads += 1;
+      if (reads === 2) throw httpError(503);
+      return caseDetail({ workflowVersion: reads === 1 ? 0 : 2 });
+    });
+    apiClientMock.post.mockRejectedValueOnce(httpError(409));
+    const { wrapper } = await mountInbox('/console/support?tab=inbox&icase=case-1&ichannel=customer');
+    await wrapper.get('[data-testid="inbox-claim"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.get('[data-testid="inbox-conflict"]').text()).toContain('Chưa tải lại được hồ sơ');
+    expect(wrapper.get('[data-testid="inbox-claim"]').attributes('disabled')).toBeDefined();
+    expect(wrapper.get('[data-testid="inbox-stale"]').text()).toContain('Dữ liệu có thể đã cũ');
+    await wrapper.get('[data-testid="inbox-conflict-retry"]').trigger('click');
+    await flushPromises();
+    expect(reads).toBe(3);
+    expect(apiClientMock.post).toHaveBeenCalledTimes(1);
+    expect(wrapper.get('[data-testid="inbox-claim"]').attributes('disabled')).toBeUndefined();
+  });
+
+  it('V4b: a late answer read for the previous account is dropped after a switch', async () => {
+    signIn(UserRole.SERVICE_MANAGER);
+    let release: (value: unknown) => void = () => {};
+    apiClientMock.get.mockImplementation((url: string) => {
+      if (url === '/support/cases/inbox') return Promise.resolve(envelope([row()], { page: 1, limit: 20, total: 1, totalPages: 1 }));
+      if (url === '/support/cases/case-1') return new Promise((resolve) => { release = resolve; });
+      return Promise.reject(new Error(`unexpected ${url}`));
+    });
+    const { wrapper } = await mountInbox('/console/support?tab=inbox&icase=case-1&ichannel=customer');
+    signIn(UserRole.SERVICE_MANAGER, SM_PERMS, 'sm-9');
+    release(envelope(caseDetail({ reason: 'Bí mật của phiên trước' })));
+    await flushPromises();
+    expect(wrapper.text()).not.toContain('Bí mật của phiên trước');
+    expect(wrapper.find('[data-testid="inbox-claim"]').exists()).toBe(false);
+    expect(wrapper.find('[data-stub="contact"]').exists()).toBe(false);
+  });
+
+  it.each([
+    ['WAIT_CUSTOMER_DECISION', { status: 'in_review', assignedManagerId: 'sm-1' }, 'Đang chờ khách quyết định'],
+    ['ADMIN_REVIEW', { status: 'in_review', assignedManagerId: 'sm-1' }, 'Đang chờ quản trị viên'],
+    ['REVIEW', { status: 'in_review', assignedManagerId: 'sm-2' }, 'Quản lý khác đang phụ trách'],
+  ])('V4b: %s shows the state, not a button', async (nextAction, over, text) => {
+    signIn(UserRole.SERVICE_MANAGER);
+    routeGets([row()], () => caseDetail({ workflowVersion: 2, ...over }), (d) => adviceFor(d, { nextAction }));
+    const { wrapper } = await mountInbox('/console/support?tab=inbox&icase=case-1&ichannel=customer');
+    expect(wrapper.get('[data-testid="inbox-thread-states"]').text()).toContain(text);
+    expect(wrapper.find('[data-testid="inbox-claim"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="inbox-next-step"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="inbox-next-contact"]').exists()).toBe(false);
+    // A quiet link to look at the case is still there.
+    expect(wrapper.get('[data-testid="inbox-open-case"]').text()).toBe('Xem hồ sơ');
+  });
+
+  it('V4b: "Nhắn khách hàng" from the technician thread switches to the customer thread and asks for its composer', async () => {
+    signIn(UserRole.SERVICE_MANAGER);
+    routeGets([row(), row({ channel: 'technician' })], () => caseDetail({ status: 'in_review', assignedManagerId: 'sm-1', workflowVersion: 2 }),
+      (d) => adviceFor(d, { nextAction: 'CONTACT_CUSTOMER' }));
+    const FocusStub = defineComponent({
+      name: 'SupportCaseContactPanel',
+      props: { channel: String, focusComposer: Number },
+      setup: (props) => () => h('div', { 'data-stub': 'contact', 'data-channel': props.channel, 'data-focus': String(props.focusComposer ?? 0) }),
+    });
+    const router = makeRouter('/console/support', SupportInboxPanel);
+    await router.push('/console/support?tab=inbox&icase=case-1&ichannel=technician');
+    const wrapper = mount(SupportInboxPanel, { global: { plugins: [router], stubs: { SupportCaseContactPanel: FocusStub } }, attachTo: document.body });
+    await flushPromises();
+    expect(wrapper.get('[data-stub="contact"]').attributes('data-focus')).toBe('0');
+    await wrapper.get('[data-testid="inbox-next-contact"]').trigger('click');
+    await flushPromises();
+    expect(router.currentRoute.value.query.ichannel).toBe('customer');
+    expect(wrapper.get('[data-stub="contact"]').attributes('data-channel')).toBe('customer');
+    expect(wrapper.get('[data-stub="contact"]').attributes('data-focus')).toBe('1');
+    expect(apiClientMock.post).not.toHaveBeenCalled();
+  });
+
+  it('V4b: advice that does not match the case is read again once, then waits for "Tải lại" with no button', async () => {
+    signIn(UserRole.SERVICE_MANAGER);
+    let reads = 0;
+    routeGets([row()], () => { reads += 1; return caseDetail(); }, (d) => adviceFor(d, { workflowVersion: 9 }));
+    const { wrapper } = await mountInbox('/console/support?tab=inbox&icase=case-1&ichannel=customer');
+    expect(reads).toBe(2);
+    expect(apiClientMock.get.mock.calls.filter(([url]) => url === '/support/cases/case-1/workbench')).toHaveLength(2);
+    expect(wrapper.get('[data-testid="inbox-next-unavailable"]').text()).toContain('Chưa đối chiếu được');
+    expect(wrapper.find('[data-testid="inbox-claim"]').exists()).toBe(false);
+  });
+
+  it('V4b: focus reads the open case again; another SM taking it updates the thread header without remounting the chat', async () => {
+    vi.useFakeTimers();
+    try {
+      signIn(UserRole.SERVICE_MANAGER);
+      let taken = false;
+      routeGets([row()], () => (taken ? caseDetail({ status: 'in_review', assignedManagerId: 'sm-2', workflowVersion: 1, updatedAt: '2026-12-21T08:00:00.000Z' }) : caseDetail()));
+      const { wrapper } = await mountInbox('/console/support?tab=inbox&icase=case-1&ichannel=customer');
+      await vi.advanceTimersByTimeAsync(3_000);
+      const chat = wrapper.get('[data-stub="contact"]').element;
+      expect(wrapper.find('[data-testid="inbox-claim"]').exists()).toBe(true);
+      taken = true;
+      window.dispatchEvent(new Event('focus'));
+      await vi.advanceTimersByTimeAsync(6_000);
+      await flushPromises();
+      expect(wrapper.find('[data-testid="inbox-claim"]').exists()).toBe(false);
+      expect(wrapper.get('[data-testid="inbox-owner"]').text()).toBe('Quản lý khác phụ trách');
+      expect(wrapper.get('[data-stub="contact"]').element).toBe(chat);
+      expect(apiClientMock.post).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('V4b: without room in the content area, Chi tiết is a dialog sheet: focus moves in, Tab stays inside, Esc gives focus back', async () => {
+    signIn(UserRole.SERVICE_MANAGER);
+    routeGets([row()]);
+    const { wrapper } = await mountInbox('/console/support?tab=inbox&icase=case-1&ichannel=customer');
+    const opener = wrapper.get('[data-testid="inbox-open-details"]');
+    await opener.trigger('click');
+    await flushPromises();
+    const panel = wrapper.get('[data-testid="inbox-details"]');
+    expect(panel.attributes('data-mode')).toBe('sheet');
+    expect(panel.attributes('role')).toBe('dialog');
+    expect(panel.attributes('aria-modal')).toBe('true');
+    expect(document.activeElement?.id).toBe('inbox-details-title');
+    expect(wrapper.get('[data-testid="inbox-list"]').attributes('inert')).toBeDefined();
+    const focusables = panel.findAll('a[href], button');
+    (focusables.at(-1)!.element as HTMLElement).focus();
+    await panel.trigger('keydown', { key: 'Tab' });
+    expect(document.activeElement).toBe(focusables[0]!.element);
+    await panel.trigger('keydown', { key: 'Escape' });
+    await flushPromises();
+    expect(wrapper.find('[data-testid="inbox-details"]').exists()).toBe(false);
+    expect(document.activeElement).toBe(opener.element);
+  });
 });
 
 describe('W3 · phone lookup', () => {
-  async function mountLookup() {
+  async function mountLookup(filter: Record<string, unknown> = { status: 'en_route' }) {
     const router = makeRouter('/console/orders', OrderPhoneLookup);
     await router.push('/console/orders?smode=phone');
-    const wrapper = mount(OrderPhoneLookup, { props: { filter: { status: 'en_route' } }, global: { plugins: [router] } });
+    const wrapper = mount(OrderPhoneLookup, { props: { filter }, global: { plugins: [router] } });
     await flushPromises();
     return { wrapper, router };
   }
@@ -379,6 +670,140 @@ describe('W3 · phone lookup', () => {
     await flushPromises();
     expect(wrapper.find(`[data-testid="${testId}"]`).exists()).toBe(true);
     expect(wrapper.find('[data-testid="phone-lookup-empty"]').exists()).toBe(false);
+  });
+
+  const lookupRow = (id: string, code: string) => ({ id, code, customerName: 'Khách', currentTechnicianName: null, status: 'en_route', scheduledAt: null, matchedRoles: ['CUSTOMER'], maskedPhone: '090•••0000' });
+
+  it('V4b: editing the number or role sends nothing, hides results that no longer match, and paging uses what was sent', async () => {
+    signIn(UserRole.SERVICE_MANAGER);
+    apiClientMock.post.mockResolvedValue(envelope([lookupRow('order-a', 'FH-A')], { total: 45, page: 1, pageSize: 20 }));
+    const { wrapper } = await mountLookup();
+    await wrapper.get('[data-testid="phone-lookup-input"]').setValue('0901112233');
+    await wrapper.get('form').trigger('submit');
+    await flushPromises();
+    expect(apiClientMock.post).toHaveBeenCalledTimes(1);
+    await wrapper.get('[data-testid="phone-lookup-input"]').setValue('0909999999');
+    await wrapper.get('[data-testid="phone-match-CURRENT_TECHNICIAN"]').trigger('click');
+    await flushPromises();
+    expect(apiClientMock.post).toHaveBeenCalledTimes(1);
+    expect(wrapper.get('[data-testid="phone-lookup-pending"]').text()).toContain('Bấm Tìm để áp dụng');
+    expect(wrapper.find('[data-testid="phone-lookup-row"]').exists()).toBe(false);
+    // Back to what was sent: the results for it show again, and paging asks for that number and role.
+    await wrapper.get('[data-testid="phone-lookup-input"]').setValue('0901 112 233');
+    await wrapper.get('[data-testid="phone-match-BOTH"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[data-testid="phone-lookup-row"]').exists()).toBe(true);
+    await wrapper.get('[data-testid="phone-lookup-input"]').setValue('0909999999');
+    await wrapper.setProps({ filter: { status: 'completed' } });
+    await flushPromises();
+    expect(apiClientMock.post).toHaveBeenLastCalledWith('/service-orders/board/phone-lookup',
+      expect.objectContaining({ phone: '0901112233', match: 'BOTH', page: 1, status: 'completed' }), expect.anything());
+  });
+
+  it('V4b: an answer that arrives after a newer lookup is dropped, and Back restores the query that was sent', async () => {
+    signIn(UserRole.SERVICE_MANAGER);
+    let releaseA: (value: unknown) => void = () => {};
+    apiClientMock.post
+      .mockImplementationOnce(() => new Promise((resolve) => { releaseA = resolve; }))
+      .mockResolvedValueOnce(envelope([lookupRow('order-b', 'FH-B')], { total: 1, page: 1, pageSize: 20 }));
+    let { wrapper } = await mountLookup();
+    await wrapper.get('[data-testid="phone-lookup-input"]').setValue('0901111111');
+    await wrapper.get('form').trigger('submit');
+    await wrapper.get('[data-testid="phone-lookup-input"]').setValue('0902222222');
+    await wrapper.get('form').trigger('submit');
+    await flushPromises();
+    releaseA(envelope([lookupRow('order-a', 'FH-A')], { total: 1, page: 1, pageSize: 20 }));
+    await flushPromises();
+    expect(wrapper.get('[data-testid="phone-lookup-row"]').text()).toContain('FH-B');
+    expect(wrapper.text()).not.toContain('FH-A');
+    // The field changes after the lookup; leaving and coming back restores the number that was sent.
+    await wrapper.get('[data-testid="phone-lookup-input"]').setValue('0903333333');
+    wrapper.unmount();
+    apiClientMock.post.mockResolvedValueOnce(envelope([lookupRow('order-b', 'FH-B')], { total: 1, page: 1, pageSize: 20 }));
+    ({ wrapper } = await mountLookup());
+    expect((wrapper.get('[data-testid="phone-lookup-input"]').element as HTMLInputElement).value).toBe('0902222222');
+    expect(apiClientMock.post).toHaveBeenLastCalledWith('/service-orders/board/phone-lookup', expect.objectContaining({ phone: '0902222222' }), expect.anything());
+    expect(wrapper.get('[data-testid="phone-lookup-row"]').text()).toContain('FH-B');
+  });
+
+  it('V5: while another page or filter loads, the rows on screen cannot be opened; a late answer for them is dropped', async () => {
+    signIn(UserRole.SERVICE_MANAGER);
+    const pending: Array<(value: unknown) => void> = [];
+    apiClientMock.post.mockResolvedValueOnce(envelope([lookupRow('order-a', 'FH-A')], { total: 45, page: 1, pageSize: 20 }));
+    const { wrapper } = await mountLookup();
+    await wrapper.get('[data-testid="phone-lookup-input"]').setValue('0901112233');
+    await wrapper.get('form').trigger('submit');
+    await flushPromises();
+    expect(wrapper.findAll('[data-testid="phone-lookup-open"]')).toHaveLength(1);
+    apiClientMock.post.mockImplementation(() => new Promise((resolve) => { pending.push(resolve); }));
+    // Page 2 is loading: page 1's rows stay visible but dimmed and inert, without "Mở đơn" or paging.
+    await wrapper.findComponent({ name: 'ConsolePagination' }).vm.$emit('update:page', 2);
+    await flushPromises();
+    expect(wrapper.find('[data-testid="phone-lookup-refreshing"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="phone-lookup-open"]').exists()).toBe(false);
+    expect(wrapper.findComponent({ name: 'ConsolePagination' }).exists()).toBe(false);
+    // The filters change before page 2 answers: page 2's answer is for an old key and never shows.
+    await wrapper.setProps({ filter: { status: 'completed' } });
+    await flushPromises();
+    pending[0](envelope([lookupRow('order-p2', 'FH-P2')], { total: 45, page: 2, pageSize: 20 }));
+    await flushPromises();
+    expect(wrapper.text()).not.toContain('FH-P2');
+    expect(wrapper.find('[data-testid="phone-lookup-open"]').exists()).toBe(false);
+    pending[1](envelope([lookupRow('order-c', 'FH-C')], { total: 1, page: 1, pageSize: 20 }));
+    await flushPromises();
+    expect(wrapper.find('[data-testid="phone-lookup-refreshing"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="phone-lookup-open"]').attributes('href')).toBe('/console/orders/order-c');
+    wrapper.unmount();
+  });
+
+  it('V5: Back restores the page only under the filters it was read with', async () => {
+    signIn(UserRole.SERVICE_MANAGER);
+    apiClientMock.post.mockResolvedValue(envelope([lookupRow('order-a', 'FH-A')], { total: 45, page: 1, pageSize: 20 }));
+    let { wrapper } = await mountLookup();
+    await wrapper.get('[data-testid="phone-lookup-input"]').setValue('0901112233');
+    await wrapper.get('form').trigger('submit');
+    await flushPromises();
+    await wrapper.findComponent({ name: 'ConsolePagination' }).vm.$emit('update:page', 2);
+    await flushPromises();
+    wrapper.unmount();
+    ({ wrapper } = await mountLookup());
+    expect(apiClientMock.post).toHaveBeenLastCalledWith('/service-orders/board/phone-lookup', expect.objectContaining({ page: 2, status: 'en_route' }), expect.anything());
+    wrapper.unmount();
+    ({ wrapper } = await mountLookup({ status: 'completed' }));
+    expect(apiClientMock.post).toHaveBeenLastCalledWith('/service-orders/board/phone-lookup', expect.objectContaining({ page: 1, status: 'completed' }), expect.anything());
+    wrapper.unmount();
+  });
+
+  it('V4b: another account starts empty and never sees the previous number', async () => {
+    signIn(UserRole.SERVICE_MANAGER);
+    apiClientMock.post.mockResolvedValue(envelope([lookupRow('order-a', 'FH-A')], { total: 1, page: 1, pageSize: 20 }));
+    let { wrapper } = await mountLookup();
+    await wrapper.get('[data-testid="phone-lookup-input"]').setValue('0901112233');
+    await wrapper.get('form').trigger('submit');
+    await flushPromises();
+    wrapper.unmount();
+    signIn(UserRole.SERVICE_MANAGER, SM_PERMS, 'sm-2');
+    apiClientMock.post.mockClear();
+    ({ wrapper } = await mountLookup());
+    expect((wrapper.get('[data-testid="phone-lookup-input"]').element as HTMLInputElement).value).toBe('');
+    expect(apiClientMock.post).not.toHaveBeenCalled();
+  });
+
+  it('V6: searching, no order and a failure read as three different states', async () => {
+    signIn(UserRole.SERVICE_MANAGER);
+    let release: (value: unknown) => void = () => {};
+    apiClientMock.post.mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }));
+    const { wrapper } = await mountLookup();
+    await wrapper.get('[data-testid="phone-lookup-input"]').setValue('0901112233');
+    await wrapper.get('form').trigger('submit');
+    await flushPromises();
+    expect(wrapper.find('[data-testid="phone-lookup-loading"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="phone-lookup-empty"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="phone-lookup-error"]').exists()).toBe(false);
+    release(envelope([], { total: 0, page: 1, pageSize: 20 }));
+    await flushPromises();
+    expect(wrapper.find('[data-testid="phone-lookup-loading"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="phone-lookup-empty"]').exists()).toBe(true);
   });
 
   it('no order is its own state', async () => {

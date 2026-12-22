@@ -77,6 +77,8 @@ const route = useRoute();
 /** A04: the support case a notification points to; the card reads that exact case. */
 const linkedSupportCaseId = computed(() => readSupportCaseIdQuery(route.query?.supportCaseId));
 const showRebook = ref(false);
+/** V4b W3: the support card already shows the rebook action on its case; the header then does not repeat it. */
+const caseShowsRebook = ref(false);
 const router = useRouter();
 const chatStore = useChatStore();
 const orderId = route.params.id as string;
@@ -1286,7 +1288,7 @@ const parsedReview = computed(() => {
         >
           Đặt lại thợ
         </FhButton>
-        <CustomerCancelledRebookAction v-if="String(order.status).toUpperCase() === 'CANCELLED'" :booking-id="order.bookingId" :order-id="order.id" :status="order.status" @legacy="showRebook = true" />
+        <CustomerCancelledRebookAction v-if="String(order.status).toUpperCase() === 'CANCELLED' && !caseShowsRebook" :booking-id="order.bookingId" :order-id="order.id" :status="order.status" @legacy="showRebook = true" />
 
         <div v-if="hasMoreMenu" class="relative">
           <button
@@ -1448,7 +1450,8 @@ const parsedReview = computed(() => {
             />
           </div>
           <div class="relative z-10 flex flex-wrap items-start justify-between gap-3 sm:pr-32">
-            <div class="flex items-start gap-3.5 min-w-0 flex-1">
+            <!-- On a phone the name takes the whole row and the status pills go below it, instead of squeezing the name. -->
+            <div class="flex items-start gap-3.5 min-w-0 basis-full lg:basis-0 flex-1">
               <div
                 class="w-14 h-14 sm:w-16 sm:h-16 rounded-xl bg-brand-50/70 border border-brand-100/80 flex items-center justify-center shrink-0 p-1.5 overflow-hidden"
               >
@@ -1554,6 +1557,7 @@ const parsedReview = computed(() => {
           ref="complaintPanel"
           :focus-case-id="linkedSupportCaseId"
           @order-changed="loadOrder(true)"
+          @case-rebook="caseShowsRebook = $event"
           :order-id="orderId"
           :order-status="order.status"
           :completed-at="order.completedAt"

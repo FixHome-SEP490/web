@@ -12,7 +12,7 @@ import { useRouter } from 'vue-router';
 import { FhButton, FhPagination, FhSkeleton, FhStatusPill } from '../../components';
 import WarrantyClaimLink from '../../components/customer/WarrantyClaimLink.vue';
 import WarrantyClaimModal from '../../components/customer/WarrantyClaimModal.vue';
-import { claimLineLabel, ordersApi, type OrderWarrantyGroup, type WarrantyClaimView } from '../../api/orders.api';
+import { ordersApi, type OrderWarrantyGroup, type WarrantyClaimView } from '../../api/orders.api';
 import { usePagedList } from '../../composables/usePagedList';
 import { useCacheUpdates } from '../../composables/useCachedQuery';
 import { affectedBy, queryKeys } from '../../lib/query-keys';
@@ -153,7 +153,6 @@ const handleKeydown = (event: KeyboardEvent) => {
     closeHistoryModal();
   }
 };
-const coverageLabel = (order: OrderWarrantyGroup, claim: WarrantyClaimView) => claimLineLabel(claim, order.coverages);
 
 const needsReply = (order: OrderWarrantyGroup) => order.claims.some(claimNeedsCustomerResponse);
 
@@ -638,7 +637,6 @@ onUnmounted(() => {
               v-for="claim in sortedClaims(selectedOrderForHistory.claims)"
               :key="claim.id"
               :claim="claim"
-              :coverage-label="coverageLabel(selectedOrderForHistory, claim)"
             />
           </div>
         </div>
