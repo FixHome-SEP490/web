@@ -34,6 +34,7 @@ const orderListeners = new Map<string, Set<(event: OrderUpdatedEvent) => void>>(
 const locationListeners = new Map<string, Set<(event: OrderLocationEvent) => void>>();
 const warrantyLocationListeners = new Map<string, Set<(event: WarrantyLocationEvent) => void>>();
 const bookingListeners = new Map<string, Set<(event: BookingUpdatedEvent) => void>>();
+const anyBookingListeners = new Set<(events: BookingUpdatedEvent[]) => void>();
 const resyncListeners = new Set<() => void>();
 const walletListeners = new Set<() => void>();
 const listListeners = new Set<() => void>();
@@ -66,6 +67,15 @@ export function onWarrantyLocation(claimId: string, listener: (event: WarrantyLo
 /** A screen showing this booking hears when it is taken, closed or its invitations move on. */
 export function onBookingChange(bookingId: string, listener: (event: BookingUpdatedEvent) => void): () => void {
   return register(bookingListeners, bookingId, listener);
+}
+
+/**
+ * SM UAT L01: a screen listing many bookings (the SM matching queue) hears every booking change of a burst,
+ * merged, as a signal to read its rows again. The events carry ids and a status only, never contact data.
+ */
+export function onAnyBookingChange(listener: (events: BookingUpdatedEvent[]) => void): () => void {
+  anyBookingListeners.add(listener);
+  return () => anyBookingListeners.delete(listener);
 }
 
 export { eventsTouch, onAnyOrderChange } from './order-change-bus';
@@ -205,6 +215,7 @@ export function startLiveUpdates(client: QueryClient): () => void {
     for (const event of bookingEvents) {
       for (const listener of [...(bookingListeners.get(event.bookingId) ?? [])]) listener(event);
     }
+    if (bookingEvents.length) for (const listener of [...anyBookingListeners]) listener(bookingEvents);
     publishOrderChanges(orderEvents);
 
     const keys: QueryKey[] = [];

@@ -4,10 +4,15 @@ import { mount } from '@vue/test-utils';
 
 // PO 23/12/2026: admin finance screens read again, quietly and once per burst, when an order of the
 // watched kinds changes, a wallet moves or the connection resyncs; nothing after they are closed.
-const { walletListeners, resyncListeners } = vi.hoisted(() => ({ walletListeners: new Set<() => void>(), resyncListeners: new Set<() => void>() }));
+const { walletListeners, resyncListeners, bookingListeners } = vi.hoisted(() => ({
+  walletListeners: new Set<() => void>(),
+  resyncListeners: new Set<() => void>(),
+  bookingListeners: new Set<(events: { bookingId: string; status: string }[]) => void>(),
+}));
 vi.mock('../src/services/live-updates', () => ({
   onWalletChange: (l: () => void) => { walletListeners.add(l); return () => walletListeners.delete(l); },
   onResync: (l: () => void) => { resyncListeners.add(l); return () => resyncListeners.delete(l); },
+  onAnyBookingChange: (l: (events: { bookingId: string; status: string }[]) => void) => { bookingListeners.add(l); return () => bookingListeners.delete(l); },
 }));
 
 import { LIVE_RELOAD_DELAY_MS, useLiveReload } from '../src/composables/useLiveReload';
@@ -22,7 +27,7 @@ function mountWith(options: Parameters<typeof useLiveReload>[1]) {
 }
 
 describe('useLiveReload', () => {
-  beforeEach(() => { vi.useFakeTimers(); walletListeners.clear(); resyncListeners.clear(); });
+  beforeEach(() => { vi.useFakeTimers(); walletListeners.clear(); resyncListeners.clear(); bookingListeners.clear(); });
   afterEach(() => vi.useRealTimers());
 
   it('reads once for a burst of order changes of a watched kind, never for other kinds', () => {
@@ -47,6 +52,23 @@ describe('useLiveReload', () => {
     publishOrderChanges([order(['cash'])]);
     vi.advanceTimersByTime(LIVE_RELOAD_DELAY_MS);
     expect(reload).toHaveBeenCalledTimes(2);
+  });
+
+  it('SM UAT L01: follows booking changes only when asked, all of them or only those the filter keeps', () => {
+    const all = mountWith({ bookings: true });
+    const some = mountWith({ bookings: (events) => events.some((e) => e.bookingId === 'b-shown') });
+    const none = mountWith({});
+    for (const l of [...bookingListeners]) l([{ bookingId: 'b-other', status: 'matching' }]);
+    vi.advanceTimersByTime(LIVE_RELOAD_DELAY_MS);
+    expect(all.reload).toHaveBeenCalledTimes(1);
+    expect(some.reload).not.toHaveBeenCalled();
+    expect(none.reload).not.toHaveBeenCalled();
+    for (const l of [...bookingListeners]) l([{ bookingId: 'b-shown', status: 'matched' }]);
+    vi.advanceTimersByTime(LIVE_RELOAD_DELAY_MS);
+    expect(some.reload).toHaveBeenCalledTimes(1);
+    all.wrapper.unmount();
+    some.wrapper.unmount();
+    expect(bookingListeners.size).toBe(0);
   });
 
   it('stops listening once the screen is closed', () => {
