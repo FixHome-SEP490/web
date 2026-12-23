@@ -17,6 +17,7 @@ import { serviceAreasApi, type ServiceArea } from '../../api/service-areas.api';
 import { vietnamProvincesApi } from '../../api/vietnam-provinces.api';
 import { slicePage } from '../../api/paging';
 import { useQueryPage } from '../../composables/useQueryState';
+import { useDialogFocus } from '../../composables/useDialogFocus';
 
 interface ProvinceOption {
   code: string;
@@ -51,6 +52,12 @@ const searchQuery = ref('');
 
 // Modals
 const showModal = ref(false);
+const areaDialog = ref<HTMLElement | null>(null);
+const { onDialogKeydown: onAreaKeydown } = useDialogFocus(
+  areaDialog,
+  () => showModal.value,
+  () => { showModal.value = false; },
+);
 const isEditing = ref(false);
 const areaForm = ref<Partial<ServiceArea>>({
   provinceCode: '01',
@@ -342,12 +349,13 @@ const handleConfirm = async () => {
       <Transition name="fh-modal">
         <div
           v-if="showModal"
+          ref="areaDialog"
           class="fixed inset-0 z-50 flex items-center justify-center bg-ink-950/45 p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="area-form-title"
           @click.self="showModal = false"
-          @keydown.esc="showModal = false"
+          @keydown="onAreaKeydown"
         >
           <form class="fh-modal-panel flex w-full max-w-md flex-col overflow-hidden rounded-[var(--radius-lg)] border border-ink-200 bg-white shadow-(--shadow-e3)" @submit.prevent="saveArea">
             <div class="flex items-center justify-between border-b border-ink-200 bg-ink-25/60 px-6 py-4">
@@ -362,7 +370,7 @@ const handleConfirm = async () => {
             <div class="space-y-4 px-6 py-5">
               <label :class="consoleLabel">
                 Tỉnh, thành phố
-                <select v-model="areaForm.provinceCode" :class="consoleField" @change="onProvinceChange">
+                <select v-model="areaForm.provinceCode" data-autofocus :class="consoleField" @change="onProvinceChange">
                   <option v-for="prov in provinceOptions" :key="prov.code" :value="prov.code">{{ prov.name }}</option>
                 </select>
               </label>

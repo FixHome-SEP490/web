@@ -21,6 +21,7 @@ import {
 import { userFacingError } from '../../utils/user-facing-error';
 import { slicePage } from '../../api/paging';
 import { useQueryChoice, useQueryPage } from '../../composables/useQueryState';
+import { useDialogFocus } from '../../composables/useDialogFocus';
 
 const PAGE_SIZE = 20;
 const activeTab = useQueryChoice<'categories' | 'services'>('tab', ['categories', 'services'], 'categories');
@@ -57,6 +58,18 @@ const selectedCategoryFilter = ref('ALL');
 // Modals
 const showCategoryModal = ref(false);
 const showServiceModal = ref(false);
+const categoryDialog = ref<HTMLElement | null>(null);
+const serviceDialog = ref<HTMLElement | null>(null);
+const { onDialogKeydown: onCategoryKeydown } = useDialogFocus(
+  categoryDialog,
+  () => showCategoryModal.value,
+  () => { showCategoryModal.value = false; },
+);
+const { onDialogKeydown: onServiceKeydown } = useDialogFocus(
+  serviceDialog,
+  () => showServiceModal.value,
+  () => { showServiceModal.value = false; },
+);
 const showConfirmModal = ref(false);
 const confirmLoading = ref(false);
 const confirmAction = ref<(() => Promise<void>) | null>(null);
@@ -481,12 +494,13 @@ const handleConfirm = async () => {
       <Transition name="fh-modal">
         <div
           v-if="showCategoryModal"
+          ref="categoryDialog"
           class="fixed inset-0 z-50 flex items-center justify-center bg-ink-950/45 p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="category-form-title"
           @click.self="showCategoryModal = false"
-          @keydown.esc="showCategoryModal = false"
+          @keydown="onCategoryKeydown"
         >
           <form class="fh-modal-panel flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-[var(--radius-lg)] border border-ink-200 bg-white shadow-(--shadow-e3)" @submit.prevent="saveCategory">
             <div class="flex items-center justify-between border-b border-ink-200 bg-ink-25/60 px-6 py-4">
@@ -501,7 +515,7 @@ const handleConfirm = async () => {
             <div class="flex-1 space-y-4 overflow-y-auto overscroll-contain px-6 py-5">
               <label :class="consoleLabel">
                 Tên danh mục
-                <input v-model="categoryForm.name" type="text" maxlength="200" :class="consoleField" placeholder="Ví dụ: Điện lạnh" />
+                <input v-model="categoryForm.name" data-autofocus type="text" maxlength="200" :class="consoleField" placeholder="Ví dụ: Điện lạnh" />
               </label>
               <div class="grid grid-cols-2 gap-3">
                 <label :class="consoleLabel">
@@ -546,12 +560,13 @@ const handleConfirm = async () => {
       <Transition name="fh-modal">
         <div
           v-if="showServiceModal"
+          ref="serviceDialog"
           class="fixed inset-0 z-50 flex items-center justify-center bg-ink-950/45 p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="service-form-title"
           @click.self="showServiceModal = false"
-          @keydown.esc="showServiceModal = false"
+          @keydown="onServiceKeydown"
         >
           <form class="fh-modal-panel flex max-h-[90dvh] w-full max-w-xl flex-col overflow-hidden rounded-[var(--radius-lg)] border border-ink-200 bg-white shadow-(--shadow-e3)" @submit.prevent="saveService">
             <div class="flex items-center justify-between border-b border-ink-200 bg-ink-25/60 px-6 py-4">
@@ -572,7 +587,7 @@ const handleConfirm = async () => {
               </label>
               <label :class="consoleLabel">
                 Tên dịch vụ
-                <input v-model="serviceForm.name" type="text" maxlength="200" :class="consoleField" placeholder="Ví dụ: Vệ sinh máy lạnh treo tường" />
+                <input v-model="serviceForm.name" data-autofocus type="text" maxlength="200" :class="consoleField" placeholder="Ví dụ: Vệ sinh máy lạnh treo tường" />
               </label>
               <div class="grid grid-cols-2 gap-3">
                 <label :class="consoleLabel">

@@ -56,8 +56,23 @@ const chatStore = useChatStore();
 const authStore = useAuthStore();
 
 const messageInput = ref('');
+const composer = ref<HTMLTextAreaElement | null>(null);
 const sending = ref(false);
 const scrollContainer = ref<HTMLDivElement | null>(null);
+
+const canAutoFocus = () =>
+  typeof window !== 'undefined'
+  && typeof window.matchMedia === 'function'
+  && window.matchMedia('(pointer: fine)').matches;
+
+function focusComposer(force = false) {
+  if (!force && !canAutoFocus()) return;
+  void nextTick(() => {
+    if (!props.isMinimized && canSend.value) {
+      composer.value?.focus({ preventScroll: true });
+    }
+  });
+}
 const shouldAutoScroll = ref(true);
 const showScrollToBottom = ref(false);
 
@@ -197,8 +212,21 @@ watch(
   },
 );
 
+watch(
+  [() => props.conversationId, () => props.isMinimized, () => canSend.value],
+  ([id, minimized, sendable], [, wasMinimized]) => {
+    if (!id || minimized || !sendable) return;
+    if (wasMinimized !== undefined || canAutoFocus()) {
+      focusComposer(false);
+    }
+  },
+  { immediate: true },
+);
+
 // Typing handling
 function onInputKeyup(e: KeyboardEvent) {
+  // Guard Vietnamese Telex/VNI / CJK IME composition before treating Enter as send.
+  if (e.isComposing || e.keyCode === 229) return;
   if (e.key === 'Enter' && !e.shiftKey) {
     e.preventDefault();
     void handleSend();
@@ -223,6 +251,7 @@ async function handleSend() {
     attachError.value = 'Chưa gửi được tin nhắn. Vui lòng thử lại.';
   } finally {
     sending.value = false;
+    focusComposer(true);
   }
 }
 
@@ -498,6 +527,7 @@ function handleHeaderClick() {
               <Paperclip :size="17" />
             </button>
             <textarea
+              ref="composer"
               v-model="messageInput"
               rows="1"
               maxlength="2000"

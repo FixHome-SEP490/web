@@ -26,6 +26,7 @@ import {
 import { getHttpStatus } from '../../api/client';
 import { useAuthStore } from '../../stores/auth';
 import { SEARCH_MAX_LENGTH, useQueryChoice, useQueryPage, useQueryState } from '../../composables/useQueryState';
+import { useDialogFocus } from '../../composables/useDialogFocus';
 import ConsoleTabs from '../../components/console/ConsoleTabs.vue';
 import TechnicianCooperationTab from '../../components/console/TechnicianCooperationTab.vue';
 import { userFacingError } from '../../utils/user-facing-error';
@@ -124,6 +125,12 @@ let listGeneration = 0;
 let listController: AbortController | null = null;
 
 const drawerOpen = ref(false);
+const techDrawerDialog = ref<HTMLElement | null>(null);
+const { onDialogKeydown: onTechDrawerKeydown } = useDialogFocus(
+  techDrawerDialog,
+  () => drawerOpen.value,
+  () => { closeDrawer(); },
+);
 const selected = ref<TechnicianDirectoryRow | null>(null);
 const detail = ref<TechnicianDirectoryDetail | null>(null);
 const detailLoading = ref(false);
@@ -509,13 +516,14 @@ onBeforeUnmount(() => {
       <Transition name="fh-drawer">
         <div
           v-if="drawerOpen && selected"
+          ref="techDrawerDialog"
           class="fixed inset-0 z-50 flex justify-end bg-ink-950/45 backdrop-blur-[1px]"
           role="dialog"
           aria-modal="true"
           aria-labelledby="sm-technician-title"
           data-testid="technician-drawer"
           @click.self="closeDrawer"
-          @keydown.esc="closeDrawer"
+          @keydown="onTechDrawerKeydown"
         >
           <section class="fh-drawer-panel flex h-full w-full max-w-2xl flex-col overflow-y-auto overscroll-contain border-l border-ink-200 bg-white shadow-(--shadow-e3)">
             <header class="sticky top-0 z-10 flex items-start justify-between gap-3 border-b border-ink-200/80 bg-ink-25/95 px-6 py-4 backdrop-blur">

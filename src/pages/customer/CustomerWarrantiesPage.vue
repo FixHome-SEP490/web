@@ -15,6 +15,7 @@ import WarrantyClaimModal from '../../components/customer/WarrantyClaimModal.vue
 import { ordersApi, type OrderWarrantyGroup, type WarrantyClaimView } from '../../api/orders.api';
 import { usePagedList } from '../../composables/usePagedList';
 import { useCacheUpdates } from '../../composables/useCachedQuery';
+import { useDialogFocus } from '../../composables/useDialogFocus';
 import { affectedBy, queryKeys } from '../../lib/query-keys';
 import { claimDisplayMeta, customerNextStep, isOpenClaim, warrantyClaimToneClasses } from '../../utils/warranty-claim';
 import { getServiceArtworkUrl } from '../../utils/service-presentation';
@@ -111,9 +112,15 @@ const openHistoryModal = (order: OrderWarrantyGroup) => {
   }
   selectedHistoryOrderId.value = order.orderId;
 };
+const historyDialog = ref<HTMLElement | null>(null);
 const closeHistoryModal = () => {
   selectedHistoryOrderId.value = null;
 };
+const { onDialogKeydown: onHistoryKeydown } = useDialogFocus(
+  historyDialog,
+  () => !!selectedOrderForHistory.value,
+  closeHistoryModal,
+);
 
 const claimNeedsCustomerResponse = (claim: WarrantyClaimView) =>
   claim.status === 'awaiting_customer' && !claim.customerResponse;
@@ -608,10 +615,12 @@ onUnmounted(() => {
         @click.self="closeHistoryModal"
       >
         <div
+          ref="historyDialog"
           role="dialog"
           aria-modal="true"
           aria-labelledby="warranty-history-title"
           class="fh-modal-panel fh-modal-panel--sheet bg-white rounded-t-3xl sm:rounded-2xl max-w-xl w-full max-h-[88dvh] flex flex-col shadow-(--shadow-e3) border border-ink-200/90 overflow-hidden"
+          @keydown="onHistoryKeydown"
         >
           <div class="px-5 py-4 border-b border-ink-100 flex items-start justify-between gap-3 shrink-0 bg-white">
             <div class="min-w-0 space-y-0.5">

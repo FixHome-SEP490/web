@@ -37,6 +37,7 @@ import {
   type OfficeVisitStatus,
 } from '../../api/admin-office-visits.api';
 import { useCanDecideReview } from '../../composables/useCanDecideReview';
+import { useDialogFocus } from '../../composables/useDialogFocus';
 
 const canDecide = useCanDecideReview();
 
@@ -101,6 +102,8 @@ const error = ref('');
 const successMessage = ref('');
 const busyId = ref('');
 const selected = ref<OfficeVisitRow | null>(null);
+const visitDrawerDialog = ref<HTMLElement | null>(null);
+const actionDialog = ref<HTMLElement | null>(null);
 
 // Modal action prompt
 const actionModal = ref<{
@@ -214,6 +217,16 @@ const openDrawer = (row: OfficeVisitRow) => {
 const closeDrawer = () => {
   selected.value = null;
 };
+const { onDialogKeydown: onVisitDrawerKeydown } = useDialogFocus(
+  visitDrawerDialog,
+  () => !!selected.value,
+  closeDrawer,
+);
+const { onDialogKeydown: onActionKeydown } = useDialogFocus(
+  actionDialog,
+  () => actionModal.value.open,
+  () => { actionModal.value.open = false; },
+);
 
 const rowHighlightClass = (row: OfficeVisitRow) => {
   const isSelected = selected.value?.id === row.id;
@@ -604,12 +617,13 @@ onMounted(async () => {
       <Transition name="fh-drawer">
         <div
           v-if="selected"
+          ref="visitDrawerDialog"
           class="fixed inset-0 z-50 flex justify-end bg-ink-950/40 backdrop-blur-[1px]"
           role="dialog"
           aria-modal="true"
           aria-labelledby="office-visit-drawer-title"
           @click.self="closeDrawer"
-          @keydown.esc="closeDrawer"
+          @keydown="onVisitDrawerKeydown"
         >
           <section class="fh-drawer-panel relative flex h-full w-full max-w-md flex-col overflow-hidden border-l border-ink-200 bg-white shadow-(--shadow-e3)">
             <!-- Drawer Header -->
@@ -853,12 +867,13 @@ onMounted(async () => {
       <Transition name="fh-modal">
         <div
           v-if="actionModal.open"
+          ref="actionDialog"
           class="fixed inset-0 z-50 flex items-center justify-center bg-ink-950/50 p-4 backdrop-blur-xs"
           role="dialog"
           aria-modal="true"
           aria-labelledby="confirm-action-title"
           @click.self="actionModal.open = false"
-          @keydown.esc="actionModal.open = false"
+          @keydown="onActionKeydown"
         >
           <div class="fh-modal-panel w-full max-w-md space-y-4 rounded-2xl border border-ink-200 bg-white p-6 shadow-(--shadow-e3)">
             <!-- Header -->
@@ -919,6 +934,7 @@ onMounted(async () => {
               <input
                 id="action-modal-note"
                 v-model="actionModal.note"
+                data-autofocus
                 type="text"
                 maxlength="250"
                 class="h-10 w-full rounded-xl border border-ink-200 bg-white px-3.5 text-sm text-ink-800 focus:border-brand-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"

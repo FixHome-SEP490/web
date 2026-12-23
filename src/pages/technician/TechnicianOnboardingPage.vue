@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import TechnicianDeclarationDialog from '../../components/technician/TechnicianDeclarationDialog.vue';
 import { DECLARATION_VERSION, experienceLevel, experienceError } from '../../utils/technician-declaration';
-import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue';
+import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { useAuthStore } from '../../stores/auth';
 import {
@@ -77,10 +77,35 @@ const STEPS = [
 
 const currentStep = ref(1);
 const loading = ref(true);
+const step1FullNameInput = ref<HTMLInputElement | null>(null);
+const step3SkillSearchInput = ref<HTMLInputElement | null>(null);
+const step4AddressSearchInput = ref<HTMLInputElement | null>(null);
 const saving = ref(false);
 const statusData = ref<OnboardingStatusResponse | null>(null);
 const wallet = ref<WalletSummary | null>(null);
 const isReviewing = ref(false);
+
+const canAutoFocus = () =>
+  typeof window !== 'undefined'
+  && typeof window.matchMedia === 'function'
+  && window.matchMedia('(pointer: fine)').matches;
+
+watch(
+  [loading, currentStep],
+  ([isLoading, step]) => {
+    if (isLoading || !canAutoFocus()) return;
+    void nextTick(() => {
+      if (step === 1 && !step1FullNameInput.value?.disabled) {
+        step1FullNameInput.value?.focus({ preventScroll: true });
+      } else if (step === 3) {
+        step3SkillSearchInput.value?.focus({ preventScroll: true });
+      } else if (step === 4) {
+        step4AddressSearchInput.value?.focus({ preventScroll: true });
+      }
+    });
+  },
+  { flush: 'post' },
+);
 
 // ----------------- Step 1: Personal Info -----------------
 const fullName = ref(authStore.user?.fullName || '');
@@ -1480,9 +1505,11 @@ const handleLogout = async () => {
                 Họ và tên đầy đủ (Theo CCCD) <span class="text-danger-500">*</span>
               </label>
               <input
+                ref="step1FullNameInput"
                 v-model="fullName"
                 :disabled="personalLocked"
                 type="text"
+                autocomplete="name"
                 placeholder="Nguyễn Văn A"
                 class="w-full h-11 px-4 text-sm bg-ink-50 border border-ink-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-500"
               />
@@ -1724,6 +1751,7 @@ const handleLogout = async () => {
             <div class="sm:col-span-2">
               <label class="block text-xs font-bold text-ink-800 mb-1.5">Tìm kiếm dịch vụ</label>
               <input
+                ref="step3SkillSearchInput"
                 v-model="skillSearch"
                 type="text"
                 placeholder="Ví dụ: Máy lạnh, máy giặt, đường ống nước, tủ lạnh..."
@@ -1884,6 +1912,7 @@ const handleLogout = async () => {
             <div v-if="addressInputMode === 'search'" class="relative">
               <div class="relative">
                 <input
+                  ref="step4AddressSearchInput"
                   v-model="fullAddress"
                   maxlength="500"
                   @input="onAddressInput"

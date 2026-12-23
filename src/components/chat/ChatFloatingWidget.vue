@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // src/components/chat/ChatFloatingWidget.vue
-import { ref, computed, watch } from 'vue';
+import { ref, computed, nextTick, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useChatStore } from '../../stores/chat.store';
 import { useAuthStore } from '../../stores/auth.store';
@@ -25,6 +25,7 @@ const authStore = useAuthStore();
 
 const searchQuery = ref('');
 const isMinimized = ref(false);
+const launcherBtn = ref<HTMLButtonElement | null>(null);
 
 // Reset minimize state whenever a new conversation is chosen or widget is reopened
 watch(
@@ -74,9 +75,12 @@ function handleExpandToPage() {
   }
 }
 
-function handleCloseWidget() {
+function handleCloseWidget(restoreFocus = false) {
   chatStore.closeWidget();
   isMinimized.value = false;
+  if (restoreFocus) {
+    void nextTick(() => launcherBtn.value?.focus({ preventScroll: true }));
+  }
 }
 
 function handleToggleWidget() {
@@ -105,6 +109,7 @@ function handleToggleWidget() {
     >
       <div
         v-if="chatStore.isWidgetOpen"
+        @keydown.esc.stop="handleCloseWidget(true)"
         class="fixed z-40 transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none bottom-[var(--fh-dock,0px)] right-2 left-2 sm:left-auto sm:right-22 md:right-24 sm:bottom-0 w-auto sm:w-[380px] md:w-[400px] bg-white rounded-2xl sm:rounded-b-none sm:rounded-t-2xl ring-1 ring-ink-900/[0.08] shadow-(--shadow-e3) flex flex-col overflow-hidden"
         :class="[
           isMinimized
@@ -177,7 +182,7 @@ function handleToggleWidget() {
               <button
                 type="button"
                 class="w-8 h-8 flex items-center justify-center text-ink-500 hover:text-danger-600 rounded-full hover:bg-danger-50 transition-colors"
-                @click.stop="handleCloseWidget"
+                @click.stop="handleCloseWidget()"
                 title="Đóng cửa sổ"
                 aria-label="Đóng cửa sổ"
               >
@@ -312,6 +317,7 @@ function handleToggleWidget() {
       class="fixed bottom-[var(--fh-dock,1.25rem)] right-4 sm:right-5 z-40"
     >
       <button
+        ref="launcherBtn"
         type="button"
         class="relative w-11 h-11 sm:w-12 sm:h-12 rounded-full text-white flex items-center justify-center transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none hover:scale-105 active:scale-95 cursor-pointer shadow-(--shadow-e2) hover:shadow-(--shadow-e3)"
         :class="[

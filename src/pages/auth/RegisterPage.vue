@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue';
+import { ref, computed, onMounted, nextTick } from 'vue';
 import { useRouter } from 'vue-router';
 import { useAuthStore } from '../../stores/auth';
 import { Eye, EyeOff, CheckCircle2, Circle, User, Wrench, ShieldCheck, Mail, Smartphone } from 'lucide-vue-next';
@@ -42,6 +42,7 @@ const handleGoogleCredential = async (idToken: string) => {
 };
 
 const fullName = ref('');
+const fullNameInput = ref<HTMLInputElement | null>(null);
 const captcha = ref<InstanceType<typeof TurnstileBox> | null>(null);
 const email = ref('');
 const phoneNumber = ref('');
@@ -84,6 +85,12 @@ const passwordError = computed(() => {
 });
 
 const isCooldown = ref(false);
+
+onMounted(() => {
+  void nextTick(() => {
+    fullNameInput.value?.focus({ preventScroll: true });
+  });
+});
 
 const handleRegister = async () => {
   if (isCooldown.value || authStore.loading) return;
@@ -191,11 +198,14 @@ const handleRegister = async () => {
     <form class="space-y-2.5" @submit.prevent="handleRegister">
       <!-- Full Name -->
       <div class="space-y-1">
-        <label class="block text-[12px] font-bold text-slate-700">Họ và tên <span class="text-red-500">*</span></label>
+        <label for="register-full-name" class="block text-[12px] font-bold text-slate-700">Họ và tên <span class="text-red-500">*</span></label>
         <input
+          id="register-full-name"
+          ref="fullNameInput"
           v-model="fullName"
           @blur="touchedFullName = true"
           type="text"
+          autocomplete="name"
           placeholder="Nguyễn Văn A"
           class="w-full h-10 px-3.5 text-[13px] bg-slate-50/50 border rounded-xl text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500 transition-all"
           :class="fullNameError ? 'border-red-500' : 'border-slate-200'"
@@ -205,11 +215,13 @@ const handleRegister = async () => {
 
       <!-- Phone -->
       <div class="space-y-1">
-        <label class="block text-[12px] font-bold text-slate-700">Số điện thoại <span v-if="verifyChannel === 'SMS'" class="text-red-500">*</span></label>
+        <label for="register-phone" class="block text-[12px] font-bold text-slate-700">Số điện thoại <span v-if="verifyChannel === 'SMS'" class="text-red-500">*</span></label>
         <input
+          id="register-phone"
           v-model="phoneNumber"
           @blur="touchedPhone = true"
           type="tel"
+          autocomplete="tel"
           placeholder="091 234 5678"
           class="w-full h-10 px-3.5 text-[13px] bg-slate-50/50 border rounded-xl text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500 transition-all"
           :class="phoneError ? 'border-red-500' : 'border-slate-200'"
@@ -219,11 +231,13 @@ const handleRegister = async () => {
 
       <!-- Email -->
       <div class="space-y-1">
-        <label class="block text-[12px] font-bold text-slate-700">Email <span class="text-red-500">*</span></label>
+        <label for="register-email" class="block text-[12px] font-bold text-slate-700">Email <span class="text-red-500">*</span></label>
         <input
+          id="register-email"
           v-model="email"
           @blur="touchedEmail = true"
           type="email"
+          autocomplete="email"
           placeholder="customer@example.com"
           class="w-full h-10 px-3.5 text-[13px] bg-slate-50/50 border rounded-xl text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500 transition-all"
           :class="emailError ? 'border-red-500' : 'border-slate-200'"
@@ -233,11 +247,13 @@ const handleRegister = async () => {
 
       <!-- Password -->
       <div class="space-y-1">
-        <label class="block text-[12px] font-bold text-slate-700">Mật khẩu <span class="text-red-500">*</span></label>
+        <label for="register-password" class="block text-[12px] font-bold text-slate-700">Mật khẩu <span class="text-red-500">*</span></label>
         <div class="relative">
           <input
+            id="register-password"
             v-model="password"
             :type="showPassword ? 'text' : 'password'"
+            autocomplete="new-password"
             @focus="isPasswordFocused = true"
             @blur="isPasswordFocused = false; touchedPassword = true"
             placeholder="Tạo mật khẩu"
@@ -295,11 +311,13 @@ const handleRegister = async () => {
 
       <!-- Confirm Password -->
       <div class="space-y-1">
-        <label class="block text-[12px] font-bold text-slate-700">Xác nhận mật khẩu <span class="text-red-500">*</span></label>
+        <label for="register-confirm-password" class="block text-[12px] font-bold text-slate-700">Xác nhận mật khẩu <span class="text-red-500">*</span></label>
         <div class="relative">
           <input
+            id="register-confirm-password"
             v-model="confirmPassword"
             :type="showPassword ? 'text' : 'password'"
+            autocomplete="new-password"
             placeholder="Nhập lại mật khẩu"
             class="w-full h-10 pl-3.5 pr-10 text-[13px] bg-slate-50/50 border rounded-xl text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500 transition-all"
             :class="(confirmPassword.length > 0 && confirmPassword !== password) ? 'border-red-500' : 'border-slate-200'"

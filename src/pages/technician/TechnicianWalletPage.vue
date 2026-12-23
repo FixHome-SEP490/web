@@ -32,6 +32,7 @@ import { extractApiErrorMessage, validateBankAccountName } from '../../utils/inp
 import { toast } from 'vue-sonner';
 import { userFacingError, withoutCodes } from '../../utils/user-facing-error';
 import { useCacheUpdates, useCachedQuery } from '../../composables/useCachedQuery';
+import { useDialogFocus } from '../../composables/useDialogFocus';
 import { REFERENCE_STALE_TIME } from '../../lib/query-client';
 import { affectedBy, queryKeys } from '../../lib/query-keys';
 import { sharedQueries } from '../../lib/queries';
@@ -106,6 +107,7 @@ const wdError = computed<string | null>(() =>
 
 // Modals
 const showTopUpModal = ref(false);
+const topUpDialog = ref<HTMLElement | null>(null);
 const topUpAmount = ref<number>(200000);
 const topUpSubmitting = ref(false);
 const topUpSuccessMsg = ref<string | null>(null);
@@ -119,6 +121,7 @@ watch(showTopUpModal, (open) => {
 });
 
 const showWithdrawModal = ref(false);
+const withdrawDialog = ref<HTMLElement | null>(null);
 const withdrawAmount = ref<number>(100000);
 const withdrawSubmitting = ref(false);
 const withdrawError = ref<string | null>(null);
@@ -139,6 +142,23 @@ const banksQuery = useCachedQuery({
 });
 const banks = computed(() => banksQuery.data.value ?? []);
 const showBankModal = ref(false);
+const bankDialog = ref<HTMLElement | null>(null);
+
+const { onDialogKeydown: onTopUpKeydown } = useDialogFocus(
+  topUpDialog,
+  () => showTopUpModal.value,
+  () => { if (!topUpSubmitting.value) showTopUpModal.value = false; },
+);
+const { onDialogKeydown: onWithdrawKeydown } = useDialogFocus(
+  withdrawDialog,
+  () => showWithdrawModal.value,
+  () => { if (!withdrawSubmitting.value) showWithdrawModal.value = false; },
+);
+const { onDialogKeydown: onBankKeydown } = useDialogFocus(
+  bankDialog,
+  () => showBankModal.value,
+  () => { if (!bankSaving.value) showBankModal.value = false; },
+);
 const bankForm = ref({ bankBin: '', accountNumber: '', accountName: '' });
 const bankSaving = ref(false);
 const bankError = ref<string | null>(null);
@@ -758,10 +778,12 @@ const handleWithdraw = async () => {
         @keydown.esc="!topUpSubmitting && (showTopUpModal = false)"
       >
         <div
+          ref="topUpDialog"
           role="dialog"
           aria-modal="true"
           aria-labelledby="topup-title"
           class="fh-modal-panel fh-modal-panel--sheet bg-white rounded-t-2xl sm:rounded-2xl max-w-md w-full max-h-[90dvh] overflow-y-auto overscroll-contain p-5 sm:p-6 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-(--shadow-e3) space-y-5"
+          @keydown="onTopUpKeydown"
         >
         <div class="flex items-center justify-between gap-3">
           <h3 id="topup-title" class="text-lg font-bold text-ink-900">Nạp tiền vào ví</h3>
@@ -807,6 +829,7 @@ const handleWithdraw = async () => {
               <input
                 id="topup-amount"
                 v-model.number="topUpAmount"
+                data-autofocus
                 type="number"
                 inputmode="numeric"
                 min="10000"
@@ -853,10 +876,12 @@ const handleWithdraw = async () => {
         @keydown.esc="!withdrawSubmitting && (showWithdrawModal = false)"
       >
         <div
+          ref="withdrawDialog"
           role="dialog"
           aria-modal="true"
           aria-labelledby="withdraw-title"
           class="fh-modal-panel fh-modal-panel--sheet bg-white rounded-t-2xl sm:rounded-2xl max-w-md w-full max-h-[90dvh] overflow-y-auto overscroll-contain p-5 sm:p-6 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-(--shadow-e3) space-y-5"
+          @keydown="onWithdrawKeydown"
         >
         <div class="flex items-center justify-between gap-3">
           <h3 id="withdraw-title" class="text-lg font-bold text-ink-900">Rút tiền về ngân hàng</h3>
@@ -890,6 +915,7 @@ const handleWithdraw = async () => {
               <input
                 id="withdraw-amount"
                 v-model.number="withdrawAmount"
+                data-autofocus
                 type="number"
                 inputmode="numeric"
                 :min="minimumWithdrawal"
@@ -944,10 +970,12 @@ const handleWithdraw = async () => {
         @keydown.esc="!bankSaving && (showBankModal = false)"
       >
         <div
+          ref="bankDialog"
           role="dialog"
           aria-modal="true"
           aria-labelledby="bank-title"
           class="fh-modal-panel fh-modal-panel--sheet bg-white rounded-t-2xl sm:rounded-2xl max-w-md w-full max-h-[90dvh] overflow-y-auto overscroll-contain p-5 sm:p-6 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-(--shadow-e3) space-y-5"
+          @keydown="onBankKeydown"
         >
         <div class="flex items-center justify-between gap-3">
           <h3 id="bank-title" class="text-lg font-bold text-ink-900">Tài khoản nhận tiền</h3>
@@ -978,6 +1006,7 @@ const handleWithdraw = async () => {
             <select
               id="bank-bin"
               v-model="bankForm.bankBin"
+              data-autofocus
               class="w-full h-11 px-3.5 rounded-xl border border-ink-200 bg-white text-sm text-ink-900 focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500"
             >
               <option value="" disabled>{{ banks.length ? 'Chọn ngân hàng' : 'Đang tải danh sách ngân hàng…' }}</option>

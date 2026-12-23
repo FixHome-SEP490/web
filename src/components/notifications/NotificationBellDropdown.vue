@@ -275,20 +275,13 @@ const handleViewAll = () => {
     </button>
 
     <!-- Dropdown Popover -->
-    <Transition
-      enter-active-class="transition ease-out duration-200 motion-reduce:transition-none"
-      enter-from-class="transform opacity-0 scale-95 -translate-y-2"
-      enter-to-class="transform opacity-100 scale-100 translate-y-0"
-      leave-active-class="transition ease-in duration-150 motion-reduce:transition-none"
-      leave-from-class="transform opacity-100 scale-100 translate-y-0"
-      leave-to-class="transform opacity-0 scale-95 -translate-y-2"
-    >
+    <Transition name="fh-menu">
       <div
         v-if="isOpen"
         id="fixhome-notifications-panel"
         role="region"
         aria-label="Thông báo"
-        class="fixed inset-x-4 top-16 z-50 flex max-h-[calc(100dvh-6rem)] flex-col overflow-hidden rounded-2xl bg-white text-ink-900 shadow-(--shadow-e3) ring-1 ring-ink-900/[0.06] sm:absolute sm:inset-x-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-96"
+        class="origin-top-right fixed inset-x-4 top-16 z-50 flex max-h-[calc(100dvh-6rem)] flex-col overflow-hidden rounded-2xl bg-white text-ink-900 shadow-(--shadow-e3) ring-1 ring-ink-900/[0.06] sm:absolute sm:inset-x-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-96"
       >
         <!-- Header -->
         <div class="p-3.5 px-4 bg-white border-b border-ink-100 flex items-center justify-between">

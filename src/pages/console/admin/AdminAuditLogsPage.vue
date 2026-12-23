@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { ChevronRight, RotateCcw, Search, X } from 'lucide-vue-next';
 import { FhSkeleton } from '../../../components';
+import { useDialogFocus } from '../../../composables/useDialogFocus';
 import ConsolePageHeader from '../../../components/console/ConsolePageHeader.vue';
 import ConsoleLoadError from '../../../components/console/ConsoleLoadError.vue';
 import ConsoleMoreMenu from '../../../components/console/ConsoleMoreMenu.vue';
@@ -53,6 +54,12 @@ const error = ref('');
 let latestRequest = 0;
 
 const selected = ref<AuditLogRecord | null>(null);
+const auditDialog = ref<HTMLElement | null>(null);
+const { onDialogKeydown: onAuditKeydown } = useDialogFocus(
+  auditDialog,
+  () => !!selected.value,
+  () => { closeDetail(); },
+);
 const detailLoading = ref(false);
 const detailError = ref('');
 
@@ -282,10 +289,12 @@ const actionPillClass = (action: string) => {
         @keydown.esc="closeDetail"
       >
         <aside
+          ref="auditDialog"
           class="fh-drawer-panel flex h-full w-full max-w-xl flex-col border-l border-ink-200/80 bg-white shadow-[var(--shadow-e3)]"
           role="dialog"
           aria-modal="true"
           aria-labelledby="audit-detail-title"
+          @keydown="onAuditKeydown"
         >
           <div class="flex items-start justify-between gap-3 border-b border-ink-100 bg-ink-50/70 px-5 py-4">
             <div class="min-w-0 space-y-0.5">

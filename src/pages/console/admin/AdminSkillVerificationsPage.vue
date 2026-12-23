@@ -31,6 +31,7 @@ import {
 import SkillVerificationDrawer from '../../../components/console/SkillVerificationDrawer.vue';
 import { vnDateString } from '../../../utils/vn-time';
 import { useCanDecideReview } from '../../../composables/useCanDecideReview';
+import { useDialogFocus } from '../../../composables/useDialogFocus';
 
 const canDecide = useCanDecideReview();
 
@@ -202,6 +203,12 @@ const openDrawer = async (verification: SkillVerification) => {
 // ---- Document Preview Modal ----
 const previewUrl = ref('');
 const showPreviewModal = ref(false);
+const previewDialog = ref<HTMLElement | null>(null);
+const { onDialogKeydown: onPreviewKeydown } = useDialogFocus(
+  previewDialog,
+  () => showPreviewModal.value,
+  () => { closePreview(); },
+);
 const previewTitle = ref('');
 const previewDocumentId = ref('');
 const previewLoading = ref(false);
@@ -754,12 +761,13 @@ const confirmReject = async () => {
       <Transition name="fh-modal">
         <div
           v-if="showPreviewModal"
+          ref="previewDialog"
           class="fixed inset-0 z-[100] flex items-center justify-center bg-ink-950/60 p-4 sm:p-6"
           role="dialog"
           aria-modal="true"
           aria-labelledby="doc-preview-title"
           @click.self="closePreview"
-          @keydown.esc="closePreview"
+          @keydown="onPreviewKeydown"
         >
           <div class="fh-modal-panel flex max-h-[92dvh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-ink-200 bg-white shadow-2xl">
             <div class="flex items-center justify-between gap-3 border-b border-ink-200 bg-ink-25/60 px-6 py-4">

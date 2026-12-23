@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onBeforeUnmount } from 'vue';
+import { ref, computed, nextTick, onMounted, onBeforeUnmount } from 'vue';
 import { useSmoothScroll } from '../../composables/useSmoothScroll';
 import { Search } from 'lucide-vue-next';
 
@@ -16,6 +16,7 @@ import { ordersApi, type PublicTrackResult } from '../../api/orders.api';
 import { vnDateTimeString } from '../../utils/vn-time';
 
 const orderCode = ref('');
+const orderCodeInput = ref<HTMLInputElement | null>(null);
 const phone = ref('');
 const searched = ref(false);
 const loading = ref(false);
@@ -71,6 +72,12 @@ const startPoll = () => {
   }, 15000);
 };
 
+onMounted(() => {
+  void nextTick(() => {
+    orderCodeInput.value?.focus({ preventScroll: true });
+  });
+});
+
 onBeforeUnmount(stopPoll);
 
 const handleTrack = async () => {
@@ -112,12 +119,15 @@ const handleTrack = async () => {
       <form class="space-y-6" @submit.prevent="handleTrack">
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-6">
           <div class="space-y-2">
-            <label class="block text-[11px] font-bold uppercase tracking-widest text-slate-500 ml-1">
+            <label for="track-order-code" class="block text-[11px] font-bold uppercase tracking-widest text-slate-500 ml-1">
               Mã đơn hàng
             </label>
             <input
+              id="track-order-code"
+              ref="orderCodeInput"
               v-model="orderCode"
               type="text"
+              autocomplete="off"
               required
               placeholder="Ví dụ: FH-8821"
               class="w-full h-14 px-5 text-sm bg-slate-50 border border-slate-200 rounded-2xl uppercase font-num focus:outline-none focus:border-brand-500 focus:ring-4 focus:ring-brand-500/20 shadow-sm transition-all text-slate-900"
@@ -125,12 +135,14 @@ const handleTrack = async () => {
           </div>
 
           <div class="space-y-2">
-            <label class="block text-[11px] font-bold uppercase tracking-widest text-slate-500 ml-1">
+            <label for="track-phone" class="block text-[11px] font-bold uppercase tracking-widest text-slate-500 ml-1">
               Số điện thoại
             </label>
             <input
+              id="track-phone"
               v-model="phone"
               type="tel"
+              autocomplete="tel"
               required
               placeholder="Ví dụ: 0901234567"
               class="w-full h-14 px-5 text-sm bg-slate-50 border border-slate-200 rounded-2xl font-num focus:outline-none focus:border-brand-500 focus:ring-4 focus:ring-brand-500/20 shadow-sm transition-all text-slate-900"

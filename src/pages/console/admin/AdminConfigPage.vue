@@ -10,6 +10,7 @@ import ConsoleMenuItem from '../../../components/console/ConsoleMenuItem.vue';
 import ConsoleSearch from '../../../components/console/ConsoleSearch.vue';
 import ConsoleTable, { type ConsoleColumn } from '../../../components/console/ConsoleTable.vue';
 import { CONSOLE_LOAD_ERROR, consoleField, consoleLabel } from '../../../components/console/console-ui';
+import { useDialogFocus } from '../../../composables/useDialogFocus';
 import {
   adminConfigApi,
   type AdminConfigItem,
@@ -254,6 +255,12 @@ onMounted(() => {
 const configToEdit = ref<ConfigRow | null>(null);
 const editValue = ref('');
 const showEditModal = ref(false);
+const editDialog = ref<HTMLElement | null>(null);
+const { onDialogKeydown: onEditKeydown } = useDialogFocus(
+  editDialog,
+  () => showEditModal.value,
+  () => { if (!saveLoading.value) showEditModal.value = false; },
+);
 const saveLoading = ref(false);
 const validationError = ref('');
 
@@ -410,12 +417,13 @@ const statusClass = (status: ConfigEffectStatus) => ({
     <Transition name="fh-modal">
       <div
         v-if="showEditModal"
+        ref="editDialog"
         class="fixed inset-0 z-50 flex items-center justify-center bg-ink-950/50 p-4"
         role="dialog"
         aria-modal="true"
         aria-labelledby="config-edit-title"
         @click.self="!saveLoading && (showEditModal = false)"
-        @keydown.esc="showEditModal = false"
+        @keydown="onEditKeydown"
       >
         <form class="fh-modal-panel bg-white rounded-[var(--radius-lg)] border border-ink-200/90 max-w-md w-full p-6 shadow-(--shadow-e3) space-y-4" @submit.prevent="saveConfig">
           <div class="flex items-start justify-between gap-3">
@@ -426,10 +434,10 @@ const statusClass = (status: ConfigEffectStatus) => ({
           </div>
           <label :class="consoleLabel" for="config-value">
             Giá trị mới
-            <select v-if="configToEdit?.enumValues?.length" id="config-value" v-model="editValue" :class="consoleField">
+            <select v-if="configToEdit?.enumValues?.length" id="config-value" v-model="editValue" data-autofocus :class="consoleField">
               <option v-for="option in configToEdit.enumValues" :key="option" :value="option">{{ valueLabel(option) }}</option>
             </select>
-            <input v-else id="config-value" v-model="editValue" type="text" :class="consoleField" class="font-num" />
+            <input v-else id="config-value" v-model="editValue" data-autofocus type="text" :class="consoleField" class="font-num" />
           </label>
           <p v-if="configToEdit && (configToEdit.min !== undefined || configToEdit.max !== undefined)" class="inline-block rounded-lg bg-ink-50 px-2.5 py-1 text-xs text-ink-600 border border-ink-200/70">
             Giới hạn: <span class="font-num font-medium text-ink-900">{{ configToEdit.min ?? '—' }}</span> đến <span class="font-num font-medium text-ink-900">{{ configToEdit.max ?? '—' }}</span>
