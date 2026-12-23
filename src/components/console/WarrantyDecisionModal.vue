@@ -505,13 +505,8 @@ async function submit() {
               />
               <label for="warranty-assign-tech" class="text-xs font-medium text-ink-700">Kỹ thuật viên nhận yêu cầu</label>
               <select id="warranty-assign-tech" v-model="technicianId" :class="[consoleField, 'w-full']" :disabled="loadingTechnicians">
-<<<<<<< HEAD
-                <option value="" disabled>{{ loadingTechnicians ? 'Đang tải…' : technicians.length ? 'Chọn kỹ thuật viên' : 'Chưa có kỹ thuật viên phù hợp' }}</option>
-                <option v-for="tech in technicians" :key="tech.id" :value="tech.id">{{ techLabel(tech) }}</option>
-=======
                 <option value="" disabled>{{ loadingTechnicians ? 'Đang tải…' : technicians.length ? 'Chọn kỹ thuật viên' : techSearch.trim() ? 'Không có kỹ thuật viên khớp tên này' : 'Chưa có kỹ thuật viên phù hợp' }}</option>
-                <option v-for="tech in technicians" :key="tech.id" :value="tech.id">{{ tech.fullName }}</option>
->>>>>>> c0ade39eefc683749ac3c18721e1f8e15b7714fa
+                <option v-for="tech in technicians" :key="tech.id" :value="tech.id">{{ techLabel(tech) }}</option>
               </select>
               <div v-if="techTotal > technicians.length || techOffset > 0" class="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-600" data-testid="warranty-assign-pager">
                 <span class="font-num">{{ techRange }}</span>

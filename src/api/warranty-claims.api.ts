@@ -432,20 +432,15 @@ export const warrantyManagerApi = {
     managerPost(claimId, 'review-decline', payload, scope),
 
   /** Technicians a claim can be handed to (verified, taking jobs, offering the service, wallet above the minimum). */
-<<<<<<< HEAD
-  async eligibleTechnicians(claimId: string, scope?: StaffKycRequestScope): Promise<{ id: string; fullName: string; averageRating?: number | null; openClaims?: number }[]> {
-    const res = await apiClient.get<{ data: { id: string; fullName: string; averageRating?: number | null; openClaims?: number }[] }>(`${MANAGER_BASE}/eligible-technicians`, { ...(scope ? staffKycRequestConfig(scope) : {}), params: { claimId } });
-    return Array.isArray(res.data?.data) ? res.data.data : [];
-=======
   /** FINAL F04: searched by name and paged ({ data, meta: { total, limit, offset } }, limit at most 200). */
   async eligibleTechnicians(
     claimId: string,
     scope?: StaffKycRequestScope,
     query: { search?: string; limit?: number; offset?: number } = {},
-  ): Promise<{ items: { id: string; fullName: string }[]; total: number; limit: number; offset: number }> {
+  ): Promise<{ items: { id: string; fullName: string; averageRating?: number | null; openClaims?: number }[]; total: number; limit: number; offset: number }> {
     const search = query.search?.trim();
     const params = { claimId, ...(search ? { search } : {}), ...(query.limit ? { limit: query.limit } : {}), ...(query.offset ? { offset: query.offset } : {}) };
-    const res = await apiClient.get<{ data: { id: string; fullName: string }[]; meta?: { total?: number; limit?: number; offset?: number } }>(
+    const res = await apiClient.get<{ data: { id: string; fullName: string; averageRating?: number | null; openClaims?: number }[]; meta?: { total?: number; limit?: number; offset?: number } }>(
       `${MANAGER_BASE}/eligible-technicians`, { ...(scope ? staffKycRequestConfig(scope) : {}), params },
     );
     const items = Array.isArray(res.data?.data) ? res.data.data : [];
@@ -456,7 +451,6 @@ export const warrantyManagerApi = {
       limit: typeof meta?.limit === 'number' ? meta.limit : query.limit ?? items.length,
       offset: typeof meta?.offset === 'number' ? meta.offset : query.offset ?? 0,
     };
->>>>>>> c0ade39eefc683749ac3c18721e1f8e15b7714fa
   },
 
   assign: (claimId: string, payload: { technicianId: string }, scope?: StaffKycRequestScope) => managerPost(claimId, 'assign', payload, scope),
