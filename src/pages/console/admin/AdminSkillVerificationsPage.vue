@@ -209,11 +209,15 @@ const previewTitle = ref('');
 const previewDocumentId = ref('');
 const previewLoading = ref(false);
 
+// F02: a preview belongs to one dossier and one document. Opening another one (or closing) drops the older answer,
+// and the old picture is cleared at once, so a name never shows over another document's content.
+let previewRun = 0;
 const openDocument = async (
   verification: SkillVerification,
   documentId: string,
   title?: string,
 ) => {
+  const own = ++previewRun;
   selectedVerification.value = verification;
   previewDocumentId.value = documentId;
   previewTitle.value = title || verification.serviceName || 'Chứng chỉ';
@@ -226,13 +230,22 @@ const openDocument = async (
       verification.id,
       documentId,
     );
+    if (own !== previewRun) return;
     previewUrl.value = signedUrl;
   } catch (reason) {
+    if (own !== previewRun) return;
     showPreviewModal.value = false;
     error.value = getErrorMessage(reason, 'Chưa mở được tài liệu, vui lòng thử lại.');
   } finally {
-    previewLoading.value = false;
+    if (own === previewRun) previewLoading.value = false;
   }
+};
+
+const closePreview = () => {
+  ++previewRun;
+  showPreviewModal.value = false;
+  previewUrl.value = '';
+  previewLoading.value = false;
 };
 
 const openDocumentAccess = (title: string, documentId: string) => {
@@ -260,7 +273,7 @@ const confirmApprove = async () => {
     await adminSkillVerificationsApi.approve(verification.id);
     successMessage.value = `Đã duyệt kỹ năng "${verification.serviceName}" cho ${verification.technician?.fullName ?? 'thợ'}.`;
     showApproveModal.value = false;
-    showDrawer.value = false;
+    if (selectedVerification.value?.id === verification.id) showDrawer.value = false;
     await loadAll();
   } catch (reason) {
     showApproveModal.value = false;
@@ -284,19 +297,21 @@ const openReject = (verification: SkillVerification) => {
 };
 
 const confirmReject = async () => {
-  if (!verificationToReject.value || actionLoadingId.value) return;
+  // F02: the decision is bound to the dossier the dialog was opened for, read once.
+  const verification = verificationToReject.value;
+  if (!verification || actionLoadingId.value) return;
   if (rejectReason.value.trim().length < 5) {
     rejectReasonError.value = 'Vui lòng nhập lý do từ chối (ít nhất 5 ký tự).';
     return;
   }
-  actionLoadingId.value = verificationToReject.value.id;
+  actionLoadingId.value = verification.id;
   error.value = '';
   successMessage.value = '';
   try {
-    await adminSkillVerificationsApi.reject(verificationToReject.value.id, rejectReason.value.trim());
-    successMessage.value = `Đã từ chối kỹ năng "${verificationToReject.value.serviceName}".`;
+    await adminSkillVerificationsApi.reject(verification.id, rejectReason.value.trim());
+    successMessage.value = `Đã từ chối kỹ năng "${verification.serviceName}".`;
     showRejectModal.value = false;
-    showDrawer.value = false;
+    if (selectedVerification.value?.id === verification.id) showDrawer.value = false;
     await loadAll();
   } catch (reason) {
     error.value = getErrorMessage(reason, 'Chưa từ chối được yêu cầu, vui lòng thử lại.');
@@ -746,8 +761,8 @@ const confirmReject = async () => {
           role="dialog"
           aria-modal="true"
           aria-labelledby="doc-preview-title"
-          @click.self="showPreviewModal = false"
-          @keydown.esc="showPreviewModal = false"
+          @click.self="closePreview"
+          @keydown.esc="closePreview"
         >
           <div class="fh-modal-panel flex max-h-[92dvh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-ink-200 bg-white shadow-2xl">
             <div class="flex items-center justify-between gap-3 border-b border-ink-200 bg-ink-25/60 px-6 py-4">
@@ -770,7 +785,7 @@ const confirmReject = async () => {
                 type="button"
                 class="cursor-pointer rounded-xl p-1.5 text-ink-400 transition-colors hover:bg-ink-100 hover:text-ink-900"
                 aria-label="Đóng"
-                @click="showPreviewModal = false"
+                @click="closePreview"
               >
                 <X :size="18" aria-hidden="true" />
               </button>
