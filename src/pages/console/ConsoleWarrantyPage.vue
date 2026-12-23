@@ -160,9 +160,10 @@ const techWithClaimsPct = computed(() =>
   stats.value.length > 0 ? Math.round((techWithClaimsCount.value / stats.value.length) * 100) : 0,
 );
 const overallClaimRatePct = computed(() => {
-  const totalClaims = stats.value.reduce((sum, s) => sum + s.claims, 0);
+  // Same basis as each row: orders that got a claim over orders under warranty, so the card can never read above 100%.
+  const totalClaimed = stats.value.reduce((sum, s) => sum + Math.min(s.claimedOrders ?? s.claims, s.ordersWithWarranty), 0);
   const totalOrders = stats.value.reduce((sum, s) => sum + s.ordersWithWarranty, 0);
-  if (totalOrders > 0) return Math.round((totalClaims / totalOrders) * 100);
+  if (totalOrders > 0) return Math.round((totalClaimed / totalOrders) * 100);
   if (!stats.value.length) return 0;
   const validRates = stats.value.map((s) => s.claimRate).filter((r): r is number => r !== null);
   if (!validRates.length) return 0;
@@ -1105,8 +1106,7 @@ useLiveOrderRefresh(['warranty'], () => { if (tab.value === 'queue') void loadQu
                     </div>
                     <div class="mt-1 h-1.5 w-24 sm:w-28 rounded-full bg-slate-100 overflow-hidden">
                       <div
-                        class="h-full rounded-full transition-[width] duration-300"
-                        :class="(row.claimRate ?? 0) >= 1.0 ? 'bg-emerald-500' : 'bg-blue-600'"
+                        class="h-full rounded-full bg-blue-600 transition-[width] duration-300"
                         :style="{ width: `${Math.min(100, Math.max(0, Math.round((row.claimRate ?? 0) * 100)))}%` }"
                       />
                     </div>

@@ -64,6 +64,26 @@ describe('SEP-184 admin security page', () => {
     apiClientMock.post.mockResolvedValue(envelope({ released: true }));
   });
 
+  it('cards add up the very series the charts draw, for the range picked (no second 24-hour total)', async () => {
+    apiClientMock.get.mockImplementation(async (url: string) => {
+      if (url.endsWith('/overview')) return envelope({ startedAt: '2026-12-05T00:00:00Z', now: '2026-12-05T06:00:00Z', last24h: { ...counts, requests: 1810 }, lastHour: counts, latency: { p50: 40, p95: 210 }, activeBlocks: 0, anomalies: [], health: { uptimeSeconds: 1, memoryMb: 1, aiAvailable: false, aiStatus: 'unavailable', captchaConfigured: true, aiKeyConfigured: true } });
+      if (url.endsWith('/timeseries')) return envelope([
+        { start: '2026-12-05T05:50:00Z', p95: 100, requests: 1000, status429: 0, loginFailed: 0, status5xx: 0, loginOk: 1 },
+        { start: '2026-12-05T05:55:00Z', p95: 100, requests: 804, status429: 0, loginFailed: 0, status5xx: 0, loginOk: 1 },
+      ]);
+      return envelope([]);
+    });
+    const page = mount(AdminSecurityPage);
+    await flushPromises();
+    const text = page.text().replace(/\s+/g, ' ');
+    expect(text).toContain('1.804');
+    expect(text).not.toContain('1.810');
+    expect(text).toContain('đúng 2');
+    const params = apiClientMock.get.mock.calls.find(([u]) => String(u).endsWith('/timeseries'))?.[1] as { params: { metrics: string } };
+    expect(params.params.metrics.split(',')).toEqual(expect.arrayContaining(['requests', 'loginOk', 'aiAsk', 'aiAnalyze', 'aiRefused']));
+    page.unmount();
+  });
+
   it('is an admin-only route', () => {
     const route = router.getRoutes().find((r) => r.name === 'admin-security');
     expect(route?.path).toBe('/console/admin/security');

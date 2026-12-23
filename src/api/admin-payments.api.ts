@@ -35,10 +35,19 @@ export interface AdminPaymentFilters {
   pageSize?: number;
 }
 
-export interface AdminPaymentSummary { verifiedAmount: number; verified: number; pending: number; failed: number }
-type Meta = { page: number; limit: number; total: number; totalPages: number; summary: AdminPaymentSummary };
+export interface AdminPaymentSummary {
+  verifiedAmount: number;
+  verified: number;
+  pending: number;
+  failed: number;
+  refunded: number;
+  cancelled: number;
+}
+/** Verified money of one Vietnam day (YYYY-MM-DD), same filters as the list. */
+export interface AdminPaymentTrendDay { day: string; amount: number; count: number }
+type Meta = { page: number; limit: number; total: number; totalPages: number; summary: AdminPaymentSummary; trend?: AdminPaymentTrendDay[] };
 
-const EMPTY_SUMMARY: AdminPaymentSummary = { verifiedAmount: 0, verified: 0, pending: 0, failed: 0 };
+const EMPTY_SUMMARY: AdminPaymentSummary = { verifiedAmount: 0, verified: 0, pending: 0, failed: 0, refunded: 0, cancelled: 0 };
 
 /** Admin: every payment attempt (PO 09/10/2026). Read only. */
 export const adminPaymentsApi = {
@@ -48,7 +57,26 @@ export const adminPaymentsApi = {
     const meta = res.data.meta ?? { page: 1, limit: 20, total: 0, totalPages: 0, summary: EMPTY_SUMMARY };
     return {
       data: (res.data.data ?? []).map((r) => ({ ...r, amount: Number(r.amount) })),
-      meta: { ...meta, summary: { ...EMPTY_SUMMARY, ...meta.summary, verifiedAmount: Number(meta.summary?.verifiedAmount ?? 0) } },
+      meta: {
+        ...meta,
+        summary: { ...EMPTY_SUMMARY, ...meta.summary, verifiedAmount: Number(meta.summary?.verifiedAmount ?? 0) },
+        trend: (Array.isArray(meta.trend) ? meta.trend : [])
+          .filter((t) => typeof t?.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(t.day))
+          .map((t) => ({ day: t.day, amount: Number(t.amount) || 0, count: Number(t.count) || 0 })),
+      },
     };
+  },
+
+  /** Every row matching the filters, 100 a request, for the CSV export (capped so a huge range cannot hang the tab). */
+  async listAll(filters: Omit<AdminPaymentFilters, 'page' | 'pageSize'>, maxPages = 50) {
+    const rows: AdminPaymentRow[] = [];
+    let total = 0;
+    for (let page = 1; page <= maxPages; page++) {
+      const result = await this.list({ ...filters, page, pageSize: 100 });
+      rows.push(...result.data);
+      total = result.meta.total;
+      if (page >= result.meta.totalPages || result.data.length === 0) break;
+    }
+    return { rows, total };
   },
 };

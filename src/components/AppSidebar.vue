@@ -308,8 +308,9 @@ const isActive = (item: NavItem) => {
       </nav>
     </div>
 
-    <!-- Quick link back to public website -->
-    <div class="shrink-0 px-2 pb-1">
+    <!-- Quick link back to public website. The line above it marks where the scrolling menu ends: on a short
+         screen a half-scrolled item used to look as if this link sat on top of it. -->
+    <div class="shrink-0 border-t border-slate-100 px-2 pt-1 pb-1">
       <router-link
         :to="homePath"
         class="nav-item group"

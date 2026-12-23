@@ -303,7 +303,7 @@ export interface VoucherCampaignDraft {
 export function validateVoucherCampaignDraft(draft: VoucherCampaignDraft): string[] {
   const errors: string[] = [];
   if (draft.title.trim().length < 1 || draft.title.trim().length > 120) errors.push('Tên chiến dịch cần từ 1 đến 120 ký tự.');
-  if (!/^[A-Z0-9_-]{3,40}$/.test(draft.code.trim().toUpperCase())) errors.push('Mã ưu đãi cần từ 3 đến 40 ký tự chữ hoặc số.');
+  if (!/^[A-Z0-9_-]{3,40}$/.test(draft.code.trim().toUpperCase())) errors.push('Mã ưu đãi cần từ 3 đến 40 ký tự: chữ, số, dấu - hoặc _ (không dấu cách).');
   if (!Number.isSafeInteger(draft.discountValue) || draft.discountValue <= 0 || draft.discountValue > 2147483647) errors.push('Mức ưu đãi phải lớn hơn 0.');
   if (draft.discountType === 'PERCENT' && draft.discountValue > 100) errors.push('Mức phần trăm không thể lớn hơn 100%.');
   if (draft.capVnd !== null && (!Number.isSafeInteger(draft.capVnd) || draft.capVnd <= 0 || draft.capVnd > 2147483647)) errors.push('Mức giảm tối đa phải là số tiền nguyên lớn hơn 0.');

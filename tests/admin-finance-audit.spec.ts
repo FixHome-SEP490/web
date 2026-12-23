@@ -60,7 +60,17 @@ describe('Admin PlatformDue audit API + route', () => {
     });
     expect(result.data[0]?.dueAmount).toBe(147000);
     expect(result.data[0]?.fixHomePartsTotalSnapshot).toBe(120000);
+    // An older server sends no code: the page falls back to "Xem đơn".
+    expect(result.data[0]?.orderCode).toBeNull();
     expect(result.meta.total).toBe(1);
+  });
+
+  it('keeps the order code the server joins in', async () => {
+    apiClientMock.get.mockResolvedValueOnce(
+      envelope([{ ...dueSample, orderCode: 'FH-20261222-ABCD1234' }], { page: 1, limit: 10, total: 1, totalPages: 1 }),
+    );
+    const result = await platformDuesApi.listDues({ page: 1, limit: 10 });
+    expect(result.data[0]?.orderCode).toBe('FH-20261222-ABCD1234');
   });
 
   it('omits an empty status filter instead of sending noise to Backend', async () => {
@@ -128,6 +138,15 @@ describe('Admin Audit Log API + route', () => {
     expect(result.data[0]?.action).toBe('order.cancel');
     expect(result.data[0]?.before).toEqual({ status: 'ACCEPTED' });
     expect(result.meta.totalPages).toBe(2);
+  });
+
+  it('carries the actor name and email from the list, and shows a blank one as missing', async () => {
+    apiClientMock.get.mockResolvedValueOnce(
+      envelope([{ ...logSample, actorName: ' Admin FixHome ', actorEmail: 'admin@example.test' }, { ...logSample, id: 'log-2', actorName: '' }], { page: 1, limit: 10, total: 2, totalPages: 1 }),
+    );
+    const result = await auditLogsApi.listLogs();
+    expect(result.data[0]).toMatchObject({ actorName: 'Admin FixHome', actorEmail: 'admin@example.test' });
+    expect(result.data[1]).toMatchObject({ actorName: null, actorEmail: null });
   });
 
   it('fetches audit detail through GET /admin/audit-logs/:id', async () => {
