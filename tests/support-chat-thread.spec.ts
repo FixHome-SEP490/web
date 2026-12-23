@@ -275,6 +275,42 @@ describe('V4b · inbox workspace thread', () => {
     wrapper.unmount();
   });
 
+  const mineMsg = (id: string, minute: number) => message(id, { mine: true, content: `Của tôi ${id}`, createdAt: `2026-12-18T02:${String(minute).padStart(2, '0')}:00.000Z` });
+
+  it('F06: "Đã xem" follows the message id the server names, whatever the clocks say', async () => {
+    // The customer's read is stamped earlier than my message (clock skew), but it names my message m-2.
+    api.channels.mockResolvedValue([channelState({ counterpartLastReadAt: '2026-12-18T02:00:00.000Z', counterpartLastReadMessageId: 'm-2' })]);
+    api.messages.mockResolvedValue({ data: [customerMsg('m-1', 1), mineMsg('m-2', 9), mineMsg('m-3', 10)], nextBefore: null });
+    const wrapper = await mountWorkspace();
+    const seen = wrapper.findAll('[data-testid="support-chat-seen"]');
+    expect(seen).toHaveLength(1);
+    expect(seen[0]!.element.closest('[data-testid="support-chat-message"]')?.textContent).toContain('Của tôi m-2');
+    // A read event naming m-3 moves the mark.
+    emitSocket('onSupportChatRead', { caseId: CASE, channel: 'customer', side: 'party', lastReadAt: '2026-12-18T02:00:00.000Z', lastReadMessageId: 'm-3' });
+    await flushPromises();
+    expect(wrapper.get('[data-testid="support-chat-seen"]').element.closest('[data-testid="support-chat-message"]')?.textContent).toContain('Của tôi m-3');
+    wrapper.unmount();
+  });
+
+  it('F06: without an id (older server) the read time is compared as before', async () => {
+    api.channels.mockResolvedValue([channelState({ counterpartLastReadAt: '2026-12-18T02:09:30.000Z' })]);
+    api.messages.mockResolvedValue({ data: [mineMsg('m-2', 9), mineMsg('m-3', 10)], nextBefore: null });
+    const wrapper = await mountWorkspace();
+    expect(wrapper.findAll('[data-testid="support-chat-seen"]')).toHaveLength(0);
+    emitSocket('onSupportChatRead', { caseId: CASE, channel: 'customer', side: 'party', lastReadAt: '2026-12-18T02:11:00.000Z' });
+    await flushPromises();
+    expect(wrapper.get('[data-testid="support-chat-seen"]').element.closest('[data-testid="support-chat-message"]')?.textContent).toContain('Của tôi m-3');
+    wrapper.unmount();
+  });
+
+  it('F06: with no message on screen yet nothing is marked read and the unread badge stays', async () => {
+    api.channels.mockResolvedValue([channelState({ unreadCount: 3 })]);
+    api.messages.mockResolvedValue({ data: [], nextBefore: null });
+    const wrapper = await mountWorkspace();
+    expect(api.markRead).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
   it('a message arriving while older ones are read shows "Có tin mới", stays unread, and is marked read once in view', async () => {
     api.channels.mockResolvedValue([channelState({ unreadCount: 0 })]);
     api.messages.mockResolvedValue({ data: [1, 2, 3, 4, 5, 6].map((n) => customerMsg(`m-${n}`, n)), nextBefore: null });

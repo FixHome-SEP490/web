@@ -55,11 +55,23 @@ function senderLabel(message: SupportChatMessage): string {
   return props.counterpartLabel ?? (message.senderRole === 'technician' ? 'Kỹ thuật viên' : 'Khách hàng');
 }
 
-/** "Đã xem" under my last message once the other side has read past it. */
+/**
+ * "Đã xem" under my last message the other side has read. F06: the server names the message the read stops at; when
+ * that message is on screen, every message up to it counts as read, whatever the clocks say. Without an id (older
+ * server, or a read mark outside the loaded messages) the read time is compared, as before.
+ */
 const seenId = computed(() => {
-  const readAt = t.value.state.value?.counterpartLastReadAt;
+  const state = t.value.state.value;
+  const list = t.value.messages.value;
+  const readId = state?.counterpartLastReadMessageId;
+  const at = readId ? list.findIndex((message) => message.id === readId) : -1;
+  if (at >= 0) {
+    for (let index = at; index >= 0; index -= 1) if (list[index]!.mine) return list[index]!.id;
+    return null;
+  }
+  const readAt = state?.counterpartLastReadAt;
   if (!readAt) return null;
-  const mine = t.value.messages.value.filter((message) => message.mine);
+  const mine = list.filter((message) => message.mine);
   const last = mine[mine.length - 1];
   return last && Date.parse(last.createdAt) <= Date.parse(readAt) ? last.id : null;
 });
@@ -193,7 +205,7 @@ function onKeydown(event: KeyboardEvent) {
           </span>
           <p class="mt-0.5 max-w-[85%] whitespace-pre-line rounded-xl px-3 py-2 [overflow-wrap:anywhere]"
             :class="message.mine ? 'bg-brand-600 text-white' : 'bg-ink-100 text-ink-900'">{{ message.content }}</p>
-          <span v-if="message.id === seenId" class="mt-0.5 text-xs text-ink-500">Đã xem</span>
+          <span v-if="message.id === seenId" class="mt-0.5 text-xs text-ink-500" data-testid="support-chat-seen">Đã xem</span>
         </div>
         <div v-for="item in thread.pending.value" :key="item.clientMessageId" class="flex flex-col items-end" data-testid="support-chat-pending">
           <p class="max-w-[85%] whitespace-pre-line rounded-xl bg-brand-600 px-3 py-2 text-white [overflow-wrap:anywhere]"
