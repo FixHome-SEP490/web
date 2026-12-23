@@ -68,6 +68,7 @@ import { useFillViewport } from '../../composables/useFillViewport';
 import { mediaApi, ALLOWED_MEDIA_MIME_TYPES, MAX_MEDIA_SIZE_BYTES } from '../../api/media.api';
 import { SLOT_SHORT, isSessionUpcoming, sessionDayLabel, upcomingSessions, type BookingMode, type BookingSlot } from '../../utils/booking-session';
 import { toUserFacingMessage, userFacingError } from '../../utils/user-facing-error';
+import { serviceAreaPausedMessage } from '../../utils/service-area-paused';
 import { formatCurrencyVND } from '../../utils/formatters';
 import { inspectionFeeApi } from '../../api/inspection-fee.api';
 import { deviceMayNeedInspection, inspectionConsentPayload, inspectionFeeError, showsInspectionConsent, type InspectionFeePolicy } from '../../utils/inspection-fee';
@@ -134,6 +135,8 @@ const pendingDraftSubmit = ref<{
 
 const pendingVisitLimitReached = ref(false);
 const pendingLimitMessage = ref('');
+// FINAL F05: the address's service area stopped taking new repair orders; the draft and devices stay.
+const areaPausedMessage = ref('');
 
 function isPendingVisitLimitError(error: unknown): { isLimit: boolean; message: string } {
   const errObj = error as {
@@ -193,6 +196,20 @@ async function handleViewPendingRequests() {
 
 function handleDismissPendingLimit() {
   pendingVisitLimitReached.value = false;
+}
+
+function showAreaPaused(message: string) {
+  areaPausedMessage.value = message;
+  submitOutcomeUnknown.value = false;
+  void saveDraftQuietly();
+}
+
+async function chooseAnotherAddress() {
+  step.value = 2;
+  await nextTick();
+  const section = document.querySelector<HTMLElement>('[aria-labelledby="booking-address-title"]');
+  section?.scrollIntoView?.({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'start' });
+  document.querySelector<HTMLButtonElement>('[data-testid="booking-address-toggle"]')?.focus({ preventScroll: true });
 }
 
 // Form state
@@ -396,6 +413,7 @@ const removePhotoByLocalId = (localId: number) => {
 
 const addresses = ref<UserAddress[]>([]);
 const selectedAddressId = ref('');
+watch(selectedAddressId, () => { areaPausedMessage.value = ''; });
 const isAddressDropdownOpen = ref(false);
 const toggleAddressDropdown = () => {
   isAddressDropdownOpen.value = !isAddressDropdownOpen.value;
@@ -1797,6 +1815,13 @@ async function retrySavedDraftSubmit() {
       draftNotice.value = '';
       return;
     }
+    const pausedMessage = serviceAreaPausedMessage(error);
+    if (pausedMessage) {
+      pendingDraftSubmit.value = null;
+      draftNotice.value = '';
+      showAreaPaused(pausedMessage);
+      return;
+    }
     const quotaCheck = isPendingVisitLimitError(error);
     if (quotaCheck.isLimit) {
       pendingVisitLimitReached.value = true;
@@ -2407,6 +2432,8 @@ async function submitVisit(current: VisitDeviceInput[]) {
   } catch (error: unknown) {
     if (isPhoneNotVerified(error)) { submitOutcomeUnknown.value = false; return; } // the global notice already tells them
     if (handleInspectionFeeError(error)) return;
+    const pausedMessage = serviceAreaPausedMessage(error);
+    if (pausedMessage) { showAreaPaused(pausedMessage); return; }
     const quotaCheck = isPendingVisitLimitError(error);
     if (quotaCheck.isLimit) {
       pendingVisitLimitReached.value = true;
@@ -2590,6 +2617,8 @@ async function createAndFindTech() {
     console.error('[NewBookingWizardPage] createBooking failed:', error);
     if (isPhoneNotVerified(error)) { submitOutcomeUnknown.value = false; return; } // the global notice already tells them
     if (handleInspectionFeeError(error)) return;
+    const pausedMessage = serviceAreaPausedMessage(error);
+    if (pausedMessage) { showAreaPaused(pausedMessage); return; }
     const quotaCheck = isPendingVisitLimitError(error);
     if (quotaCheck.isLimit) {
       pendingVisitLimitReached.value = true;
@@ -3429,6 +3458,14 @@ async function createAndFindTech() {
       <!-- Step 2: address and time, the summary beside it. -->
       <div v-else-if="step === 2" key="step-2" class="booking-layout">
         <div class="min-w-0 space-y-4">
+          <BookingNoticeBanner
+            v-if="areaPausedMessage"
+            variant="warning"
+            title="Khu vực đang tạm dừng nhận đơn"
+            :description="areaPausedMessage"
+            :primary-cta="{ label: 'Chọn địa chỉ khác', onClick: chooseAnotherAddress }"
+            data-testid="booking-area-paused"
+          />
           <section class="space-y-3 rounded-2xl border border-ink-200 bg-white p-5 sm:p-6" aria-labelledby="booking-address-title">
             <div class="flex items-baseline justify-between gap-3">
               <h2 id="booking-address-title" class="text-lg font-semibold text-ink-900">Địa chỉ sửa chữa</h2>
@@ -3706,6 +3743,15 @@ async function createAndFindTech() {
       <!-- Step 4: one last look, then send. -->
       <div v-else-if="step === 4" key="step-4" class="mx-auto w-full max-w-3xl space-y-4">
         <h2 class="text-xl font-bold tracking-tight text-ink-900 sm:text-2xl">Kiểm tra lần cuối</h2>
+
+        <BookingNoticeBanner
+          v-if="areaPausedMessage"
+          variant="warning"
+          title="Khu vực đang tạm dừng nhận đơn"
+          :description="areaPausedMessage"
+          :primary-cta="{ label: 'Chọn địa chỉ khác', onClick: chooseAnotherAddress }"
+          data-testid="booking-area-paused"
+        />
 
         <BookingNoticeBanner
           v-if="pendingVisitLimitReached"
