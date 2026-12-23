@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, ref, shallowReactive, watch, type Ref } from 'vue';
 import { Camera, X } from 'lucide-vue-next';
 import FhButton from '../FhButton.vue';
+import WarrantyLinePhotos from './WarrantyLinePhotos.vue';
 import { warrantyClaimsApi, type StaffWarrantyClaim } from '../../api/warranty-claims.api';
 import { getSupportErrorMessage } from '../../pages/console/support-cases.utils';
 import { useEvidencePhotos } from '../../composables/useEvidencePhotos';
@@ -47,6 +48,21 @@ const coveredIds = ref<string[]>([]);
 const submitting = ref(false);
 const error = ref('');
 
+// One form per warranty line (PO 23/12/2026). They are made when the modal opens and kept through a failed send and a
+// tick/untick, so nothing the technician typed or uploaded is lost. `reason` is the reason for a faulty line at the
+// conclusion and what was redone at completion.
+interface LineForm { reason: Ref<string>; evidence: ReturnType<typeof useEvidencePhotos> }
+const findingForms = shallowReactive<Record<string, LineForm>>({});
+const completionForms = shallowReactive<Record<string, LineForm>>({});
+const lineErrors = ref<Record<string, string>>({});
+const confirming = ref(false);
+function resetForms(forms: Record<string, LineForm>, ids: string[]) {
+  for (const key of Object.keys(forms)) delete forms[key];
+  for (const id of ids) forms[id] = { reason: ref(''), evidence: useEvidencePhotos(3) };
+}
+const LINE_MIN_REASON = 10;
+const LINE_MIN_DONE = 5;
+
 const open = computed(() => !!props.claim && !!props.mode);
 const notCovered = computed(() => result.value === 'not_covered');
 // Warranty covers workmanship only, so only the labor lines can be named as faulty.
@@ -56,6 +72,24 @@ watch(result, (value) => {
   if (!useLines.value) return;
   coveredIds.value = value === 'covered_workmanship' ? warrantyLines.value.map((line) => line.id) : [];
 });
+const coveredLines = computed(() => coveredIds.value.map((id) => warrantyLines.value.find((line) => line.id === id)).filter((line): line is NonNullable<typeof line> => !!line));
+// A covered conclusion names each faulty labour line with its own reason; the general description is then not asked for.
+const lineMode = computed(() => props.mode === 'propose' && useLines.value && !notCovered.value);
+// Completion: every labour line named faulty at the conclusion records what was redone, with its own photos.
+const doneLines = computed(() => (props.claim?.visit?.lineFindings ?? [])
+  .filter((finding) => finding.kind === 'labor')
+  .map((finding) => ({ id: finding.id, name: (props.claim?.order.warrantyLines ?? []).find((line) => line.id === finding.id)?.name ?? 'Hạng mục công' })));
+const completionLineMode = computed(() => props.mode === 'complete' && doneLines.value.length > 0);
+const confirmNeeded = computed(() => lineMode.value || completionLineMode.value);
+// A job with parts installed needs each part's seal and serial checked, and a faulty part needs its replacement recorded;
+// the web has neither, so the technician continues on the app rather than have the web turn a part into a labour line.
+const installedParts = computed(() => (props.claim?.originalPartRecords ?? []).filter((part) => part.status === 'installed'));
+const partsNeedApp = computed(() => props.mode === 'propose' && installedParts.value.length > 0);
+const replacementNeedsApp = computed(() => props.mode === 'complete' && (props.claim?.visit?.faultyPartIds?.length ?? 0) > 0);
+const needsApp = computed(() => partsNeedApp.value || replacementNeedsApp.value);
+const uploading = computed(() => evidence.uploading.value
+  || Object.values(findingForms).some((form) => form.evidence.uploading.value)
+  || Object.values(completionForms).some((form) => form.evidence.uploading.value));
 const proofRequired = computed(() => !!props.claim?.visit?.proof?.proofRequired);
 const proofBeforeCount = computed(() => props.claim?.visit?.proof?.beforeCount ?? 0);
 const proofAfterCount = computed(() => props.claim?.visit?.proof?.afterCount ?? 0);
@@ -79,7 +113,7 @@ const submitLabel = computed(
       complete: 'Báo hoàn tất',
     })[props.mode ?? 'accept'],
 );
-const showPhotos = computed(() => (!proofRequired.value && (props.mode === 'propose' || props.mode === 'complete')) || (props.mode === 'propose' && notCovered.value));
+const showPhotos = computed(() => (!proofRequired.value && (props.mode === 'propose' || props.mode === 'complete') && !lineMode.value && !completionLineMode.value) || (props.mode === 'propose' && notCovered.value));
 
 watch(open, (isOpen) => {
   if (!isOpen) return;
@@ -91,11 +125,15 @@ watch(open, (isOpen) => {
   findings.value = '';
   coveredIds.value = warrantyLines.value.map((line) => line.id);
   error.value = '';
+  lineErrors.value = {};
+  confirming.value = false;
+  resetForms(findingForms, warrantyLines.value.map((line) => line.id));
+  resetForms(completionForms, doneLines.value.map((line) => line.id));
   evidence.reset();
 }, { immediate: true });
 
 function close() {
-  if (submitting.value || evidence.uploading.value) return;
+  if (submitting.value || uploading.value) return;
   emit('close');
 }
 
@@ -110,8 +148,10 @@ async function run(claim: StaffWarrantyClaim, mode: WarrantyActionMode): Promise
       result: result.value,
       ...(notCovered.value ? { notCoveredReasonCode: notCoveredReason.value } : {}),
       ...(useLines.value && !notCovered.value ? { coveredCoverageIds: coveredIds.value } : {}),
-      findings: findings.value.trim(),
-      ...(!proofRequired.value || notCovered.value ? refs : {}),
+      ...(lineMode.value
+        ? { lineFindings: coveredIds.value.map((id) => ({ kind: 'labor' as const, id, reason: findingForms[id].reason.value.trim(), evidenceRefs: findingForms[id].evidence.urls() })) }
+        : { findings: findings.value.trim() }),
+      ...((!proofRequired.value || notCovered.value) && !lineMode.value ? refs : {}),
     });
   }
   let gps: { lat?: number; lng?: number; accuracyMeters?: number } = {};
@@ -122,8 +162,10 @@ async function run(claim: StaffWarrantyClaim, mode: WarrantyActionMode): Promise
     } catch { /* Best-effort completion position; server records when provided. */ }
   }
   return warrantyClaimsApi.complete(claim.id, {
-    notes: note.value.trim(),
-    ...(!proofRequired.value ? refs : {}),
+    ...(completionLineMode.value
+      ? { lineCompletions: doneLines.value.map((line) => ({ id: line.id, notes: completionForms[line.id].reason.value.trim(), evidenceRefs: completionForms[line.id].evidence.urls() })) }
+      : { notes: note.value.trim() }),
+    ...(!proofRequired.value && !completionLineMode.value ? refs : {}),
     ...gps,
   });
 }
@@ -137,9 +179,16 @@ function validate(mode: WarrantyActionMode): string {
     if (proofRequired.value && proofBeforeCount.value < 1) {
       return 'Cần chụp ít nhất 1 ảnh hiện trường bằng camera trước khi gửi kết luận.';
     }
-    if (findings.value.trim().length < MIN_TEXT) return `Vui lòng mô tả kết quả kiểm tra ít nhất ${MIN_TEXT} ký tự.`;
-    if (useLines.value && !notCovered.value) {
+    if (lineMode.value) {
       if (!coveredIds.value.length) return 'Chọn ít nhất một hạng mục bảo hành bị lỗi.';
+      const errors: Record<string, string> = {};
+      for (const line of coveredLines.value) {
+        if ((findingForms[line.id]?.reason.value.trim().length ?? 0) < LINE_MIN_REASON) errors[line.id] = `Cần nhập lý do lỗi ít nhất ${LINE_MIN_REASON} ký tự.`;
+      }
+      lineErrors.value = errors;
+      if (Object.keys(errors).length) return 'Hãy ghi lý do cho từng hạng mục được đánh dấu lỗi.';
+    } else if (findings.value.trim().length < MIN_TEXT) {
+      return `Vui lòng mô tả kết quả kiểm tra ít nhất ${MIN_TEXT} ký tự.`;
     }
     if (evidenceRequired.value && !evidence.photos.value.length) {
       return 'Cần ít nhất một ảnh làm bằng chứng khi kết luận không bảo hành.';
@@ -149,29 +198,59 @@ function validate(mode: WarrantyActionMode): string {
     if (proofRequired.value && proofAfterCount.value < 1) {
       return 'Cần chụp ít nhất 1 ảnh sau bảo hành bằng camera trước khi báo hoàn tất.';
     }
-    if (note.value.trim().length < MIN_TEXT) {
+    if (completionLineMode.value) {
+      const errors: Record<string, string> = {};
+      for (const line of doneLines.value) {
+        const form = completionForms[line.id];
+        if ((form?.reason.value.trim().length ?? 0) < LINE_MIN_DONE) errors[line.id] = `Cần ghi đã làm lại gì (ít nhất ${LINE_MIN_DONE} ký tự).`;
+        else if (!form.evidence.photos.value.length) errors[line.id] = 'Cần từ 1 đến 3 ảnh sau bảo hành cho hạng mục này.';
+      }
+      lineErrors.value = errors;
+      if (Object.keys(errors).length) return 'Hãy ghi việc đã làm và chụp ảnh sau bảo hành cho từng hạng mục.';
+    } else if (note.value.trim().length < MIN_TEXT) {
       return `Vui lòng mô tả việc đã làm ít nhất ${MIN_TEXT} ký tự.`;
     }
   }
   return '';
 }
 
+// What the technician is about to send, line by line, for the last look before it goes.
+const summary = computed(() => lineMode.value
+  ? coveredLines.value.map((line) => ({ id: line.id, name: line.name, text: findingForms[line.id]?.reason.value.trim() ?? '', photos: findingForms[line.id]?.evidence.photos.value.length ?? 0 }))
+  : doneLines.value.map((line) => ({ id: line.id, name: line.name, text: completionForms[line.id]?.reason.value.trim() ?? '', photos: completionForms[line.id]?.evidence.photos.value.length ?? 0 })));
+
 async function submit() {
-  if (!props.claim || !props.mode || submitting.value || evidence.uploading.value) return;
+  if (!props.claim || !props.mode || submitting.value || uploading.value || needsApp.value) return;
   const invalid = validate(props.mode);
   if (invalid) {
     error.value = invalid;
+    confirming.value = false;
     return;
   }
+  if (confirmNeeded.value && !confirming.value) {
+    error.value = '';
+    confirming.value = true;
+    return;
+  }
+  // The server names the row it refused ("hạng mục công thứ 2"); the form keeps the order it was sent in.
+  const sentOrder = lineMode.value ? [...coveredIds.value] : completionLineMode.value ? doneLines.value.map((line) => line.id) : [];
   submitting.value = true;
   error.value = '';
+  lineErrors.value = {};
   try {
-    emit('done', await run(props.claim, props.mode));
+    const updated = await run(props.claim, props.mode);
+    confirming.value = false;
+    emit('done', updated);
   } catch (reason) {
-    error.value = getSupportErrorMessage(
+    const message = getSupportErrorMessage(
       reason,
       'Chưa xác nhận được kết quả. Vui lòng tải lại danh sách trước khi thực hiện lại.',
     );
+    error.value = message;
+    confirming.value = false;
+    const row = /(?:hạng mục công|linh kiện) thứ (\d+)/.exec(message);
+    const rowId = row ? sentOrder[Number(row[1]) - 1] : undefined;
+    if (rowId) lineErrors.value = { [rowId]: message };
   } finally {
     submitting.value = false;
   }
@@ -203,7 +282,17 @@ async function submit() {
         {{ claim.order.serviceName || 'Bảo hành dịch vụ' }}
       </p>
 
-      <template v-if="mode === 'accept' || mode === 'reschedule'">
+      <div v-if="needsApp && !confirming" role="status" class="rounded-xl border border-warning-200 bg-warning-50 p-3 text-xs text-warning-900 space-y-1" data-testid="warranty-part-app-notice">
+        <p class="font-semibold">Phần linh kiện cần tiếp tục trên app FixHome</p>
+        <p v-if="partsNeedApp">
+          Đơn gốc có {{ installedParts.length }} linh kiện đã lắp ({{ installedParts.map((part) => part.name).join(', ') }}). Kết luận bảo hành phải kiểm tem và serial của từng linh kiện, và nếu lỗi do linh kiện thì phải ghi linh kiện thay thế. Web chưa làm được các bước này nên không gửi kết luận ở đây, kể cả khi chỉ lỗi công. Hãy mở app FixHome để tiếp tục.
+        </p>
+        <p v-else>
+          Kết luận có linh kiện lỗi, cần ghi linh kiện mới thay vào trước khi báo hoàn tất. Việc thay linh kiện hiện chỉ làm được trên app FixHome. Hãy mở app FixHome để tiếp tục.
+        </p>
+      </div>
+
+      <template v-if="!confirming && (mode === 'accept' || mode === 'reschedule')">
         <div v-if="customerSession" id="warranty-schedule" class="space-y-1" data-testid="warranty-customer-session">
           <p class="text-xs font-medium text-ink-700">Buổi khách đã chọn từ lịch của bạn</p>
           <p class="text-base font-semibold text-ink-900 font-num">{{ customerSession }}</p>
@@ -216,7 +305,7 @@ async function submit() {
         </div>
       </template>
 
-      <template v-else-if="mode === 'propose'">
+      <template v-else-if="!confirming && mode === 'propose'">
         <fieldset class="space-y-1.5">
           <legend class="text-xs font-medium text-ink-700 mb-1">Kết luận đề xuất</legend>
           <label
@@ -241,6 +330,40 @@ async function submit() {
             <span class="min-w-0 flex-1"><span class="mr-1 text-ink-500">Công sửa ·</span>{{ line.name }}</span>
           </label>
         </fieldset>
+        <div v-if="lineMode" class="space-y-2" data-testid="finding-lines">
+          <div
+            v-for="line in coveredLines"
+            :key="line.id"
+            class="rounded-xl border p-3 space-y-2"
+            :class="lineErrors[line.id] ? 'border-danger-300 bg-danger-50/40' : 'border-ink-200'"
+            :data-testid="`finding-line-${line.id}`"
+          >
+            <p class="text-xs font-semibold text-ink-900">{{ line.name }}</p>
+            <div class="space-y-1">
+              <div class="flex items-center justify-between">
+                <label :for="`finding-reason-${line.id}`" class="text-xs font-medium text-ink-700">Lý do lỗi (tối thiểu {{ LINE_MIN_REASON }} ký tự)</label>
+                <span class="text-[11px] font-num" :class="(findingForms[line.id]?.reason.value.trim().length ?? 0) < LINE_MIN_REASON ? 'text-ink-500' : 'text-success-700'">{{ findingForms[line.id]?.reason.value.trim().length ?? 0 }}/{{ LINE_MIN_REASON }}</span>
+              </div>
+              <textarea
+                v-if="findingForms[line.id]"
+                :id="`finding-reason-${line.id}`"
+                v-model="findingForms[line.id].reason.value"
+                rows="3"
+                maxlength="2000"
+                placeholder="Vì sao hạng mục này bị lỗi (vị trí, nguyên nhân bạn xác định)"
+                class="w-full p-2.5 bg-white border border-ink-300 rounded-[var(--radius-sm)] text-sm"
+                :aria-invalid="!!lineErrors[line.id]"
+              ></textarea>
+            </div>
+            <WarrantyLinePhotos
+              v-if="findingForms[line.id]"
+              :evidence="findingForms[line.id].evidence"
+              :line-name="line.name"
+              hint="Ảnh bằng chứng (không bắt buộc, tối đa 3 ảnh)"
+            />
+            <p v-if="lineErrors[line.id]" role="alert" class="text-xs text-danger-700" :data-testid="`finding-error-${line.id}`">{{ lineErrors[line.id] }}</p>
+          </div>
+        </div>
         <div v-if="notCovered" class="space-y-1">
           <label for="warranty-not-covered" class="text-xs font-medium text-ink-700">Lý do không bảo hành</label>
           <select
@@ -251,7 +374,7 @@ async function submit() {
             <option v-for="(label, value) in notCoveredReasonLabels" :key="value" :value="value">{{ label }}</option>
           </select>
         </div>
-        <div class="space-y-1">
+        <div v-if="!lineMode" class="space-y-1">
           <label for="warranty-findings" class="text-xs font-medium text-ink-700">Kết quả kiểm tra</label>
           <textarea
             id="warranty-findings"
@@ -265,8 +388,39 @@ async function submit() {
         <p class="text-xs text-ink-500">{{ result === 'covered_workmanship' ? 'Lỗi do tay nghề được ghi nhận ngay, bạn sửa lại cho khách mà không cần quản lý dịch vụ duyệt.' : 'Kết luận chỉ là đề xuất. Quản lý dịch vụ sẽ duyệt trước khi thông báo cho khách hàng.' }}</p>
       </template>
 
-      <template v-else>
-        <div class="space-y-1">
+      <template v-else-if="!confirming">
+        <div v-if="completionLineMode" class="space-y-2" data-testid="completion-lines">
+          <div
+            v-for="line in doneLines"
+            :key="line.id"
+            class="rounded-xl border p-3 space-y-2"
+            :class="lineErrors[line.id] ? 'border-danger-300 bg-danger-50/40' : 'border-ink-200'"
+            :data-testid="`completion-line-${line.id}`"
+          >
+            <p class="text-xs font-semibold text-ink-900">{{ line.name }}</p>
+            <div class="space-y-1">
+              <label :for="`completion-notes-${line.id}`" class="text-xs font-medium text-ink-700">Đã làm lại gì (tối thiểu {{ LINE_MIN_DONE }} ký tự)</label>
+              <textarea
+                v-if="completionForms[line.id]"
+                :id="`completion-notes-${line.id}`"
+                v-model="completionForms[line.id].reason.value"
+                rows="3"
+                maxlength="2000"
+                placeholder="Đã xử lý gì, thay gì cho hạng mục này"
+                class="w-full p-2.5 bg-white border border-ink-300 rounded-[var(--radius-sm)] text-sm"
+                :aria-invalid="!!lineErrors[line.id]"
+              ></textarea>
+            </div>
+            <WarrantyLinePhotos
+              v-if="completionForms[line.id]"
+              :evidence="completionForms[line.id].evidence"
+              :line-name="line.name"
+              hint="Ảnh sau bảo hành (bắt buộc, từ 1 đến 3 ảnh)"
+            />
+            <p v-if="lineErrors[line.id]" role="alert" class="text-xs text-danger-700" :data-testid="`completion-error-${line.id}`">{{ lineErrors[line.id] }}</p>
+          </div>
+        </div>
+        <div v-else class="space-y-1">
           <label for="warranty-complete-notes" class="text-xs font-medium text-ink-700">Việc đã làm</label>
           <textarea
             id="warranty-complete-notes"
@@ -277,10 +431,26 @@ async function submit() {
             class="w-full p-2.5 bg-white border border-ink-300 rounded-[var(--radius-sm)] text-sm"
           ></textarea>
         </div>
-        <p class="text-xs text-ink-500">Chỉ gửi khi đã sửa xong. Ảnh sau khi sửa không bắt buộc, nhưng giúp tránh tranh cãi nếu khách phản đối.</p>
+        <p class="text-xs text-ink-500">{{ completionLineMode ? 'Chỉ gửi khi đã sửa xong. Mỗi hạng mục cần ghi việc đã làm và có ảnh sau bảo hành riêng.' : 'Chỉ gửi khi đã sửa xong. Ảnh sau khi sửa không bắt buộc, nhưng giúp tránh tranh cãi nếu khách phản đối.' }}</p>
       </template>
 
-      <div v-if="showPhotos" class="space-y-2" data-testid="warranty-photos">
+      <div v-else data-testid="warranty-confirm" class="space-y-2">
+        <p class="text-sm font-semibold text-ink-900">Kiểm tra lại trước khi gửi</p>
+        <p class="text-xs text-ink-600">
+          {{ mode === 'propose'
+            ? 'Kết luận "được bảo hành" cho yêu cầu còn trong hạn được ghi nhận ngay, bạn sửa lại cho khách; yêu cầu quá hạn thì quản lý dịch vụ duyệt trước.'
+            : 'Sau khi gửi, khách sẽ được nhờ xác nhận bảo hành đã hoàn tất.' }}
+        </p>
+        <ul class="space-y-2">
+          <li v-for="item in summary" :key="item.id" class="rounded-xl border border-ink-200 p-3 text-xs space-y-0.5" :data-testid="`confirm-line-${item.id}`">
+            <p class="font-semibold text-ink-900">{{ item.name }}</p>
+            <p class="text-ink-700 break-words">{{ item.text }}</p>
+            <p class="text-ink-500">{{ item.photos ? `${item.photos} ảnh đính kèm` : 'Không đính kèm ảnh' }}</p>
+          </li>
+        </ul>
+      </div>
+
+      <div v-if="showPhotos && !confirming" class="space-y-2" data-testid="warranty-photos">
         <span class="text-xs font-medium text-ink-700">
           Ảnh đính kèm ({{ mode === 'propose' && evidenceRequired ? 'bắt buộc' : 'không bắt buộc' }}, tối đa {{ evidence.maxPhotos }} ảnh)
         </span>
@@ -313,18 +483,18 @@ async function submit() {
       </p>
 
       <div class="flex gap-2 pt-2">
-        <FhButton variant="ghost" size="sm" class="flex-1" :disabled="submitting || evidence.uploading.value" @click="close">
-          Đóng
+        <FhButton variant="ghost" size="sm" class="flex-1" :disabled="submitting || uploading" @click="confirming ? (confirming = false) : close()">
+          {{ confirming ? 'Sửa lại' : 'Đóng' }}
         </FhButton>
         <FhButton
           variant="primary"
           size="sm"
           class="flex-1"
           :loading="submitting"
-          :disabled="submitting || evidence.uploading.value"
+          :disabled="submitting || uploading || needsApp"
           @click="submit"
         >
-          {{ submitting ? 'Đang gửi yêu cầu…' : submitLabel }}
+          {{ submitting ? 'Đang gửi yêu cầu…' : confirming ? 'Xác nhận gửi' : submitLabel }}
         </FhButton>
       </div>
     </div>

@@ -207,12 +207,198 @@ describe('TechnicianWarrantyActionModal', () => {
     // A workmanship fault starts from the labor lines.
     await wrapper.findAll('input[type="radio"]')[0].setValue();
     expect((wrapper.findAll('[data-testid="covered-lines"] input[type="checkbox"]')[0].element as HTMLInputElement).checked).toBe(true);
-    await wrapper.get('#warranty-findings').setValue('Mối nối bị lỏng do lắp chưa chặt');
+    // Each faulty labour line has its own reason instead of one shared description.
+    expect(wrapper.find('#warranty-findings').exists()).toBe(false);
+    await wrapper.get('#finding-reason-cov-labor').setValue('Mối nối bị lỏng do lắp chưa chặt');
+    await submitButton(wrapper).trigger('click');
+    expect(apiClientMock.post).not.toHaveBeenCalled(); // first a last look at what will be sent
+    expect(wrapper.get('[data-testid="warranty-confirm"]').text()).toContain('Mối nối bị lỏng do lắp chưa chặt');
     await submitButton(wrapper).trigger('click');
     await flushPromises();
-    expect(apiClientMock.post).toHaveBeenLastCalledWith('/warranty-claims/claim-1/propose', { result: 'covered_workmanship', coveredCoverageIds: ['cov-labor'], findings: 'Mối nối bị lỏng do lắp chưa chặt' });
+    expect(apiClientMock.post).toHaveBeenLastCalledWith('/warranty-claims/claim-1/propose', {
+      result: 'covered_workmanship',
+      coveredCoverageIds: ['cov-labor'],
+      lineFindings: [{ kind: 'labor', id: 'cov-labor', reason: 'Mối nối bị lỏng do lắp chưa chặt', evidenceRefs: [] }],
+    });
 
     wrapper.unmount();
+  });
+
+  describe('per-line forms (PO 23/12/2026)', () => {
+    const laborLine = (id: string, name: string) => ({ id, kind: 'labor', name, invoiceItemId: `it-${id}`, quantity: 1, warrantyDays: 30, expiresAt: '2030-01-01T00:00:00Z', status: 'active', eligible: true });
+    const withLines = (ids: string[], extra: Partial<StaffWarrantyClaim> = {}) => claim({
+      order: { ...claim().order, warrantyLines: ids.map((id) => laborLine(id, `Việc ${id}`)) as unknown as NonNullable<StaffWarrantyClaim['order']['warrantyLines']> },
+      ...extra,
+    });
+    const mountPropose = (c: StaffWarrantyClaim) => mount(TechnicianWarrantyActionModal, { props: { claim: c, mode: 'propose' }, attachTo: document.body });
+    const addPhoto = async (wrapper: ReturnType<typeof mountPropose>, root: string, name = 'a.jpg') => {
+      const input = wrapper.get(`${root} input[type="file"]`);
+      Object.defineProperty(input.element, 'files', { value: [new File(['x'], name, { type: 'image/jpeg' })], configurable: true });
+      await input.trigger('change');
+      await flushPromises();
+    };
+    const reason = 'Mối nối bị lỏng do lắp chưa chặt';
+
+    it('sends one reason per ticked line, with the photos that line has and none for the others', async () => {
+      mediaMock.upload.mockResolvedValue({ url: 'https://cdn.test/a.jpg' });
+      apiClientMock.post.mockResolvedValue({ data: { data: claim({ status: 'inspected' }) } });
+      const wrapper = mountPropose(withLines(['l1', 'l2']));
+      await wrapper.get('#finding-reason-l1').setValue(reason);
+      await wrapper.get('#finding-reason-l2').setValue('Ống dẫn bị rò ở mối hàn');
+      await addPhoto(wrapper, '[data-testid="finding-line-l2"]');
+      await submitButton(wrapper).trigger('click');
+      expect(wrapper.get('[data-testid="confirm-line-l2"]').text()).toContain('1 ảnh đính kèm');
+      expect(wrapper.get('[data-testid="confirm-line-l1"]').text()).toContain('Không đính kèm ảnh');
+      await submitButton(wrapper).trigger('click');
+      await flushPromises();
+      expect(apiClientMock.post).toHaveBeenLastCalledWith('/warranty-claims/claim-1/propose', {
+        result: 'covered_workmanship',
+        coveredCoverageIds: ['l1', 'l2'],
+        lineFindings: [
+          { kind: 'labor', id: 'l1', reason, evidenceRefs: [] },
+          { kind: 'labor', id: 'l2', reason: 'Ống dẫn bị rò ở mối hàn', evidenceRefs: ['https://cdn.test/a.jpg'] },
+        ],
+      });
+      wrapper.unmount();
+    });
+
+    it('does not send a line whose reason is too short, and says which line', async () => {
+      const wrapper = mountPropose(withLines(['l1', 'l2']));
+      await wrapper.get('#finding-reason-l1').setValue(reason);
+      await wrapper.get('#finding-reason-l2').setValue('ngắn');
+      await submitButton(wrapper).trigger('click');
+      expect(apiClientMock.post).not.toHaveBeenCalled();
+      expect(wrapper.find('[data-testid="warranty-confirm"]').exists()).toBe(false);
+      expect(wrapper.get('[data-testid="finding-error-l2"]').text()).toContain('ít nhất 10 ký tự');
+      expect(wrapper.find('[data-testid="finding-error-l1"]').exists()).toBe(false);
+      wrapper.unmount();
+    });
+
+    it('keeps what was typed and uploaded after a refused send, and shows the refusal on the row it names', async () => {
+      mediaMock.upload.mockResolvedValue({ url: 'https://cdn.test/a.jpg' });
+      const wrapper = mountPropose(withLines(['l1', 'l2']));
+      await wrapper.get('#finding-reason-l1').setValue(reason);
+      await wrapper.get('#finding-reason-l2').setValue('Ống dẫn bị rò ở mối hàn');
+      await addPhoto(wrapper, '[data-testid="finding-line-l2"]');
+      apiClientMock.post.mockRejectedValueOnce({ response: { status: 422, data: { error: { code: 'VALIDATION_FAILED', message: 'Ảnh của hạng mục công thứ 2 chưa hợp lệ, hãy tải ảnh lên trước khi gửi.' } } } });
+      await submitButton(wrapper).trigger('click');
+      await submitButton(wrapper).trigger('click');
+      await flushPromises();
+      expect(wrapper.find('[data-testid="warranty-confirm"]').exists()).toBe(false); // back on the form
+      expect(wrapper.get('[data-testid="finding-error-l2"]').text()).toContain('hạng mục công thứ 2');
+      expect(wrapper.find('[data-testid="finding-error-l1"]').exists()).toBe(false);
+      expect((wrapper.get('#finding-reason-l1').element as HTMLTextAreaElement).value).toBe(reason);
+      expect((wrapper.get('#finding-reason-l2').element as HTMLTextAreaElement).value).toBe('Ống dẫn bị rò ở mối hàn');
+      expect(wrapper.findAll('[data-testid="finding-line-l2"] img')).toHaveLength(1);
+      // Sending again goes through with the very same input.
+      apiClientMock.post.mockResolvedValueOnce({ data: { data: claim({ status: 'inspected' }) } });
+      await submitButton(wrapper).trigger('click');
+      await submitButton(wrapper).trigger('click');
+      await flushPromises();
+      expect(apiClientMock.post).toHaveBeenCalledTimes(2);
+      expect(wrapper.emitted('done')).toHaveLength(1);
+      wrapper.unmount();
+    });
+
+    it('keeps a line\'s input when it is unticked and ticked again, and sends only the ticked lines', async () => {
+      apiClientMock.post.mockResolvedValue({ data: { data: claim({ status: 'inspected' }) } });
+      const wrapper = mountPropose(withLines(['l1', 'l2']));
+      await wrapper.get('#finding-reason-l2').setValue('Ống dẫn bị rò ở mối hàn');
+      const boxes = wrapper.findAll('[data-testid="covered-lines"] input[type="checkbox"]');
+      await boxes[1].setValue(false);
+      expect(wrapper.find('#finding-reason-l2').exists()).toBe(false);
+      await wrapper.get('#finding-reason-l1').setValue(reason);
+      await submitButton(wrapper).trigger('click');
+      await submitButton(wrapper).trigger('click');
+      await flushPromises();
+      expect(apiClientMock.post).toHaveBeenLastCalledWith('/warranty-claims/claim-1/propose', expect.objectContaining({ coveredCoverageIds: ['l1'], lineFindings: [{ kind: 'labor', id: 'l1', reason, evidenceRefs: [] }] }));
+      await boxes[1].setValue(true);
+      expect((wrapper.get('#finding-reason-l2').element as HTMLTextAreaElement).value).toBe('Ống dẫn bị rò ở mối hàn');
+      wrapper.unmount();
+    });
+
+    it('keeps the general description and the required photo for a not-covered conclusion', async () => {
+      const wrapper = mountPropose(withLines(['l1']));
+      await wrapper.findAll('input[type="radio"]')[1].setValue();
+      expect(wrapper.find('[data-testid="finding-lines"]').exists()).toBe(false);
+      expect(wrapper.find('#warranty-findings').exists()).toBe(true);
+      expect(wrapper.get('[data-testid="warranty-photos"]').text()).toContain('bắt buộc');
+      wrapper.unmount();
+    });
+
+    it('does not turn a part into a labour line: a job with installed parts continues on the app', async () => {
+      const wrapper = mountPropose(withLines(['l1'], { originalPartRecords: [{ id: 'part-1', name: 'Tụ khởi động', brandModel: null, quantity: 1, status: 'installed', serial: 'SN-1', noSerial: false }] }));
+      const notice = wrapper.get('[data-testid="warranty-part-app-notice"]');
+      expect(notice.text()).toContain('tiếp tục trên app FixHome');
+      expect(notice.text()).toContain('Tụ khởi động');
+      expect(notice.text()).toContain('tem và serial');
+      await wrapper.get('#finding-reason-l1').setValue(reason);
+      expect(submitButton(wrapper).attributes('disabled')).toBeDefined();
+      await submitButton(wrapper).trigger('click');
+      expect(apiClientMock.post).not.toHaveBeenCalled();
+      wrapper.unmount();
+    });
+
+    it('does not show the app notice for a replaced part or a job without parts', () => {
+      const replaced = mountPropose(withLines(['l1'], { originalPartRecords: [{ id: 'part-1', name: 'Tụ cũ', brandModel: null, quantity: 1, status: 'replaced', serial: null, noSerial: true }] }));
+      expect(replaced.find('[data-testid="warranty-part-app-notice"]').exists()).toBe(false);
+      replaced.unmount();
+      const none = mountPropose(withLines(['l1']));
+      expect(none.find('[data-testid="warranty-part-app-notice"]').exists()).toBe(false);
+      none.unmount();
+    });
+
+    const findingsOf = (ids: string[]) => ids.map((id) => ({ kind: 'labor' as const, id, reason, evidenceRefs: [] }));
+    const mountComplete = (c: StaffWarrantyClaim) => mount(TechnicianWarrantyActionModal, { props: { claim: c, mode: 'complete' }, attachTo: document.body });
+    const inProgress = (ids: string[], extra: Record<string, unknown> = {}) => withLines(ids, { status: 'in_progress', visit: visit({ status: 'inspected', lineFindings: findingsOf(ids), ...extra }) as StaffWarrantyClaim['visit'] });
+
+    it('completes line by line: what was redone and 1 to 3 photos for every faulty labour line', async () => {
+      mediaMock.upload.mockResolvedValue({ url: 'https://cdn.test/after.jpg' });
+      apiClientMock.post.mockResolvedValue({ data: { data: claim({ status: 'awaiting_customer' }) } });
+      const wrapper = mountComplete(inProgress(['l1', 'l2']));
+      expect(wrapper.find('#warranty-complete-notes').exists()).toBe(false);
+      await wrapper.get('#completion-notes-l1').setValue('Siết lại mối nối');
+      await wrapper.get('#completion-notes-l2').setValue('Hàn lại ống dẫn');
+      await submitButton(wrapper).trigger('click');
+      expect(apiClientMock.post).not.toHaveBeenCalled(); // no photo yet
+      expect(wrapper.get('[data-testid="completion-error-l1"]').text()).toContain('1 đến 3 ảnh');
+      await addPhoto(wrapper as never, '[data-testid="completion-line-l1"]');
+      await addPhoto(wrapper as never, '[data-testid="completion-line-l2"]');
+      await submitButton(wrapper).trigger('click');
+      expect(wrapper.get('[data-testid="warranty-confirm"]').text()).toContain('Hàn lại ống dẫn');
+      await submitButton(wrapper).trigger('click');
+      await flushPromises();
+      expect(apiClientMock.post).toHaveBeenLastCalledWith('/warranty-claims/claim-1/complete', {
+        lineCompletions: [
+          { id: 'l1', notes: 'Siết lại mối nối', evidenceRefs: ['https://cdn.test/after.jpg'] },
+          { id: 'l2', notes: 'Hàn lại ống dẫn', evidenceRefs: ['https://cdn.test/after.jpg'] },
+        ],
+      });
+      wrapper.unmount();
+    });
+
+    it('does not relax completion: a note shorter than 5 characters is refused, and a faulty part continues on the app', async () => {
+      const wrapper = mountComplete(inProgress(['l1']));
+      await wrapper.get('#completion-notes-l1').setValue('ok');
+      await submitButton(wrapper).trigger('click');
+      expect(apiClientMock.post).not.toHaveBeenCalled();
+      expect(wrapper.get('[data-testid="completion-error-l1"]').text()).toContain('ít nhất 5 ký tự');
+      wrapper.unmount();
+      const mixed = mountComplete(inProgress(['l1'], { faultyPartIds: ['part-1'] }));
+      expect(mixed.get('[data-testid="warranty-part-app-notice"]').text()).toContain('linh kiện mới thay');
+      expect(submitButton(mixed).attributes('disabled')).toBeDefined();
+      mixed.unmount();
+    });
+
+    it('still completes with one general note for an older claim that named no line', async () => {
+      apiClientMock.post.mockResolvedValue({ data: { data: claim({ status: 'awaiting_customer' }) } });
+      const wrapper = mountComplete(claim({ status: 'in_progress', visit: visit({ status: 'inspected' }) as StaffWarrantyClaim['visit'] }));
+      await wrapper.get('#warranty-complete-notes').setValue('Đã thay mới vòi sen');
+      await submitButton(wrapper).trigger('click');
+      await flushPromises();
+      expect(apiClientMock.post).toHaveBeenLastCalledWith('/warranty-claims/claim-1/complete', { notes: 'Đã thay mới vòi sen' });
+      wrapper.unmount();
+    });
   });
 
   it('requires a description of the work when completing', async () => {

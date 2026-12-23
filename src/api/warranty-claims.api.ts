@@ -191,10 +191,19 @@ export interface ReplacementPart {
   quantity: number;
 }
 
+/** A faulty labour line at the conclusion: its own reason and 0 to 3 photos (a part needs 1 to 3 and is sent from the app). */
+export interface WarrantyLineFindingPayload { kind: 'labor' | 'part'; id: string; reason: string; evidenceRefs: string[] }
+/** What was redone for one faulty labour line, with 1 to 3 photos taken after. */
+export interface WarrantyLineCompletionPayload { id: string; notes: string; evidenceRefs: string[] }
+
 export interface ProposeInspectionPayload {
   result: InspectionResult;
   notCoveredReasonCode?: NotCoveredReason;
-  findings: string;
+  /** General finding. Left out when every faulty line carries its own reason (lineFindings). */
+  findings?: string;
+  /** The warranty (labour) lines found faulty; each needs one entry in lineFindings. */
+  coveredCoverageIds?: string[];
+  lineFindings?: WarrantyLineFindingPayload[];
   evidenceRefs?: string[];
   /** Required for covered_part: the part lines of the original invoice that are faulty. */
   faultyInvoiceItemIds?: string[];
@@ -335,7 +344,7 @@ export const warrantyClaimsApi = {
 
   complete: (
     claimId: string,
-    payload: { notes: string; evidenceRefs?: string[]; lat?: number; lng?: number; accuracyMeters?: number },
+    payload: { notes?: string; lineCompletions?: WarrantyLineCompletionPayload[]; evidenceRefs?: string[]; lat?: number; lng?: number; accuracyMeters?: number },
   ) => post(claimId, 'complete', payload),
 };
 
