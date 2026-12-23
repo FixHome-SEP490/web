@@ -15,8 +15,8 @@ import RebookDialog from '../src/components/customer/RebookDialog.vue';
 const BOOKING = '11111111-1111-4111-8111-111111111111';
 const conflict = (details?: unknown) => ({ response: { status: 409, data: { error: { code: 'ORDER_INVALID_TRANSITION', message: 'Đơn dừng sửa cần đặt lại qua bản nháp riêng.', ...(details ? { details } : {}) } } } });
 
-async function submit() {
-  const wrapper = mount(RebookDialog, { props: { open: true, bookingId: BOOKING }, global: { stubs: { teleport: true } } });
+async function submit(extra: Record<string, unknown> = {}) {
+  const wrapper = mount(RebookDialog, { props: { open: true, bookingId: BOOKING, ...extra }, global: { stubs: { teleport: true } } });
   await flushPromises();
   await wrapper.get('[data-testid="session-2030-01-03-afternoon"]').trigger('click');
   await wrapper.findAll('button').find(b => b.text() === 'Đặt lại')!.trigger('click');
@@ -78,5 +78,12 @@ describe('RebookDialog 409 → draft (B03)', () => {
     await wrapper.get('[data-testid="rebook-choose-address"]').trigger('click');
     expect(wrapper.emitted('close')).toHaveLength(1);
     expect(push).toHaveBeenCalledWith('/app/bookings/new');
+  });
+
+  it('FINAL F05: with the source service known, the new booking opens on that service', async () => {
+    rebook.mockRejectedValue({ response: { status: 422, data: { code: 'SERVICE_AREA_PAUSED', message: 'Khu vực của địa chỉ này đang tạm dừng nhận đơn sửa chữa mới. Vui lòng chọn địa chỉ khác.' } } });
+    const wrapper = await submit({ serviceId: 'svc-1' });
+    await wrapper.get('[data-testid="rebook-choose-address"]').trigger('click');
+    expect(push).toHaveBeenCalledWith({ path: '/app/bookings/new', query: { serviceId: 'svc-1' } });
   });
 });

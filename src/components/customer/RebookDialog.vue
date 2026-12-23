@@ -16,7 +16,8 @@ import { userFacingError } from '../../utils/user-facing-error';
 import { serviceAreaPausedMessage } from '../../utils/service-area-paused';
 import type { BookingSlot, SessionOption } from '../../utils/booking-session';
 
-const props = defineProps<{ open: boolean; bookingId: string; serviceName?: string }>();
+// serviceId (when the source has one) opens the new booking on the same service (F05).
+const props = defineProps<{ open: boolean; bookingId: string; serviceName?: string; serviceId?: string | null }>();
 const emit = defineEmits<{ (e: 'close'): void }>();
 const router = useRouter();
 
@@ -87,7 +88,8 @@ async function confirm() {
 
 function chooseAnotherAddress() {
   emit('close');
-  void router.push('/app/bookings/new');
+  const serviceId = props.serviceId?.trim();
+  void router.push(serviceId ? { path: '/app/bookings/new', query: { serviceId } } : '/app/bookings/new');
 }
 
 function errorBody(err: unknown): { status?: number; code?: string; draftPath?: string } {
