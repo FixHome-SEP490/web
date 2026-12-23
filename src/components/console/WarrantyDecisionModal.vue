@@ -6,6 +6,7 @@ import WarrantyPhotoStrip from './WarrantyPhotoStrip.vue';
 import { consoleField, consoleTextarea } from './console-ui';
 import { warrantyManagerApi, type StaffWarrantyClaim, type WarrantyEvidenceItem } from '../../api/warranty-claims.api';
 import { getHttpStatus } from '../../api/client';
+import { apiErrorCode } from '../../utils/api-error-code';
 import { formatSupportDate, getSupportErrorMessage } from '../../pages/console/support-cases.utils';
 import {
   inspectionResultLabels,
@@ -44,6 +45,14 @@ const reviewNote = ref('');
 const technicians = ref<{ id: string; fullName: string }[]>([]);
 const technicianId = ref('');
 const loadingTechnicians = ref(false);
+// FINAL F04: the technicians who can take the claim, searched by name and paged on the server.
+const TECH_PAGE = 50;
+const techSearch = ref('');
+const techOffset = ref(0);
+const techTotal = ref(0);
+let techController: AbortController | null = null;
+let techRun = 0;
+let techSearchTimer: ReturnType<typeof setTimeout> | null = null;
 // The warranty lines the claim covers: what the technician named, which the manager can change.
 const coveredIds = ref<string[]>([]);
 const initialCoveredIds = ref<string[]>([]);
@@ -111,6 +120,9 @@ function clearDrafts() {
   reviewNote.value = '';
   technicianId.value = '';
   technicians.value = [];
+  techSearch.value = '';
+  techOffset.value = 0;
+  techTotal.value = 0;
   coveredIds.value = [];
   initialCoveredIds.value = [];
   changing.value = false;
@@ -124,19 +136,15 @@ watch(effectiveScopeKey, () => {
   const generation = ++modalGeneration;
   evidenceController?.abort();
   evidenceController = null;
+  techController?.abort();
+  techController = null;
+  techRun++;
+  if (techSearchTimer) { clearTimeout(techSearchTimer); techSearchTimer = null; }
   mutationController?.abort();
   mutationController = null;
   clearDrafts();
   if (!open.value || !props.claim || !props.readScope?.active) return;
-  if (props.mode === 'assign' && props.readScope.canRead && props.readScope.accessToken) {
-    const id = props.claim.id;
-    loadingTechnicians.value = true;
-    const techController = new AbortController();
-    evidenceController = techController;
-    warrantyManagerApi.eligibleTechnicians(id, { accessToken: props.readScope.accessToken, signal: techController.signal }).then((rows) => {
-      if (generation === modalGeneration && props.claim?.id === id && open.value) technicians.value = rows;
-    }).catch(() => { if (generation === modalGeneration) error.value = 'Chưa tải được danh sách kỹ thuật viên. Vui lòng thử lại.'; }).finally(() => { if (generation === modalGeneration) loadingTechnicians.value = false; });
-  }
+  if (props.mode === 'assign') loadTechnicians(generation);
   initialCoveredIds.value = (props.claim.coveredCoverages ?? []).map((line) => line.id);
   coveredIds.value = [...initialCoveredIds.value];
   outcome.value = !finalNotCovered.value && (props.claim.awaitingPrompt === 'completion' || props.claim.status === 'in_progress') ? 'resolved' : 'rejected';
@@ -169,7 +177,50 @@ function loadEvidence(generation: number) {
 
 const retryEvidence = () => loadEvidence(modalGeneration);
 
-onUnmounted(() => { modalGeneration++; evidenceController?.abort(); mutationController?.abort(); clearDrafts(); });
+function loadTechnicians(generation = modalGeneration) {
+  techController?.abort();
+  techController = null;
+  if (!props.claim || !props.readScope?.canRead || !props.readScope.accessToken) return;
+  const id = props.claim.id;
+  const own = ++techRun;
+  const controller = new AbortController();
+  techController = controller;
+  loadingTechnicians.value = true;
+  warrantyManagerApi.eligibleTechnicians(
+    id,
+    { accessToken: props.readScope.accessToken, signal: controller.signal },
+    { search: techSearch.value, limit: TECH_PAGE, offset: techOffset.value },
+  ).then((page) => {
+    if (own !== techRun || generation !== modalGeneration || props.claim?.id !== id || !open.value) return;
+    technicians.value = page.items;
+    techTotal.value = page.total;
+    if (!page.items.some((tech) => tech.id === technicianId.value)) technicianId.value = '';
+  }).catch(() => {
+    if (own === techRun && generation === modalGeneration && !controller.signal.aborted) error.value = 'Chưa tải được danh sách kỹ thuật viên. Vui lòng thử lại.';
+  }).finally(() => {
+    if (own === techRun && generation === modalGeneration) loadingTechnicians.value = false;
+  });
+}
+
+function searchTechnicians() {
+  if (techSearchTimer) clearTimeout(techSearchTimer);
+  techSearchTimer = setTimeout(() => {
+    techSearchTimer = null;
+    techOffset.value = 0;
+    loadTechnicians();
+  }, 300);
+}
+
+function pageTechnicians(delta: number) {
+  techOffset.value = Math.max(0, techOffset.value + delta * TECH_PAGE);
+  loadTechnicians();
+}
+
+const techRange = computed(() => (techTotal.value
+  ? `${techOffset.value + 1}–${Math.min(techOffset.value + technicians.value.length, techTotal.value)} / ${techTotal.value}`
+  : ''));
+
+onUnmounted(() => { modalGeneration++; evidenceController?.abort(); techController?.abort(); if (techSearchTimer) clearTimeout(techSearchTimer); mutationController?.abort(); clearDrafts(); });
 
 function close() {
   if (!submitting.value) emit('close');
@@ -258,6 +309,12 @@ async function submit() {
       reason,
       'Chưa xác nhận được kết quả. Vui lòng tải lại danh sách trước khi thực hiện lại.',
     );
+    // F04: the chosen technician no longer qualifies: keep the form open and read the list again to pick another.
+    const code = apiErrorCode(reason);
+    if (mode === 'assign' && (code === 'TECHNICIAN_NOT_ELIGIBLE' || code === 'TECHNICIAN_COOPERATION_EXITED')) {
+      technicianId.value = '';
+      loadTechnicians();
+    }
   } finally {
     if (generation === modalGeneration) submitting.value = false;
   }
@@ -419,12 +476,29 @@ async function submit() {
           <template v-else-if="mode === 'assign'">
             <p v-if="claim.technicianLocked" class="text-xs text-warning-700">Tài khoản kỹ thuật viên đang giữ yêu cầu đã bị khóa, nên không bị thu lại tiền công.</p>
             <div class="space-y-1.5">
+              <label for="warranty-assign-search" class="text-xs font-medium text-ink-700">Tìm kỹ thuật viên theo tên</label>
+              <input
+                id="warranty-assign-search"
+                v-model="techSearch"
+                type="search"
+                maxlength="100"
+                autocomplete="off"
+                :class="[consoleField, 'w-full']"
+                data-testid="warranty-assign-search"
+                @input="searchTechnicians"
+              />
               <label for="warranty-assign-tech" class="text-xs font-medium text-ink-700">Kỹ thuật viên nhận yêu cầu</label>
               <select id="warranty-assign-tech" v-model="technicianId" :class="[consoleField, 'w-full']" :disabled="loadingTechnicians">
-                <option value="" disabled>{{ loadingTechnicians ? 'Đang tải…' : technicians.length ? 'Chọn kỹ thuật viên' : 'Chưa có kỹ thuật viên phù hợp' }}</option>
+                <option value="" disabled>{{ loadingTechnicians ? 'Đang tải…' : technicians.length ? 'Chọn kỹ thuật viên' : techSearch.trim() ? 'Không có kỹ thuật viên khớp tên này' : 'Chưa có kỹ thuật viên phù hợp' }}</option>
                 <option v-for="tech in technicians" :key="tech.id" :value="tech.id">{{ tech.fullName }}</option>
               </select>
-              <p v-if="technicians.length >= 200" class="text-xs text-warning-700" data-testid="warranty-assign-capped">Danh sách chỉ hiện 200 kỹ thuật viên đầu tiên theo tên. Người cần tìm có thể chưa có trong danh sách.</p>
+              <div v-if="techTotal > technicians.length || techOffset > 0" class="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-600" data-testid="warranty-assign-pager">
+                <span class="font-num">{{ techRange }}</span>
+                <span class="flex gap-2">
+                  <button type="button" class="min-h-11 cursor-pointer px-2 font-medium text-brand-700 hover:underline disabled:cursor-not-allowed disabled:text-ink-400 disabled:no-underline" :disabled="loadingTechnicians || techOffset === 0" @click="pageTechnicians(-1)">Trang trước</button>
+                  <button type="button" class="min-h-11 cursor-pointer px-2 font-medium text-brand-700 hover:underline disabled:cursor-not-allowed disabled:text-ink-400 disabled:no-underline" :disabled="loadingTechnicians || techOffset + technicians.length >= techTotal" @click="pageTechnicians(1)">Trang sau</button>
+                </span>
+              </div>
               <p class="text-xs text-ink-500">
                 Chỉ hiện kỹ thuật viên đã xác minh, đang nhận việc, có kỹ năng của dịch vụ và đủ số dư ví tối thiểu. Khách sẽ chọn lại buổi hẹn theo lịch của kỹ thuật viên mới.
               </p>

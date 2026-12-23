@@ -327,7 +327,7 @@ describe('WarrantyDecisionModal', () => {
     apiClientMock.get.mockResolvedValueOnce({ data: { data: [{ id: 'tech-2', fullName: 'Kỹ thuật viên B' }] } });
     const wrapper = mountModal('assign', claim({ status: 'accepted', technicianLocked: true }));
     await flushPromises();
-    expect(apiClientMock.get).toHaveBeenCalledWith('/service-manager/warranty-claims/eligible-technicians', expect.objectContaining({ params: { claimId: 'claim-1' } }));
+    expect(apiClientMock.get).toHaveBeenCalledWith('/service-manager/warranty-claims/eligible-technicians', expect.objectContaining({ params: { claimId: 'claim-1', limit: 50 } }));
     expect(wrapper.text()).toContain('Giao lại cho kỹ thuật viên khác');
     expect(wrapper.text()).toContain('đã bị khóa');
 
@@ -341,6 +341,61 @@ describe('WarrantyDecisionModal', () => {
     await flushPromises();
     expect(apiClientMock.post).toHaveBeenCalledWith('/service-manager/warranty-claims/claim-1/assign', { technicianId: 'tech-2' }, expect.anything());
     wrapper.unmount();
+  });
+
+  describe('F04: handing over to another technician', () => {
+    const page = (names: string[], total: number, offset = 0) => ({
+      data: { data: names.map((fullName, i) => ({ id: `tech-${offset + i}`, fullName })), meta: { total, limit: 50, offset } },
+    });
+
+    it('searches by name on the server and pages through a long list', async () => {
+      vi.useFakeTimers();
+      try {
+        apiClientMock.get.mockResolvedValueOnce(page(Array.from({ length: 50 }, (_, i) => `Thợ ${i}`), 120));
+        const wrapper = mountModal('assign', claim({ status: 'accepted' }));
+        await flushPromises();
+        expect(wrapper.get('[data-testid="warranty-assign-pager"]').text()).toContain('1–50 / 120');
+
+        apiClientMock.get.mockResolvedValueOnce(page(Array.from({ length: 50 }, (_, i) => `Thợ ${50 + i}`), 120, 50));
+        await wrapper.findAll('[data-testid="warranty-assign-pager"] button').find((b) => b.text() === 'Trang sau')!.trigger('click');
+        await flushPromises();
+        expect(apiClientMock.get).toHaveBeenLastCalledWith('/service-manager/warranty-claims/eligible-technicians', expect.objectContaining({ params: { claimId: 'claim-1', limit: 50, offset: 50 } }));
+        expect(wrapper.get('[data-testid="warranty-assign-pager"]').text()).toContain('51–100 / 120');
+
+        apiClientMock.get.mockResolvedValueOnce(page(['Nguyễn Văn Bình'], 1));
+        await wrapper.get('[data-testid="warranty-assign-search"]').setValue('Bình');
+        await vi.advanceTimersByTimeAsync(300);
+        await flushPromises();
+        expect(apiClientMock.get).toHaveBeenLastCalledWith('/service-manager/warranty-claims/eligible-technicians', expect.objectContaining({ params: { claimId: 'claim-1', search: 'Bình', limit: 50 } }));
+        expect(wrapper.findAll('#warranty-assign-tech option').map((o) => o.text())).toContain('Nguyễn Văn Bình');
+        expect(wrapper.find('[data-testid="warranty-assign-pager"]').exists()).toBe(false);
+        wrapper.unmount();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('keeps the form open on TECHNICIAN_NOT_ELIGIBLE, shows the message and reads the list again', async () => {
+      apiClientMock.get.mockResolvedValueOnce(page(['Kỹ thuật viên B'], 1));
+      const wrapper = mountModal('assign', claim({ status: 'accepted' }));
+      await flushPromises();
+      await wrapper.get('#warranty-assign-tech').setValue('tech-0');
+      const message = 'Kỹ thuật viên không còn đủ điều kiện nhận yêu cầu này: ví dưới mức tối thiểu. Vui lòng chọn người khác.';
+      apiClientMock.post.mockRejectedValueOnce(Object.assign(new Error('conflict'), {
+        isAxiosError: true, response: { status: 409, data: { success: false, statusCode: 409, code: 'TECHNICIAN_NOT_ELIGIBLE', message } },
+      }));
+      apiClientMock.get.mockResolvedValueOnce(page(['Kỹ thuật viên C'], 1));
+      const reads = apiClientMock.get.mock.calls.length;
+      await submit(wrapper).trigger('click');
+      await flushPromises();
+      expect(wrapper.text()).toContain(message);
+      expect(wrapper.emitted('done')).toBeUndefined();
+      expect(wrapper.emitted('close')).toBeUndefined();
+      expect(apiClientMock.get.mock.calls.length).toBe(reads + 1);
+      expect((wrapper.get('#warranty-assign-tech').element as HTMLSelectElement).value).toBe('');
+      expect(wrapper.findAll('#warranty-assign-tech option').map((o) => o.text())).toContain('Kỹ thuật viên C');
+      wrapper.unmount();
+    });
   });
 
   it('shows the reason the technician reported when judging it', () => {
