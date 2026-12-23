@@ -53,17 +53,25 @@ watch(
 type PhotoState = 'loading' | 'ok' | 'failed' | 'missing';
 const photoState = ref<Record<string, PhotoState>>({});
 const photos = computed(() => [
-  { key: 'checkin', label: 'Ảnh check-in', url: detail.value?.checkinPhotoUrl ?? null, missing: 'Chưa có ảnh check-in cho lần này.' },
-  { key: 'registered', label: 'Ảnh khuôn mặt đã đăng ký', url: detail.value?.registeredPhotoUrl ?? null, missing: 'Chưa có ảnh khuôn mặt đăng ký từ bước xác minh danh tính.' },
+  { key: 'checkin', label: 'Ảnh check-in', url: detail.value?.checkinPhotoUrl ?? null, server: detail.value?.checkinPhotoState, missing: 'Chưa có ảnh check-in cho lần này.' },
+  { key: 'registered', label: 'Ảnh khuôn mặt đã đăng ký', url: detail.value?.registeredPhotoUrl ?? null, server: detail.value?.registeredPhotoState, missing: 'Chưa có ảnh khuôn mặt đăng ký từ bước xác minh danh tính.' },
 ]);
+// The server's word comes first (missing / unreadable); without it a link that is there loads, none is missing.
 watch(photos, (list) => {
-  photoState.value = Object.fromEntries(list.map((photo) => [photo.key, photo.url ? 'loading' : 'missing']));
+  photoState.value = Object.fromEntries(list.map((photo) => {
+    if (photo.server === 'missing') return [photo.key, 'missing'];
+    if (photo.server === 'unreadable') return [photo.key, 'failed'];
+    return [photo.key, photo.url ? 'loading' : 'missing'];
+  }));
 }, { immediate: true });
 const markPhoto = (key: string, state: PhotoState) => { photoState.value = { ...photoState.value, [key]: state }; };
-const evidenceComplete = computed(() => photos.value.every((photo) => photoState.value[photo.key] === 'ok'));
+/** The server says it will refuse approval (e.g. an old record without its evidence); older servers do not say. */
+const serverRefuses = computed(() => detail.value?.canApprove === false);
+const evidenceComplete = computed(() => !serverRefuses.value && photos.value.every((photo) => photoState.value[photo.key] === 'ok'));
 const evidenceGap = computed(() => {
   const states = photos.value.map((photo) => photoState.value[photo.key]);
   if (states.includes('missing')) return 'Chưa đủ ảnh để duyệt. Bạn có thể từ chối để kỹ thuật viên chụp lại.';
+  if (serverRefuses.value && !states.includes('failed')) return 'Yêu cầu này chưa đủ bằng chứng để duyệt. Bạn có thể từ chối để kỹ thuật viên chụp lại.';
   if (states.includes('failed')) return 'Chưa tải được ảnh để đối chiếu. Bấm Thử lại trước khi duyệt.';
   if (states.includes('loading')) return 'Đang tải ảnh để đối chiếu…';
   return '';
@@ -119,10 +127,10 @@ const similarityText = computed(() => (detail.value?.similarity == null ? 'Chưa
                 <div class="grid grid-cols-2 gap-3">
                   <figure v-for="photo in photos" :key="photo.key" class="min-w-0 space-y-1">
                     <div class="flex aspect-[3/4] items-center justify-center overflow-hidden rounded-[var(--radius-sm)] border border-ink-200 bg-ink-50">
-                      <a v-if="photo.url && photoState[photo.key] !== 'failed'" :href="photo.url" target="_blank" rel="noopener noreferrer" class="block h-full w-full" :title="`Mở ${photo.label.toLowerCase()} cỡ lớn`">
+                      <a v-if="photo.url && (photoState[photo.key] === 'loading' || photoState[photo.key] === 'ok')" :href="photo.url" target="_blank" rel="noopener noreferrer" class="block h-full w-full" :title="`Mở ${photo.label.toLowerCase()} cỡ lớn`">
                         <img :src="photo.url" :alt="photo.label" class="h-full w-full object-contain" :data-testid="`cf-photo-${photo.key}`" @load="markPhoto(photo.key, 'ok')" @error="markPhoto(photo.key, 'failed')" />
                       </a>
-                      <div v-else-if="photo.url" class="space-y-1 px-2 text-center" :data-testid="`cf-photo-failed-${photo.key}`">
+                      <div v-else-if="photoState[photo.key] === 'failed'" class="space-y-1 px-2 text-center" :data-testid="`cf-photo-failed-${photo.key}`">
                         <p class="text-ink-600">Không tải được ảnh. Liên kết có thể đã hết hạn.</p>
                         <button type="button" class="min-h-11 cursor-pointer font-semibold text-brand-700 hover:underline" @click="retry">Thử lại</button>
                       </div>

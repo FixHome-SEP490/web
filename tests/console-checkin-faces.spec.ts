@@ -213,5 +213,47 @@ describe('Check-in face notices and cache', () => {
       expect(api.get).toHaveBeenCalledTimes(2);
       expect(w.find('[data-testid="cf-photo-checkin"]').exists()).toBe(true);
     });
+
+    it('follows the server: canApprove=false keeps approval closed with a reason even with both photos shown', async () => {
+      api.get.mockResolvedValue({ ...detail, checkinPhotoState: 'ready', registeredPhotoState: 'ready', missing: [], canApprove: false });
+      const w = await mountPage();
+      await w.get('[data-testid="cf-open-r1"]').trigger('click');
+      await flushPromises();
+      await showBothPhotos(w);
+      expect(approveDisabled(w)).toBe(true);
+      expect(w.get('[data-testid="cf-evidence-gap"]').text()).toContain('chưa đủ bằng chứng');
+      expect(w.get('[data-testid="cf-drawer-reject"]').attributes('disabled')).toBeUndefined();
+    });
+
+    it('shows an unreadable photo as a failed load (with "Thử lại"), and a missing one as missing', async () => {
+      api.get.mockResolvedValue({
+        ...detail, checkinPhotoUrl: null, registeredPhotoUrl: null,
+        checkinPhotoState: 'unreadable', registeredPhotoState: 'missing', missing: ['registered_photo_missing'], canApprove: false,
+      });
+      const w = await mountPage();
+      await w.get('[data-testid="cf-open-r1"]').trigger('click');
+      await flushPromises();
+      expect(w.get('[data-testid="cf-photo-failed-checkin"]').text()).toContain('Không tải được ảnh');
+      expect(w.get('[data-testid="cf-photo-missing-registered"]').exists()).toBe(true);
+      const reads = api.get.mock.calls.length;
+      await w.get('[data-testid="cf-photo-failed-checkin"] button').trigger('click');
+      await flushPromises();
+      expect(api.get.mock.calls.length).toBe(reads + 1);
+    });
+
+    it('shows the server message on CHECKIN_FACE_EVIDENCE_INCOMPLETE and keeps the drawer open', async () => {
+      const message = 'Chưa đủ ảnh để xác nhận khuôn mặt (thiếu ảnh check-in hoặc ảnh đăng ký). Hãy yêu cầu kỹ thuật viên chụp lại.';
+      api.review.mockRejectedValue(Object.assign(new Error('conflict'), {
+        isAxiosError: true, response: { status: 409, data: { success: false, statusCode: 409, code: 'CHECKIN_FACE_EVIDENCE_INCOMPLETE', message } },
+      }));
+      const w = await mountPage();
+      await w.get('[data-testid="cf-open-r1"]').trigger('click');
+      await flushPromises();
+      await showBothPhotos(w);
+      await w.get('[data-testid="cf-drawer-approve"]').trigger('click');
+      await flushPromises();
+      expect(w.text()).toContain(message);
+      expect(w.find('[data-testid="checkin-face-drawer"]').exists()).toBe(true);
+    });
   });
 });
