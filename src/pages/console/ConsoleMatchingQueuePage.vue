@@ -336,6 +336,97 @@ function resetInviteRequestId() {
   inviteIntentKey = '';
 }
 
+/**
+ * F08: an invitation whose result never came back (network, timeout, 5xx, or the SM moved to another unit while it
+ * was on the way) is remembered per unit (one booking or visit group) with its requestId, even when the unit leaves the
+ * filter. Opening that unit again says "đang kiểm tra" and never makes a new requestId; the history read settles it,
+ * or "Kiểm tra lại" sends the same requestId, which the server answers with the original invitation.
+ */
+interface UnconfirmedInvite {
+  unitId: string;
+  principal: string;
+  technicianId: string;
+  technicianName: string;
+  reason: string;
+  requestId: string;
+}
+const unconfirmedInvites = new Map<string, UnconfirmedInvite>();
+const unconfirmed = ref<UnconfirmedInvite | null>(null);
+const checkingInvite = ref(false);
+let checkRun = 0;
+let checkController: AbortController | null = null;
+
+function rememberUnconfirmed(target: InviteTarget, reason: string, requestId: string) {
+  if (!requestId || !reason) return;
+  unconfirmedInvites.set(target.unitId, {
+    unitId: target.unitId, principal: principal.value, technicianId: target.technicianId,
+    technicianName: target.technicianName, reason, requestId,
+  });
+}
+
+function settleUnconfirmed(unitId: string) {
+  unconfirmedInvites.delete(unitId);
+  if (unconfirmed.value?.unitId === unitId) unconfirmed.value = null;
+}
+
+/** After a fresh detail: the history may already show the invitation; otherwise the unit shows "đang kiểm tra". */
+function syncUnconfirmed(fresh: { unitId: string; invitations: MatchingUnitInvitation[] }) {
+  const entry = unconfirmedInvites.get(fresh.unitId);
+  if (!entry || entry.principal !== principal.value) {
+    if (entry) unconfirmedInvites.delete(fresh.unitId);
+    unconfirmed.value = null;
+    return;
+  }
+  const recorded = fresh.invitations.some((invitation) => invitation.source === 'staff_manual'
+    && invitation.technician?.id === entry.technicianId);
+  if (recorded) {
+    settleUnconfirmed(fresh.unitId);
+    inviteNotice.value = `Lời mời tới ${entry.technicianName} đã được ghi nhận trên máy chủ. Không gửi lại.`;
+    return;
+  }
+  unconfirmed.value = entry;
+}
+
+async function recheckInvite() {
+  const entry = unconfirmed.value;
+  const accessToken = auth.token ?? '';
+  if (!entry || checkingInvite.value || !accessToken || entry.principal !== principal.value) return;
+  const run = ++checkRun;
+  checkController?.abort();
+  const controller = new AbortController();
+  checkController = controller;
+  checkingInvite.value = true;
+  inviteError.value = '';
+  try {
+    const sent = await smMatchingApi.sendInvitation(
+      entry.unitId,
+      { technicianId: entry.technicianId, reason: entry.reason, requestId: entry.requestId },
+      { accessToken, signal: controller.signal },
+    );
+    if (run !== checkRun || entry.principal !== principal.value) return;
+    settleUnconfirmed(entry.unitId);
+    inviteNotice.value = `Lời mời tới ${entry.technicianName}: ${INVITATION_STATUS_LABELS[sent.status]}.`;
+    if (selected.value?.unitId === entry.unitId) await refreshAfterInvite();
+  } catch (failure) {
+    if (run !== checkRun || controller.signal.aborted) return;
+    const status = getHttpStatus(failure);
+    if (status === 401 || status === 403) {
+      clearAll();
+      state.value = 'denied';
+      return;
+    }
+    // Still unknown: keep the same requestId; a definite refusal ends the check with the server's reason.
+    if (status !== undefined && status !== 408 && status < 500) {
+      settleUnconfirmed(entry.unitId);
+      inviteNotice.value = userFacingError(failure, `Lời mời tới ${entry.technicianName} không được ghi nhận.`);
+    } else {
+      inviteError.value = 'Vẫn chưa xác nhận được lời mời. Thử kiểm tra lại sau; hệ thống không gửi trùng.';
+    }
+  } finally {
+    if (run === checkRun) checkingInvite.value = false;
+  }
+}
+
 /** `crypto.randomUUID` with a UUIDv4 fallback for older embedded webviews. */
 function newInviteRequestId(): string {
   const cryptoApi = globalThis.crypto;
@@ -411,6 +502,13 @@ const canSubmitInviteTarget = computed(() => {
 });
 
 function clearInviteState() {
+  // Leaving while an invitation is on the way: its result is unknown, so it is remembered for that unit.
+  if (inviteSubmitting.value && inviteTarget.value) rememberUnconfirmed(inviteTarget.value, inviteReasonTrimmed.value, inviteRequestId);
+  checkRun += 1;
+  checkController?.abort();
+  checkController = null;
+  checkingInvite.value = false;
+  unconfirmed.value = null;
   inviteGeneration += 1;
   inviteController?.abort();
   inviteController = null;
@@ -490,6 +588,11 @@ function openInvite(candidate: MatchingDiagnosticCandidate) {
   if (!canSendInvite.value || !isInvitableCandidate(candidate) || inviteSubmitting.value) return;
   const unitId = detail.value?.unitId ?? selected.value?.unitId ?? '';
   if (!unitId) return;
+  const pending = unconfirmedInvites.get(unitId);
+  if (pending && pending.principal === principal.value && pending.technicianId === candidate.userId) {
+    inviteNotice.value = `Lời mời trước đó tới ${pending.technicianName} đang chờ xác nhận. Bấm "Kiểm tra lại" thay vì gửi lời mời mới.`;
+    return;
+  }
   inviteTarget.value = {
     unitId,
     technicianId: candidate.userId,
@@ -581,6 +684,7 @@ async function submitInvite() {
       return;
     }
     const technicianName = target.technicianName;
+    settleUnconfirmed(target.unitId);
     resetInviteRequestId();
     inviteOpen.value = false;
     inviteTarget.value = null;
@@ -608,6 +712,7 @@ async function submitInvite() {
       state.value = 'denied';
       return;
     }
+    if (status === undefined || status === 408 || (status ?? 0) >= 500) rememberUnconfirmed(target, reason, requestId);
     if (status === 409) {
       // A failed list refresh must not leave the previous detail or candidates usable.
       abortReads();
@@ -668,6 +773,7 @@ function clearVisibleData() {
 
 function clearAll() {
   inviteStash = null;
+  unconfirmedInvites.clear();
   clearVisibleData();
   if (page.value !== 1) {
     suppressPageWatch = true;
@@ -814,6 +920,7 @@ async function openDetail(row: MatchingQueueRow | string) {
       diagnosticsPromise = loadDiagnostics(unitId, signature, accessToken);
     }
     detail.value = fresh;
+    syncUnconfirmed(fresh);
     if (viaLink) void nextTick(() => document.getElementById('sm-matching-unit-title')?.focus());
   } catch (reason) {
     if (run !== detailGeneration || signature !== principal.value || controller.signal.aborted) return;
@@ -1202,6 +1309,23 @@ onBeforeUnmount(() => {
               >
                 {{ inviteNotice }}
               </p>
+
+              <div
+                v-if="unconfirmed && detail && detail.unitId === unconfirmed.unitId"
+                role="status"
+                class="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-sm)] border border-warning-200 bg-warning-50 px-3.5 py-2 text-xs text-warning-900"
+                data-testid="matching-invite-checking"
+              >
+                <span>Đang kiểm tra lời mời đã gửi tới {{ unconfirmed.technicianName }}: chưa có xác nhận từ máy chủ. Hệ thống không tự gửi lại.</span>
+                <button
+                  type="button"
+                  class="min-h-11 cursor-pointer rounded-[var(--radius-sm)] border border-ink-200 bg-white px-3 text-xs font-semibold text-ink-800 hover:bg-ink-50 disabled:cursor-wait disabled:opacity-60"
+                  :disabled="checkingInvite"
+                  :aria-busy="checkingInvite"
+                  data-testid="matching-invite-recheck"
+                  @click="recheckInvite"
+                >{{ checkingInvite ? 'Đang kiểm tra…' : 'Kiểm tra lại' }}</button>
+              </div>
 
               <p v-if="detailLoading" class="text-sm text-ink-500" role="status">Đang tải chi tiết đơn vị điều phối…</p>
               <p
