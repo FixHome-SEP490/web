@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, ref, watch, useTemplateRef } from 'vue';
 import {
   X,
   CheckCircle2,
@@ -20,6 +20,7 @@ import { adminSkillVerificationsApi } from '../../api/admin-skill-verifications.
 import { evidenceRows } from './skill-evidence-rows';
 import { vnDateString } from '../../utils/vn-time';
 import { useCanDecideReview } from '../../composables/useCanDecideReview';
+import { useDialogFocus } from '../../composables/useDialogFocus';
 
 const canDecide = useCanDecideReview();
 
@@ -35,6 +36,10 @@ const emit = defineEmits<{
   (e: 'reject', verification: SkillVerification): void;
   (e: 'preview', title: string, documentId: string): void;
 }>();
+
+// F10: focus moves into the drawer, Tab stays inside, Escape closes, focus returns to the opener.
+const dialogEl = useTemplateRef<HTMLElement>('dialog-root');
+const { onDialogKeydown } = useDialogFocus(dialogEl, () => props.open, () => close());
 
 const close = () => {
   emit('update:open', false);
@@ -131,7 +136,8 @@ const handlePreview = (title: string, documentId: string) => {
       aria-modal="true"
       aria-labelledby="skill-drawer-title"
       @click.self="close"
-      @keydown.esc="close"
+      ref="dialog-root"
+      @keydown="onDialogKeydown"
     >
       <div
         class="fh-drawer-panel relative flex h-full w-full max-w-[540px] flex-col border-l border-ink-100 bg-white shadow-2xl"

@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { ref, useTemplateRef } from 'vue';
 import { Building2, Check, X } from 'lucide-vue-next';
 import VisitOfficeForm from './VisitOfficeForm.vue';
 import FhConfirmDialog from '../FhConfirmDialog.vue';
 import type { VisitOffice, VisitOfficeInput } from '../../api/admin-office-visits.api';
+import { useDialogFocus } from '../../composables/useDialogFocus';
 
-defineProps<{
+const props = defineProps<{
   open: boolean;
   office: VisitOffice | null;
   saving?: boolean;
@@ -16,6 +17,10 @@ const emit = defineEmits<{
   (e: 'close'): void;
   (e: 'save', payload: VisitOfficeInput): void;
 }>();
+
+// F10: focus moves into the drawer, Tab stays inside, Escape closes, focus returns to the opener.
+const dialogEl = useTemplateRef<HTMLElement>('dialog-root');
+const { onDialogKeydown } = useDialogFocus(dialogEl, () => props.open, () => triggerClose());
 
 const formRef = ref<InstanceType<typeof VisitOfficeForm> | null>(null);
 const isDirty = ref(false);
@@ -58,7 +63,8 @@ const submitForm = () => {
         aria-modal="true"
         aria-labelledby="edit-office-drawer-title"
         @click.self="triggerClose"
-        @keydown.esc="triggerClose"
+        ref="dialog-root"
+        @keydown="onDialogKeydown"
       >
         <div class="fh-drawer-panel relative flex h-full w-full max-w-[560px] flex-col border-l border-ink-100 bg-white shadow-2xl">
           <!-- Drawer Header -->

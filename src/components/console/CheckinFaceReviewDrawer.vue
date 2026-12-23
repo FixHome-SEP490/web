@@ -1,9 +1,10 @@
 <script setup lang="ts">
 // One check-in face held for the service manager (PO 20/11/2026): the photo taken at check-in beside the
 // face registered with the technician's identity check (short-lived signed links), and Approve or Reject.
-import { computed, ref, watch } from 'vue';
+import { computed, ref, useTemplateRef, watch } from 'vue';
 import { X } from 'lucide-vue-next';
 import FhButton from '../FhButton.vue';
+import { useDialogFocus } from '../../composables/useDialogFocus';
 import FhSkeleton from '../FhSkeleton.vue';
 import FhStatusPill from '../FhStatusPill.vue';
 import { checkinFaceReviewsApi, type CheckinFaceReviewDetail } from '../../api/checkin-face-reviews.api';
@@ -17,6 +18,10 @@ const emit = defineEmits<{
   (e: 'approve', review: CheckinFaceReviewDetail): void;
   (e: 'reject', review: CheckinFaceReviewDetail): void;
 }>();
+
+// F10: focus moves into the drawer, Tab stays inside, Escape closes, focus returns to the opener.
+const dialogEl = useTemplateRef<HTMLElement>('dialog-root');
+const { onDialogKeydown } = useDialogFocus(dialogEl, () => !!props.reviewId, () => emit('close'));
 
 const detail = ref<CheckinFaceReviewDetail | null>(null);
 const loading = ref(false);
@@ -89,7 +94,7 @@ const similarityText = computed(() => (detail.value?.similarity == null ? 'Chưa
 <template>
   <Teleport to="body">
     <Transition name="fh-drawer">
-      <div v-if="reviewId" class="fixed inset-0 z-50 flex justify-end bg-ink-950/50" @click.self="emit('close')" @keydown.esc="emit('close')">
+      <div v-if="reviewId" class="fixed inset-0 z-50 flex justify-end bg-ink-950/50" ref="dialog-root" @click.self="emit('close')" @keydown="onDialogKeydown">
         <section
           role="dialog"
           aria-modal="true"
