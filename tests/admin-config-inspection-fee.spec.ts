@@ -42,6 +42,22 @@ describe('admin inspection fee settings', () => {
     expect(w.text()).toContain('Chỉ áp dụng cho lượt đặt mới; lượt đã đặt giữ mức đã đồng ý.');
   });
 
+  it('shows dots in big numbers, Bật for the 1/0 phone check and Chưa có for an empty value', async () => {
+    mocks.getConfigs.mockResolvedValue([
+      config('inspection_fee.amount_vnd', '500000', 'int'),
+      config('auth.require_phone_verified', '1', 'string'),
+      config('office.support_phone', '', 'string'),
+    ]);
+    const w = await mountPage();
+    const text = w.text();
+    expect(text).toContain('500.000');
+    expect(text).not.toContain('500000');
+    const phoneRow = w.findAll('tr').find((r) => r.text().includes('auth.require_phone_verified') || r.text().includes('xác thực số điện thoại'));
+    if (phoneRow) expect(phoneRow.text()).toContain('Bật');
+    const supportRow = w.findAll('tr').find((r) => r.text().includes('office.support_phone') || r.text().includes('Số điện thoại thợ liên hệ'));
+    expect(supportRow?.text()).toContain('Chưa có');
+  });
+
   it('offers Bật/Tắt for the switch', async () => {
     const w = await mountPage();
     const edit = w.findAll('button').filter(button => button.text().includes('Sửa'));

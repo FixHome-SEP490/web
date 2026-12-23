@@ -355,7 +355,7 @@ watch(successMessage, (msg) => {
 
       <ConsoleStatCard
         :loading="loading || stats.monthlyVisits === null"
-        label="Tổng lượt tiếp nhận (tháng)"
+        label="Lượt tiếp nhận tháng này"
         :value="stats.monthlyVisits ?? 0"
         :icon="Users"
         tone="neutral"
@@ -468,11 +468,12 @@ watch(successMessage, (msg) => {
       <div v-else class="overflow-hidden rounded-2xl border border-ink-200/90 bg-white shadow-xs">
         <table class="w-full table-fixed text-left text-sm">
           <colgroup>
-            <col class="w-[34%]" />
-            <col class="w-[25%]" />
-            <col class="w-[13%]" />
+            <!-- The last column holds two buttons (Sửa, Tạm ngưng/Tiếp tục): at 16% they spilled onto the status badge. -->
+            <col class="w-[30%]" />
+            <col class="w-[24%]" />
             <col class="w-[12%]" />
-            <col class="w-[16%]" />
+            <col class="w-[13%]" />
+            <col class="w-[21%]" />
           </colgroup>
           <thead>
             <tr class="border-b border-ink-200/70 bg-ink-25/70">

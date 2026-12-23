@@ -5,6 +5,8 @@ export interface PlatformDueRecord {
   id: string;
   invoiceId: string;
   serviceOrderId: string;
+  /** The order's code for display; null when the server did not send one. */
+  orderCode: string | null;
   laborTotalSnapshot: number;
   fixHomePartsTotalSnapshot: number;
   commissionRateSnapshot: number;
@@ -64,6 +66,7 @@ function normalizeDue(payload: unknown): PlatformDueRecord {
       payload.serviceOrderId,
       'Backend returned an invalid platform due response.',
     ),
+    orderCode: typeof payload.orderCode === 'string' && payload.orderCode.trim() ? payload.orderCode.trim() : null,
     laborTotalSnapshot: finiteNumber(
       payload.laborTotalSnapshot,
       'Backend returned an invalid platform due response.',

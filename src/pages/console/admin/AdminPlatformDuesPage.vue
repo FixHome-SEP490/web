@@ -134,7 +134,7 @@ const formatDate = (value: string | null) => {
         empty-text="Không có công nợ phù hợp."
       >
         <template #cell-order="{ row }">
-          <router-link :to="`/console/orders/${row.serviceOrderId}`" class="whitespace-nowrap font-medium text-brand-700 hover:underline">Xem đơn</router-link>
+          <router-link :to="`/console/orders/${row.serviceOrderId}`" class="whitespace-nowrap font-num font-medium text-brand-700 hover:underline">{{ row.orderCode || 'Xem đơn' }}</router-link>
         </template>
         <template #cell-labor="{ row }"><FhMoney :amount="row.laborTotalSnapshot" /></template>
         <template #cell-parts="{ row }"><FhMoney :amount="row.fixHomePartsTotalSnapshot" /></template>

@@ -128,6 +128,17 @@ const VALUE_LABELS: Record<string, string> = {
   off: 'Tắt',
 };
 const valueLabel = (value: string) => VALUE_LABELS[value] ?? value;
+// Settings the server keeps as 1/0 that mean on/off.
+const ONE_ZERO_SWITCHES = new Set(['auth.require_phone_verified']);
+// What the table shows: words for on/off and choices, dots in big numbers (500.000), nothing for an empty value.
+const displayValue = (row: { key: string; value: string | null }): string | null => {
+  const value = row.value?.trim() ?? '';
+  if (!value) return null;
+  if (ONE_ZERO_SWITCHES.has(row.key) && (value === '1' || value === '0')) return value === '1' ? 'Bật' : 'Tắt';
+  if (VALUE_LABELS[value]) return VALUE_LABELS[value];
+  if (/^-?\d+$/.test(value) && Math.abs(Number(value)) >= 1000) return Number(value).toLocaleString('vi-VN');
+  return value;
+};
 const foldText = (value: string) => toBankAccountName(value).toLowerCase();
 
 type ConfigCategory = 'ALL' | 'MATCHING_GPS' | 'STRIKE_CANCEL' | 'COOPERATION' | 'OTHER';
@@ -354,7 +365,7 @@ const statusClass = (status: ConfigEffectStatus) => ({
           </div>
         </template>
         <template #cell-value="{ row }">
-          <span v-if="row.value !== null" class="inline-flex items-center whitespace-nowrap rounded-lg border border-ink-200/80 bg-ink-50 px-2.5 py-1 font-num text-xs font-semibold text-ink-900">{{ valueLabel(row.value) }}</span>
+          <span v-if="displayValue(row) !== null" class="inline-flex items-center whitespace-nowrap rounded-lg border border-ink-200/80 bg-ink-50 px-2.5 py-1 font-num text-xs font-semibold text-ink-900">{{ displayValue(row) }}</span>
           <span v-else class="whitespace-nowrap text-ink-400">Chưa có</span>
         </template>
         <template #cell-effectStatus="{ row }">

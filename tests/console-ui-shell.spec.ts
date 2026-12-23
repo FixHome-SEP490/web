@@ -201,6 +201,11 @@ describe('Codes in words', () => {
     expect(auditActionLabel('BOOKING_CREATE')).toBe('Tạo yêu cầu đặt lịch');
     expect(auditActionLabel('WALLET_ADJUSTMENT')).toBe('Điều chỉnh ví kỹ thuật viên');
     expect(auditActionLabel('SOMETHING_NEW')).toBe('Thao tác khác');
+    expect(auditActionLabel('PART_RECORD_UPDATED')).toBe('Cập nhật ghi nhận linh kiện');
+    expect(auditActionLabel('ORDER_CANCEL')).toBe('Huỷ đơn');
+    expect(auditActionLabel('NOTIFICATION_BROADCAST')).toBe('Gửi thông báo toàn hệ thống');
+    expect(auditResourceLabel('NOTIFICATION')).toBe('Thông báo');
+    expect(auditResourceLabel('visit_group')).toBe('Đặt nhiều máy');
     expect(auditResourceLabel('service_order')).toBe('Đơn sửa chữa');
     expect(auditResourceLabel('unknown_table')).toBe('Đối tượng khác');
   });
