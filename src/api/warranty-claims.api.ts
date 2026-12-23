@@ -343,6 +343,8 @@ export interface TechnicianWarrantyStat {
   fullName: string;
   ordersWithWarranty: number;
   claims: number;
+  /** Orders with at least one claim: the rate is claimedOrders / ordersWithWarranty, never above 100%. */
+  claimedOrders?: number;
   claimRate: number | null;
   covered: number;
   notCovered: number;

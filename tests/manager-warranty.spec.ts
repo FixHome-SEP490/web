@@ -676,6 +676,24 @@ describe('ConsoleWarrantyPage', () => {
     expect(wrapper.text()).toContain('Ít dữ liệu');
   });
 
+  it('keeps the overall rate on orders that got a claim, not the raw claim count', async () => {
+    asRole('service_manager');
+    apiClientMock.get.mockResolvedValueOnce(listResponse([]));
+    const wrapper = mount(ConsoleWarrantyPage, { global: { stubs: routerStub } });
+    await flushPromises();
+    const base = { covered: 0, notCovered: 0, notCoveredRate: 0, overridden: 0, overriddenRate: 0, disputed: 0, disputedRate: 0, declines: 0, declineRate: 0, lowSample: false };
+    apiClientMock.get.mockResolvedValueOnce({ data: { data: [
+      { ...base, technicianId: 't-a', fullName: 'Năm yêu cầu một đơn', ordersWithWarranty: 1, claims: 5, claimedOrders: 1, claimRate: 1 },
+      { ...base, technicianId: 't-b', fullName: 'Không yêu cầu', ordersWithWarranty: 1, claims: 0, claimedOrders: 0, claimRate: 0 },
+    ] } });
+    await wrapper.findAll('[role="tab"]').find((b) => b.text().includes('Tỷ lệ'))!.trigger('click');
+    await flushPromises();
+    const card = wrapper.findAll('*').find((n) => n.text().startsWith('Tỷ lệ bảo hành chung') && n.text().length < 40);
+    expect(card?.text()).toContain('50%');
+    expect(wrapper.text()).not.toContain('250%');
+    expect(wrapper.text()).not.toContain('500%');
+  });
+
   it('clears technician stats after a current scoped stats read is forbidden', async () => {
     asRole('service_manager');
     apiClientMock.get.mockResolvedValueOnce(listResponse([]));
