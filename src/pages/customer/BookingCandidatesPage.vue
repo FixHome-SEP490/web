@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, computed } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
+import { ref, onMounted, onUnmounted, computed, watch } from 'vue';
+import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router';
 import {
   Star,
   MapPin,
@@ -23,24 +23,27 @@ import {
 } from '../../components';
 import TechnicianRadarLoader from '../../components/customer/TechnicianRadarLoader.vue';
 import NearbyTechniciansMap from '../../components/customer/NearbyTechniciansMap.vue';
-import { bookingsApi, type TechnicianCandidate, type CandidateEmptyReason } from '../../api/bookings.api';
-import { visitGroupsApi } from '../../api/visit-groups.api';
+import { bookingsApi, type BookingItem, type TechnicianCandidate, type CandidateEmptyReason } from '../../api/bookings.api';
+import { visitGroupsApi, type Visit } from '../../api/visit-groups.api';
+import { ordersApi } from '../../api/orders.api';
+import { onBookingChange, onResync, whileOffline } from '../../services/live-updates';
 import { hasRating, ratingLabel } from '../../utils/formatters';
 import { formatDuration } from '../../utils/geo-route';
 
 const route = useRoute();
 // Set by "Đặt lại thợ" when the former technician is not free for the chosen session.
-const rebookedChoose = route.query?.rebooked === 'choose';
+const rebookedChoose = computed(() => route.query?.rebooked === 'choose');
 // Set when the technician of this request could not make it in time (PO 20/10/2026).
-const technicianReleased = route.query?.released === '1';
+const technicianReleased = computed(() => route.query?.released === '1');
 const router = useRouter();
-const bookingId = route.params.id as string | undefined;
+// Refs, not constants: the customer layout keeps this instance when only the id changes.
+const bookingId = ref(route.params?.id as string | undefined);
 // The same page chooses a technician for a whole visit of several devices (PO 21/10/2026):
 // only technicians who offer every device are listed, and the invitation covers them all.
-const isVisit = route.meta?.visit === true;
-const backTarget = computed(() => isVisit
-  ? { name: 'customer-visit', params: { id: bookingId } }
-  : { name: 'booking-detail', params: { id: bookingId } });
+const isVisit = ref(route.meta?.visit === true);
+const backTarget = computed(() => isVisit.value
+  ? { name: 'customer-visit', params: { id: bookingId.value } }
+  : { name: 'booking-detail', params: { id: bookingId.value } });
 
 const loading = ref(true);
 const loadError = ref('');
@@ -54,7 +57,7 @@ let latestLoadId = 0;
 // PO 14/12/2026, as on Mobile: a map of technicians near the address, for one device only; the list always stays.
 const viewMode = ref<'list' | 'map'>('list');
 const nearbyMapFailed = ref(false);
-const showMapToggle = computed(() => !isVisit && !nearbyMapFailed.value && candidates.value.some(c => !!c.approxLocation));
+const showMapToggle = computed(() => !isVisit.value && !nearbyMapFailed.value && candidates.value.some(c => !!c.approxLocation));
 const onNearbyMapFailed = () => {
   nearbyMapFailed.value = true;
   viewMode.value = 'list';
@@ -63,21 +66,21 @@ const etaLabel = (tech: TechnicianCandidate) =>
   tech.etaSeconds != null && Number.isFinite(tech.etaSeconds) && tech.etaSeconds >= 0 ? `khoảng ${formatDuration(tech.etaSeconds)}` : null;
 
 // A visit reads the same reasons as one booking (bug 41); only the words naming it differ.
-const requestWord = isVisit ? 'lượt sửa' : 'yêu cầu';
-const viewRequestLabel = isVisit ? 'Xem lượt sửa' : 'Xem yêu cầu';
+const requestWord = computed(() => isVisit.value ? 'lượt sửa' : 'yêu cầu');
+const viewRequestLabel = computed(() => isVisit.value ? 'Xem lượt sửa' : 'Xem yêu cầu');
 const emptyState = computed(() => {
   switch (emptyReason.value) {
     case 'OUTSIDE_COVERAGE':
       return {
         title: 'Địa chỉ nằm ngoài khu vực phục vụ',
-        description: `FixHome chưa có kỹ thuật viên phục vụ tại địa chỉ đã đặt. Bạn có thể đặt lại ${requestWord} này với một địa chỉ khác.`,
+        description: `FixHome chưa có kỹ thuật viên phục vụ tại địa chỉ đã đặt. Bạn có thể đặt lại ${requestWord.value} này với một địa chỉ khác.`,
         action: 'Đặt lại với địa chỉ khác',
       };
     case 'BOOKING_LOCATION_MISSING':
       return {
         title: 'Chưa xác định được vị trí đặt lịch',
-        description: `${isVisit ? 'Lượt sửa' : 'Yêu cầu'} chưa có vị trí chính xác đã xác nhận. Vui lòng kiểm tra lại địa chỉ và đặt lại với vị trí đầy đủ.`,
-        action: viewRequestLabel,
+        description: `${isVisit.value ? 'Lượt sửa' : 'Yêu cầu'} chưa có vị trí chính xác đã xác nhận. Vui lòng kiểm tra lại địa chỉ và đặt lại với vị trí đầy đủ.`,
+        action: viewRequestLabel.value,
       };
     case 'TIME_UNAVAILABLE':
       return {
@@ -88,17 +91,36 @@ const emptyState = computed(() => {
     default:
       return {
         title: 'Chưa có kỹ thuật viên phù hợp',
-        description: isVisit
+        description: isVisit.value
           ? 'Hiện chưa tìm được thợ nhận sửa được mọi máy trong lượt này. Bạn có thể kiểm tra lại địa chỉ, các máy và thời gian.'
           : 'Hiện chưa tìm được thợ đáp ứng đầy đủ điều kiện của yêu cầu này. Bạn có thể kiểm tra lại địa chỉ, dịch vụ và thời gian.',
-        action: viewRequestLabel,
+        action: viewRequestLabel.value,
       };
   }
 });
 
+/**
+ * L01 (06 L01-S1/S2/S3): whether the request can still take a shortlist, read over REST only.
+ * 'unknown' keeps the picker as before (a failed read proves nothing; the server still refuses a
+ * shortlist it cannot take). 'waiting' = a live invitation, the customer's own or the SM's: the
+ * customer DTO cannot tell them apart, so the wording stays neutral. 'syncing' = a technician took
+ * it but the owned order could not be read yet.
+ */
+type PickerState = 'unknown' | 'open' | 'waiting' | 'closed' | 'syncing';
+const pickerState = ref<PickerState>('unknown');
+const pickerOpen = computed(() => pickerState.value === 'unknown' || pickerState.value === 'open');
+const lockedNotice = computed(() => pickerState.value === 'waiting'
+  ? {
+      title: 'Đang chờ kỹ thuật viên xác nhận',
+      description: `Đã có lời mời đang chờ thợ phản hồi nên tạm chưa chọn thợ được. Khi thợ nhận, trang sẽ tự chuyển sang ${isVisit.value ? 'lượt sửa' : 'đơn'} của bạn.`,
+    }
+  : {
+      title: 'Chưa chọn thợ được lúc này',
+      description: `${isVisit.value ? 'Lượt sửa' : 'Yêu cầu'} này không còn ở bước chọn thợ. Mở ${requestWord.value} để xem trạng thái mới nhất.`,
+    });
 
 // Only a found technician makes the "ready" badge true (bug 41: it showed over the empty list).
-const showsReadyBadge = computed(() => !loading.value && !loadError.value && candidates.value.length > 0);
+const showsReadyBadge = computed(() => pickerOpen.value && !loading.value && !loadError.value && candidates.value.length > 0);
 // Nothing to choose, nothing to send: the "Đã chọn 0/2, Gửi lời mời" bar shows only over a list.
 const showsActionBar = showsReadyBadge;
 
@@ -106,17 +128,18 @@ const rebooking = ref(false);
 // Out of area: start a new request for the same service and description, the customer picks
 // another address in the form. The current request is left as it is, it can be cancelled there.
 const rebookElsewhere = async () => {
-  if (!bookingId || rebooking.value) return;
+  const id = bookingId.value;
+  if (!id || rebooking.value || handedOff) return;
   // A visit holds several devices the form cannot be filled with from a link: the form opens
   // empty and the customer adds the devices again at the new address.
-  if (isVisit) {
-    await router.push({ name: 'new-booking' });
+  if (isVisit.value) {
+    await leaveTo({ name: 'new-booking' });
     return;
   }
   rebooking.value = true;
   const query: Record<string, string> = {};
   try {
-    const booking = await bookingsApi.getBooking(bookingId);
+    const booking = await bookingsApi.getBooking(id);
     if (booking.serviceId) query.serviceId = booking.serviceId;
     if (booking.description?.trim()) query.desc = booking.description.trim().slice(0, 1000);
   } catch {
@@ -124,12 +147,14 @@ const rebookElsewhere = async () => {
   } finally {
     rebooking.value = false;
   }
-  await router.push({ name: 'new-booking', query });
+  if (pageUnmounted || id !== bookingId.value) return;
+  // Through the shared one-shot guard: an accept heard during the read already moved the page.
+  await leaveTo({ name: 'new-booking', query });
 };
 
 const handleEmptyAction = () => {
   if (emptyReason.value === 'OUTSIDE_COVERAGE') void rebookElsewhere();
-  else router.push(backTarget.value);
+  else void leaveTo(backTarget.value);
 };
 
 const selectedIds = ref<string[]>([]);
@@ -166,7 +191,9 @@ const shouldUseMinScanDelay = () => {
 
 const loadCandidates = async () => {
   const loadId = ++latestLoadId;
-  if (!bookingId) {
+  const id = bookingId.value;
+  const visit = isVisit.value;
+  if (!id) {
     loadError.value = 'Không xác định được đơn đặt lịch. Vui lòng tạo lại yêu cầu đặt thợ.';
     loading.value = false;
     return;
@@ -176,9 +203,9 @@ const loadCandidates = async () => {
   emptyReason.value = null;
   const startedAt = Date.now();
   try {
-    const result = isVisit
-      ? await visitGroupsApi.candidatesWithDiagnostics(bookingId)
-      : await bookingsApi.getCandidatesWithDiagnostics(bookingId);
+    const result = visit
+      ? await visitGroupsApi.candidatesWithDiagnostics(id)
+      : await bookingsApi.getCandidatesWithDiagnostics(id);
     if (shouldUseMinScanDelay()) {
       const remaining = MIN_RADAR_SCAN_MS - (Date.now() - startedAt);
       if (remaining > 0) {
@@ -201,12 +228,398 @@ const loadCandidates = async () => {
   }
 };
 
-onMounted(loadCandidates);
+// ---- L01 live handoff: socket events only wake a REST read of the booking or visit. ----
+const CANDIDATE_ROUTES = new Set(['booking-candidates', 'visit-candidates']);
+const OFFLINE_POLL_MS = 10_000;
+/** The server sweep may lag behind expiresAt; reading a moment later lets GET /bookings/:id settle it. */
+const EXPIRY_GRACE_MS = 1_500;
+/** An invitation still PENDING after its expiresAt is read again a few times, bounded by the sweep lag (~60 s). */
+const OVERDUE_RECHECK_MS = 15_000;
+const MAX_OVERDUE_CHECKS = 4;
+const MAX_TIMER_MS = 2_147_000_000;
+/** A visit's device listeners exist only after a visit read: a failed one is tried again a few times. */
+const VISIT_RETRY_MS = [2_000, 5_000, 15_000];
+const LIVE_INVITATION = new Set(['PENDING', 'STANDBY']);
+const KNOWN_BOOKING_STATUS = new Set<string>(['SUBMITTED', 'MATCHING', 'MATCHED', 'CANCELLED', 'CLOSED']);
+// Every status an order can reach once accepted (Mobile only took ACCEPTED and missed a quick EN_ROUTE).
+const ACCEPTED_LIFECYCLE = new Set(['ACCEPTED', 'EN_ROUTE', 'ARRIVED', 'IN_PROGRESS', 'UNDER_REPAIR', 'COMPLETED', 'CANCELLED']);
+
+/** One-shot: set right before the page leaves, checked first by every handler, so it never navigates twice. */
+let handedOff = false;
+let stateRun = 0;
+let stateReading = false;
+/** A change that arrived during a read or while sending is read once the page is free. */
+let stateRecheck = false;
+const stateBusy = ref(false);
+let sendRun = 0;
+let stopWatchers: Array<() => void> = [];
+const bookingWatchers = new Map<string, () => void>();
+let wakeQueued = false;
+let expiryTimer: ReturnType<typeof setTimeout> | null = null;
+let overdueChecks = 0;
+let visitRetryTimer: ReturnType<typeof setTimeout> | null = null;
+let visitRetries = 0;
+/** Last visit read: its device bookings (event keys) and the lead booking, where matching runs. */
+let visitMemberIds: string[] = [];
+let visitLeadId: string | null = null;
+
+const onCandidatesRoute = () => typeof route.name === 'string' && CANDIDATE_ROUTES.has(route.name);
+const isFuture = (value: unknown): value is string =>
+  typeof value === 'string' && Number.isFinite(Date.parse(value)) && Date.parse(value) > Date.now();
+const futureWindow = (start: unknown, end: unknown) => isFuture(end)
+  && typeof start === 'string' && Number.isFinite(Date.parse(start)) && Date.parse(start) < Date.parse(end);
+const hasLiveInvitation = (booking: BookingItem) => (booking.invitations ?? [])
+  .some((invitation) => LIVE_INVITATION.has(String(invitation.status).toUpperCase()));
+const isBookingFor = (value: unknown, id: string): value is BookingItem => !!value && typeof value === 'object'
+  && (value as BookingItem).id === id && KNOWN_BOOKING_STATUS.has(String((value as BookingItem).status));
+const httpStatus = (error: unknown) => (error as { response?: { status?: unknown } } | null)?.response?.status;
+
+// Several events of one burst (a visit has one per device, a reconnect fires two hooks) make one read.
+const wake = () => {
+  if (wakeQueued) return;
+  wakeQueued = true;
+  queueMicrotask(() => {
+    wakeQueued = false;
+    void refreshState();
+  });
+};
+
+const clearExpiryTimer = () => {
+  if (expiryTimer) clearTimeout(expiryTimer);
+  expiryTimer = null;
+};
+
+/** The expiry sweep can lag up to 60 s, so the page reads again itself once the live invitation should be over. */
+const scheduleExpiryCheck = (bookings: BookingItem[]) => {
+  clearExpiryTimer();
+  const pending = bookings.flatMap((booking) => booking.invitations ?? [])
+    .filter((invitation) => String(invitation.status).toUpperCase() === 'PENDING');
+  if (!pending.length) {
+    overdueChecks = 0;
+    return;
+  }
+  const now = Date.now();
+  const future = pending.map((invitation) => Date.parse(invitation.expiresAt ?? ''))
+    .filter((at) => Number.isFinite(at) && at > now);
+  let delay: number;
+  if (future.length) {
+    overdueChecks = 0;
+    delay = Math.min(...future) - now + EXPIRY_GRACE_MS;
+  } else if (overdueChecks < MAX_OVERDUE_CHECKS) {
+    overdueChecks += 1;
+    delay = OVERDUE_RECHECK_MS;
+  } else {
+    return;
+  }
+  expiryTimer = setTimeout(() => {
+    expiryTimer = null;
+    wake();
+  }, Math.min(delay, MAX_TIMER_MS));
+};
+
+const clearVisitRetry = () => {
+  if (visitRetryTimer) clearTimeout(visitRetryTimer);
+  visitRetryTimer = null;
+};
+
+/** Without device listeners a connected socket never wakes a visit read again, so retry a bounded number of times. */
+const scheduleVisitRetry = () => {
+  if (visitRetryTimer || !isVisit.value || bookingWatchers.size || !stopWatchers.length || handedOff || pageUnmounted) return;
+  const delay = VISIT_RETRY_MS[visitRetries];
+  if (delay === undefined) return;
+  visitRetries += 1;
+  visitRetryTimer = setTimeout(() => {
+    visitRetryTimer = null;
+    wake();
+  }, delay);
+};
+
+const stopWatching = () => {
+  for (const stop of stopWatchers) stop();
+  stopWatchers = [];
+  for (const stop of bookingWatchers.values()) stop();
+  bookingWatchers.clear();
+  clearExpiryTimer();
+  clearVisitRetry();
+};
+
+const startWatching = () => {
+  const id = bookingId.value;
+  if (!id || stopWatchers.length || handedOff || pageUnmounted) return;
+  // A visit's events carry its device bookings' ids, known only after the visit is read.
+  if (!isVisit.value) bookingWatchers.set(id, onBookingChange(id, wake));
+  stopWatchers.push(whileOffline(wake, OFFLINE_POLL_MS), onResync(wake));
+  // Restarted after a refused handoff: listen to the devices already known without reading again.
+  if (isVisit.value) watchVisitBookings(visitMemberIds);
+};
+
+const watchVisitBookings = (ids: string[]) => {
+  if (!stopWatchers.length) return;
+  for (const [id, stop] of bookingWatchers) {
+    if (!ids.includes(id)) {
+      stop();
+      bookingWatchers.delete(id);
+    }
+  }
+  for (const id of ids) {
+    if (!bookingWatchers.has(id)) bookingWatchers.set(id, onBookingChange(id, wake));
+  }
+};
+
+const setPickerState = (next: PickerState) => {
+  const previous = pickerState.value;
+  pickerState.value = next;
+  if (next !== 'open') {
+    if (next !== 'waiting') clearExpiryTimer();
+    sendError.value = '';
+    closeProfileModal();
+  } else {
+    clearExpiryTimer();
+    // Choosable again after a lock: who is free may have changed meanwhile, read the list once.
+    if (previous !== 'open' && previous !== 'unknown') void loadCandidates();
+  }
+};
+
+/**
+ * A navigation that throws (a lazy chunk that fails to load after a deploy) is refused like a
+ * NavigationFailure: otherwise the one-shot flag stays set and every exit of the page is dead.
+ */
+const navigate = async (go: () => ReturnType<typeof router.push>): Promise<unknown> => {
+  try {
+    return await go();
+  } catch (error) {
+    return error ?? true;
+  }
+};
+
+/** Leaves for the owned order or visit once; refused navigations keep the page listening. */
+const handOff = async (target: RouteLocationRaw, id: string) => {
+  if (handedOff || pageUnmounted || id !== bookingId.value || !onCandidatesRoute()) return;
+  handedOff = true;
+  stopWatching();
+  inviteSent.value = false;
+  closeProfileModal();
+  const failure = await navigate(() => router.replace(target));
+  if (failure && !pageUnmounted && id === bookingId.value && onCandidatesRoute()) {
+    handedOff = false;
+    // No read here: a router that keeps refusing would loop. "Thử lại" or the next change tries again.
+    pickerState.value = 'syncing';
+    startWatching();
+  }
+};
+
+/** Manual exits share the one-shot flag, so a late event cannot send the customer elsewhere. */
+const leaveTo = async (target: RouteLocationRaw) => {
+  if (handedOff) return;
+  handedOff = true;
+  const id = bookingId.value;
+  stopWatching();
+  const failure = await navigate(() => router.push(target));
+  if (failure && !pageUnmounted && id === bookingId.value && onCandidatesRoute()) {
+    handedOff = false;
+    startWatching();
+    wake();
+  }
+};
+
+/** GET /bookings/:id runs refreshMatching for a MATCHING booking, so an overdue invitation is settled on read. */
+const readLead = async (leadId: string): Promise<BookingItem | null> => {
+  try {
+    const lead = await bookingsApi.getBooking(leadId);
+    return isBookingFor(lead, leadId) ? lead : null;
+  } catch {
+    return null;
+  }
+};
+
+const applyBooking = async (booking: BookingItem, id: string, current: () => boolean) => {
+  if (booking.status === 'MATCHED') {
+    const orderId = booking.serviceOrderId?.trim();
+    if (!orderId) {
+      setPickerState('syncing');
+      return;
+    }
+    let order: Awaited<ReturnType<typeof ordersApi.getOrder>>;
+    try {
+      order = await ordersApi.getOrder(orderId);
+    } catch {
+      if (current()) setPickerState('syncing');
+      return;
+    }
+    if (!current()) return;
+    const status = String(order?.status ?? '').toUpperCase();
+    if (order?.id !== orderId || (order.bookingId && order.bookingId !== id) || !ACCEPTED_LIFECYCLE.has(status)) {
+      setPickerState('syncing');
+      return;
+    }
+    await handOff({ name: 'customer-order-detail', params: { id: orderId } }, id);
+    return;
+  }
+  if (booking.status === 'MATCHING' || hasLiveInvitation(booking)) {
+    setPickerState('waiting');
+    scheduleExpiryCheck([booking]);
+    return;
+  }
+  // Not BookingDetailPage's needsShortlist as is: a released technician (released=1) leaves the
+  // order linked while the booking is CLOSED, and the server still takes the new shortlist.
+  setPickerState(['SUBMITTED', 'CLOSED'].includes(booking.status) && futureWindow(booking.preferredAt, booking.preferredEndAt)
+    ? 'open' : 'closed');
+};
+
+const applyVisit = async (visit: Visit, id: string, current: () => boolean, leadRead: BookingItem | null) => {
+  const members = visit.items.flatMap((item) => item.booking?.id ? [item.booking] : []);
+  visitMemberIds = members.map((booking) => booking.id);
+  visitLeadId = visit.leadBookingId ?? null;
+  watchVisitBookings(visitMemberIds);
+  if (bookingWatchers.size) {
+    clearVisitRetry();
+    visitRetries = 0;
+  }
+  const active = members.filter((booking) => booking.status !== 'CANCELLED');
+  if (visit.status === 'cancelled' || !active.length) {
+    setPickerState('closed');
+    return;
+  }
+  const held = active.filter((booking) => !!booking.serviceOrderId?.trim());
+  // All or none: the visit page takes over only once every remaining device has its order.
+  if (held.length === active.length) {
+    await handOff({ name: 'customer-visit', params: { id } }, id);
+    return;
+  }
+  if (held.length || active.some((booking) => booking.status === 'MATCHED')) {
+    setPickerState('syncing');
+    return;
+  }
+  if (active.some((booking) => booking.status === 'MATCHING' || hasLiveInvitation(booking))) {
+    setPickerState('waiting');
+    // GET /visit-groups/:id carries no invitations: the expiry comes from the lead booking.
+    let lead = leadRead && leadRead.id === visitLeadId ? leadRead : null;
+    if (!lead && visitLeadId) {
+      lead = await readLead(visitLeadId);
+      if (!current()) return;
+    }
+    scheduleExpiryCheck(lead ? [lead] : active);
+    return;
+  }
+  setPickerState(active.every((booking) => ['SUBMITTED', 'CLOSED'].includes(booking.status))
+    && futureWindow(visit.preferredStartAt, visit.preferredEndAt) ? 'open' : 'closed');
+};
+
+/** Reads GET /bookings/:id or GET /visit-groups/:id, never the candidate list (radar delay, no status guard). */
+const refreshState = async () => {
+  if (handedOff || pageUnmounted || !bookingId.value) return;
+  if (stateReading || sending.value) {
+    stateRecheck = true;
+    return;
+  }
+  stateRecheck = false;
+  stateReading = true;
+  stateBusy.value = true;
+  const own = ++stateRun;
+  const id = bookingId.value;
+  const visitMode = isVisit.value;
+  // A send started meanwhile owns the page: what was read is set aside and read again after it.
+  const current = () => {
+    if (own !== stateRun || pageUnmounted || handedOff || id !== bookingId.value) return false;
+    if (sending.value) {
+      stateRecheck = true;
+      return false;
+    }
+    return true;
+  };
+  let visitUnread = false;
+  try {
+    if (visitMode) {
+      // While waiting, the lead is read first so the server settles an expired invitation before the
+      // visit is read; GET /visit-groups/:id does not (the sweep can lag up to 60 s).
+      let leadRead: BookingItem | null = null;
+      if (pickerState.value === 'waiting' && visitLeadId) {
+        leadRead = await readLead(visitLeadId);
+        if (!current()) return;
+      }
+      const visit = await visitGroupsApi.get(id);
+      if (!current()) return;
+      if (!visit || visit.id !== id || !Array.isArray(visit.items)) {
+        visitUnread = true;
+        return;
+      }
+      await applyVisit(visit, id, current, leadRead);
+    } else {
+      const booking = await bookingsApi.getBooking(id);
+      if (!current() || !isBookingFor(booking, id)) return;
+      await applyBooking(booking, id, current);
+    }
+  } catch {
+    // A failed read cannot be taken as matched, expired or cancelled; the next change reads again.
+    if (visitMode) visitUnread = true;
+  } finally {
+    if (own === stateRun) {
+      stateReading = false;
+      stateBusy.value = false;
+      if (visitUnread) scheduleVisitRetry();
+    }
+  }
+  if (own === stateRun && stateRecheck) void refreshState();
+};
+
+const retryOrderSync = () => {
+  void refreshState();
+};
+
+const startPage = () => {
+  startWatching();
+  void refreshState();
+  void loadCandidates();
+};
+
+/** The layout reuses this instance when only the id changes: drop everything of the previous request. */
+const resetForRoute = (nextId: string | undefined, nextVisit: boolean) => {
+  latestLoadId += 1;
+  sendRun += 1;
+  stateRun += 1;
+  stateReading = false;
+  stateRecheck = false;
+  stateBusy.value = false;
+  stopWatching();
+  overdueChecks = 0;
+  visitRetries = 0;
+  visitMemberIds = [];
+  visitLeadId = null;
+  handedOff = false;
+  pickerState.value = 'unknown';
+  bookingId.value = nextId;
+  isVisit.value = nextVisit;
+  candidates.value = [];
+  emptyReason.value = null;
+  customerLocation.value = null;
+  selectedIds.value = [];
+  sendError.value = '';
+  loadError.value = '';
+  sending.value = false;
+  inviteSent.value = false;
+  viewMode.value = 'list';
+  nearbyMapFailed.value = false;
+  closeProfileModal();
+  startPage();
+};
+
+onMounted(startPage);
+watch(() => [route.params?.id, route.name, route.meta?.visit] as const, ([nextId]) => {
+  // Leaving for another page also changes the route before this one unmounts: ignore that.
+  if (pageUnmounted || !onCandidatesRoute()) return;
+  const id = typeof nextId === 'string' ? nextId : undefined;
+  const visit = route.meta?.visit === true;
+  if (id === bookingId.value && visit === isVisit.value) return;
+  resetForRoute(id, visit);
+});
 onUnmounted(() => {
   pageUnmounted = true;
+  stateRun += 1;
+  stopWatching();
 });
 
 const toggleSelect = (id: string) => {
+  if (!pickerOpen.value || handedOff) return;
   if (selectedIds.value.includes(id)) {
     selectedIds.value = selectedIds.value.filter((x) => x !== id);
   } else {
@@ -229,22 +642,31 @@ const handleCheckboxChange = (event: Event, id: string) => {
 };
 
 const handleSendShortlist = async () => {
-  if (sending.value || inviteSent.value || !bookingId) return;
+  const id = bookingId.value;
+  if (sending.value || inviteSent.value || !id || !pickerOpen.value || handedOff) return;
   if (selectedIds.value.length < 1 || selectedIds.value.length > 2) {
     sendError.value = 'Vui lòng chọn 1 hoặc 2 kỹ thuật viên theo thứ tự ưu tiên.';
     return;
   }
   sendError.value = '';
   sending.value = true;
+  const own = ++sendRun;
   try {
-    if (isVisit) await visitGroupsApi.shortlist(bookingId, selectedIds.value);
-    else await bookingsApi.sendShortlist(bookingId, selectedIds.value);
+    if (isVisit.value) await visitGroupsApi.shortlist(id, selectedIds.value);
+    else await bookingsApi.sendShortlist(id, selectedIds.value);
+    if (own !== sendRun || pageUnmounted) return;
     inviteSent.value = true;
-  } catch {
+    // The invitation now exists: read the request once so the picker locks even if no event arrives.
+    stateRecheck = true;
+  } catch (err) {
+    if (own !== sendRun || pageUnmounted) return;
     sendError.value = 'Không thể gửi lời mời. Vui lòng thử lại.';
+    // 409: a live invitation exists (possibly sent by the SM): read the request again.
+    if (httpStatus(err) === 409) stateRecheck = true;
   } finally {
-    sending.value = false;
+    if (own === sendRun) sending.value = false;
   }
+  if (own === sendRun && stateRecheck) void refreshState();
 };
 
 const selectedCount = computed(() => selectedIds.value.length);
@@ -306,7 +728,7 @@ const selectedTechs = computed(() => {
     <!-- Top Navigation & Header -->
     <div class="space-y-3 animate-slide-up">
       <!-- The request already exists: back opens it, never the emptied form (PO 21/10/2026). -->
-      <FhBackLink :label="isVisit ? 'Lượt sửa của bạn' : 'Yêu cầu của bạn'" @click="router.push(backTarget)" />
+      <FhBackLink :label="isVisit ? 'Lượt sửa của bạn' : 'Yêu cầu của bạn'" @click="leaveTo(backTarget)" />
 
       <header class="relative overflow-hidden rounded-2xl border border-ink-200/85 bg-white px-5 py-4 sm:px-6 sm:py-5">
         <div
@@ -342,7 +764,7 @@ const selectedTechs = computed(() => {
     </div>
 
     <!-- Customer-ranked invitations policy callout -->
-    <div class="rounded-2xl border border-ink-200/80 bg-ink-50/70 p-4 text-ink-700 text-xs sm:text-sm shadow-2xs animate-slide-up-delay-1">
+    <div v-if="pickerOpen" class="rounded-2xl border border-ink-200/80 bg-ink-50/70 p-4 text-ink-700 text-xs sm:text-sm shadow-2xs animate-slide-up-delay-1">
       <div class="flex items-start gap-3.5">
         <div class="w-8 h-8 rounded-xl bg-white border border-ink-200/90 text-brand-600 flex items-center justify-center shrink-0 shadow-2xs mt-0.5">
           <Info :size="16" aria-hidden="true" />
@@ -367,8 +789,46 @@ const selectedTechs = computed(() => {
       {{ sendError }}
     </div>
 
+    <!-- A technician took the request but the owned order is not readable yet (L01, 05 §A) -->
+    <div
+      v-if="pickerState === 'syncing'"
+      role="status"
+      aria-live="polite"
+      data-testid="candidates-order-syncing"
+      class="bg-white rounded-3xl border border-ink-200 p-8 flex flex-col items-center text-center gap-3 shadow-xs animate-slide-up-delay-2"
+    >
+      <div class="w-12 h-12 rounded-full bg-success-50 text-success-600 flex items-center justify-center">
+        <Check :size="22" aria-hidden="true" />
+      </div>
+      <h2 class="text-base font-semibold text-ink-900">Đang đồng bộ đơn</h2>
+      <p class="text-sm text-ink-600 max-w-md text-pretty">
+        Thợ đã nhận {{ requestWord }} của bạn. Đơn đang được cập nhật, bạn thử lại sau ít giây.
+      </p>
+      <div class="flex flex-wrap items-center justify-center gap-2">
+        <FhButton data-testid="candidates-order-retry" variant="primary" size="sm" :loading="stateBusy" @click="retryOrderSync">Thử lại</FhButton>
+        <FhButton variant="ghost" size="sm" @click="leaveTo(backTarget)">{{ viewRequestLabel }}</FhButton>
+      </div>
+    </div>
+
+    <!-- The request cannot take a shortlist now: a live invitation, or it moved on -->
+    <div
+      v-else-if="!pickerOpen"
+      role="status"
+      aria-live="polite"
+      data-testid="candidates-locked-notice"
+      class="bg-white rounded-3xl border border-ink-200 p-8 flex flex-col items-center text-center gap-3 shadow-xs animate-slide-up-delay-2"
+    >
+      <div class="w-12 h-12 rounded-full bg-brand-50 text-brand-600 flex items-center justify-center">
+        <Clock v-if="pickerState === 'waiting'" :size="22" aria-hidden="true" />
+        <Info v-else :size="22" aria-hidden="true" />
+      </div>
+      <h2 class="text-base font-semibold text-ink-900">{{ lockedNotice.title }}</h2>
+      <p class="text-sm text-ink-600 max-w-md text-pretty">{{ lockedNotice.description }}</p>
+      <FhButton data-testid="candidates-locked-back" variant="secondary" size="sm" @click="leaveTo(backTarget)">{{ viewRequestLabel }}</FhButton>
+    </div>
+
     <!-- Candidate List Loading State -->
-    <TechnicianRadarLoader v-if="loading" :is-visit="isVisit" />
+    <TechnicianRadarLoader v-else-if="loading" :is-visit="isVisit" />
 
     <!-- Candidate List Load Error -->
     <div
@@ -395,7 +855,7 @@ const selectedTechs = computed(() => {
       @action="handleEmptyAction"
     >
       <template v-if="emptyReason === 'OUTSIDE_COVERAGE'" #extra>
-        <FhButton variant="ghost" size="sm" class="mt-2" :disabled="rebooking" @click="router.push(backTarget)">{{ viewRequestLabel }}</FhButton>
+        <FhButton variant="ghost" size="sm" class="mt-2" :disabled="rebooking" @click="leaveTo(backTarget)">{{ viewRequestLabel }}</FhButton>
       </template>
     </FhEmptyState>
 
@@ -612,7 +1072,7 @@ const selectedTechs = computed(() => {
         :candidate="selectedCandidateForModal"
         :is-selected="selectedCandidateForModal ? selectedIds.includes(selectedCandidateForModal.id) : false"
         :priority-index="selectedCandidateForModal ? selectedIds.indexOf(selectedCandidateForModal.id) : -1"
-        :can-select="selectedIds.length < 2 || (selectedCandidateForModal ? selectedIds.includes(selectedCandidateForModal.id) : false)"
+        :can-select="pickerOpen && (selectedIds.length < 2 || (selectedCandidateForModal ? selectedIds.includes(selectedCandidateForModal.id) : false))"
         @close="closeProfileModal"
         @toggle-select="handleModalToggleSelect"
       />
@@ -645,7 +1105,7 @@ const selectedTechs = computed(() => {
               variant="primary"
               size="md"
               class="w-full justify-center shadow-xs"
-              @click="router.push(backTarget)"
+              @click="leaveTo(backTarget)"
             >
               Xem trạng thái yêu cầu
             </FhButton>
