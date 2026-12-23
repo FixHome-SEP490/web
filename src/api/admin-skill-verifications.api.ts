@@ -73,6 +73,11 @@ export interface SkillVerificationQuery {
   page?: number;
   limit?: number;
   status?: SkillVerificationStatus;
+  /** F09: name (accents ignored), email or phone; ≤100 characters. */
+  search?: string;
+  /** F09: ISO instants on the submit time, >= dateFrom and < dateTo. */
+  dateFrom?: string;
+  dateTo?: string;
 }
 
 export interface SkillVerificationsResponse {
@@ -133,7 +138,15 @@ export const adminSkillVerificationsApi = {
   async list(query: SkillVerificationQuery = {}): Promise<SkillVerificationsResponse> {
     const res = await apiClient.get<{ data: unknown[]; meta: PaginationMeta }>(
       '/admin/technician-skill-verifications',
-      { params: { ...query, status: query.status?.toLowerCase() } },
+      {
+        params: {
+          ...query,
+          status: query.status?.toLowerCase(),
+          search: query.search?.trim() || undefined,
+          dateFrom: query.dateFrom || undefined,
+          dateTo: query.dateTo || undefined,
+        },
+      },
     );
     return { data: res.data.data.map(normalizeVerification), meta: res.data.meta };
   },

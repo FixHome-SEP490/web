@@ -43,6 +43,12 @@ async function mountPage(): Promise<VueWrapper> {
   return w;
 }
 
+// F03: approval opens only once both photos have actually loaded in the browser.
+async function showBothPhotos(w: VueWrapper) {
+  await w.get('[data-testid="cf-photo-checkin"]').trigger('load');
+  await w.get('[data-testid="cf-photo-registered"]').trigger('load');
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   api.list.mockResolvedValue({ items: [row], total: 1, page: 1, pageSize: 20 });
@@ -92,6 +98,7 @@ describe('Check-in face review page', () => {
     await w.get('[data-testid="cf-open-r1"]').trigger('click');
     await flushPromises();
     const calls = api.list.mock.calls.length;
+    await showBothPhotos(w);
     await w.get('[data-testid="cf-drawer-approve"]').trigger('click');
     await flushPromises();
     expect(api.review).toHaveBeenCalledWith('r1', { approve: true });
@@ -147,5 +154,106 @@ describe('Check-in face notices and cache', () => {
     const keys = keysChangedBy('/api/v1/service-manager/checkin-face-reviews/r1/review');
     expect(keys).toContainEqual(queryKeys.checkinFaceReviews.all);
     expect(keys).toContainEqual(queryKeys.orders.all);
+  });
+
+  describe('F03: approval needs both photos on screen', () => {
+    const approveDisabled = (w: VueWrapper) => w.get('[data-testid="cf-drawer-approve"]').attributes('disabled') !== undefined;
+
+    it('keeps approval closed while the photos load, then opens it', async () => {
+      const w = await mountPage();
+      await w.get('[data-testid="cf-open-r1"]').trigger('click');
+      await flushPromises();
+      expect(approveDisabled(w)).toBe(true);
+      expect(w.get('[data-testid="cf-evidence-gap"]').text()).toContain('Đang tải ảnh');
+      await w.get('[data-testid="cf-drawer-approve"]').trigger('click');
+      await flushPromises();
+      expect(api.review).not.toHaveBeenCalled();
+      await showBothPhotos(w);
+      expect(approveDisabled(w)).toBe(false);
+      expect(w.find('[data-testid="cf-evidence-gap"]').exists()).toBe(false);
+    });
+
+    it('says which photo is missing and keeps approval closed, rejecting stays open', async () => {
+      api.get.mockResolvedValue({ ...detail, registeredPhotoUrl: null });
+      const w = await mountPage();
+      await w.get('[data-testid="cf-open-r1"]').trigger('click');
+      await flushPromises();
+      await w.get('[data-testid="cf-photo-checkin"]').trigger('load');
+      expect(w.get('[data-testid="cf-photo-missing-registered"]').text()).toContain('Chưa có ảnh khuôn mặt đăng ký');
+      expect(w.get('[data-testid="cf-evidence-gap"]').text()).toContain('Chưa đủ ảnh để duyệt');
+      expect(approveDisabled(w)).toBe(true);
+      expect(w.get('[data-testid="cf-drawer-reject"]').attributes('disabled')).toBeUndefined();
+    });
+
+    it('tells a broken link apart from a missing photo and reads fresh links on "Thử lại"', async () => {
+      const w = await mountPage();
+      await w.get('[data-testid="cf-open-r1"]').trigger('click');
+      await flushPromises();
+      await w.get('[data-testid="cf-photo-checkin"]').trigger('error');
+      await w.get('[data-testid="cf-photo-registered"]').trigger('load');
+      const failed = w.get('[data-testid="cf-photo-failed-checkin"]');
+      expect(failed.text()).toContain('Không tải được ảnh');
+      expect(w.find('[data-testid="cf-photo-missing-checkin"]').exists()).toBe(false);
+      expect(approveDisabled(w)).toBe(true);
+      const reads = api.get.mock.calls.length;
+      await failed.get('button').trigger('click');
+      await flushPromises();
+      expect(api.get.mock.calls.length).toBe(reads + 1);
+      await showBothPhotos(w);
+      expect(approveDisabled(w)).toBe(false);
+    });
+
+    it('offers "Thử lại" when the detail itself does not load', async () => {
+      api.get.mockRejectedValueOnce(new Error('network'));
+      const w = await mountPage();
+      await w.get('[data-testid="cf-open-r1"]').trigger('click');
+      await flushPromises();
+      await w.get('[data-testid="cf-retry"]').trigger('click');
+      await flushPromises();
+      expect(api.get).toHaveBeenCalledTimes(2);
+      expect(w.find('[data-testid="cf-photo-checkin"]').exists()).toBe(true);
+    });
+
+    it('follows the server: canApprove=false keeps approval closed with a reason even with both photos shown', async () => {
+      api.get.mockResolvedValue({ ...detail, checkinPhotoState: 'ready', registeredPhotoState: 'ready', missing: [], canApprove: false });
+      const w = await mountPage();
+      await w.get('[data-testid="cf-open-r1"]').trigger('click');
+      await flushPromises();
+      await showBothPhotos(w);
+      expect(approveDisabled(w)).toBe(true);
+      expect(w.get('[data-testid="cf-evidence-gap"]').text()).toContain('chưa đủ bằng chứng');
+      expect(w.get('[data-testid="cf-drawer-reject"]').attributes('disabled')).toBeUndefined();
+    });
+
+    it('shows an unreadable photo as a failed load (with "Thử lại"), and a missing one as missing', async () => {
+      api.get.mockResolvedValue({
+        ...detail, checkinPhotoUrl: null, registeredPhotoUrl: null,
+        checkinPhotoState: 'unreadable', registeredPhotoState: 'missing', missing: ['registered_photo_missing'], canApprove: false,
+      });
+      const w = await mountPage();
+      await w.get('[data-testid="cf-open-r1"]').trigger('click');
+      await flushPromises();
+      expect(w.get('[data-testid="cf-photo-failed-checkin"]').text()).toContain('Không tải được ảnh');
+      expect(w.get('[data-testid="cf-photo-missing-registered"]').exists()).toBe(true);
+      const reads = api.get.mock.calls.length;
+      await w.get('[data-testid="cf-photo-failed-checkin"] button').trigger('click');
+      await flushPromises();
+      expect(api.get.mock.calls.length).toBe(reads + 1);
+    });
+
+    it('shows the server message on CHECKIN_FACE_EVIDENCE_INCOMPLETE and keeps the drawer open', async () => {
+      const message = 'Chưa đủ ảnh để xác nhận khuôn mặt (thiếu ảnh check-in hoặc ảnh đăng ký). Hãy yêu cầu kỹ thuật viên chụp lại.';
+      api.review.mockRejectedValue(Object.assign(new Error('conflict'), {
+        isAxiosError: true, response: { status: 409, data: { success: false, statusCode: 409, code: 'CHECKIN_FACE_EVIDENCE_INCOMPLETE', message } },
+      }));
+      const w = await mountPage();
+      await w.get('[data-testid="cf-open-r1"]').trigger('click');
+      await flushPromises();
+      await showBothPhotos(w);
+      await w.get('[data-testid="cf-drawer-approve"]').trigger('click');
+      await flushPromises();
+      expect(w.text()).toContain(message);
+      expect(w.find('[data-testid="checkin-face-drawer"]').exists()).toBe(true);
+    });
   });
 });

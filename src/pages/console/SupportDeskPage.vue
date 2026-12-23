@@ -2,7 +2,7 @@
 // V4 W2 /console/support. A Service Manager gets "Hội thoại" (?tab=inbox) next to "Hồ sơ" (?tab=cases). The menu
 // opens Hội thoại; an older queue link (scope, type, status, search, page, order) opens Hồ sơ unless it names a tab.
 // Admin keeps the case queue exactly as before (read only, no inbox: the inbox is the SM's).
-import { computed, ref } from 'vue';
+import { computed } from 'vue';
 import { useRoute } from 'vue-router';
 import { Search } from 'lucide-vue-next';
 import ConsolePageHeader from '../../components/console/ConsolePageHeader.vue';
@@ -32,20 +32,33 @@ const tab = useQueryState<DeskTab>(
   (value) => value,
 );
 
-const casesTotal = ref<number | null>(null);
-const unreadThreads = computed(() => {
-  const value = work.counter('unreadThreads');
+// F07: two different numbers, never mixed: conversations with unread messages, and cases whose turn it is
+// (the work summary's actionableCases). A counter that could not be read says so instead of showing nothing.
+const countOf = (key: 'unreadThreads' | 'actionableCases') => {
+  const value = work.counter(key);
+  if (value?.state === 'unavailable') return 'unavailable' as const;
   return value?.state === 'ok' && value.count > 0 ? value.count : null;
-});
+};
+const unreadThreads = computed(() => countOf('unreadThreads'));
+const actionableCases = computed(() => countOf('actionableCases'));
+const countsUnavailable = computed(() => unreadThreads.value === 'unavailable' || actionableCases.value === 'unavailable');
 const tabs = computed(() => [
   {
     key: 'inbox' as const,
     label: 'Hội thoại',
-    count: unreadThreads.value,
-    ariaLabel: unreadThreads.value ? `Hội thoại, ${unreadThreads.value} kênh chưa đọc` : undefined,
+    count: typeof unreadThreads.value === 'number' ? unreadThreads.value : null,
+    ariaLabel: typeof unreadThreads.value === 'number' ? `Hội thoại, ${unreadThreads.value} kênh chưa đọc`
+      : unreadThreads.value === 'unavailable' ? 'Hội thoại, chưa tải được số chưa đọc' : undefined,
     testId: 'support-tab-inbox',
   },
-  { key: 'cases' as const, label: 'Hồ sơ', count: casesTotal.value, testId: 'support-tab-cases' },
+  {
+    key: 'cases' as const,
+    label: 'Hồ sơ',
+    count: typeof actionableCases.value === 'number' ? actionableCases.value : null,
+    ariaLabel: typeof actionableCases.value === 'number' ? `Hồ sơ, ${actionableCases.value} ca đến lượt xử lý`
+      : actionableCases.value === 'unavailable' ? 'Hồ sơ, chưa tải được số ca đến lượt' : undefined,
+    testId: 'support-tab-cases',
+  },
 ]);
 </script>
 
@@ -61,8 +74,10 @@ const tabs = computed(() => [
       </template>
     </ConsolePageHeader>
     <ConsoleTabs v-model="tab" :tabs="tabs" aria-label="Hỗ trợ" />
+    <p v-if="countsUnavailable" class="text-xs text-ink-600" role="status" data-testid="support-counts-unavailable">Chưa tải được số hội thoại chưa đọc hoặc số ca đến lượt. Danh sách bên dưới vẫn dùng được.</p>
+    <p v-else-if="typeof unreadThreads === 'number' || typeof actionableCases === 'number'" class="sr-only">Số cạnh "Hội thoại" là kênh chưa đọc; số cạnh "Hồ sơ" là ca đến lượt bạn xử lý.</p>
     <SupportInboxPanel v-if="tab === 'inbox'" />
-    <SupportQueuePage v-else embedded @total="casesTotal = $event" />
+    <SupportQueuePage v-else embedded />
   </div>
   <SupportQueuePage v-else />
 </template>

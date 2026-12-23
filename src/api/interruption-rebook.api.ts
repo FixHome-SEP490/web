@@ -1,4 +1,5 @@
 import { VISIT_DEVICE_LIMIT } from './visit-groups.api';
+import { readDraftAddressOptions } from '../utils/service-area-paused';
 import apiClient, { getHttpStatus } from './client';
 import { bookingsApi } from './bookings.api';
 import { ordersApi } from './orders.api';
@@ -56,6 +57,8 @@ export interface InterruptionDraft {
   addressText: string | null;
   customerNote: string;
   addresses: UserAddress[];
+  /** FINAL F05: saved addresses whose service area is paused (a new order there is refused); absent on older servers. */
+  pausedAddressIds?: string[];
   items: InterruptionDraftItem[];
 }
 export interface InterruptionRebookItemInput {
@@ -134,7 +137,13 @@ function normalizeRawDraft(value: unknown, anchor: string): Omit<InterruptionDra
     anchorBookingId: anchor, sourceVisitGroupId: value.sourceVisitGroupId as string | null,
     targetKind: value.targetKind as 'booking' | 'visit_group', addressId: value.address.id as string | null, addressText: value.address.text as string | null,
     customerNote: value.customerNote ?? '', rawItems,
+    ...pausedIds(value.addresses),
   };
+}
+
+function pausedIds(addresses: unknown): { pausedAddressIds?: string[] } {
+  const options = readDraftAddressOptions(addresses);
+  return options ? { pausedAddressIds: options.filter(option => option.areaPaused).map(option => option.id) } : {};
 }
 
 export const interruptionRebookApi = {
@@ -245,6 +254,7 @@ export const interruptionRebookApi = {
       sourceKind: kinds.includes('onsite') ? 'onsite' : 'cancelled', targetKind: raw.targetKind,
       addressId: raw.addressId, addressText: raw.addressText, customerNote: raw.customerNote,
       addresses: ownedAddresses, items: linked,
+      ...(raw.pausedAddressIds ? { pausedAddressIds: raw.pausedAddressIds } : {}),
     };
     if (reads.get(anchor) !== generation) throw invalid();
     contexts.set(anchor, { owner, draft });

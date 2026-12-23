@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { vnDayRange } from '../../../utils/vn-date-filter';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import {
   Calendar,
   Check,
@@ -92,6 +93,27 @@ const loadStats = async () => {
   }
 };
 
+// F09: search (after a short pause) and the picked day (Vietnam time) are asked of the server.
+const appliedSearch = ref('');
+let searchTimer: ReturnType<typeof setTimeout> | undefined;
+watch(searchQuery, (value) => {
+  if (searchTimer) clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => {
+    appliedSearch.value = value.trim().slice(0, 100);
+  }, 300);
+});
+onUnmounted(() => {
+  if (searchTimer) clearTimeout(searchTimer);
+});
+watch([appliedSearch, dateFilter], () => {
+  successMessage.value = '';
+  if (page.value === 1) {
+    void loadVerifications();
+  } else {
+    page.value = 1;
+  }
+});
+
 // ---- Load Verifications List ----
 const loadVerifications = async () => {
   const requestId = ++latestRequest;
@@ -102,6 +124,8 @@ const loadVerifications = async () => {
       page: page.value,
       limit: pageSize,
       status: statusFilter.value === 'ALL' ? undefined : statusFilter.value,
+      search: appliedSearch.value || undefined,
+      ...(dateFilter.value ? vnDayRange(dateFilter.value) : {}),
     });
     if (requestId !== latestRequest) return;
     verifications.value = res.data;
@@ -145,35 +169,8 @@ watch(statusFilter, () => {
 
 watch(page, () => void loadVerifications());
 
-// Client-side filtering for search & date across currently loaded page
-const filteredVerifications = computed(() => {
-  let list = verifications.value;
-
-  if (searchQuery.value.trim()) {
-    const q = searchQuery.value.trim().toLowerCase();
-    list = list.filter((v) => {
-      const name = (v.technician?.fullName || '').toLowerCase();
-      const email = (v.technician?.email || '').toLowerCase();
-      const service = (v.serviceName || '').toLowerCase();
-      return name.includes(q) || email.includes(q) || service.includes(q);
-    });
-  }
-
-  if (dateFilter.value) {
-    list = list.filter((v) => {
-      if (!v.submittedAt) return false;
-      const d = new Date(v.submittedAt);
-      if (Number.isNaN(d.getTime())) return false;
-      const yyyy = d.getFullYear();
-      const mm = String(d.getMonth() + 1).padStart(2, '0');
-      const dd = String(d.getDate()).padStart(2, '0');
-      const isoDate = `${yyyy}-${mm}-${dd}`;
-      return isoDate === dateFilter.value;
-    });
-  }
-
-  return list;
-});
+// F09: the list as the server filtered it (whole queue, not only this page).
+const filteredVerifications = computed(() => verifications.value);
 
 // Auto-clear success message after 5 seconds
 watch(successMessage, (msg) => {
@@ -209,11 +206,15 @@ const previewTitle = ref('');
 const previewDocumentId = ref('');
 const previewLoading = ref(false);
 
+// F02: a preview belongs to one dossier and one document. Opening another one (or closing) drops the older answer,
+// and the old picture is cleared at once, so a name never shows over another document's content.
+let previewRun = 0;
 const openDocument = async (
   verification: SkillVerification,
   documentId: string,
   title?: string,
 ) => {
+  const own = ++previewRun;
   selectedVerification.value = verification;
   previewDocumentId.value = documentId;
   previewTitle.value = title || verification.serviceName || 'Chứng chỉ';
@@ -226,13 +227,22 @@ const openDocument = async (
       verification.id,
       documentId,
     );
+    if (own !== previewRun) return;
     previewUrl.value = signedUrl;
   } catch (reason) {
+    if (own !== previewRun) return;
     showPreviewModal.value = false;
     error.value = getErrorMessage(reason, 'Chưa mở được tài liệu, vui lòng thử lại.');
   } finally {
-    previewLoading.value = false;
+    if (own === previewRun) previewLoading.value = false;
   }
+};
+
+const closePreview = () => {
+  ++previewRun;
+  showPreviewModal.value = false;
+  previewUrl.value = '';
+  previewLoading.value = false;
 };
 
 const openDocumentAccess = (title: string, documentId: string) => {
@@ -260,7 +270,7 @@ const confirmApprove = async () => {
     await adminSkillVerificationsApi.approve(verification.id);
     successMessage.value = `Đã duyệt kỹ năng "${verification.serviceName}" cho ${verification.technician?.fullName ?? 'thợ'}.`;
     showApproveModal.value = false;
-    showDrawer.value = false;
+    if (selectedVerification.value?.id === verification.id) showDrawer.value = false;
     await loadAll();
   } catch (reason) {
     showApproveModal.value = false;
@@ -284,19 +294,21 @@ const openReject = (verification: SkillVerification) => {
 };
 
 const confirmReject = async () => {
-  if (!verificationToReject.value || actionLoadingId.value) return;
+  // F02: the decision is bound to the dossier the dialog was opened for, read once.
+  const verification = verificationToReject.value;
+  if (!verification || actionLoadingId.value) return;
   if (rejectReason.value.trim().length < 5) {
     rejectReasonError.value = 'Vui lòng nhập lý do từ chối (ít nhất 5 ký tự).';
     return;
   }
-  actionLoadingId.value = verificationToReject.value.id;
+  actionLoadingId.value = verification.id;
   error.value = '';
   successMessage.value = '';
   try {
-    await adminSkillVerificationsApi.reject(verificationToReject.value.id, rejectReason.value.trim());
-    successMessage.value = `Đã từ chối kỹ năng "${verificationToReject.value.serviceName}".`;
+    await adminSkillVerificationsApi.reject(verification.id, rejectReason.value.trim());
+    successMessage.value = `Đã từ chối kỹ năng "${verification.serviceName}".`;
     showRejectModal.value = false;
-    showDrawer.value = false;
+    if (selectedVerification.value?.id === verification.id) showDrawer.value = false;
     await loadAll();
   } catch (reason) {
     error.value = getErrorMessage(reason, 'Chưa từ chối được yêu cầu, vui lòng thử lại.');
@@ -419,7 +431,7 @@ const confirmReject = async () => {
         <input
           v-model="searchQuery"
           type="text"
-          placeholder="Tìm theo tên kỹ thuật viên, email..."
+          placeholder="Tìm tên, email, số điện thoại"
           class="h-10.5 w-full rounded-xl border border-ink-200 bg-white pl-10 pr-9 text-xs sm:text-sm text-ink-900 placeholder:text-ink-400 transition-colors focus:border-brand-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/20"
         />
         <button
@@ -746,8 +758,8 @@ const confirmReject = async () => {
           role="dialog"
           aria-modal="true"
           aria-labelledby="doc-preview-title"
-          @click.self="showPreviewModal = false"
-          @keydown.esc="showPreviewModal = false"
+          @click.self="closePreview"
+          @keydown.esc="closePreview"
         >
           <div class="fh-modal-panel flex max-h-[92dvh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-ink-200 bg-white shadow-2xl">
             <div class="flex items-center justify-between gap-3 border-b border-ink-200 bg-ink-25/60 px-6 py-4">
@@ -770,7 +782,7 @@ const confirmReject = async () => {
                 type="button"
                 class="cursor-pointer rounded-xl p-1.5 text-ink-400 transition-colors hover:bg-ink-100 hover:text-ink-900"
                 aria-label="Đóng"
-                @click="showPreviewModal = false"
+                @click="closePreview"
               >
                 <X :size="18" aria-hidden="true" />
               </button>

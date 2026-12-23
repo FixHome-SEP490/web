@@ -297,6 +297,8 @@ export function useSupportChatThread(options: SupportChatThreadOptions) {
     const epoch = scopeEpoch;
     const owner = key();
     const watermark = messages.value.at(-1)?.id;
+    // F06: no message on screen yet (timeline not ready): nothing is marked read and the badge stays.
+    if (!watermark) return;
     readPending = true;
     try {
       // V5: read only up to the newest message on screen; one that arrives meanwhile stays unread.
@@ -438,7 +440,10 @@ export function useSupportChatThread(options: SupportChatThreadOptions) {
     if (!state.value || event.caseId !== options.caseId.value) return;
     if (options.side === 'staff' && event.channel !== channel.value) return;
     const counterpartSide = options.side === 'staff' ? 'party' : 'manager';
-    if (event.side === counterpartSide) state.value = { ...state.value, counterpartLastReadAt: event.lastReadAt };
+    if (event.side === counterpartSide) {
+      const readId = typeof event.lastReadMessageId === 'string' && event.lastReadMessageId.trim() ? event.lastReadMessageId : null;
+      state.value = { ...state.value, counterpartLastReadAt: event.lastReadAt, counterpartLastReadMessageId: readId };
+    }
   }
 
   const unsubscribe = chatSocketService.subscribe({

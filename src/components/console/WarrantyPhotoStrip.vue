@@ -1,11 +1,16 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import { X } from 'lucide-vue-next';
 import { isSafeEvidenceLink } from '../../pages/console/support-cases.utils';
 
-const props = defineProps<{ urls?: string[] | null; label: string }>();
+// F04: `emptyText` says "no photo was sent" when the list is empty (left out, nothing renders, as before);
+// a photo whose link does not open shows "Không tải được" in its tile, apart from "no photo".
+const props = defineProps<{ urls?: string[] | null; label: string; emptyText?: string }>();
 
 const safeUrls = computed(() => (props.urls ?? []).filter(isSafeEvidenceLink));
+const failed = ref<Set<string>>(new Set());
+watch(safeUrls, () => { failed.value = new Set(); });
+const markFailed = (url: string) => { failed.value = new Set(failed.value).add(url); };
 const opened = ref<number | null>(null);
 const closeButton = ref<HTMLButtonElement | null>(null);
 let opener: HTMLElement | null = null;
@@ -30,17 +35,24 @@ function step(delta: number) {
 
 <template>
   <div v-if="safeUrls.length" class="flex flex-wrap gap-2">
+    <template v-for="(url, index) in safeUrls" :key="url">
+    <span
+      v-if="failed.has(url)"
+      class="flex h-[66px] w-[82px] items-center justify-center rounded-lg border border-dashed border-ink-300 bg-ink-50 px-1 text-center text-[11px] leading-tight text-ink-600"
+      data-testid="photo-strip-failed"
+    >Không tải được ảnh {{ index + 1 }}</span>
     <button
-      v-for="(url, index) in safeUrls"
-      :key="url"
+      v-else
       type="button"
       class="overflow-hidden rounded-lg border border-ink-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
       :aria-label="`${label} ${index + 1}/${safeUrls.length}, bấm để phóng to`"
       @click="open(index, $event)"
     >
-      <img :src="url" alt="" loading="lazy" class="h-16 w-20 object-cover" />
+      <img :src="url" alt="" loading="lazy" class="h-16 w-20 object-cover" @error="markFailed(url)" />
     </button>
+    </template>
   </div>
+  <p v-else-if="emptyText" class="text-xs text-ink-500" data-testid="photo-strip-empty">{{ emptyText }}</p>
 
   <Teleport to="body">
     <div

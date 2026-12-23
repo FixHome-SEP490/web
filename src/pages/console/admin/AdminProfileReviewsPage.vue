@@ -7,8 +7,6 @@ import {
   Calendar,
   CheckCircle2,
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
   Droplets,
   FileText,
   Loader2,
@@ -26,6 +24,7 @@ import {
 } from 'lucide-vue-next';
 import { FhButton, FhConfirmDialog, FhStatusPill } from '../../../components';
 import ConsoleLoadError from '../../../components/console/ConsoleLoadError.vue';
+import ConsolePagination from '../../../components/console/ConsolePagination.vue';
 import ConsoleStatCard from '../../../components/console/ConsoleStatCard.vue';
 import ConsoleTitleArtwork from '../../../components/console/ConsoleTitleArtwork.vue';
 import ConsoleMoreMenu from '../../../components/console/ConsoleMoreMenu.vue';
@@ -58,7 +57,9 @@ const auth = useAuthStore();
 // Duyệt hồ sơ cuối: thợ đã được xác nhận danh tính và (sau khi gặp trực tiếp) admin kiểm bằng cấp, xác nhận cấp độ rồi duyệt.
 const PROFILE_REVIEW_LIST_LIMIT = 200;
 const rows = ref<ProfileReviewRow[]>([]);
-const isListCapped = computed(() => rows.value.length >= PROFILE_REVIEW_LIST_LIMIT);
+/** F09: the page the server sent (whole queue filtered there); null when the server answered the old array. */
+const serverPage = ref<{ total: number; totalPages: number; complete: boolean } | null>(null);
+const isListCapped = computed(() => !serverPage.value && rows.value.length >= PROFILE_REVIEW_LIST_LIMIT);
 const loading = ref(true);
 const loadError = ref('');
 const error = ref('');
@@ -143,6 +144,12 @@ const filterByCard = (type: 'ALL' | 'WAITING_BOOKING' | 'BOOKED' | 'WAITING_SKIL
 };
 
 const filteredRows = computed(() => {
+  if (serverPage.value) {
+    // F09: card, stage, search and the visit filter were applied by the server; the same visit rule is kept here
+    // so a row never shows under the wrong filter.
+    return rows.value.filter((r) =>
+      appointmentFilter.value === 'HAS_VISIT' ? !!r.visit : appointmentFilter.value === 'NO_VISIT' ? !r.visit : true);
+  }
   const q = searchQuery.value.trim().toLowerCase();
   return rows.value.filter((r) => {
     // Card active filter: the same rule as its count.
@@ -166,8 +173,15 @@ const filteredRows = computed(() => {
 // Pagination
 const page = ref(1);
 const pageSize = ref(10);
-const totalPages = computed(() => Math.max(1, Math.ceil(filteredRows.value.length / pageSize.value)));
+const totalPages = computed(() =>
+  serverPage.value ? Math.max(1, serverPage.value.totalPages) : Math.max(1, Math.ceil(filteredRows.value.length / pageSize.value)));
+/** Rows across every page for the footer; "≥ n" when the server could not count past its cap. */
+const listTotalText = computed(() => {
+  if (!serverPage.value) return String(filteredRows.value.length);
+  return serverPage.value.complete ? String(serverPage.value.total) : `≥ ${serverPage.value.total}`;
+});
 const paginatedRows = computed(() => {
+  if (serverPage.value) return filteredRows.value;
   const start = (page.value - 1) * pageSize.value;
   return filteredRows.value.slice(start, start + pageSize.value);
 });
@@ -178,13 +192,23 @@ watch([stageFilter, appointmentFilter], ([stage, appointment]) => {
   page.value = 1;
 });
 
-watch(searchQuery, () => {
-  page.value = 1;
+// F09: the search is asked of the server after a short pause; a late answer for an older search is dropped.
+const appliedSearch = ref('');
+let searchTimer: ReturnType<typeof setTimeout> | undefined;
+watch(searchQuery, (value) => {
+  if (!serverPage.value) page.value = 1; // old list: filtered here at once
+  if (searchTimer) clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => {
+    appliedSearch.value = value.trim().slice(0, 100);
+  }, 300);
 });
 
 /** V6: a card or a stage chosen in the dropdown is asked of the server, so the rows cover the whole queue. */
 const requestedStage = computed<ReviewStage | null>(() =>
   activeCardFilter.value !== 'ALL' ? CARD_STAGE[activeCardFilter.value] : stageFilter.value !== 'ALL' ? stageFilter.value : null);
+/** F09: the visit filter is asked of the server too (an old array answer is still filtered on this page). */
+const requestedHasVisit = computed<boolean | undefined>(() =>
+  appointmentFilter.value === 'HAS_VISIT' ? true : appointmentFilter.value === 'NO_VISIT' ? false : undefined);
 /** The stage the rows on screen were read for (null: the unfiltered first 200). */
 const listStage = ref<ReviewStage | null>(null);
 let listRun = 0;
@@ -195,13 +219,27 @@ const loadList = async () => {
   loading.value = true;
   loadError.value = '';
   try {
-    const result = await adminOfficeVisitsApi.listReviews(stage ? { stage } : {});
+    const result = await adminOfficeVisitsApi.listReviewsPage({
+      page: page.value,
+      limit: pageSize.value,
+      ...(stage ? { stage } : {}),
+      ...(appliedSearch.value ? { search: appliedSearch.value } : {}),
+      ...(requestedHasVisit.value !== undefined ? { hasVisit: requestedHasVisit.value } : {}),
+    });
     if (own !== listRun) return; // a newer filter asked again; this answer is for an old one
-    rows.value = result.slice(0, PROFILE_REVIEW_LIST_LIMIT);
+    if (result.paged) {
+      rows.value = result.rows;
+      serverPage.value = { total: result.total, totalPages: result.totalPages, complete: result.complete };
+    } else {
+      // A server without paging: the old first 200, filtered and paged on this screen.
+      rows.value = result.rows.slice(0, PROFILE_REVIEW_LIST_LIMIT);
+      serverPage.value = null;
+    }
     listStage.value = stage;
   } catch (reason) {
     if (own !== listRun) return;
     rows.value = [];
+    serverPage.value = null;
     listStage.value = stage;
     loadError.value = userFacingError(reason, CONSOLE_LOAD_ERROR);
   } finally {
@@ -220,7 +258,23 @@ const loadSummary = async () => {
 const load = async () => {
   await Promise.all([loadList(), loadSummary()]);
 };
-watch(requestedStage, () => { void loadList(); });
+/** Back to page 1 and read again; with server pages the page watcher does the read. */
+function reloadFromFirstPage() {
+  if (serverPage.value && page.value !== 1) {
+    page.value = 1;
+    return;
+  }
+  page.value = 1;
+  void loadList();
+}
+watch([requestedStage, requestedHasVisit], reloadFromFirstPage);
+watch(appliedSearch, () => {
+  if (serverPage.value || loading.value) reloadFromFirstPage();
+});
+// F09: with server pages, each page is read from the server (past the old 200 rows).
+watch(page, (next, previous) => {
+  if (next !== previous && serverPage.value) void loadList();
+});
 onMounted(() => {
   void load();
   // V4b W2: "Việc cần làm" opens the exact profile (?technicianId=). A read only; the server checks access again.
@@ -620,6 +674,7 @@ watch(
 );
 
 onBeforeUnmount(() => {
+  if (searchTimer) clearTimeout(searchTimer);
   latestDetailRequestId += 1;
   detailRequestController?.abort();
   detailRequestController = null;
@@ -1268,44 +1323,10 @@ const confirmReject = async () => {
         <!-- Pagination Footer -->
         <div v-if="filteredRows.length > 0" class="flex flex-wrap items-center justify-between gap-3 border-t border-ink-100 bg-white px-4 py-3.5 text-xs text-ink-600">
           <div class="font-num">
-            Hiển thị <span class="font-semibold text-ink-900">{{ (page - 1) * pageSize + 1 }} - {{ Math.min(page * pageSize, filteredRows.length) }}</span> trên <span class="font-semibold text-ink-900">{{ filteredRows.length }}</span> hồ sơ
+            Hiển thị <span class="font-semibold text-ink-900">{{ (page - 1) * pageSize + 1 }} - {{ serverPage ? (page - 1) * pageSize + filteredRows.length : Math.min(page * pageSize, filteredRows.length) }}</span> trên <span class="font-semibold text-ink-900">{{ listTotalText }}</span> hồ sơ
           </div>
 
-          <div v-if="totalPages > 1" class="flex items-center gap-1">
-            <!-- Nút Trước -->
-            <button
-              type="button"
-              class="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-ink-200 bg-white text-ink-600 transition-colors hover:bg-ink-50 disabled:cursor-not-allowed disabled:opacity-40"
-              :disabled="page <= 1"
-              aria-label="Trang trước"
-              @click="page = Math.max(1, page - 1)"
-            >
-              <ChevronLeft :size="15" aria-hidden="true" />
-            </button>
-
-            <!-- Các nút trang -->
-            <button
-              v-for="p in totalPages"
-              :key="`page-${p}`"
-              type="button"
-              class="flex h-8 min-w-8 cursor-pointer items-center justify-center rounded-lg px-2 text-xs font-medium font-num transition-colors"
-              :class="p === page ? 'bg-brand-600 font-semibold text-white shadow-2xs' : 'border border-ink-200 bg-white text-ink-700 hover:bg-ink-50'"
-              @click="page = p"
-            >
-              {{ p }}
-            </button>
-
-            <!-- Nút Sau -->
-            <button
-              type="button"
-              class="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-ink-200 bg-white text-ink-600 transition-colors hover:bg-ink-50 disabled:cursor-not-allowed disabled:opacity-40"
-              :disabled="page >= totalPages"
-              aria-label="Trang sau"
-              @click="page = Math.min(totalPages, page + 1)"
-            >
-              <ChevronRight :size="15" aria-hidden="true" />
-            </button>
-          </div>
+          <ConsolePagination v-if="totalPages > 1" v-model:page="page" :total-pages="totalPages" :disabled="loading" />
         </div>
       </div>
     </div>

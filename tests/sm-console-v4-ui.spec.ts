@@ -12,7 +12,7 @@ vi.mock('../src/api/client', async (importOriginal) => ({
 }));
 
 import { consoleNavigation } from '../src/components/console/console-navigation';
-import { resetWorkSummaryForTests, workBadge } from '../src/composables/useWorkSummary';
+import { resetWorkSummaryForTests, useWorkSummary, workBadge } from '../src/composables/useWorkSummary';
 import { clearPhoneLookupMemory } from '../src/composables/phoneLookupMemory';
 import ConsoleHomePage from '../src/pages/console/ConsoleHomePage.vue';
 import SmWorkPanel from '../src/components/console/SmWorkPanel.vue';
@@ -282,6 +282,31 @@ describe('W2 · support page tabs', () => {
     await flushPromises();
     expect(router.currentRoute.value.query).toMatchObject({ tab: 'inbox', status: 'open' });
     expect(wrapper.find('[data-stub="SupportInboxPanel"]').exists()).toBe(true);
+  });
+
+  it('F07: Hội thoại counts unread channels and Hồ sơ counts cases whose turn it is, never the list total', async () => {
+    signIn(UserRole.SERVICE_MANAGER);
+    apiClientMock.get.mockResolvedValue(envelope({
+      counters: { unreadThreads: { state: 'ok', count: 4 }, actionableCases: { state: 'ok', count: 2 }, pendingProfileReviews: { state: 'ok', count: 0 }, pendingReturns: { state: 'hidden' } },
+      items: [], generatedAt: null,
+    }));
+    await useWorkSummary().refresh();
+    const { wrapper } = await open('/console/support?tab=cases');
+    expect(wrapper.get('[data-testid="support-tab-inbox"]').attributes('aria-label')).toBe('Hội thoại, 4 kênh chưa đọc');
+    expect(wrapper.get('[data-testid="support-tab-cases"]').attributes('aria-label')).toBe('Hồ sơ, 2 ca đến lượt xử lý');
+    expect(wrapper.find('[data-testid="support-counts-unavailable"]').exists()).toBe(false);
+  });
+
+  it('F07: a counter that could not be read says so instead of showing nothing', async () => {
+    signIn(UserRole.SERVICE_MANAGER);
+    apiClientMock.get.mockResolvedValue(envelope({
+      counters: { unreadThreads: { state: 'unavailable' }, actionableCases: { state: 'ok', count: 0 }, pendingProfileReviews: { state: 'ok', count: 0 }, pendingReturns: { state: 'hidden' } },
+      items: [], generatedAt: null,
+    }));
+    await useWorkSummary().refresh();
+    const { wrapper } = await open('/console/support');
+    expect(wrapper.get('[data-testid="support-tab-inbox"]').attributes('aria-label')).toBe('Hội thoại, chưa tải được số chưa đọc');
+    expect(wrapper.get('[data-testid="support-counts-unavailable"]').text()).toContain('Chưa tải được');
   });
 
   it('Admin keeps the case queue as before, without the inbox', async () => {
@@ -617,6 +642,47 @@ describe('W2/W3 · inbox thread', () => {
     await flushPromises();
     expect(wrapper.find('[data-testid="inbox-details"]').exists()).toBe(false);
     expect(document.activeElement).toBe(opener.element);
+  });
+
+  it('F07: a cash case reads on its reconciliation page, while a step that opens a form goes to the case page', async () => {
+    signIn(UserRole.SERVICE_MANAGER);
+    const owned = caseDetail({ caseType: 'cash_mismatch', status: 'in_review', assignedManagerId: 'sm-1', workflowVersion: 1 });
+    routeGets([row()], () => owned);
+    const { wrapper } = await mountInbox('/console/support?tab=inbox&icase=case-1&ichannel=customer');
+    const next = wrapper.get('[data-testid="inbox-next-step"]');
+    expect(next.text()).toBe('Ghi nhận kết quả');
+    expect(next.attributes('href')).toContain('/console/support/case-1?queue=');
+    expect(next.attributes('href')).not.toContain('/cash/');
+    expect(next.attributes('href')).toContain('#case-resolve');
+    await wrapper.get('[data-testid="inbox-open-details"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.get('[data-testid="inbox-details-case-link"]').attributes('href')).not.toContain('/cash/');
+  });
+
+  it('F07: a read-only cash case offers "Xem đối soát" on the reconciliation page', async () => {
+    signIn(UserRole.SERVICE_MANAGER);
+    const other = caseDetail({ caseType: 'cash_non_response', status: 'in_review', assignedManagerId: 'sm-2', workflowVersion: 1 });
+    routeGets([row()], () => other);
+    const { wrapper } = await mountInbox('/console/support?tab=inbox&icase=case-1&ichannel=customer');
+    const link = wrapper.get('[data-testid="inbox-open-case"]');
+    expect(link.text()).toBe('Xem đối soát');
+    expect(link.attributes('href')).toContain('/console/support/cash/case-1');
+  });
+
+  it('F07: rows of the previous filter cannot be opened while the new filter loads', async () => {
+    signIn(UserRole.SERVICE_MANAGER);
+    routeGets([row()]);
+    const { wrapper } = await mountInbox();
+    let finish!: (value: unknown) => void;
+    apiClientMock.get.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    await wrapper.get('[data-testid="inbox-filter-unread"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.get('[data-testid="inbox-rows-outdated"]').exists()).toBe(true);
+    expect(wrapper.get('[data-testid="inbox-row-case-1-customer"]').attributes('disabled')).toBeDefined();
+    finish(envelope([row({ caseId: 'case-1', channel: 'technician' })], { page: 1, limit: 20, total: 1, totalPages: 1 }));
+    await flushPromises();
+    expect(wrapper.find('[data-testid="inbox-rows-outdated"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="inbox-row-case-1-technician"]').attributes('disabled')).toBeUndefined();
   });
 });
 

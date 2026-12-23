@@ -16,9 +16,15 @@ const { listReviews, reviewSummary, getReview, approveReview, getVerifications, 
   listSupplementalDocuments: vi.fn(),
 }));
 
+// F09: a server without paging answers the old array; the page reads it through listReviewsPage as { paged: false }.
+const { oldServerPage } = vi.hoisted(() => ({
+  oldServerPage: (listReviews: (q: { stage?: string }) => unknown) => (q: { stage?: string }) =>
+    Promise.resolve(listReviews(q.stage ? { stage: q.stage } : {})).then((rows) => ({ paged: false, rows })),
+}));
 vi.mock('../src/api/admin-office-visits.api', () => ({
   adminOfficeVisitsApi: {
     listReviews,
+    listReviewsPage: oldServerPage(listReviews),
     reviewSummary,
     getReview,
     approveReview,

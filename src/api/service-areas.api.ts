@@ -51,6 +51,15 @@ export const serviceAreasApi = {
     return res.data.data;
   },
 
+  /**
+   * FINAL F05: areas whose code is not in the current administrative list (old district codes, typos).
+   * The booking gate never treats them as paused, so pausing one has no effect until it is mapped.
+   */
+  async getUnmapped(): Promise<ServiceArea[]> {
+    const res = await apiClient.get<{ data: ServiceArea[] }>('/service-areas/unmapped');
+    return Array.isArray(res.data?.data) ? res.data.data : [];
+  },
+
   async toggleStatus(id: string, isActive: boolean): Promise<ServiceArea> {
     const res = await apiClient.patch<{ data: ServiceArea }>(`/service-areas/${id}/status`, { isActive });
     return res.data.data;

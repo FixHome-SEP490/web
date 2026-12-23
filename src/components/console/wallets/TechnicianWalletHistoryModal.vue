@@ -7,7 +7,7 @@ import {
   ArrowDown,
 } from 'lucide-vue-next';
 import { FhSkeleton } from '../../../components';
-import type { WalletTransaction } from '../../../api/wallet.api';
+import type { WalletSummary, WalletTransaction } from '../../../api/wallet.api';
 import { formatCurrencyVND, formatDateTimeVN, formatWalletTxType } from '../../../utils/formatters';
 import { CONSOLE_LOAD_ERROR } from '../console-ui';
 
@@ -16,18 +16,23 @@ interface Props {
   technician: {
     id: string;
     name: string;
-    balance: number;
     accountNumber?: string | null;
   } | null;
+  /** F01: this technician's wallet as read now; 'loading' or 'error' never shows a number. */
+  wallet?: WalletSummary | 'loading' | 'error' | null;
   transactions: WalletTransaction[];
   loading?: boolean;
   error?: boolean;
 }
 
 const props = withDefaults(defineProps<Props>(), {
+  wallet: null,
   loading: false,
   error: false,
 });
+/** Only a wallet read for the technician on screen counts. */
+const walletRead = computed<WalletSummary | null>(() =>
+  props.wallet && typeof props.wallet === 'object' && props.wallet.technicianId === props.technician?.id ? props.wallet : null);
 
 const emit = defineEmits<{
   (e: 'close'): void;
@@ -103,7 +108,12 @@ const totalCount = computed(() => props.transactions.length);
                   Lịch sử ví: {{ technician.name }}
                 </h3>
                 <div class="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-ink-500">
-                  <span>Số dư hiện tại: <strong class="font-num text-ink-900 font-semibold">{{ formatCurrencyVND(technician.balance) }}</strong></span>
+                  <template v-if="walletRead">
+                    <span data-testid="tx-wallet-balance">Số dư: <strong class="font-num text-ink-900 font-semibold">{{ formatCurrencyVND(walletRead.balance) }}</strong></span>
+                    <span class="text-ink-400" data-testid="tx-wallet-available">· Khả dụng: <strong class="font-num text-ink-800 font-semibold">{{ formatCurrencyVND(walletRead.availableBalance) }}</strong></span>
+                  </template>
+                  <span v-else-if="wallet === 'loading'" role="status" data-testid="tx-wallet-loading">Đang tải số dư…</span>
+                  <span v-else data-testid="tx-wallet-unknown">Số dư: <strong class="font-semibold text-ink-700">Chưa tải được</strong></span>
                   <span v-if="technician.accountNumber" class="text-ink-400">· Số TK: <span class="font-num">{{ technician.accountNumber }}</span></span>
                 </div>
               </div>

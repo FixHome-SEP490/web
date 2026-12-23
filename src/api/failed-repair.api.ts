@@ -1,4 +1,5 @@
 import { VISIT_DEVICE_LIMIT } from './visit-groups.api';
+import { readDraftAddressOptions, serviceAreaPausedMessage, type DraftAddressOption } from '../utils/service-area-paused';
 import type { InjectionKey } from 'vue';
 import { catalogPricingApi, type BookingDeviceAttributes, type CatalogPricingPreview } from './catalog-pricing.api';
 import type { BookingMedia } from './bookings.api';
@@ -18,6 +19,8 @@ export interface FailedRepairDraft {
   customerId: string;
   expiresAt?: string;
   address: UserAddress;
+  /** FINAL F05: the customer's saved addresses (paused areas marked) when the server sends them; else only `address`. */
+  addressOptions?: DraftAddressOption[];
   customerNote?: string;
   items: Array<{
     sourceBookingId: string;
@@ -242,7 +245,9 @@ export function createFailedRepairPort(customerId: () => string): FailedRepairPo
           serviceName: item.deviceLabel || service.name, description: item.description, deviceAttributes: item.deviceAttributes ?? {},
           ...(pricing.selectedVariant ? { selectedVariantCode: pricing.selectedVariant.variantCode } : {}), media, pricing };
       }));
-      const draft: FailedRepairDraft = { id: anchor, customerId: owner, address, ...(raw.customerNote ? { customerNote: raw.customerNote } : {}), items };
+      const options = readDraftAddressOptions((raw as { addresses?: unknown }).addresses);
+      const draft: FailedRepairDraft = { id: anchor, customerId: owner, address, ...(options?.length ? { addressOptions: options } : {}),
+        ...(raw.customerNote ? { customerNote: raw.customerNote } : {}), items };
       validateFailedRepairDraft(draft, sources, owner);
       if (version !== revision || owner !== customerId()) throw invalidDraft();
       context = { owner, anchor, raw, draft };
@@ -294,7 +299,14 @@ export function createFailedRepairPort(customerId: () => string): FailedRepairPo
         submittedInput = signature;
       }
       assertActive();
-      const response = await apiClient.post<{ data: RepairFailureRebookResult }>(`/bookings/${active.anchor}/repair-failure-rebook`, prepared);
+      let response: { data?: { data?: RepairFailureRebookResult } };
+      try {
+        response = await apiClient.post<{ data: RepairFailureRebookResult }>(`/bookings/${active.anchor}/repair-failure-rebook`, prepared);
+      } catch (error) {
+        // F05: a paused area is a definite refusal (nothing created): another address goes as a new request.
+        if (serviceAreaPausedMessage(error)) { submittedInput = null; prepared = null; }
+        throw error;
+      }
       const result = response.data?.data;
       const group = active.raw.items.length > 1;
       if (!result || result.targetKind !== (group ? 'visit_group' : 'booking') || !safeId(group ? result.visitGroupId : result.bookingId)
