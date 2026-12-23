@@ -45,7 +45,11 @@ async function load() {
     const result = await interruptionRebookApi.readDraft(props.sourceBookingId, props.customerId, props.sourceBookingIds ?? [props.sourceBookingId]);
     if (current !== generation) return;
     draft.value = result;
-    addressId.value = result.addresses.find(address => address.id === result.addressId)?.id || result.addresses.find(item => item.isDefault)?.id || result.addresses[0]?.id || '';
+    // F05: start on an address that can take a new order when one exists (the old one may sit in a paused area).
+    const paused = new Set(result.pausedAddressIds ?? []);
+    const open = result.addresses.filter(address => !paused.has(address.id));
+    const pick = (list: typeof result.addresses) => list.find(address => address.id === result.addressId)?.id || list.find(item => item.isDefault)?.id || list[0]?.id || '';
+    addressId.value = pick(open) || pick(result.addresses);
     bookingMode.value = 'scheduled';
     session.value = null;
     variantCodes.value = result.items.map(() => '');
@@ -166,7 +170,7 @@ onBeforeUnmount(() => { generation++; });
         <p v-if="draft.items.length > 1" class="text-sm text-ink-600">Một địa chỉ cho cả lượt sửa.</p>
         <label v-for="address in draft.addresses" :key="address.id" class="flex min-h-11 cursor-pointer items-start gap-3 rounded-xl border p-4" :class="addressId === address.id ? 'border-brand-600 bg-brand-50' : 'border-ink-200 hover:bg-ink-50'">
           <input v-model="addressId" type="radio" name="interruption-address" :value="address.id" class="mt-1 accent-brand-600" />
-          <span class="min-w-0"><span class="block text-sm font-semibold text-ink-900">{{ address.label || 'Địa chỉ' }}{{ address.isDefault ? ' · Mặc định' : '' }}</span><span class="block break-words text-sm text-ink-600">{{ [address.line1, address.district, address.province].filter(Boolean).join(', ') }}</span></span>
+          <span class="min-w-0"><span class="block text-sm font-semibold text-ink-900">{{ address.label || 'Địa chỉ' }}{{ address.isDefault ? ' · Mặc định' : '' }}</span><span v-if="draft.pausedAddressIds?.includes(address.id)" class="block text-xs font-medium text-warning-800" :data-testid="'interruption-address-paused-' + address.id">Khu vực đang tạm dừng nhận đơn mới</span><span class="block break-words text-sm text-ink-600">{{ [address.line1, address.district, address.province].filter(Boolean).join(', ') }}</span></span>
         </label>
         <router-link to="/app/profile" class="inline-flex min-h-11 items-center text-sm font-semibold text-brand-700 underline">Quản lý địa chỉ</router-link>
       </fieldset>

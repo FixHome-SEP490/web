@@ -35,6 +35,16 @@ const areaPaused = ref('');
 let epoch = 0;
 let key = crypto.randomUUID();
 let pendingConfirmation: FailedRepairConfirmation | null = null;
+/** The addresses to choose from: the server's list when it sends one, else only the draft's own address. */
+const addressChoices = computed(() => {
+  if (!draft.value) return [];
+  const own = draft.value.address;
+  const ownText = [own.line1, own.district, own.province].filter(Boolean).join(', ');
+  return draft.value.addressOptions?.length
+    ? draft.value.addressOptions
+    : [{ id: own.id, label: null, text: ownText, isDefault: false, areaPaused: false }];
+});
+const chosenAddress = computed(() => addressChoices.value.find(option => option.id === selectedAddress.value) ?? null);
 const canContinue = computed(() => !!draft.value && !!selectedAddress.value && !!selectedSession.value && !busy.value);
 
 async function load() {
@@ -57,7 +67,11 @@ async function load() {
     validateFailedRepairDraft(result, props.sourceBookingIds, props.customerId);
     draft.value = result;
     key = crypto.randomUUID();
-    selectedAddress.value = result.address.id;
+    // F05: start on an address that can take a new order when the server lists the customer's addresses.
+    const options = result.addressOptions;
+    selectedAddress.value = options && options.find(option => option.id === result.address.id)?.areaPaused
+      ? options.find(option => !option.areaPaused)?.id ?? result.address.id
+      : result.address.id;
   } catch (err) {
     if (request === epoch) error.value = userFacingError(err, 'Chưa tải được dữ liệu đặt lại. Vui lòng thử lại.');
   } finally {
@@ -157,17 +171,18 @@ async function confirm() {
         <label class="block space-y-2 text-sm font-medium text-ink-900">
           <span>Địa chỉ sửa chữa</span>
           <select v-model="selectedAddress" data-testid="failed-address" class="min-h-11 w-full min-w-0 rounded-xl border border-ink-300 bg-white px-3 focus:outline-none focus:ring-2 focus:ring-brand-600">
-            <option :value="draft.address.id">{{ draft.address.line1 }}, {{ draft.address.district }}, {{ draft.address.province }}</option>
+            <option v-for="option in addressChoices" :key="option.id" :value="option.id">{{ option.label ? option.label + ' · ' : '' }}{{ option.text }}{{ option.areaPaused ? ' (khu vực tạm dừng)' : '' }}</option>
           </select>
         </label>
-        <p class="break-words text-sm text-ink-600">{{ draft.address.line1 }}, {{ draft.address.district }}, {{ draft.address.province }}</p>
+        <p class="break-words text-sm text-ink-600">{{ chosenAddress?.text }}</p>
+        <p v-if="chosenAddress?.areaPaused" class="text-sm font-medium text-warning-800" data-testid="failed-address-paused">Khu vực của địa chỉ này đang tạm dừng nhận đơn sửa chữa mới. Vui lòng chọn địa chỉ khác.</p>
         <div><h2 class="mb-3 text-sm font-semibold text-ink-900">Chọn ngày và buổi mới</h2><BookingSessionPicker v-model="selectedSession" :sessions="sessions" compact /></div>
         <p v-if="!selectedSession" class="text-sm text-ink-600">Chưa chọn lịch hẹn.</p>
         <FhButton class="w-full" size="lg" data-testid="failed-next" :disabled="!canContinue" @click="review">Xem lại & Xác nhận</FhButton>
       </div>
       <section v-else class="space-y-4 rounded-2xl border border-ink-200 bg-white p-4 sm:p-5">
         <h2 class="font-semibold text-ink-900">{{ draft.items.length }} máy · {{ draft.items.length === 1 ? 'Yêu cầu riêng' : 'Một lượt sửa' }}</h2>
-        <p class="break-words text-sm text-ink-700">{{ draft.address.line1 }}, {{ draft.address.district }}, {{ draft.address.province }}</p>
+        <p class="break-words text-sm text-ink-700">{{ chosenAddress?.text }}</p>
         <p v-if="selectedSession" class="text-sm text-ink-700">{{ sessionDayLabel(selectedSession.date) }} · {{ SLOT_SHORT[selectedSession.slot] }}</p>
         <p class="text-sm text-ink-600">Giá và tình trạng dịch vụ được kiểm tra lại khi gửi yêu cầu.</p>
         <div class="flex flex-col gap-2 sm:flex-row sm:justify-end">
