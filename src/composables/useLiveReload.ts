@@ -4,14 +4,14 @@
 import { onUnmounted } from 'vue';
 import type { OrderChangeKind } from '../services/chat-socket.service';
 import { eventsTouch, onAnyOrderChange } from '../services/order-change-bus';
-import { onResync, onWalletChange } from '../services/live-updates';
+import { onPaymentChange, onResync, onWalletChange } from '../services/live-updates';
 
 /** Events of one change arrive together; one read covers them. */
 export const LIVE_RELOAD_DELAY_MS = 400;
 
 export function useLiveReload(
   reload: () => void | Promise<void>,
-  options: { orderKinds?: readonly OrderChangeKind[]; wallets?: boolean } = {},
+  options: { orderKinds?: readonly OrderChangeKind[]; wallets?: boolean; payments?: boolean } = {},
 ): void {
   let timer: ReturnType<typeof setTimeout> | null = null;
   const schedule = () => {
@@ -26,6 +26,7 @@ export function useLiveReload(
     onResync(schedule),
     ...(kinds?.length ? [onAnyOrderChange((events) => { if (eventsTouch(events, kinds)) schedule(); })] : []),
     ...(options.wallets ? [onWalletChange(schedule)] : []),
+    ...(options.payments ? [onPaymentChange(schedule)] : []),
   ];
   onUnmounted(() => {
     if (timer) clearTimeout(timer);

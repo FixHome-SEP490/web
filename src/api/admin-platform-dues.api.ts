@@ -20,6 +20,9 @@ export interface PlatformDueQuery {
   page?: number;
   limit?: number;
   status?: string;
+  /** Vietnam days, YYYY-MM-DD, both included: the day the due was raised (PO 23/12/2026). */
+  from?: string;
+  to?: string;
 }
 
 export interface PlatformDueListResponse {
@@ -125,6 +128,8 @@ function normalizeQuery(query: PlatformDueQuery): Record<string, unknown> {
   if (query.page !== undefined) params.page = query.page;
   if (query.limit !== undefined) params.limit = query.limit;
   if (query.status !== undefined && query.status.trim() !== '') params.status = query.status.trim();
+  if (query.from) params.from = query.from;
+  if (query.to) params.to = query.to;
   return params;
 }
 

@@ -1,0 +1,110 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { flushPromises, mount, RouterLinkStub } from '@vue/test-utils';
+
+// Admin (PO 23/12/2026): platform revenue by period, cards, bars and table from one API call, and
+// the export of the whole period; the CSV cells never run as a formula in Excel.
+const { report } = vi.hoisted(() => ({ report: vi.fn() }));
+vi.mock('../src/api/admin-revenue.api', async (original) => ({ ...(await original<object>()), adminRevenueApi: { report } }));
+const { toastError, toastSuccess } = vi.hoisted(() => ({ toastError: vi.fn(), toastSuccess: vi.fn() }));
+vi.mock('vue-sonner', () => ({ toast: { error: toastError, success: toastSuccess } }));
+import AdminRevenuePage from '../src/pages/console/admin/AdminRevenuePage.vue';
+import { csvCell, toCsv } from '../src/utils/csv-export';
+import { periodBounds, periodLabel } from '../src/utils/period-presets';
+import { consoleNavigation } from '../src/components/console/console-navigation';
+
+const row = (id: string, platformFee: number, extra: Record<string, unknown> = {}) => ({
+  orderId: id, code: `FH-${id}`, completedAt: '2026-12-23T03:00:00Z', serviceName: 'Sửa máy giặt', customerName: 'Khách', technicianName: '=HYPERLINK("x")',
+  orderValue: 400000, laborTotal: 350000, partsTotal: 50000, commission: platformFee, partsOpsFee: 0, platformFee, technicianNet: 400000 - platformFee, paid: true, ...extra,
+});
+const summary = { orders: 2, paidOrders: 1, orderValue: 800000, laborTotal: 700000, partsTotal: 100000, commission: 70000, partsOpsFee: 0, platformFee: 70000, technicianNet: 730000, unpaidPlatformFee: 35000 };
+const result = (rows: unknown[], page = 1, totalPages = 1) => ({ rows, page, total: 2, totalPages, from: '2026-12-01', to: '2026-12-23', summary, trend: [{ day: '2026-12-22', orders: 1, orderValue: 400000, platformFee: 35000 }, { day: '2026-12-23', orders: 1, orderValue: 400000, platformFee: 35000 }] });
+
+const mountPage = async () => {
+  const w = mount(AdminRevenuePage, { global: { stubs: { RouterLink: RouterLinkStub, 'router-link': RouterLinkStub } } });
+  await flushPromises();
+  return w;
+};
+
+describe('Admin platform revenue page', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useRealTimers();
+    report.mockResolvedValue(result([row('a', 35000), row('b', 35000, { paid: false })]));
+  });
+
+  it('reads this month by default and shows cards, bars and a total row that are the same numbers', async () => {
+    const w = await mountPage();
+    const month = periodBounds('THIS_MONTH');
+    expect(report).toHaveBeenCalledWith({ ...month, page: 1, pageSize: 20 });
+    const cards = w.get('[data-testid="revenue-summary"]').text().replace(/\s+/g, ' ');
+    for (const piece of ['Doanh thu sàn', '70.000 ₫', 'Hoa hồng 70.000 ₫', '800.000 ₫', '2 đơn', '730.000 ₫', '35.000 ₫', '1 đơn chưa thanh toán']) expect(cards).toContain(piece);
+    const total = w.get('[data-testid="revenue-total-row"]').text().replace(/\s+/g, ' ');
+    expect(total).toContain('Tổng kỳ (2 đơn)');
+    expect(total).toContain('Doanh thu sàn 70.000 ₫');
+    expect(w.findAll('[data-testid="revenue-trend"] [title]')).toHaveLength(2);
+    expect(w.text()).toContain('FH-a');
+    expect(w.text()).toContain('Chưa thanh toán');
+  });
+
+  it('changes period from the preset list and refuses a reversed custom range without calling the server', async () => {
+    const w = await mountPage();
+    await w.get('[data-testid="revenue-period"] select').setValue('TODAY');
+    await flushPromises();
+    const today = periodBounds('TODAY');
+    expect(report).toHaveBeenLastCalledWith({ ...today, page: 1, pageSize: 20 });
+    await w.get('[data-testid="revenue-period"] select').setValue('CUSTOM');
+    report.mockClear();
+    await w.get('[data-testid="revenue-from"]').setValue('2026-12-20');
+    await w.get('[data-testid="revenue-from"]').trigger('change');
+    await w.get('[data-testid="revenue-to"]').setValue('2026-12-10');
+    await w.get('[data-testid="revenue-to"]').trigger('change');
+    await flushPromises();
+    expect(w.text()).toContain('Ngày bắt đầu phải trước hoặc trùng ngày kết thúc.');
+    expect(report.mock.calls.every(([q]) => q.from <= q.to)).toBe(true);
+  });
+
+  it('exports every page of the period with the total row, formulas made harmless', async () => {
+    const w = await mountPage();
+    let csv = '';
+    const blobs: Blob[] = [];
+    vi.spyOn(URL, 'createObjectURL').mockImplementation((b) => { blobs.push(b as Blob); return 'blob:x'; });
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+    report.mockReset();
+    report.mockImplementation(async ({ page }: { page: number }) => result(page === 1 ? [row('a', 35000)] : [row('b', 35000, { paid: false })], page, 2));
+    await w.get('[data-testid="revenue-export"]').trigger('click');
+    await flushPromises();
+    expect(report.mock.calls.map(([q]) => [q.page, q.pageSize])).toEqual([[1, 500], [2, 500]]);
+    csv = await blobs[0].text();
+    expect(csv.startsWith('\uFEFF')).toBe(true);
+    expect(csv).toContain('"FH-a"');
+    expect(csv).toContain('"FH-b"');
+    expect(csv).toContain(`"'=HYPERLINK(""x"")"`);
+    expect(csv).toContain('"Tổng kỳ","","","","2 đơn",800000,700000,100000,70000,0,70000,730000');
+    expect(toastSuccess).toHaveBeenCalledWith('Đã xuất 2 đơn (CSV).');
+  });
+
+  it('is listed for the admin under Tài chính, not for the service manager', () => {
+    const finance = consoleNavigation('ADMIN').find((g) => g.group === 'Tài chính')!;
+    expect(finance.items[0]).toMatchObject({ label: 'Doanh thu sàn', path: '/console/admin/revenue' });
+    expect(consoleNavigation('SERVICE_MANAGER').flatMap((g) => g.items).some((i) => i.path === '/console/admin/revenue')).toBe(false);
+  });
+});
+
+describe('CSV and period helpers (PO 23/12/2026)', () => {
+  it('quotes text, keeps numbers raw and stops formulas', () => {
+    expect(csvCell('a"b')).toBe('"a""b"');
+    expect(csvCell(1200)).toBe('1200');
+    expect(csvCell(null)).toBe('');
+    for (const bad of ['=1+1', '+84', '-2', '@SUM(A1)']) expect(csvCell(bad).startsWith(`"'`)).toBe(true);
+    expect(toCsv([['x', 1], ['y']])).toBe('\uFEFF"x",1\r\n"y"');
+  });
+
+  it('builds Vietnam-day periods', () => {
+    expect(periodBounds('THIS_MONTH', '2026-12-23')).toEqual({ from: '2026-12-01', to: '2026-12-23' });
+    expect(periodBounds('LAST_MONTH', '2026-01-10')).toEqual({ from: '2025-12-01', to: '2025-12-31' });
+    expect(periodBounds('LAST_MONTH', '2028-03-05')).toEqual({ from: '2028-02-01', to: '2028-02-29' });
+    expect(periodBounds('7_DAYS', '2026-12-03')).toEqual({ from: '2026-11-27', to: '2026-12-03' });
+    expect(periodBounds('THIS_YEAR', '2026-12-23')).toEqual({ from: '2026-01-01', to: '2026-12-23' });
+    expect(periodLabel('2026-12-01', '2026-12-23')).toBe('01/12/2026 – 23/12/2026');
+  });
+});

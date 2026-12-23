@@ -288,6 +288,9 @@ export const walletApi = {
     limit?: number;
     status?: string;
     technicianId?: string;
+    /** Vietnam days, YYYY-MM-DD, both included: the day it was asked for (PO 23/12/2026). */
+    from?: string;
+    to?: string;
   }): Promise<PaginatedResult<WithdrawalRequest>> {
     const res = await apiClient.get<{
       data: WithdrawalRequest[];

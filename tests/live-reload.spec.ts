@@ -4,10 +4,11 @@ import { mount } from '@vue/test-utils';
 
 // PO 23/12/2026: admin finance screens read again, quietly and once per burst, when an order of the
 // watched kinds changes, a wallet moves or the connection resyncs; nothing after they are closed.
-const { walletListeners, resyncListeners } = vi.hoisted(() => ({ walletListeners: new Set<() => void>(), resyncListeners: new Set<() => void>() }));
+const { walletListeners, resyncListeners, paymentListeners } = vi.hoisted(() => ({ walletListeners: new Set<() => void>(), resyncListeners: new Set<() => void>(), paymentListeners: new Set<() => void>() }));
 vi.mock('../src/services/live-updates', () => ({
   onWalletChange: (l: () => void) => { walletListeners.add(l); return () => walletListeners.delete(l); },
   onResync: (l: () => void) => { resyncListeners.add(l); return () => resyncListeners.delete(l); },
+  onPaymentChange: (l: () => void) => { paymentListeners.add(l); return () => paymentListeners.delete(l); },
 }));
 
 import { LIVE_RELOAD_DELAY_MS, useLiveReload } from '../src/composables/useLiveReload';
@@ -22,7 +23,7 @@ function mountWith(options: Parameters<typeof useLiveReload>[1]) {
 }
 
 describe('useLiveReload', () => {
-  beforeEach(() => { vi.useFakeTimers(); walletListeners.clear(); resyncListeners.clear(); });
+  beforeEach(() => { vi.useFakeTimers(); walletListeners.clear(); resyncListeners.clear(); paymentListeners.clear(); });
   afterEach(() => vi.useRealTimers());
 
   it('reads once for a burst of order changes of a watched kind, never for other kinds', () => {
@@ -47,6 +48,19 @@ describe('useLiveReload', () => {
     publishOrderChanges([order(['cash'])]);
     vi.advanceTimersByTime(LIVE_RELOAD_DELAY_MS);
     expect(reload).toHaveBeenCalledTimes(2);
+  });
+
+  it('follows payment attempts (pending, failed, cancelled) only when asked (PO 23/12/2026)', () => {
+    const quiet = mountWith({ wallets: true });
+    expect(paymentListeners.size).toBe(0);
+    quiet.wrapper.unmount();
+    const { reload, wrapper } = mountWith({ payments: true });
+    for (const l of [...paymentListeners]) l();
+    for (const l of [...paymentListeners]) l();
+    vi.advanceTimersByTime(LIVE_RELOAD_DELAY_MS);
+    expect(reload).toHaveBeenCalledTimes(1);
+    wrapper.unmount();
+    expect(paymentListeners.size).toBe(0);
   });
 
   it('stops listening once the screen is closed', () => {

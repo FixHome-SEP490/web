@@ -12,7 +12,11 @@ import {
   History,
   RotateCcw,
   Search,
+  Download,
 } from 'lucide-vue-next';
+import ConsolePeriodFilter, { type PeriodRange } from '../../components/console/ConsolePeriodFilter.vue';
+import { downloadCsv, readAllPages } from '../../utils/csv-export';
+import { periodLabel } from '../../utils/period-presets';
 import { toast } from 'vue-sonner';
 import {
   walletApi,
@@ -189,6 +193,43 @@ const loadWallets = async (options?: { quiet?: boolean }) => {
   }
 };
 
+const wdPeriod = ref<PeriodRange>({});
+const wdExporting = ref(false);
+
+/** Every technician withdrawal of the filters (status, period), for Excel (PO 23/12/2026). */
+async function exportWithdrawals() {
+  if (wdExporting.value) return;
+  if (wdTotal.value === 0) {
+    toast.error('Không có yêu cầu rút tiền phù hợp để xuất file.');
+    return;
+  }
+  wdExporting.value = true;
+  try {
+    const status = wdStatusFilter.value === 'ALL' ? undefined : wdStatusFilter.value;
+    const { rows, total } = await readAllPages(async (p) => {
+      const res = await walletApi.listWithdrawals({ page: p, limit: 100, status, ...wdPeriod.value });
+      return { rows: res.data, total: res.meta.total, totalPages: res.meta.totalPages || Math.ceil(res.meta.total / 100) };
+    }, 50);
+    const shown = wdPeriod.value.from || wdPeriod.value.to ? periodLabel(wdPeriod.value.from ?? '…', wdPeriod.value.to ?? '…') : 'Mọi thời gian';
+    downloadCsv(`fixhome-rut-tien-tho-${wdPeriod.value.from ?? 'all'}_${wdPeriod.value.to ?? 'all'}.csv`, [
+      ['FixHome - Yêu cầu rút tiền của kỹ thuật viên', `Kỳ: ${shown}`],
+      [],
+      ['Kỹ thuật viên', 'Số điện thoại', 'Số tiền (VNĐ)', 'Ngân hàng', 'Chủ tài khoản', 'Trạng thái', 'Yêu cầu lúc', 'Xử lý lúc', 'Mã chuyển khoản', 'Lý do'],
+      ...rows.map((w) => [
+        w.technician?.fullName ?? '', w.technician?.phoneNumber ?? '', Number(w.amount), w.bankName ?? '', w.bankAccountName ?? '',
+        formatWithdrawalStatus(w.status).label, formatDateTimeVN(w.requestedAt), w.processedAt ? formatDateTimeVN(w.processedAt) : '',
+        w.payoutBankReference ?? '', w.rejectReason ?? w.failureReason ?? '',
+      ]),
+      [`Tổng ${rows.length} yêu cầu`, '', rows.reduce((acc, w) => acc + Number(w.amount || 0), 0)],
+    ]);
+    toast.success(rows.length < total ? `Đã xuất ${rows.length} trên ${total} yêu cầu. Thu hẹp kỳ để xuất phần còn lại.` : `Đã xuất ${rows.length} yêu cầu (CSV).`);
+  } catch (reason) {
+    toast.error(extractApiErrorMessage(reason, 'Chưa xuất được file. Vui lòng thử lại.'));
+  } finally {
+    wdExporting.value = false;
+  }
+}
+
 const loadWithdrawals = async (options?: { quiet?: boolean }) => {
   const quiet = options?.quiet === true;
   if (!quiet) {
@@ -200,6 +241,7 @@ const loadWithdrawals = async (options?: { quiet?: boolean }) => {
       page: wdPage.value,
       limit: 15,
       status: wdStatusFilter.value === 'ALL' ? undefined : wdStatusFilter.value,
+      ...wdPeriod.value,
     });
     withdrawals.value = res.data;
     wdTotal.value = res.meta.total;
@@ -377,7 +419,7 @@ watch(walletEligibilityFilter, () => {
   loadWallets();
 });
 
-watch(wdStatusFilter, () => {
+watch([wdStatusFilter, wdPeriod], () => {
   wdPage.value = 1;
   loadWithdrawals();
 });
@@ -740,6 +782,17 @@ onMounted(() => {
             <option value="FAILED">Chuyển thất bại</option>
             <option value="REJECTED">Đã từ chối</option>
           </select>
+          <ConsolePeriodFilter @change="wdPeriod = $event" />
+          <button
+            type="button"
+            class="ml-auto inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-ink-200 bg-white px-3.5 text-xs font-semibold text-ink-700 shadow-2xs transition-colors hover:bg-ink-50 disabled:cursor-not-allowed disabled:opacity-60"
+            :disabled="wdExporting || wdLoading || wdError"
+            data-testid="withdrawals-export"
+            @click="exportWithdrawals"
+          >
+            <Download :size="15" aria-hidden="true" />
+            <span>{{ wdExporting ? 'Đang xuất…' : 'Xuất file' }}</span>
+          </button>
         </div>
 
         <ConsoleLoadError v-if="wdError" @retry="loadWithdrawals" />

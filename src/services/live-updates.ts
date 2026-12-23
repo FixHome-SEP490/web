@@ -36,6 +36,7 @@ const warrantyLocationListeners = new Map<string, Set<(event: WarrantyLocationEv
 const bookingListeners = new Map<string, Set<(event: BookingUpdatedEvent) => void>>();
 const resyncListeners = new Set<() => void>();
 const walletListeners = new Set<() => void>();
+const paymentListeners = new Set<() => void>();
 const listListeners = new Set<() => void>();
 
 function register<T>(map: Map<string, Set<T>>, key: string, listener: T): () => void {
@@ -80,6 +81,12 @@ export function onOrderListsChange(listener: () => void): () => void {
 export function onWalletChange(listener: () => void): () => void {
   walletListeners.add(listener);
   return () => walletListeners.delete(listener);
+}
+
+/** Staff (PO 23/12/2026): called once per burst when a payment attempt changed, even one that moved no money (pending, failed, cancelled). */
+export function onPaymentChange(listener: () => void): () => void {
+  paymentListeners.add(listener);
+  return () => paymentListeners.delete(listener);
 }
 
 /** Called when changes may have been missed (socket or server reconnected): read once. */
@@ -178,6 +185,7 @@ export function startLiveUpdates(client: QueryClient): () => void {
   const bookings = new Map<string, BookingUpdatedEvent>();
   let invitationsChanged = false;
   let walletsChanged = false;
+  let paymentsChanged = false;
   let notificationsChanged = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
 
@@ -218,8 +226,10 @@ export function startLiveUpdates(client: QueryClient): () => void {
     if (notificationsChanged) keys.push(queryKeys.notifications.all);
     if (lists) for (const listener of [...listListeners]) listener();
     if (walletsChanged) for (const listener of [...walletListeners]) listener();
+    if (paymentsChanged) for (const listener of [...paymentListeners]) listener();
     invitationsChanged = false;
     walletsChanged = false;
+    paymentsChanged = false;
     notificationsChanged = false;
     if (keys.length) void refreshActive(client, keys);
   };
@@ -256,6 +266,10 @@ export function startLiveUpdates(client: QueryClient): () => void {
     },
     onWalletUpdated() {
       walletsChanged = true;
+      schedule();
+    },
+    onPaymentUpdated() {
+      paymentsChanged = true;
       schedule();
     },
     onNotificationNew() {
