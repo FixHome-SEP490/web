@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
 import { Camera, CheckCircle2, AlertCircle, ShieldCheck, ShieldQuestion, X } from 'lucide-vue-next';
 import { FhButton, FhCard, FhSkeleton } from '../../components';
 import { userFacingError } from '../../utils/user-facing-error';
+import { useDialogFocus } from '../../composables/useDialogFocus';
 import {
   technicianVerificationApi,
   type KycDocumentType,
@@ -95,6 +96,12 @@ const actionMessage = ref<{ type: 'success' | 'error'; text: string } | null>(nu
 // falls back to a plain file picker on desktop browsers, so we drive
 // getUserMedia/MediaRecorder ourselves to guarantee the camera actually opens).
 const showCamera = ref(false);
+const cameraDialog = ref<HTMLElement | null>(null);
+const { onDialogKeydown: onCameraKeydown } = useDialogFocus(
+  cameraDialog,
+  () => showCamera.value,
+  () => { if (!recording.value) closeCamera(); },
+);
 const cameraBusy = ref(false);
 const videoEl = ref<HTMLVideoElement | null>(null);
 let mediaStream: MediaStream | null = null;
@@ -486,10 +493,12 @@ const handleSubmit = async () => {
       @keydown.esc="!recording && closeCamera()"
     >
       <div
+        ref="cameraDialog"
         role="dialog"
         aria-modal="true"
         aria-labelledby="kyc-camera-title"
         class="bg-white rounded-[var(--radius-md)] max-w-sm w-full max-h-[calc(100dvh-2rem)] overflow-y-auto p-4 shadow-xl space-y-3"
+        @keydown="onCameraKeydown"
       >
         <div class="flex items-center justify-between gap-3">
           <h3 id="kyc-camera-title" class="text-base font-bold text-ink-900">Quay video khuôn mặt</h3>

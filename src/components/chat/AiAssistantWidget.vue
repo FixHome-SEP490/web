@@ -2,7 +2,7 @@
 // src/components/chat/AiAssistantWidget.vue
 //
 // The AI assistant, as a floating panel beside the human chat.
-import { ref, computed } from 'vue';
+import { ref, computed, nextTick, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { Bot, X, RotateCcw, CalendarPlus, Minus, ChevronUp } from 'lucide-vue-next';
 import AiConversationThread from './AiConversationThread.vue';
@@ -15,6 +15,26 @@ const chatStore = useChatStore();
 const route = useRoute();
 
 const isAiMinimized = ref(false);
+const aiFocusRequest = ref(0);
+const launcherBtn = ref<HTMLButtonElement | null>(null);
+
+watch(isAiMinimized, (minimized, wasMinimized) => {
+  if (wasMinimized && !minimized && isOpen.value) {
+    aiFocusRequest.value += 1;
+  }
+});
+
+function closeAiPanel(restoreFocus = false) {
+  isOpen.value = false;
+  if (restoreFocus) {
+    void nextTick(() => launcherBtn.value?.focus({ preventScroll: true }));
+  }
+}
+
+function handleStartOver() {
+  startOver();
+  aiFocusRequest.value += 1;
+}
 
 const onMessagesPage = computed(() => /^\/(app|tech)\/messages/.test(route.path));
 
@@ -64,6 +84,7 @@ async function toggle() {
   }
   isOpen.value = nextOpen;
   if (nextOpen) {
+    aiFocusRequest.value += 1;
     await loadHoldingLines();
   }
 }
@@ -117,6 +138,7 @@ function goToVisit() {
     >
       <div
         v-if="isOpen"
+        @keydown.esc.stop="closeAiPanel(true)"
         class="fixed z-40 transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none bottom-[var(--fh-dock,0px)] right-2 left-2 sm:left-auto sm:right-22 md:right-24 sm:bottom-0 w-auto sm:w-[380px] md:w-[400px] bg-white rounded-2xl sm:rounded-b-none sm:rounded-t-2xl ring-1 ring-ink-900/[0.08] shadow-(--shadow-e3) flex flex-col overflow-hidden"
         :class="[
           isAiMinimized
@@ -154,7 +176,7 @@ function goToVisit() {
               :disabled="turnCount === 0 && !isThinking"
               title="Bắt đầu phiên mới"
               aria-label="Bắt đầu phiên mới"
-              @click.stop="startOver"
+              @click.stop="handleStartOver"
             >
               <RotateCcw :size="15" />
             </button>
@@ -190,7 +212,7 @@ function goToVisit() {
           leave-to-class="opacity-0 -translate-y-2"
         >
           <div v-show="!isAiMinimized" class="flex-1 min-h-0 flex flex-col">
-            <AiConversationThread :conversation="conversation" class="flex-1 min-h-0">
+            <AiConversationThread :conversation="conversation" :focus-request="aiFocusRequest" class="flex-1 min-h-0">
               <!-- Pinned booking. Stays put; replaced when the assistant changes it. -->
               <template #pinned>
                 <transition
@@ -263,6 +285,7 @@ function goToVisit() {
       :class="stackedAboveChat ? 'bottom-[calc(var(--fh-dock,1.25rem)_+_3.25rem)] sm:bottom-[calc(var(--fh-dock,1.25rem)_+_3.75rem)]' : 'bottom-[var(--fh-dock,1.25rem)]'"
     >
       <button
+        ref="launcherBtn"
         type="button"
         class="w-11 h-11 sm:w-12 sm:h-12 rounded-full flex items-center justify-center transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none hover:scale-105 active:scale-95 cursor-pointer shadow-(--shadow-e2) hover:shadow-(--shadow-e3)"
         :class="[

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { nextTick, onMounted, ref } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
 import { useAuthStore } from '../../stores/auth';
 import { Eye, EyeOff } from 'lucide-vue-next';
@@ -16,6 +16,7 @@ const authStore = useAuthStore();
 
 const identifier = ref('');
 const password = ref('');
+const identifierInput = ref<HTMLInputElement | null>(null);
 const showPassword = ref(false);
 const errorMessage = ref('');
 // SEP-184: the server asks the web for a captcha after 3 wrong passwords from this address.
@@ -66,6 +67,12 @@ const handleGoogleCredential = async (idToken: string) => {
 
 const isCooldown = ref(false);
 
+onMounted(() => {
+  void nextTick(() => {
+    identifierInput.value?.focus({ preventScroll: true });
+  });
+});
+
 const handleLogin = async () => {
   if (isCooldown.value || authStore.loading) return;
   if (!identifier.value || !password.value) {
@@ -115,12 +122,15 @@ const handleLogin = async () => {
     <form class="space-y-5" @submit.prevent="handleLogin">
       <!-- Identifier Input -->
       <div class="space-y-1.5">
-        <label class="block text-[13px] font-bold text-slate-700">
+        <label for="login-identifier" class="block text-[13px] font-bold text-slate-700">
           Email hoặc Số điện thoại <span class="text-red-500">*</span>
         </label>
         <input
+          id="login-identifier"
+          ref="identifierInput"
           v-model="identifier"
           type="text"
+          autocomplete="username"
           required
           placeholder="Nhập email hoặc SĐT"
           class="w-full h-12 px-4 text-sm bg-slate-50/50 border border-slate-200 rounded-xl text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500 transition-all duration-200"
@@ -130,7 +140,7 @@ const handleLogin = async () => {
       <!-- Password Input -->
       <div class="space-y-1.5">
         <div class="flex items-center justify-between">
-          <label class="block text-[13px] font-bold text-slate-700">
+          <label for="login-password" class="block text-[13px] font-bold text-slate-700">
             Mật khẩu <span class="text-red-500">*</span>
           </label>
           <router-link
@@ -142,8 +152,10 @@ const handleLogin = async () => {
         </div>
         <div class="relative">
           <input
+            id="login-password"
             v-model="password"
             :type="showPassword ? 'text' : 'password'"
+            autocomplete="current-password"
             required
             placeholder="Nhập mật khẩu"
             class="w-full h-12 pl-4 pr-11 text-sm bg-slate-50/50 border border-slate-200 rounded-xl text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500 transition-all duration-200"

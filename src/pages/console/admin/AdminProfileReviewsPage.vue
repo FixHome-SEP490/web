@@ -45,6 +45,7 @@ import {
 import ProfileSkillGroups from '../../../components/console/ProfileSkillGroups.vue';
 import StaffSupplementalEvidencePanel from '../../../components/console/StaffSupplementalEvidencePanel.vue';
 import { useCanDecideReview } from '../../../composables/useCanDecideReview';
+import { useDialogFocus } from '../../../composables/useDialogFocus';
 import { useAuthStore } from '../../../stores/auth';
 import { useQueryChoice } from '../../../composables/useQueryState';
 import { getHttpStatus, type StaffKycRequestScope } from '../../../api/client';
@@ -408,6 +409,12 @@ const copyToClipboard = async (text: string, label: string) => {
 
 // ---- Chi tiết hồ sơ & Sửa lỗi Loading riêng theo từng dòng ----
 const detail = ref<ProfileReviewDetail | null>(null);
+const profileReviewDialog = ref<HTMLElement | null>(null);
+const { onDialogKeydown: onProfileReviewKeydown } = useDialogFocus(
+  profileReviewDialog,
+  () => !!detail.value,
+  () => { closeDetail(); },
+);
 const verificationRecord = ref<TechnicianVerification | null>(null);
 const loadingProfileId = ref<string | null>(null);
 let latestDetailRequestId = 0;
@@ -1336,12 +1343,13 @@ const confirmReject = async () => {
       <Transition name="fh-drawer">
         <div
           v-if="detail"
+          ref="profileReviewDialog"
           class="fixed inset-0 z-50 flex justify-end bg-ink-950/45"
           role="dialog"
           aria-modal="true"
           aria-labelledby="profile-review-title"
           @click.self="closeDetail"
-          @keydown.esc="closeDetail"
+          @keydown="onProfileReviewKeydown"
         >
           <section class="fh-drawer-panel relative flex h-full w-full max-w-2xl flex-col overflow-hidden border-l border-ink-200 bg-white shadow-(--shadow-e3)">
             <header class="flex shrink-0 items-start justify-between gap-3 border-b border-ink-200 bg-ink-25/60 px-6 py-4">

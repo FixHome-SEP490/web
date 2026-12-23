@@ -3,7 +3,7 @@
 // history of top-ups, invoice payments, refunds and withdrawals. Since PO
 // 14/10/2026 the balance can also be withdrawn to the customer's bank account
 // after a one-time identity check (CustomerWithdrawPanel).
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { AlertCircle, ArrowDownLeft, ArrowUpRight, RefreshCw } from 'lucide-vue-next';
 import { FhButton, FhMoney, FhPagination, FhSkeleton } from '../../components';
@@ -75,8 +75,27 @@ const paymentStatusMessage = computed(() => {
 });
 
 const amountText = ref('');
+const topUpAmountInput = ref<HTMLInputElement | null>(null);
 const topUpError = ref('');
 const redirecting = ref(false);
+let focusTopUpOnEnter = false;
+
+const canAutoFocus = () =>
+  typeof window !== 'undefined'
+  && typeof window.matchMedia === 'function'
+  && window.matchMedia('(pointer: fine)').matches;
+
+watch(action, (next, prev) => {
+  if (next === 'topup' && prev === 'withdraw' && canAutoFocus()) {
+    focusTopUpOnEnter = true;
+  }
+});
+
+function onActionPanelEntered() {
+  if (!focusTopUpOnEnter || action.value !== 'topup') return;
+  focusTopUpOnEnter = false;
+  topUpAmountInput.value?.focus({ preventScroll: true });
+}
 
 // A VNPay return query is editable and does not prove this payment's outcome.
 const hasPaymentReturn = computed(() => {
@@ -194,7 +213,7 @@ async function topUp() {
         </div>
       </div>
 
-      <Transition name="fh-fade-slide" mode="out-in">
+      <Transition name="fh-fade-slide" mode="out-in" @after-enter="onActionPanelEntered">
         <div v-if="action === 'withdraw'" key="withdraw" class="p-5 border-t border-ink-100">
           <CustomerWithdrawPanel />
         </div>
@@ -232,6 +251,7 @@ async function topUp() {
             <div class="flex flex-col sm:flex-row gap-3">
               <div class="relative flex-1 min-w-0">
                 <input
+                  ref="topUpAmountInput"
                   v-model="amountText"
                   type="number"
                   inputmode="numeric"

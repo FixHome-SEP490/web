@@ -17,7 +17,15 @@ const props = defineProps<{
 
 const auth = useAuthStore();
 const expanded = ref(false);
+const focusComposer = ref(0);
 const regionId = `party-support-chat-${useId()}`;
+
+function toggleExpanded() {
+  expanded.value = !expanded.value;
+  if (expanded.value) {
+    focusComposer.value += 1;
+  }
+}
 
 const thread = useSupportChatThread({
   caseId: computed(() => props.caseId),
@@ -45,7 +53,7 @@ const unread = computed(() => thread.state.value?.unreadCount ?? 0);
       :aria-expanded="expanded"
       :aria-controls="regionId"
       data-testid="party-support-chat-toggle"
-      @click="expanded = !expanded"
+      @click="toggleExpanded"
     >
       <span class="inline-flex items-center gap-1.5">
         <MessageSquare :size="16" aria-hidden="true" />
@@ -57,7 +65,7 @@ const unread = computed(() => thread.state.value?.unreadCount ?? 0);
       <ChevronDown :size="16" aria-hidden="true" class="transition-transform motion-reduce:transition-none" :class="expanded ? 'rotate-180' : ''" />
     </button>
     <div v-if="expanded" :id="regionId" class="pt-1">
-      <SupportChatThread :thread="thread" side="party" placeholder="Nhắn cho FixHome…" />
+      <SupportChatThread :thread="thread" side="party" placeholder="Nhắn cho FixHome…" :focus-request="focusComposer" />
     </div>
   </div>
 </template>

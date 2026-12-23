@@ -22,11 +22,11 @@ const initial = computed(() => props.name?.trim().charAt(0).toUpperCase() || 'U'
 <template>
   <span class="relative inline-flex shrink-0 items-center justify-center">
     <span
-      class="flex items-center justify-center overflow-hidden rounded-full bg-brand-50 font-semibold text-brand-700 transition-[box-shadow,border-color] duration-150"
+      class="flex items-center justify-center overflow-hidden rounded-full bg-brand-50 font-semibold text-brand-700 transition-[box-shadow] duration-150"
       :class="[
         size === 'sm' ? 'h-8 w-8 text-xs' : 'h-9 w-9 text-sm',
         open
-          ? 'ring-2 ring-brand-500/30 border border-brand-500'
+          ? 'ring-2 ring-brand-500/60'
           : 'ring-1 ring-brand-200/80 group-hover:ring-brand-300',
       ]"
     >

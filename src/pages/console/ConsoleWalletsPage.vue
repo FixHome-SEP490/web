@@ -43,6 +43,7 @@ import { extractApiErrorMessage } from '../../utils/input-validation';
 import { consoleCustomerWithdrawalsApi } from '../../api/console-customer-withdrawals.api';
 import { useCacheUpdates, useCachedQuery } from '../../composables/useCachedQuery';
 import { useQueryChoice } from '../../composables/useQueryState';
+import { useDialogFocus } from '../../composables/useDialogFocus';
 import { queryKeys } from '../../lib/query-keys';
 
 const authStore = useAuthStore();
@@ -121,6 +122,12 @@ const payoutTabs = computed(() => [
 
 // Admin Adjust Modal
 const showAdjustModal = ref(false);
+const adjustDialog = ref<HTMLElement | null>(null);
+const { onDialogKeydown: onAdjustKeydown } = useDialogFocus(
+  adjustDialog,
+  () => showAdjustModal.value,
+  () => { showAdjustModal.value = false; },
+);
 const selectedWalletForAdjust = ref<WalletListItem | null>(null);
 const adjustType = ref<'CREDIT' | 'DEBIT'>('CREDIT');
 const adjustAmount = ref<number>(100000);
@@ -1002,12 +1009,13 @@ onMounted(() => {
     <Transition name="fh-modal">
       <div
         v-if="showAdjustModal && selectedWalletForAdjust"
+        ref="adjustDialog"
         class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-ink-950/50 backdrop-blur-xs"
         role="dialog"
         aria-modal="true"
         aria-labelledby="adjust-title"
         @click.self="showAdjustModal = false"
-        @keydown.esc="showAdjustModal = false"
+        @keydown="onAdjustKeydown"
       >
         <div class="fh-modal-panel bg-white rounded-2xl border border-ink-100 max-w-md w-full p-6 shadow-2xl space-y-5">
           <div class="flex items-center justify-between border-b border-ink-100 pb-3">
@@ -1063,6 +1071,7 @@ onMounted(() => {
               <span>Số tiền (₫)</span>
               <input
                 v-model.number="adjustAmount"
+                data-autofocus
                 type="number"
                 min="1"
                 max="100000000"
