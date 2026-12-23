@@ -52,9 +52,11 @@ const changing = ref(false);
 const submitting = ref(false);
 const error = ref('');
 const proofEvidences = ref<WarrantyEvidenceItem[]>([]);
+// F04: "no photo sent" and "photos did not load" are told apart; a failed read can be tried again.
+const proofEvidenceState = ref<'idle' | 'loading' | 'ok' | 'error'>('idle');
 const modalProof = computed(() => props.claim?.visit?.proof ?? null);
-const modalBeforePhotos = computed(() => proofEvidences.value.filter((e) => e.type === 'before'));
-const modalAfterPhotos = computed(() => proofEvidences.value.filter((e) => e.type === 'after'));
+const modalBeforePhotos = computed(() => proofEvidences.value.filter((e) => e.type === 'before').map((e) => e.url));
+const modalAfterPhotos = computed(() => proofEvidences.value.filter((e) => e.type === 'after').map((e) => e.url));
 
 const open = computed(() => !!props.claim && !!props.mode);
 const proposal = computed(() => props.claim?.visit?.proposedResult ?? null);
@@ -115,6 +117,7 @@ function clearDrafts() {
   submitting.value = false;
   error.value = '';
   proofEvidences.value = [];
+  proofEvidenceState.value = 'idle';
 }
 
 watch(effectiveScopeKey, () => {
@@ -139,21 +142,32 @@ watch(effectiveScopeKey, () => {
   outcome.value = !finalNotCovered.value && (props.claim.awaitingPrompt === 'completion' || props.claim.status === 'in_progress') ? 'resolved' : 'rejected';
   result.value = proposal.value ?? 'covered_workmanship';
   reasonCode.value = (props.claim.visit?.notCoveredReasonCode as NotCoveredReason) || 'other_component';
-  if (props.claim.visit?.proof?.proofRequired && typeof warrantyManagerApi.listEvidence === 'function'
-    && props.readScope.canRead && props.readScope.accessToken) {
-    const id = props.claim.id;
-    const token = props.readScope.accessToken;
-    const session = props.readScope.sessionKey;
-    const controller = new AbortController();
-    evidenceController = controller;
-    warrantyManagerApi.listEvidence(id, { accessToken: token, signal: controller.signal }).then((rows) => {
-      if (!controller.signal.aborted && generation === modalGeneration && props.readScope?.active && props.readScope.sessionKey === session && props.claim?.id === id && open.value) proofEvidences.value = rows;
-    }).catch((reason) => {
-      if (controller.signal.aborted || generation !== modalGeneration || props.claim?.id !== id || props.readScope?.sessionKey !== session) return;
-      if ([401, 403].includes(getHttpStatus(reason) ?? 0)) emit('close');
-    });
-  }
+  loadEvidence(generation);
 }, { immediate: true, flush: 'sync' });
+
+function loadEvidence(generation: number) {
+  if (!props.claim?.visit?.proof?.proofRequired || typeof warrantyManagerApi.listEvidence !== 'function'
+    || !props.readScope?.canRead || !props.readScope.accessToken) return;
+  const id = props.claim.id;
+  const token = props.readScope.accessToken;
+  const session = props.readScope.sessionKey;
+  evidenceController?.abort();
+  const controller = new AbortController();
+  evidenceController = controller;
+  proofEvidenceState.value = 'loading';
+  warrantyManagerApi.listEvidence(id, { accessToken: token, signal: controller.signal }).then((rows) => {
+    if (!controller.signal.aborted && generation === modalGeneration && props.readScope?.active && props.readScope.sessionKey === session && props.claim?.id === id && open.value) {
+      proofEvidences.value = rows;
+      proofEvidenceState.value = 'ok';
+    }
+  }).catch((reason) => {
+    if (controller.signal.aborted || generation !== modalGeneration || props.claim?.id !== id || props.readScope?.sessionKey !== session) return;
+    if ([401, 403].includes(getHttpStatus(reason) ?? 0)) emit('close');
+    else proofEvidenceState.value = 'error';
+  });
+}
+
+const retryEvidence = () => loadEvidence(modalGeneration);
 
 onUnmounted(() => { modalGeneration++; evidenceController?.abort(); mutationController?.abort(); clearDrafts(); });
 
@@ -290,11 +304,7 @@ async function submit() {
                 Lý do: {{ notCoveredReasonLabels[claim.visit.notCoveredReasonCode as NotCoveredReason] || 'Khác' }}
               </p>
               <p class="whitespace-pre-line text-ink-700">{{ claim.visit.findings }}</p>
-              <div v-if="claim.visit.evidenceRefs?.length" class="flex flex-wrap gap-2">
-                <a v-for="url in claim.visit.evidenceRefs" :key="url" :href="url" target="_blank" rel="noopener noreferrer">
-                  <img :src="url" alt="Bằng chứng của kỹ thuật viên" class="w-14 h-14 object-cover rounded-[var(--radius-sm)] border border-ink-200" />
-                </a>
-              </div>
+              <WarrantyPhotoStrip :urls="claim.visit.evidenceRefs" label="Bằng chứng của kỹ thuật viên" />
               <div v-if="modalProof?.proofRequired" class="pt-2 border-t border-ink-200/70 space-y-1.5" data-testid="modal-warranty-proof">
                 <p class="font-semibold text-ink-800">Minh chứng hiện trường</p>
                 <p class="text-ink-600">
@@ -302,22 +312,21 @@ async function submit() {
                   <template v-else>Chưa xác nhận GPS</template>
                   · Khuôn mặt: {{ modalProof.faceClearedAt ? 'Đã xác minh' : modalProof.faceStatus === 'pending' ? 'Chờ duyệt' : 'Chưa xong' }}
                 </p>
-                <div v-if="modalBeforePhotos.length" class="space-y-1">
-                  <span class="text-[11px] font-medium text-ink-500">Ảnh trước kiểm tra</span>
-                  <div class="flex flex-wrap gap-2">
-                    <a v-for="item in modalBeforePhotos" :key="item.id" :href="item.url" target="_blank" rel="noopener noreferrer">
-                      <img :src="item.url" alt="Ảnh hiện trường trước kiểm tra" class="w-14 h-14 object-cover rounded-[var(--radius-sm)] border border-ink-200" />
-                    </a>
-                  </div>
+                <p v-if="proofEvidenceState === 'loading'" class="text-ink-500" data-testid="modal-proof-loading">Đang tải ảnh minh chứng…</p>
+                <div v-else-if="proofEvidenceState === 'error'" class="flex flex-wrap items-center gap-x-2 text-danger-800" role="alert" data-testid="modal-proof-error">
+                  <span>Chưa tải được ảnh minh chứng.</span>
+                  <button type="button" class="min-h-11 cursor-pointer font-semibold text-brand-700 hover:underline" @click="retryEvidence">Thử lại</button>
                 </div>
-                <div v-if="modalAfterPhotos.length" class="space-y-1">
-                  <span class="text-[11px] font-medium text-ink-500">Ảnh sau bảo hành</span>
-                  <div class="flex flex-wrap gap-2">
-                    <a v-for="item in modalAfterPhotos" :key="item.id" :href="item.url" target="_blank" rel="noopener noreferrer">
-                      <img :src="item.url" alt="Ảnh sau bảo hành" class="w-14 h-14 object-cover rounded-[var(--radius-sm)] border border-ink-200" />
-                    </a>
+                <template v-else-if="proofEvidenceState === 'ok'">
+                  <div class="space-y-1">
+                    <span class="text-[11px] font-medium text-ink-500">Ảnh trước kiểm tra</span>
+                    <WarrantyPhotoStrip :urls="modalBeforePhotos" label="Ảnh hiện trường trước kiểm tra" empty-text="Chưa có ảnh trước kiểm tra." />
                   </div>
-                </div>
+                  <div class="space-y-1">
+                    <span class="text-[11px] font-medium text-ink-500">Ảnh sau bảo hành</span>
+                    <WarrantyPhotoStrip :urls="modalAfterPhotos" label="Ảnh sau bảo hành" empty-text="Chưa có ảnh sau bảo hành." />
+                  </div>
+                </template>
               </div>
             </div>
             <div v-if="!changing" class="flex items-center justify-between gap-3 p-3 rounded-[var(--radius-sm)] border border-ink-200 text-xs">
@@ -415,6 +424,7 @@ async function submit() {
                 <option value="" disabled>{{ loadingTechnicians ? 'Đang tải…' : technicians.length ? 'Chọn kỹ thuật viên' : 'Chưa có kỹ thuật viên phù hợp' }}</option>
                 <option v-for="tech in technicians" :key="tech.id" :value="tech.id">{{ tech.fullName }}</option>
               </select>
+              <p v-if="technicians.length >= 200" class="text-xs text-warning-700" data-testid="warranty-assign-capped">Danh sách chỉ hiện 200 kỹ thuật viên đầu tiên theo tên. Người cần tìm có thể chưa có trong danh sách.</p>
               <p class="text-xs text-ink-500">
                 Chỉ hiện kỹ thuật viên đã xác minh, đang nhận việc, có kỹ năng của dịch vụ và đủ số dư ví tối thiểu. Khách sẽ chọn lại buổi hẹn theo lịch của kỹ thuật viên mới.
               </p>

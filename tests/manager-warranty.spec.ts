@@ -166,6 +166,39 @@ describe('WarrantyDecisionModal', () => {
     wrapper.unmount();
   });
 
+  describe('F04: field proof photos', () => {
+    const proof = { proofRequired: true, enRouteAt: null, departAvailableAt: null, arrivalVerifiedAt: null, arrivalResult: null, distanceMeters: null, faceStatus: null, faceSimilarity: null, faceClearedAt: null, beforeCount: 0, afterCount: 0, completeDistanceMeters: null };
+    const withProof = () => claim({ visit: { ...claim().visit!, proof } });
+
+    it('says a failed read apart from no photo, and reads again on "Thử lại"', async () => {
+      apiClientMock.get.mockRejectedValueOnce(Object.assign(new Error('down'), { response: { status: 500 } }));
+      const wrapper = mountModal('approve', withProof());
+      await flushPromises();
+      const failed = wrapper.get('[data-testid="modal-proof-error"]');
+      expect(failed.text()).toContain('Chưa tải được ảnh minh chứng');
+      expect(wrapper.text()).not.toContain('Chưa có ảnh trước kiểm tra');
+      apiClientMock.get.mockResolvedValueOnce({ data: { data: [{ id: 'p1', type: 'before', url: 'https://cdn.test/before.jpg', capturedAt: '', note: null }] } });
+      await failed.get('button').trigger('click');
+      await flushPromises();
+      expect(apiClientMock.get).toHaveBeenCalledTimes(2);
+      expect(wrapper.find('[data-testid="modal-proof-error"]').exists()).toBe(false);
+      expect(wrapper.find('img[src="https://cdn.test/before.jpg"]').exists()).toBe(true);
+      expect(wrapper.text()).toContain('Chưa có ảnh sau bảo hành.');
+      wrapper.unmount();
+    });
+
+    it('says the technician sent no photo when the read answers an empty list', async () => {
+      apiClientMock.get.mockResolvedValueOnce({ data: { data: [] } });
+      const wrapper = mountModal('approve', withProof());
+      expect(wrapper.find('[data-testid="modal-proof-loading"]').exists()).toBe(true);
+      await flushPromises();
+      expect(wrapper.text()).toContain('Chưa có ảnh trước kiểm tra.');
+      expect(wrapper.text()).toContain('Chưa có ảnh sau bảo hành.');
+      expect(wrapper.find('[data-testid="modal-proof-error"]').exists()).toBe(false);
+      wrapper.unmount();
+    });
+  });
+
   it('aborts late proof for a replaced claim and never renders the old claim evidence', async () => {
     let finishProof!: (value: unknown) => void;
     apiClientMock.get.mockImplementationOnce((_url, config) => new Promise((resolve) => {

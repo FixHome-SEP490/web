@@ -367,4 +367,47 @@ describe('service manager warranty claim page', () => {
     expect(items.map((li) => li.text())).toEqual(['Gửi yêu cầu', 'Duyệt kết luận', 'Không bảo hành']);
     expect(items.every((li) => li.attributes('aria-current') !== 'step')).toBe(true);
   });
+
+  describe('F04: field proof photos on the page', () => {
+    const proofClaim = () => claim({
+      visit: {
+        id: 'v1', status: 'inspected', scheduledAt: null, checkedInAt: null, proposedResult: 'covered_part', notCoveredReasonCode: null,
+        findings: 'Bo mạch cháy', evidenceRefs: null, reServiceNotes: null, reServiceEvidenceRefs: null, completedAt: null,
+        proof: { proofRequired: true, enRouteAt: null, departAvailableAt: null, arrivalVerifiedAt: null, arrivalResult: null, distanceMeters: null, faceStatus: null, faceClearedAt: null, beforeCount: 0, afterCount: 0, completeDistanceMeters: null },
+      },
+    });
+    const mountWithEvidence = async (evidence: () => Promise<unknown>) => {
+      apiClientMock.get.mockImplementation(async (url: string) => {
+        if (url === '/service-manager/warranty-claims/claim-1') return { data: { data: proofClaim() } };
+        if (url === '/service-manager/warranty-claims/claim-1/evidence') return evidence();
+        return { data: { data: [] } };
+      });
+      setActivePinia(createPinia());
+      useAuthStore().setAuth('token', { id: 'u1', fullName: 'Quản lý', email: 'sm@test.vn', role: 'service_manager', permissions: ['support:read_all', 'support:resolve', 'order:read_related'] } as never);
+      const wrapper = mount(ConsoleWarrantyDetailPage, { global: { stubs } });
+      await flushPromises();
+      return wrapper;
+    };
+
+    it('says the technician sent no photo when the list is empty', async () => {
+      const wrapper = await mountWithEvidence(async () => ({ data: { data: [] } }));
+      expect(wrapper.get('[data-testid="warranty-proof-empty"]').text()).toContain('chưa gửi ảnh minh chứng');
+      expect(wrapper.find('[data-testid="warranty-proof-error"]').exists()).toBe(false);
+    });
+
+    it('says the photos did not load, apart from no photo, and reads again on "Thử lại"', async () => {
+      let fail = true;
+      const wrapper = await mountWithEvidence(async () => {
+        if (fail) throw Object.assign(new Error('down'), { response: { status: 500 } });
+        return { data: { data: [{ id: 'e1', type: 'after', url: 'https://signed.test/after.jpg', capturedAt: '', note: null }] } };
+      });
+      const failed = wrapper.get('[data-testid="warranty-proof-error"]');
+      expect(wrapper.find('[data-testid="warranty-proof-empty"]').exists()).toBe(false);
+      fail = false;
+      await failed.get('button').trigger('click');
+      await flushPromises();
+      expect(wrapper.find('[data-testid="warranty-proof-error"]').exists()).toBe(false);
+      expect(wrapper.get('[data-testid="warranty-proof-card"]').find('img[src="https://signed.test/after.jpg"]').exists()).toBe(true);
+    });
+  });
 });
