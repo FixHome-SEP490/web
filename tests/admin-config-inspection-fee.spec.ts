@@ -58,6 +58,32 @@ describe('admin inspection fee settings', () => {
     expect(supportRow?.text()).toContain('Chưa có');
   });
 
+  it('shows Vietnamese wording for a setting whose stored description is in English', async () => {
+    mocks.getConfigs.mockResolvedValue([
+      { ...config('warranty.customer_slot_expire_days', '7', 'int'), description: 'Days a customer has to pick a new warranty session before the claim closes itself' },
+    ]);
+    const w = await mountPage();
+    expect(w.text()).toContain('Số ngày khách được chọn lại buổi bảo hành');
+    expect(w.text()).not.toContain('Days a customer');
+  });
+
+  it('reads basis points as a percentage and lists the reputation settings in force, not the old strike keys', async () => {
+    mocks.getConfigs.mockResolvedValue([
+      config('parts.warranty_ops_fee_bps', '150', 'int'),
+      config('commission.rate_bps', '1000', 'int'),
+      config('reputation.violation_points', '10', 'int'),
+      config('reputation.reset_months', '2', 'int'),
+      { ...config('strike.customer.threshold', '2', 'int'), effectStatus: 'STALE_REVIEW' },
+    ]);
+    const w = await mountPage();
+    const text = w.text();
+    expect(text).toContain('150 (1,5%)');
+    expect(text).toContain('1.000 (10%)');
+    expect(text).toContain('Số điểm uy tín bị trừ mỗi lần huỷ đơn');
+    expect(text).toContain('Điểm uy tín về lại 100');
+    expect(text).not.toContain('Số lần vi phạm của khách trước khi bị tạm khoá');
+  });
+
   it('offers Bật/Tắt for the switch', async () => {
     const w = await mountPage();
     const edit = w.findAll('button').filter(button => button.text().includes('Sửa'));
