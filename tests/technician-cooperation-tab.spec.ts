@@ -41,13 +41,21 @@ const detail = (over: Record<string, unknown> = {}, requests: unknown[] = [reque
   ...over,
 });
 const listMeta = { total: 1, page: 1, limit: 20, totalPages: 1 };
+const HOLD = '00000000-0000-4000-8000-0000000000b1';
+const hold = {
+  id: HOLD, ledger: 'SANDBOX', state: 'HELD', amountVnd: 300000, heldAt: '2026-12-21T02:00:00.000Z', releasedAt: null,
+  pendingReason: 'ACTIVE_WARRANTIES', lastCheckedAt: '2026-12-22T02:00:00.000Z', reviewRequired: false, reviewReason: null, episodeIds: [EPISODE],
+};
+/** A reserve row the server sent without its state and amount (WS0: must not read as NONE / 0đ). */
+const unknownReserve = { live: false, quoteStatus: 'QUOTED', heldAt: null, releasedAt: null, holdId: HOLD };
+const episodeWith = (reserve: unknown) => ({ ...detail().episodes[0], reserve });
 
 function signIn(role: UserRole, permissions: string[]) {
   useAuthStore().setAuth('token-x', { id: 'staff-1', email: 'staff@example.test', fullName: 'Nhân viên', role, status: 'active', permissions });
 }
-function routeGets(detailBody: () => unknown = () => detail()) {
+function routeGets(detailBody: () => unknown = () => detail(), rowBody: () => unknown = () => listRow()) {
   apiClientMock.get.mockImplementation((url: string) => {
-    if (url === '/service-manager/technician-cooperation') return Promise.resolve(envelope([listRow()], listMeta));
+    if (url === '/service-manager/technician-cooperation') return Promise.resolve(envelope([rowBody()], listMeta));
     if (url === `/service-manager/technician-cooperation/${TECH}`) return Promise.resolve(envelope(detailBody()));
     return Promise.reject(new Error(`unexpected ${url}`));
   });
@@ -87,6 +95,21 @@ describe('technicianCooperationApi', () => {
     apiClientMock.get.mockResolvedValueOnce(envelope(detail({ currentObligations: { activeOrders: 0 } })));
     expect((await technicianCooperationApi.detail(TECH)).currentObligations).toBeNull();
   });
+
+  it('L06: a reserve without state or amount is unknown (null), never NONE or 0; holds, holdId and sandbox are read', async () => {
+    apiClientMock.get.mockResolvedValueOnce(envelope(detail({ episodes: [episodeWith(unknownReserve)], securityHolds: [hold, { id: 'bad' }] })));
+    const read = await technicianCooperationApi.detail(TECH);
+    expect(read.episodes[0].reserve).toEqual({ state: null, amountVnd: null, live: false, quoteStatus: 'QUOTED', heldAt: null,
+      releasedAt: null, holdId: HOLD, sandbox: true });
+    expect(read.securityHolds).toEqual([hold]);
+  });
+
+  it('L06: an older reserve without holdId/sandbox reads as no hold and sandbox unknown; an older server without holds as none', async () => {
+    apiClientMock.get.mockResolvedValueOnce(envelope(detail()));
+    const read = await technicianCooperationApi.detail(TECH);
+    expect(read.episodes[0].reserve).toMatchObject({ state: 'NONE', amountVnd: 0, holdId: null, sandbox: null });
+    expect(read.securityHolds).toEqual([]);
+  });
 });
 
 describe('TechnicianCooperationTab', () => {
@@ -122,6 +145,60 @@ describe('TechnicianCooperationTab', () => {
     expect(drawer.querySelector('[data-testid="cooperation-internal-note"]')!.textContent).toContain('Đã gọi xác nhận lúc 9h.');
     expect(drawer.querySelector('[data-testid="cooperation-reserve"]')!.textContent).toBe('Chưa áp dụng');
     expect(drawer.querySelectorAll('[data-testid^="cooperation-decide-"]')).toHaveLength(3);
+    wrapper.unmount();
+  });
+
+  it('L06: a reserve without state or amount says "Chưa có dữ liệu", never "Chưa áp dụng" or 0đ', async () => {
+    signIn(UserRole.SERVICE_MANAGER, ['technician_cooperation:read']);
+    const shown: string[] = [];
+    for (const reserve of [unknownReserve, { ...unknownReserve, state: 'NONE' }, { ...unknownReserve, amountVnd: 300000 }]) {
+      routeGets(() => detail({ episodes: [episodeWith(reserve)] }));
+      const wrapper = await mountTab();
+      await openDrawer(wrapper);
+      shown.push(document.body.querySelector('[data-testid="cooperation-reserve"]')!.textContent ?? '');
+      wrapper.unmount();
+      document.body.innerHTML = '';
+    }
+    expect(shown).toEqual(['Chưa có dữ liệu', 'Chưa có dữ liệu', 'Chưa có dữ liệu']);
+  });
+
+  it('L06: a reserve state this build does not know reads "Chưa có dữ liệu" in the drawer, never "Chưa áp dụng · 300.000đ"', async () => {
+    signIn(UserRole.SERVICE_MANAGER, ['technician_cooperation:read']);
+    routeGets(() => detail({ episodes: [episodeWith({ ...unknownReserve, state: 'DEDUCTED', amountVnd: 300000 })] }));
+    const wrapper = await mountTab();
+    await openDrawer(wrapper);
+    expect(document.body.querySelector('[data-testid="cooperation-reserve"]')!.textContent).toBe('Chưa có dữ liệu');
+    wrapper.unmount();
+  });
+
+  it('L06: the list reserve column: unknown state or half a row is "Chưa có dữ liệu"; no reserve row is "Chưa áp dụng"', async () => {
+    signIn(UserRole.SERVICE_MANAGER, ['technician_cooperation:read']);
+    const shown: string[] = [];
+    for (const over of [
+      { reserveState: 'DEDUCTED', reserveAmountVnd: 300000 },
+      { reserveState: 'NONE', reserveAmountVnd: null },
+      { reserveState: null, reserveAmountVnd: 300000 },
+      { reserveState: null, reserveAmountVnd: null },
+      { reserveState: 'NONE', reserveAmountVnd: 300000 },
+      { reserveState: 'HELD', reserveAmountVnd: null },
+    ]) {
+      routeGets(undefined, () => listRow(over));
+      const wrapper = await mountTab();
+      // The last cell of the row is the reserve column.
+      const cells = wrapper.get(`[data-testid="cooperation-row-${TECH}"]`).findAll('td');
+      shown.push(cells[cells.length - 1].text());
+      wrapper.unmount();
+      document.body.innerHTML = '';
+    }
+    expect(shown).toEqual(['Chưa có dữ liệu', 'Chưa có dữ liệu', 'Chưa có dữ liệu', 'Chưa áp dụng', 'Chưa áp dụng · 300.000đ', 'Đang giữ']);
+  });
+
+  it('L06: a known reserve state keeps its label even when the amount is missing', async () => {
+    signIn(UserRole.SERVICE_MANAGER, ['technician_cooperation:read']);
+    routeGets(() => detail({ episodes: [episodeWith({ ...unknownReserve, state: 'HELD' })] }));
+    const wrapper = await mountTab();
+    await openDrawer(wrapper);
+    expect(document.body.querySelector('[data-testid="cooperation-reserve"]')!.textContent).toBe('Đang giữ');
     wrapper.unmount();
   });
 

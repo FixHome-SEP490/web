@@ -70,9 +70,15 @@ describe('BUG #41 — empty candidates explains actual server evidence', () => {
     expect(getBooking).toHaveBeenCalledWith('booking-test');
     expect(push).toHaveBeenCalledWith({ name: 'new-booking', query: { serviceId: 'service-ac', desc: 'Máy lạnh không mát' } });
     push.mockReset();
+    // L01 one-shot guard: the page already left, a second exit from it is ignored.
     await wrapper.findAll('button').find((button) => button.text() === 'Xem yêu cầu')!.trigger('click');
-    expect(push).toHaveBeenCalledWith({ name: 'booking-detail', params: { id: 'booking-test' } });
+    expect(push).not.toHaveBeenCalled();
     wrapper.unmount();
+    const fresh = mount(BookingCandidatesPage);
+    await flushPromises();
+    await fresh.findAll('button').find((button) => button.text() === 'Xem yêu cầu')!.trigger('click');
+    expect(push).toHaveBeenCalledWith({ name: 'booking-detail', params: { id: 'booking-test' } });
+    fresh.unmount();
   });
 
   it('still opens the booking form when the request cannot be read', async () => {
@@ -143,9 +149,15 @@ describe('BUG #41 — empty candidates explains actual server evidence', () => {
     expect(getBooking).not.toHaveBeenCalled();
     expect(push).toHaveBeenCalledWith({ name: 'new-booking' });
     push.mockReset();
+    // L01 one-shot guard: the page already left, a second exit from it is ignored.
     await wrapper.findAll('button').find((button) => button.text() === 'Xem lượt sửa')!.trigger('click');
-    expect(push).toHaveBeenCalledWith({ name: 'customer-visit', params: { id: 'booking-test' } });
+    expect(push).not.toHaveBeenCalled();
     wrapper.unmount();
+    const fresh = mount(BookingCandidatesPage);
+    await flushPromises();
+    await fresh.findAll('button').find((button) => button.text() === 'Xem lượt sửa')!.trigger('click');
+    expect(push).toHaveBeenCalledWith({ name: 'customer-visit', params: { id: 'booking-test' } });
+    fresh.unmount();
   });
 
   it('lists the visit technicians with the send bar when the visit has some', async () => {

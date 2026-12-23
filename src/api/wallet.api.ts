@@ -14,6 +14,15 @@ export interface WalletSummary {
   availableBalance: number;
   withdrawableBalance: number;
   eligibleForJobs: boolean;
+  /** V3 C03: security reserve held on the live wallet, already taken out of withdrawableBalance. null: unknown, never 0. */
+  securityReserveHeld?: number | null;
+}
+
+/** Keeps the summary as sent and reads securityReserveHeld strictly: an unusable value is unknown (null), not 0. */
+function readWalletSummary(summary: WalletSummary): WalletSummary {
+  if (!summary || typeof summary !== 'object') return summary;
+  const held: unknown = summary.securityReserveHeld;
+  return { ...summary, securityReserveHeld: typeof held === 'number' && Number.isFinite(held) && held >= 0 ? held : null };
 }
 
 export interface TopUpResult {
@@ -149,7 +158,7 @@ export const walletApi = {
   // ---- TECHNICIAN ENDPOINTS ----
   async getMyWallet(): Promise<WalletSummary> {
     const res = await apiClient.get<{ data: WalletSummary }>('/technician/wallet');
-    return res.data.data;
+    return readWalletSummary(res.data.data);
   },
 
   async getMyTransactions(query?: {
@@ -269,7 +278,7 @@ export const walletApi = {
     const res = await apiClient.get<{ data: WalletSummary }>(
       `/service-manager/wallets/${technicianId}`,
     );
-    return res.data.data;
+    return readWalletSummary(res.data.data);
   },
 
   async getWalletTransactions(

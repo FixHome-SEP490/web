@@ -3,6 +3,8 @@
 // diagnostics (R4-41). Every request pins the captured staff token + signal,
 // drops stale state on principal/focus/tab-hide, withholds unpermitted order or
 // support links, and never displays raw PII, free-form notes or manual assign.
+// SM UAT L01: booking events, a resync, an offline poll and invitation deadlines
+// re-read the queue and the open unit quietly over REST (see "Live refresh").
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { X } from 'lucide-vue-next';
 import ConsoleLoadError from '../../components/console/ConsoleLoadError.vue';
@@ -42,7 +44,10 @@ import {
 } from '../../api/sm-matching.api';
 import type { CandidateEmptyReason } from '../../api/bookings.api';
 import { getHttpStatus } from '../../api/client';
+import { useLiveReload } from '../../composables/useLiveReload';
 import { useQueryChoice, useQueryPage, useQueryState } from '../../composables/useQueryState';
+import { chatSocketService, type BookingUpdatedEvent } from '../../services/chat-socket.service';
+import { whileOffline } from '../../services/live-updates';
 import { useAuthStore } from '../../stores/auth';
 import { userFacingError } from '../../utils/user-facing-error';
 import { vnDateTimeString, vnTimeString } from '../../utils/vn-time';
@@ -280,6 +285,11 @@ let diagnosticsGeneration = 0;
 let diagnosticsController: AbortController | null = null;
 let suppressFilterWatch = false;
 let suppressPageWatch = false;
+// Live refresh (L01): own counters so a quiet detail read never moves the openDetail guards.
+let liveDetailRun = 0;
+let liveDetailController: AbortController | null = null;
+// Set when the page is clamped after the total shrank, so the page watcher reads quietly.
+let quietPageLoad = false;
 
 const drawerOpen = ref(false);
 const selected = ref<MatchingQueueRow | null>(null);
@@ -732,10 +742,17 @@ async function submitInvite() {
   }
 }
 
+function abortLiveDetail() {
+  liveDetailRun += 1;
+  liveDetailController?.abort();
+  liveDetailController = null;
+}
+
 function abortReads() {
   listGeneration += 1;
   listController?.abort();
   listController = null;
+  abortLiveDetail();
   detailGeneration += 1;
   detailController?.abort();
   detailController = null;
@@ -745,6 +762,7 @@ function abortReads() {
 }
 
 function clearDrawerState() {
+  abortLiveDetail();
   detailGeneration += 1;
   detailController?.abort();
   detailController = null;
@@ -782,7 +800,7 @@ function clearAll() {
   }
 }
 
-async function loadList() {
+async function loadList(options: { quiet?: boolean } = {}) {
   const accessToken = auth.token ?? '';
   if (!canRead.value || !accessToken) {
     clearAll();
@@ -794,8 +812,13 @@ async function loadList() {
   const controller = new AbortController();
   listController = controller;
   const signature = principal.value;
-  state.value = 'loading';
-  loadError.value = '';
+  // A live re-read keeps the rows on screen (no skeleton) and stays silent if it fails.
+  // Only a list already shown can stay: otherwise it is an ordinary read.
+  const quiet = options.quiet === true && state.value === 'ready';
+  if (!quiet) {
+    state.value = 'loading';
+    loadError.value = '';
+  }
   try {
     const result = await smMatchingApi.listQueue(
       {
@@ -812,19 +835,28 @@ async function loadList() {
       { accessToken, signal: controller.signal },
     );
     if (run !== listGeneration || signature !== principal.value || controller.signal.aborted) return;
-    rows.value = result.items;
+    // A quiet read past the new last page keeps the rows until the clamped page lands: no empty flash.
+    const pastEnd =
+      quiet &&
+      result.items.length === 0 &&
+      result.total !== null &&
+      result.total > 0 &&
+      page.value > Math.ceil(result.total / pageSize);
+    if (!pastEnd) rows.value = result.items;
     total.value = result.total;
     state.value = 'ready';
     return run;
   } catch (reason) {
     if (run !== listGeneration || signature !== principal.value || controller.signal.aborted) return;
-    rows.value = [];
-    total.value = null;
     if ([401, 403].includes(getHttpStatus(reason) ?? 0)) {
       clearAll();
       state.value = 'denied';
       return;
     }
+    // Quiet: the next change, focus or resync reads again.
+    if (quiet) return;
+    rows.value = [];
+    total.value = null;
     state.value = 'error';
     loadError.value = userFacingError(reason, CONSOLE_LOAD_ERROR);
   } finally {
@@ -880,6 +912,7 @@ async function openDetail(row: MatchingQueueRow | string) {
   if (!canRead.value || !accessToken) return;
   if (selected.value && selected.value.unitId !== unitId) clearInviteState();
   if (inviteStash && inviteStash.unitId !== unitId) inviteStash = null;
+  abortLiveDetail();
   const run = ++detailGeneration;
   detailController?.abort();
   diagnosticsGeneration += 1;
@@ -987,6 +1020,7 @@ async function revalidate() {
     }
   } finally {
     revalidating = false;
+    settleLiveRecheck();
   }
 }
 
@@ -1004,6 +1038,206 @@ function onVisibilityChange() {
   void revalidate();
 }
 
+// --- Live refresh (SM UAT L01) -------------------------------------------------------
+// Socket events are wake-up signals only: their status is never read. The queue and the open
+// unit are read again over REST, quietly (no skeleton; rows, filters and page kept), and a closed
+// drawer is never reopened. Never clearAll()/clearVisibleData() here: they are the privacy reset
+// (401/403, principal change, tab hide) and would drop the F08 unconfirmed invitations.
+//
+// Not followed: order events. Since backend 0e3c637 staff get a booking event for every booking
+// change, accept included (the order insert also announces its booking), while the staff room
+// hears every order of the system and useLiveReload cannot filter orders by booking.
+const LIVE_OFFLINE_POLL_MS = 30_000;
+/** The server expires an invitation by a sweep that can lag; read a little after the deadline. */
+const EXPIRY_GRACE_MS = 2_000;
+/** A deadline further away than this is bad data; focus, resync and events cover the rest. */
+const EXPIRY_HORIZON_MS = 24 * 60 * 60 * 1000;
+
+let liveRun = 0;
+let liveRecheck = false;
+// One live read at a time: a new one would abort the read in flight, so a steady flow of
+// events would restart it forever and nothing would ever land.
+let liveInFlight = false;
+let liveDisposed = false;
+let expiryTimer: ReturnType<typeof setTimeout> | null = null;
+let stopOfflinePoll: (() => void) | null = null;
+
+/** Booking ids on screen: each row's lead booking, and the open unit's devices. */
+function shownBookingIds(): Set<string> {
+  const ids = new Set(rows.value.map((row) => row.leadBookingId));
+  if (drawerOpen.value) {
+    if (selected.value) ids.add(selected.value.leadBookingId);
+    for (const device of detail.value?.devices ?? []) ids.add(device.bookingId);
+  }
+  return ids;
+}
+
+/**
+ * Staff hear every booking change in the system. A change to a shown booking is read again. A page
+ * with room left also follows the others, since a unit entering this filter (a new booking, or an
+ * invitation from another SM tab) would appear on it. A full page ignores them to bound the load;
+ * a new unit there shows on focus, resync or the next change to a shown booking.
+ */
+function wantsBookingEvents(events: BookingUpdatedEvent[]): boolean {
+  if (rows.value.length < pageSize) return true;
+  const ids = shownBookingIds();
+  return events.some((event) => ids.has(event.bookingId));
+}
+
+/** Work a live read must not cut across (an invitation or its F08 check, a focus reload, a detail opening). */
+function liveBusy(): boolean {
+  return revalidating || inviteSubmitting.value || checkingInvite.value || detailLoading.value;
+}
+
+/** A change heard while busy is read once the work settles. */
+function settleLiveRecheck() {
+  if (liveRecheck && !liveBusy()) void quietRefresh();
+}
+
+async function quietRefresh() {
+  if (liveDisposed || !canRead.value || !(auth.token ?? '')) return;
+  // A hidden tab has no rows on purpose; coming back reads everything again.
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+  // Follow a list that is shown or being read; denied, error and idle stay as they are, and their
+  // next ordinary read is fresh anyway, so a pending re-read is dropped.
+  if (state.value !== 'ready' && state.value !== 'loading') {
+    liveRecheck = false;
+    return;
+  }
+  // Never cut across a read in flight (live, or an ordinary one: mount, filter, page): read once it lands.
+  if (liveBusy() || liveInFlight || state.value === 'loading') {
+    liveRecheck = true;
+    return;
+  }
+  liveRecheck = false;
+  liveInFlight = true;
+  try {
+    const run = ++liveRun;
+    const signature = principal.value;
+    const openUnitId = drawerOpen.value ? selected.value?.unitId ?? null : null;
+    const detailRun = detailGeneration;
+    const inviteRun = inviteGeneration;
+    const listRun = await loadList({ quiet: true });
+    if (liveDisposed || run !== liveRun || listRun === undefined || listRun !== listGeneration || signature !== principal.value) return;
+    // Units left the filter and this page no longer exists: move to the last one, quietly. The page
+    // watcher runs after this read is marked done, so its read is not deferred.
+    if (totalPages.value !== null && page.value > totalPages.value) {
+      quietPageLoad = true;
+      page.value = totalPages.value;
+      return;
+    }
+    // Same guards as refreshAfterInvite: a closed drawer or a newer selection wins.
+    if (
+      !openUnitId ||
+      detailRun !== detailGeneration ||
+      inviteRun !== inviteGeneration ||
+      !canRead.value ||
+      !drawerOpen.value ||
+      selected.value?.unitId !== openUnitId
+    ) return;
+    if (liveBusy()) {
+      liveRecheck = true;
+      return;
+    }
+    await refreshOpenDetail(openUnitId, signature);
+  } finally {
+    liveInFlight = false;
+    // After a page clamp the page watcher's read also covers a pending re-read.
+    if (!quietPageLoad) settleLiveRecheck();
+  }
+}
+
+/** Re-reads the open unit in place: no "đang tải", no reset of diagnostics or of the invite dialog. */
+async function refreshOpenDetail(unitId: string, signature: string) {
+  const accessToken = auth.token ?? '';
+  if (!accessToken) return;
+  const detailRun = detailGeneration;
+  const inviteRun = inviteGeneration;
+  const run = ++liveDetailRun;
+  liveDetailController?.abort();
+  const controller = new AbortController();
+  liveDetailController = controller;
+  const stale = () =>
+    run !== liveDetailRun ||
+    controller.signal.aborted ||
+    detailRun !== detailGeneration ||
+    inviteRun !== inviteGeneration ||
+    signature !== principal.value ||
+    !canRead.value ||
+    !drawerOpen.value ||
+    selected.value?.unitId !== unitId;
+  try {
+    const fresh = await smMatchingApi.getUnitDetail(unitId, { accessToken, signal: controller.signal });
+    if (stale() || fresh.unitId !== unitId) return;
+    const before = detail.value?.unitId === unitId ? detail.value : null;
+    detail.value = fresh;
+    // The header shows the unit's state too.
+    selected.value = fresh;
+    detailError.value = '';
+    syncUnconfirmed(fresh);
+    if (before && before.matchingState !== 'matched' && fresh.matchingState === 'matched') {
+      // Accepting is only an answer; the order is named only once the server returns it.
+      inviteNotice.value = !canReadOrders.value
+        ? 'Kỹ thuật viên vừa nhận việc.'
+        : hasLinkedOrder.value
+          ? 'Kỹ thuật viên vừa nhận việc. Đơn sửa chữa liên quan ở bên dưới.'
+          : 'Kỹ thuật viên vừa nhận việc · đang cập nhật đơn sửa chữa.';
+    }
+  } catch (failure) {
+    if (stale()) return;
+    if ([401, 403].includes(getHttpStatus(failure) ?? 0)) {
+      clearAll();
+      state.value = 'denied';
+    }
+    // Any other failure keeps the detail on screen; the next change, focus or resync reads again.
+  } finally {
+    if (liveDetailController === controller) liveDetailController = null;
+  }
+}
+
+/** Earliest future deadline on screen: rows' current invitation, and the open unit's live manual invitation. */
+function nextInvitationDeadline(): number | null {
+  const deadlines: Array<string | null | undefined> = rows.value.map((row) => row.invitationSummary?.currentExpiresAt);
+  if (drawerOpen.value && detail.value) {
+    deadlines.push(detail.value.invitationSummary?.currentExpiresAt);
+    for (const invitation of detail.value.invitations) {
+      if (invitation.source === 'staff_manual' && invitation.status === 'pending' && invitation.isExpiredAtRead !== true) {
+        deadlines.push(invitation.expiresAt);
+      }
+    }
+  }
+  const now = Date.now();
+  let earliest: number | null = null;
+  for (const value of deadlines) {
+    const at = value ? Date.parse(value) : Number.NaN;
+    if (!Number.isFinite(at) || at <= now || at > now + EXPIRY_HORIZON_MS) continue;
+    if (earliest === null || at < earliest) earliest = at;
+  }
+  return earliest;
+}
+
+/**
+ * One timer for the next invitation deadline: an expiry reaches staff only after the sweep, so the
+ * row would keep "đang chờ" until then. A past deadline is ignored, so a read cannot loop.
+ */
+function scheduleExpiryRefresh() {
+  if (expiryTimer) clearTimeout(expiryTimer);
+  expiryTimer = null;
+  if (liveDisposed) return;
+  const deadline = nextInvitationDeadline();
+  if (deadline === null) return;
+  expiryTimer = setTimeout(() => {
+    expiryTimer = null;
+    void quietRefresh();
+  }, deadline - Date.now() + EXPIRY_GRACE_MS);
+}
+
+useLiveReload(quietRefresh, { bookings: wantsBookingEvents });
+// `state`: an ordinary read that lands (or fails) settles a re-read deferred while it ran.
+watch([inviteSubmitting, checkingInvite, detailLoading, state], settleLiveRecheck);
+// Every list or detail read replaces these refs, so the deadline timer follows each read.
+watch([rows, detail, drawerOpen], scheduleExpiryRefresh);
+
 watch(linkedUnit, unit => {
   if (!unit) inviteStash = null;
   clearDrawerState();
@@ -1018,6 +1252,11 @@ onMounted(() => {
   else state.value = 'denied';
   if (typeof window !== 'undefined') window.addEventListener('focus', onWindowFocus);
   if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibilityChange);
+  // whileOffline also polls once on reconnect/resync, which useLiveReload's onResync already reads:
+  // keep only the ticks while the socket is down, so a reconnect costs one read.
+  stopOfflinePoll = whileOffline(() => {
+    if (!chatSocketService.connected) void quietRefresh();
+  }, LIVE_OFFLINE_POLL_MS);
 });
 
 watch(principal, () => {
@@ -1043,13 +1282,20 @@ watch([bucket, status, bookingMode, unitType, overdue, sort, search], () => {
 });
 
 watch(page, (nextPage, previousPage) => {
+  const quiet = quietPageLoad;
+  quietPageLoad = false;
   if (suppressPageWatch) return;
-  if (nextPage !== previousPage) void loadList();
+  if (nextPage !== previousPage) void (quiet ? quietRefresh() : loadList());
 });
 
 onBeforeUnmount(() => {
   if (typeof window !== 'undefined') window.removeEventListener('focus', onWindowFocus);
   if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibilityChange);
+  liveDisposed = true;
+  stopOfflinePoll?.();
+  stopOfflinePoll = null;
+  if (expiryTimer) clearTimeout(expiryTimer);
+  expiryTimer = null;
   abortReads();
   inviteStash = null;
   clearInviteState();
