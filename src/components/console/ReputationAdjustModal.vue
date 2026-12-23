@@ -18,7 +18,7 @@ import {
   REPUTATION_DELTA_MIN,
   REPUTATION_REASON_MAX,
   REPUTATION_REASON_MIN,
-  REPUTATION_SUSPEND_THRESHOLD,
+  suspendThreshold,
 } from '../../utils/reputation-rules';
 import { consoleField, consoleLabel, consoleTextarea } from './console-ui';
 
@@ -73,7 +73,7 @@ const previewOutcome = computed(() => {
     if (pen.kind === 'suspend') return { tone: 'warning' as const, text: `Áp dụng: Tạm khoá ${pen.label}` };
     return null;
   }
-  if (next >= REPUTATION_SUSPEND_THRESHOLD && activeBanUntil(props.account)) {
+  if (next >= suspendThreshold() && activeBanUntil(props.account)) {
     return { tone: 'success' as const, text: 'Sẽ gỡ tạm khoá đang có sau khi lưu' };
   }
   return null;

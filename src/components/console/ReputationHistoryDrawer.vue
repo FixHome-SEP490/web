@@ -13,7 +13,7 @@ import {
 } from 'lucide-vue-next';
 import { FhButton, FhSkeleton } from '..';
 import type { ReputationEvent, ReputationRow } from '../../api/reputation.api';
-import { activeBanUntil, REPUTATION_SUSPEND_THRESHOLD } from '../../utils/reputation-rules';
+import { activeBanUntil, suspendThreshold } from '../../utils/reputation-rules';
 import { vnDateTimeString } from '../../utils/vn-time';
 import { useDialogFocus } from '../../composables/useDialogFocus';
 
@@ -132,7 +132,7 @@ function actorLabel(event: ReputationEvent): string | null {
                       Điểm hiện tại:
                       <strong
                         class="font-num font-semibold"
-                        :class="account.reputationPoints < REPUTATION_SUSPEND_THRESHOLD ? 'text-danger-700' : 'text-ink-900'"
+                        :class="account.reputationPoints < suspendThreshold() ? 'text-danger-700' : 'text-ink-900'"
                       >{{ account.reputationPoints }}</strong><span class="font-num text-ink-400">/100</span>
                     </span>
                   </div>

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // Admin, read only: what each completed order owes the platform. Due =
 // commission (snapshot) + FixHome parts (snapshot, no commission on parts).
+import { useLiveReload } from '../../../composables/useLiveReload';
 import { computed, onMounted, ref, watch } from 'vue';
 import { RotateCcw } from 'lucide-vue-next';
 import { FhMoney, FhStatusPill } from '../../../components';
@@ -44,10 +45,13 @@ let latestRequest = 0;
 
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)));
 
-const loadDues = async () => {
+const loadDues = async (options?: { quiet?: boolean }) => {
+  const quiet = options?.quiet === true;
   const requestId = ++latestRequest;
-  loading.value = true;
-  error.value = '';
+  if (!quiet) {
+    loading.value = true;
+    error.value = '';
+  }
   try {
     const response = await platformDuesApi.listDues({
       page: page.value,
@@ -59,6 +63,7 @@ const loadDues = async () => {
     total.value = response.meta.total;
   } catch (reason) {
     if (requestId !== latestRequest) return;
+    if (quiet) return;
     dues.value = [];
     total.value = 0;
     error.value = userFacingError(reason, CONSOLE_LOAD_ERROR);
@@ -70,6 +75,8 @@ const loadDues = async () => {
 onMounted(() => {
   void loadDues();
 });
+// A completed or settled order adds or clears a due here without reloading the page.
+useLiveReload(() => loadDues({ quiet: true }), { orderKinds: ['status', 'invoice', 'cash'], wallets: true });
 
 watch(statusFilter, () => {
   if (page.value !== 1) {
@@ -103,7 +110,7 @@ const formatDate = (value: string | null) => {
     >
       <template #actions>
         <ConsoleMoreMenu>
-          <ConsoleMenuItem :disabled="loading" @click="loadDues">Làm mới</ConsoleMenuItem>
+          <ConsoleMenuItem :disabled="loading" @click="loadDues()">Làm mới</ConsoleMenuItem>
         </ConsoleMoreMenu>
       </template>
     </ConsolePageHeader>
@@ -125,7 +132,7 @@ const formatDate = (value: string | null) => {
     </div>
 
     <div class="animate-slide-up-delay-2 space-y-5">
-      <ConsoleLoadError v-if="error" :message="error" @retry="loadDues" />
+      <ConsoleLoadError v-if="error" :message="error" @retry="loadDues()" />
       <ConsoleTable
         v-else
         :columns="columns"

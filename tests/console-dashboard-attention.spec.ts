@@ -300,12 +300,16 @@ describe('Manager overview: operational attention', () => {
     expect(getOperational).toHaveBeenCalledTimes(2);
     expect(removedDashboard).not.toHaveBeenCalled();
     stopWatchingCache();
-    expect(wrapper.text()).not.toContain('Previously authorized customer');
-    expect(wrapper.text()).not.toContain('OLD-MARK');
+    // PO 23/12/2026: a re-read of the same account keeps the verified numbers until the fresh ones arrive
+    // (clearing them made the cards count up from 0 and disagree with the table); hiding the tab still hides them.
+    expect(wrapper.text()).toContain('Previously authorized customer');
+    expect(wrapper.find('[data-testid="ops-attention"]').exists()).toBe(true);
 
     setDocumentVisibility('hidden');
     document.dispatchEvent(new Event('visibilitychange'));
     await flushPromises();
+    expect(wrapper.text()).not.toContain('Previously authorized customer');
+    expect(wrapper.text()).not.toContain('OLD-MARK');
     pendingRefresh.resolve(previouslyAuthorized);
     await flushPromises();
     expect(wrapper.text()).not.toContain('Previously authorized customer');
@@ -413,7 +417,8 @@ describe('Manager overview: operational attention', () => {
 
     await flushPromises();
     expect(getOperational).toHaveBeenCalledTimes(2);
-    expect(wrapper.find('[data-testid="ops-attention"]').exists()).toBe(false);
+    // The verified count stays on screen while the fresh read runs, then is replaced by it.
+    expect(wrapper.get('[data-testid="ops-support-cases"]').text()).toContain('2');
     expect(settled).toBe(false);
     freshResult.resolve(ops());
     await refresh;
