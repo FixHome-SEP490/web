@@ -67,14 +67,21 @@ function obligationsText(value: Obligations | null, clearedAt: string | null): s
   if (!value) return 'Chưa xác minh';
   return `${value.activeOrders} đơn · ${value.activeWarranties} bảo hành · ${value.openClaims} claim`;
 }
+/** A reserve row that exists. */
 function reserveText(state: string | null, amount: number | null, quoteStatus?: string): string {
   if (state && RESERVE_LABELS[state]) return RESERVE_LABELS[state];
+  // A state this build does not know (e.g. a future DEDUCTED), or a missing state or amount, is unknown:
+  // never "Chưa áp dụng" or 0đ.
+  if (state !== 'NONE' || amount === null) return 'Chưa có dữ liệu';
   if (quoteStatus === 'UNKNOWN') return 'Chưa xác minh';
-  // NONE, NOT_APPLIED or nothing: display only with the current flags.
+  // NONE: display only with the current flags.
   return amount ? `Chưa áp dụng · ${amount.toLocaleString('vi-VN')}đ` : 'Chưa áp dụng';
 }
 const episodeReserveText = (reserve: ExitReserve | null) =>
   reserve ? reserveText(reserve.state, reserve.amountVnd, reserve.quoteStatus) : 'Chưa áp dụng';
+// The list LEFT JOINs the reserve: null state and null amount mean no reserve row, so nothing was applied.
+const rowReserveText = (row: CooperationListRow) =>
+  row.reserveState === null && row.reserveAmountVnd === null ? 'Chưa áp dụng' : reserveText(row.reserveState, row.reserveAmountVnd);
 
 const auth = useAuthStore();
 const canRead = computed(() => auth.hasPermission('technician_cooperation:read'));
@@ -393,7 +400,7 @@ const hasFilters = computed(() => !!search.value.trim() || !!stateFilter.value |
             <span class="text-ink-700">{{ obligationsText(row.obligationsAtConfirm, row.obligationsClearedAt) }}</span>
           </template>
           <template #cell-reserve="{ row }">
-            <span class="text-ink-700">{{ reserveText(row.reserveState, row.reserveAmountVnd) }}</span>
+            <span class="text-ink-700">{{ rowReserveText(row) }}</span>
           </template>
         </ConsoleTable>
         <ConsolePagination v-model:page="page" :total-pages="totalPages" :total="total" :page-size="pageSize" :disabled="loading" />
