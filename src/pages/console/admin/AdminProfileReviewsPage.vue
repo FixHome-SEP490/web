@@ -145,7 +145,8 @@ const filterByCard = (type: 'ALL' | 'WAITING_BOOKING' | 'BOOKED' | 'WAITING_SKIL
 
 const filteredRows = computed(() => {
   if (serverPage.value) {
-    // F09: card, stage and search were applied by the server; only the visit filter stays on this page.
+    // F09: card, stage, search and the visit filter were applied by the server; the same visit rule is kept here
+    // so a row never shows under the wrong filter.
     return rows.value.filter((r) =>
       appointmentFilter.value === 'HAS_VISIT' ? !!r.visit : appointmentFilter.value === 'NO_VISIT' ? !r.visit : true);
   }
@@ -205,6 +206,9 @@ watch(searchQuery, (value) => {
 /** V6: a card or a stage chosen in the dropdown is asked of the server, so the rows cover the whole queue. */
 const requestedStage = computed<ReviewStage | null>(() =>
   activeCardFilter.value !== 'ALL' ? CARD_STAGE[activeCardFilter.value] : stageFilter.value !== 'ALL' ? stageFilter.value : null);
+/** F09: the visit filter is asked of the server too (an old array answer is still filtered on this page). */
+const requestedHasVisit = computed<boolean | undefined>(() =>
+  appointmentFilter.value === 'HAS_VISIT' ? true : appointmentFilter.value === 'NO_VISIT' ? false : undefined);
 /** The stage the rows on screen were read for (null: the unfiltered first 200). */
 const listStage = ref<ReviewStage | null>(null);
 let listRun = 0;
@@ -220,6 +224,7 @@ const loadList = async () => {
       limit: pageSize.value,
       ...(stage ? { stage } : {}),
       ...(appliedSearch.value ? { search: appliedSearch.value } : {}),
+      ...(requestedHasVisit.value !== undefined ? { hasVisit: requestedHasVisit.value } : {}),
     });
     if (own !== listRun) return; // a newer filter asked again; this answer is for an old one
     if (result.paged) {
@@ -262,7 +267,7 @@ function reloadFromFirstPage() {
   page.value = 1;
   void loadList();
 }
-watch(requestedStage, reloadFromFirstPage);
+watch([requestedStage, requestedHasVisit], reloadFromFirstPage);
 watch(appliedSearch, () => {
   if (serverPage.value || loading.value) reloadFromFirstPage();
 });

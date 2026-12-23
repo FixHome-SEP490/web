@@ -170,6 +170,8 @@ export interface ProfileReviewPageQuery {
   search?: string;
   dateFrom?: string;
   dateTo?: string;
+  /** F09: true = an office visit (scheduled or attended) of the current review; false = none. */
+  hasVisit?: boolean;
 }
 
 export type ProfileReviewListResult =
@@ -241,6 +243,7 @@ export const adminOfficeVisitsApi = {
     if (search) params.search = search;
     if (query.dateFrom) params.dateFrom = query.dateFrom;
     if (query.dateTo) params.dateTo = query.dateTo;
+    if (query.hasVisit !== undefined) params.hasVisit = query.hasVisit ? 'true' : 'false';
     return readProfileReviewList((await apiClient.get<unknown>('/admin/technician-profile-reviews', { params })).data, query);
   },
   /** V6: counts over the whole queue, by the same stage as each row. `unavailable` (too large to count) is never 0. */
