@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isOnVnDay } from '../../../utils/vn-date-filter';
 import { computed, onMounted, ref, watch } from 'vue';
 import {
   Calendar,
@@ -160,16 +161,7 @@ const filteredVerifications = computed(() => {
   }
 
   if (dateFilter.value) {
-    list = list.filter((v) => {
-      if (!v.submittedAt) return false;
-      const d = new Date(v.submittedAt);
-      if (Number.isNaN(d.getTime())) return false;
-      const yyyy = d.getFullYear();
-      const mm = String(d.getMonth() + 1).padStart(2, '0');
-      const dd = String(d.getDate()).padStart(2, '0');
-      const isoDate = `${yyyy}-${mm}-${dd}`;
-      return isoDate === dateFilter.value;
-    });
+    list = list.filter((v) => isOnVnDay(v.submittedAt, dateFilter.value));
   }
 
   return list;
@@ -492,6 +484,13 @@ const confirmReject = async () => {
         <RotateCw :size="16" :class="{ 'animate-spin': refreshing }" />
       </button>
     </div>
+
+    <p
+      v-if="(searchQuery.trim() || dateFilter) && totalPages > 1"
+      class="rounded-xl border border-ink-200 bg-ink-50 px-4 py-2.5 text-xs text-ink-600"
+      role="note"
+      data-testid="filter-page-only-note"
+    >Bộ lọc tìm kiếm và ngày chỉ áp dụng cho các hồ sơ ở trang đang xem. Chuyển trang để xem tiếp kết quả.</p>
 
     <!-- Main List Section -->
     <div class="animate-slide-up-delay-3 relative z-10">

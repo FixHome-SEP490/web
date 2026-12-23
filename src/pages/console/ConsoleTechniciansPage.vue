@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { matchesVnDatePreset } from '../../utils/vn-date-filter';
 import { foldForSearch } from '../../utils/formatters';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import {
@@ -289,29 +290,7 @@ watch(page, (nextPage, previousPage) => {
 });
 
 function matchesDateFilter(dateStr?: string | null): boolean {
-  if (!dateStr || dateFilter.value === 'ALL') return true;
-  const d = new Date(dateStr);
-  if (Number.isNaN(d.getTime())) return true;
-
-  const now = new Date();
-  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-
-  if (dateFilter.value === 'TODAY') {
-    return d >= startOfToday;
-  }
-  if (dateFilter.value === '7_DAYS') {
-    const sevenDaysAgo = new Date(startOfToday.getTime() - 7 * 24 * 60 * 60 * 1000);
-    return d >= sevenDaysAgo;
-  }
-  if (dateFilter.value === '30_DAYS') {
-    const thirtyDaysAgo = new Date(startOfToday.getTime() - 30 * 24 * 60 * 60 * 1000);
-    return d >= thirtyDaysAgo;
-  }
-  if (dateFilter.value === 'THIS_MONTH') {
-    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-    return d >= startOfMonth;
-  }
-  return true;
+  return matchesVnDatePreset(dateStr, dateFilter.value);
 }
 
 const filteredVerifications = computed(() => {
@@ -676,6 +655,13 @@ function getInitials(name?: string | null): string {
       <Transition name="fh-fade-slide">
         <p v-if="successMessage" class="rounded-xl border border-success-200 bg-success-50 px-4 py-3 text-sm text-success-800" role="status">{{ successMessage }}</p>
       </Transition>
+
+      <p
+        v-if="(searchQuery.trim() || dateFilter !== 'ALL') && totalPages > 1"
+        class="rounded-xl border border-ink-200 bg-ink-50 px-4 py-2.5 text-xs text-ink-600"
+        role="note"
+        data-testid="filter-page-only-note"
+      >Bộ lọc tìm kiếm và ngày chỉ áp dụng cho các hồ sơ ở trang đang xem. Chuyển trang để xem tiếp kết quả.</p>
 
       <!-- Table Section -->
       <div class="animate-slide-up-delay-2 relative z-10 space-y-4">

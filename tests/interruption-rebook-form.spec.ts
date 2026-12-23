@@ -113,6 +113,17 @@ describe('InterruptionRebookForm', () => {
     expect(mocks.confirm).toHaveBeenCalledTimes(2);
     expect(mocks.confirm.mock.calls[1]?.[2].idempotencyKey).not.toBe(mocks.confirm.mock.calls[0]?.[2].idempotencyKey);
   });
+
+  it('FINAL F05: marks a saved address in a paused area and starts on one that is open', async () => {
+    const other = { id: '77777777-7777-4777-8777-777777777777', userId: 'customer', line1: 'Cơ quan', district: 'D2', province: 'P', isDefault: false };
+    mocks.readDraft.mockResolvedValueOnce({ ...draft, addresses: [...draft.addresses, other], pausedAddressIds: [ids.address] });
+    const wrapper = mountForm();
+    await flushPromises();
+    expect(wrapper.find(`[data-testid="interruption-address-paused-${ids.address}"]`).exists()).toBe(true);
+    expect(wrapper.find(`[data-testid="interruption-address-paused-${other.id}"]`).exists()).toBe(false);
+    const checked = wrapper.findAll('input[name="interruption-address"]').find(input => (input.element as HTMLInputElement).checked);
+    expect((checked!.element as HTMLInputElement).value).toBe(other.id);
+  });
 });
 
 it.each([1, 2, 3].flatMap(count => (['urgent', 'scheduled'] as const).map(mode => ({ count, mode }))))('uses full address cards and receipt confirmation for $count machines in $mode', async ({ count, mode }) => {

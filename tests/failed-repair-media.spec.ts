@@ -167,4 +167,26 @@ describe('live failed-repair rebook contract at the authenticated HTTP boundary'
     expect(post.mock.calls[0]![0]).toBe('/bookings/B/repair-failure-rebook');
     expect(w.emitted('created')).toEqual([[{ kind: 'booking', id: 'new-B' }]]);
   });
+  it('FINAL F05: offers the server address list and, after a paused-area refusal, sends another address as a new request', async () => {
+    const data = { ...raw(), addresses: [
+      { id: 'address', label: null, text: 'Fixture', isDefault: true, areaPaused: true },
+      { id: 'other', label: 'Cơ quan', text: 'Số 2', isDefault: false, areaPaused: false },
+    ] };
+    get.mockResolvedValue({ data: { data } });
+    post.mockRejectedValueOnce({ response: { status: 422, data: { code: 'SERVICE_AREA_PAUSED', message: 'Tạm dừng.' } } })
+      .mockResolvedValueOnce({ data: { data: { targetKind: 'booking', bookingId: 'new-B', visitGroupId: null, items: [{ sourceBookingId: 'B', sourceIncidentId: 'incident-B', bookingId: 'new-B' }] } } });
+    const api = createFailedRepairPort(() => 'customer');
+    const draft = await api.readDraft(['B']);
+    expect(draft.addressOptions?.map(option => [option.id, option.areaPaused])).toEqual([['address', true], ['other', false]]);
+    const input = { draftId: draft.id, sourceBookingIds: ['B'], kind: 'booking' as const, addressId: 'address', date: '2090-01-01', slot: 'morning' as const, idempotencyKey: 'key-one' };
+    await expect(api.confirm(input)).rejects.toMatchObject({ response: { status: 422 } });
+    await expect(api.confirm({ ...input, addressId: 'other', idempotencyKey: 'key-two' })).resolves.toEqual({ kind: 'booking', id: 'new-B' });
+    expect(post.mock.calls[1]![1]).toMatchObject({ addressId: 'other', idempotencyKey: 'key-two' });
+  });
+
+  it('FINAL F05: an older server without addresses keeps the draft address only', async () => {
+    get.mockResolvedValue({ data: { data: raw() } });
+    const draft = await createFailedRepairPort(() => 'customer').readDraft(['B']);
+    expect(draft.addressOptions).toBeUndefined();
+  });
 });

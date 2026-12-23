@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { matchesVnDatePreset } from '../../utils/vn-date-filter';
 // Admin: customers' identity checks (PO 14/10/2026), the tab "Khách hàng" of
 // the review page. Waiting ones first by default; the server filters, searches
 // (name without accents, email, phone, CCCD) and pages.
@@ -129,29 +130,7 @@ const selected = ref<CustomerVerification | null>(null);
 const nameOf = (v: CustomerVerification) => v.customer?.fullName || v.fullName || 'Khách hàng';
 
 function matchesDateFilter(dateStr?: string | null): boolean {
-  if (!dateStr || dateFilter.value === 'ALL') return true;
-  const d = new Date(dateStr);
-  if (Number.isNaN(d.getTime())) return true;
-
-  const now = new Date();
-  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-
-  if (dateFilter.value === 'TODAY') {
-    return d >= startOfToday;
-  }
-  if (dateFilter.value === '7_DAYS') {
-    const sevenDaysAgo = new Date(startOfToday.getTime() - 7 * 24 * 60 * 60 * 1000);
-    return d >= sevenDaysAgo;
-  }
-  if (dateFilter.value === '30_DAYS') {
-    const thirtyDaysAgo = new Date(startOfToday.getTime() - 30 * 24 * 60 * 60 * 1000);
-    return d >= thirtyDaysAgo;
-  }
-  if (dateFilter.value === 'THIS_MONTH') {
-    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-    return d >= startOfMonth;
-  }
-  return true;
+  return matchesVnDatePreset(dateStr, dateFilter.value);
 }
 
 const displayItems = computed(() => {
@@ -353,6 +332,13 @@ function getInitials(name?: string | null): string {
         <span>Đặt lại</span>
       </button>
     </div>
+
+    <p
+      v-if="dateFilter !== 'ALL' && totalPages > 1"
+      class="rounded-xl border border-ink-200 bg-ink-50 px-4 py-2.5 text-xs text-ink-600"
+      role="note"
+      data-testid="filter-page-only-note"
+    >Bộ lọc ngày chỉ áp dụng cho các hồ sơ ở trang đang xem. Chuyển trang để xem tiếp kết quả.</p>
 
     <!-- Alert status messages -->
     <Transition name="fh-fade-slide">

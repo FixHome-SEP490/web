@@ -139,6 +139,8 @@ export interface SupportChatReadEvent {
   channel: 'customer' | 'technician';
   side: 'manager' | 'party';
   lastReadAt: string;
+  /** FINAL F06: the message the read stops at; absent on older servers. */
+  lastReadMessageId?: string | null;
 }
 
 export interface ChatSocketHandlers {

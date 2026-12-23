@@ -40,6 +40,9 @@ export interface SupportChatChannelState {
   lastMessage: { id: string; senderRole: SupportChatSenderRole; preview: string; createdAt: string } | null;
   lastReadAt: string | null;
   counterpartLastReadAt: string | null;
+  /** FINAL F06: the message each read mark stops at (null on older servers or a read without one). */
+  lastReadMessageId: string | null;
+  counterpartLastReadMessageId: string | null;
 }
 
 export interface SupportChatPage {
@@ -77,6 +80,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function text(value: unknown): string {
   if (typeof value !== 'string' || !value.trim()) invalid();
   return value;
+}
+
+/** An id when the server sends a usable one; anything else reads as "no id" so the time fallback is used. */
+function optionalId(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value : null;
 }
 
 function nullableText(value: unknown): string | null {
@@ -142,6 +150,8 @@ export function normalizeSupportChatChannel(payload: unknown): SupportChatChanne
       : null,
     lastReadAt: nullableText(payload.lastReadAt),
     counterpartLastReadAt: nullableText(payload.counterpartLastReadAt),
+    lastReadMessageId: optionalId(payload.lastReadMessageId),
+    counterpartLastReadMessageId: optionalId(payload.counterpartLastReadMessageId),
   };
 }
 
