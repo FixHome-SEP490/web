@@ -166,6 +166,39 @@ describe('WarrantyDecisionModal', () => {
     wrapper.unmount();
   });
 
+  describe('F04: field proof photos', () => {
+    const proof = { proofRequired: true, enRouteAt: null, departAvailableAt: null, arrivalVerifiedAt: null, arrivalResult: null, distanceMeters: null, faceStatus: null, faceSimilarity: null, faceClearedAt: null, beforeCount: 0, afterCount: 0, completeDistanceMeters: null };
+    const withProof = () => claim({ visit: { ...claim().visit!, proof } });
+
+    it('says a failed read apart from no photo, and reads again on "Thử lại"', async () => {
+      apiClientMock.get.mockRejectedValueOnce(Object.assign(new Error('down'), { response: { status: 500 } }));
+      const wrapper = mountModal('approve', withProof());
+      await flushPromises();
+      const failed = wrapper.get('[data-testid="modal-proof-error"]');
+      expect(failed.text()).toContain('Chưa tải được ảnh minh chứng');
+      expect(wrapper.text()).not.toContain('Chưa có ảnh trước kiểm tra');
+      apiClientMock.get.mockResolvedValueOnce({ data: { data: [{ id: 'p1', type: 'before', url: 'https://cdn.test/before.jpg', capturedAt: '', note: null }] } });
+      await failed.get('button').trigger('click');
+      await flushPromises();
+      expect(apiClientMock.get).toHaveBeenCalledTimes(2);
+      expect(wrapper.find('[data-testid="modal-proof-error"]').exists()).toBe(false);
+      expect(wrapper.find('img[src="https://cdn.test/before.jpg"]').exists()).toBe(true);
+      expect(wrapper.text()).toContain('Chưa có ảnh sau bảo hành.');
+      wrapper.unmount();
+    });
+
+    it('says the technician sent no photo when the read answers an empty list', async () => {
+      apiClientMock.get.mockResolvedValueOnce({ data: { data: [] } });
+      const wrapper = mountModal('approve', withProof());
+      expect(wrapper.find('[data-testid="modal-proof-loading"]').exists()).toBe(true);
+      await flushPromises();
+      expect(wrapper.text()).toContain('Chưa có ảnh trước kiểm tra.');
+      expect(wrapper.text()).toContain('Chưa có ảnh sau bảo hành.');
+      expect(wrapper.find('[data-testid="modal-proof-error"]').exists()).toBe(false);
+      wrapper.unmount();
+    });
+  });
+
   it('aborts late proof for a replaced claim and never renders the old claim evidence', async () => {
     let finishProof!: (value: unknown) => void;
     apiClientMock.get.mockImplementationOnce((_url, config) => new Promise((resolve) => {
@@ -294,7 +327,7 @@ describe('WarrantyDecisionModal', () => {
     apiClientMock.get.mockResolvedValueOnce({ data: { data: [{ id: 'tech-2', fullName: 'Kỹ thuật viên B' }] } });
     const wrapper = mountModal('assign', claim({ status: 'accepted', technicianLocked: true }));
     await flushPromises();
-    expect(apiClientMock.get).toHaveBeenCalledWith('/service-manager/warranty-claims/eligible-technicians', expect.objectContaining({ params: { claimId: 'claim-1' } }));
+    expect(apiClientMock.get).toHaveBeenCalledWith('/service-manager/warranty-claims/eligible-technicians', expect.objectContaining({ params: { claimId: 'claim-1', limit: 50 } }));
     expect(wrapper.text()).toContain('Giao lại cho kỹ thuật viên khác');
     expect(wrapper.text()).toContain('đã bị khóa');
 
@@ -308,6 +341,61 @@ describe('WarrantyDecisionModal', () => {
     await flushPromises();
     expect(apiClientMock.post).toHaveBeenCalledWith('/service-manager/warranty-claims/claim-1/assign', { technicianId: 'tech-2' }, expect.anything());
     wrapper.unmount();
+  });
+
+  describe('F04: handing over to another technician', () => {
+    const page = (names: string[], total: number, offset = 0) => ({
+      data: { data: names.map((fullName, i) => ({ id: `tech-${offset + i}`, fullName })), meta: { total, limit: 50, offset } },
+    });
+
+    it('searches by name on the server and pages through a long list', async () => {
+      vi.useFakeTimers();
+      try {
+        apiClientMock.get.mockResolvedValueOnce(page(Array.from({ length: 50 }, (_, i) => `Thợ ${i}`), 120));
+        const wrapper = mountModal('assign', claim({ status: 'accepted' }));
+        await flushPromises();
+        expect(wrapper.get('[data-testid="warranty-assign-pager"]').text()).toContain('1–50 / 120');
+
+        apiClientMock.get.mockResolvedValueOnce(page(Array.from({ length: 50 }, (_, i) => `Thợ ${50 + i}`), 120, 50));
+        await wrapper.findAll('[data-testid="warranty-assign-pager"] button').find((b) => b.text() === 'Trang sau')!.trigger('click');
+        await flushPromises();
+        expect(apiClientMock.get).toHaveBeenLastCalledWith('/service-manager/warranty-claims/eligible-technicians', expect.objectContaining({ params: { claimId: 'claim-1', limit: 50, offset: 50 } }));
+        expect(wrapper.get('[data-testid="warranty-assign-pager"]').text()).toContain('51–100 / 120');
+
+        apiClientMock.get.mockResolvedValueOnce(page(['Nguyễn Văn Bình'], 1));
+        await wrapper.get('[data-testid="warranty-assign-search"]').setValue('Bình');
+        await vi.advanceTimersByTimeAsync(300);
+        await flushPromises();
+        expect(apiClientMock.get).toHaveBeenLastCalledWith('/service-manager/warranty-claims/eligible-technicians', expect.objectContaining({ params: { claimId: 'claim-1', search: 'Bình', limit: 50 } }));
+        expect(wrapper.findAll('#warranty-assign-tech option').map((o) => o.text())).toContain('Nguyễn Văn Bình');
+        expect(wrapper.find('[data-testid="warranty-assign-pager"]').exists()).toBe(false);
+        wrapper.unmount();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('keeps the form open on TECHNICIAN_NOT_ELIGIBLE, shows the message and reads the list again', async () => {
+      apiClientMock.get.mockResolvedValueOnce(page(['Kỹ thuật viên B'], 1));
+      const wrapper = mountModal('assign', claim({ status: 'accepted' }));
+      await flushPromises();
+      await wrapper.get('#warranty-assign-tech').setValue('tech-0');
+      const message = 'Kỹ thuật viên không còn đủ điều kiện nhận yêu cầu này: ví dưới mức tối thiểu. Vui lòng chọn người khác.';
+      apiClientMock.post.mockRejectedValueOnce(Object.assign(new Error('conflict'), {
+        isAxiosError: true, response: { status: 409, data: { success: false, statusCode: 409, code: 'TECHNICIAN_NOT_ELIGIBLE', message } },
+      }));
+      apiClientMock.get.mockResolvedValueOnce(page(['Kỹ thuật viên C'], 1));
+      const reads = apiClientMock.get.mock.calls.length;
+      await submit(wrapper).trigger('click');
+      await flushPromises();
+      expect(wrapper.text()).toContain(message);
+      expect(wrapper.emitted('done')).toBeUndefined();
+      expect(wrapper.emitted('close')).toBeUndefined();
+      expect(apiClientMock.get.mock.calls.length).toBe(reads + 1);
+      expect((wrapper.get('#warranty-assign-tech').element as HTMLSelectElement).value).toBe('');
+      expect(wrapper.findAll('#warranty-assign-tech option').map((o) => o.text())).toContain('Kỹ thuật viên C');
+      wrapper.unmount();
+    });
   });
 
   it('shows the reason the technician reported when judging it', () => {

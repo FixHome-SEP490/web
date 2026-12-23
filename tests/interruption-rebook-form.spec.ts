@@ -90,6 +90,29 @@ describe('InterruptionRebookForm', () => {
     expect(mocks.confirm.mock.calls[0]?.[2]).not.toHaveProperty('voucher');
     expect(wrapper.emitted('created')?.[0]?.[0]).toEqual({ kind: 'booking', id: 'new-booking' });
   });
+
+  it('FINAL F05: a paused area keeps the form as typed, is not an uncertain result, and a new attempt gets a new key', async () => {
+    mocks.readDraft.mockResolvedValueOnce(draft);
+    let n = 0;
+    vi.stubGlobal('crypto', { randomUUID: () => `key-${++n}` });
+    mocks.confirm.mockRejectedValueOnce({ response: { status: 422, data: { success: false, statusCode: 422, code: 'SERVICE_AREA_PAUSED', message: 'Khu vực của địa chỉ này đang tạm dừng nhận đơn sửa chữa mới. Vui lòng chọn địa chỉ khác.' } } }).mockResolvedValueOnce({ kind: 'booking', id: 'new-booking' });
+    const wrapper = mountForm();
+    await flushPromises();
+    await wrapper.get('[data-testid="interruption-variant-0"]').setValue('AC-01-01');
+    await wrapper.get('[data-testid="interruption-description-0"]').setValue('Mô tả mới của khách');
+    await wrapper.get('[data-testid="choose-new-session"]').trigger('click');
+    await wrapper.get('[data-testid="interruption-reprice-consent"]').setValue(true);
+    await wrapper.get('[data-testid="interruption-rebook-confirm"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.get('[data-testid="interruption-area-paused"]').text()).toContain('Khu vực của địa chỉ này đang tạm dừng nhận đơn sửa chữa mới. Vui lòng chọn địa chỉ khác.');
+    expect(wrapper.find('[data-testid="interruption-choose-address"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="interruption-rebook-retry-confirm"]').exists()).toBe(false);
+    expect((wrapper.get('[data-testid="interruption-description-0"]').element as HTMLTextAreaElement).value).toBe('Mô tả mới của khách');
+    await wrapper.get('[data-testid="interruption-rebook-confirm"]').trigger('click');
+    await flushPromises();
+    expect(mocks.confirm).toHaveBeenCalledTimes(2);
+    expect(mocks.confirm.mock.calls[1]?.[2].idempotencyKey).not.toBe(mocks.confirm.mock.calls[0]?.[2].idempotencyKey);
+  });
 });
 
 it.each([1, 2, 3].flatMap(count => (['urgent', 'scheduled'] as const).map(mode => ({ count, mode }))))('uses full address cards and receipt confirmation for $count machines in $mode', async ({ count, mode }) => {

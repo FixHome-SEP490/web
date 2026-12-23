@@ -13,6 +13,7 @@ import { interruptionRebookApi } from '../../api/interruption-rebook.api';
 import { readRepairFailureSources } from '../../api/failed-repair.api';
 import { repairFailureWizardLocation } from '../../utils/customer-rebook-routing';
 import { userFacingError } from '../../utils/user-facing-error';
+import { serviceAreaPausedMessage } from '../../utils/service-area-paused';
 import type { BookingSlot, SessionOption } from '../../utils/booking-session';
 
 const props = defineProps<{ open: boolean; bookingId: string; serviceName?: string }>();
@@ -28,10 +29,13 @@ const noteOpen = ref(false);
 const loading = ref(false);
 const busy = ref(false);
 const error = ref('');
+/** FINAL F05: the old address's area stopped taking new repair orders; the way on is a new booking elsewhere. */
+const areaPaused = ref(false);
 
 async function load() {
   loading.value = true;
   error.value = '';
+  areaPaused.value = false;
   selected.value = null;
   note.value = '';
   noteOpen.value = false;
@@ -69,10 +73,21 @@ async function confirm() {
     }
   } catch (err) {
     if (await routeToDraft(err)) return;
+    const pausedMessage = serviceAreaPausedMessage(err);
+    if (pausedMessage) {
+      areaPaused.value = true;
+      error.value = pausedMessage;
+      return;
+    }
     error.value = userFacingError(err, 'Chưa đặt lại được, thử lại sau.');
   } finally {
     busy.value = false;
   }
+}
+
+function chooseAnotherAddress() {
+  emit('close');
+  void router.push('/app/bookings/new');
 }
 
 function errorBody(err: unknown): { status?: number; code?: string; draftPath?: string } {
@@ -165,12 +180,13 @@ async function routeToDraft(err: unknown): Promise<boolean> {
           </template>
 
           <Transition name="fh-fade-slide">
-            <p v-if="error" class="text-sm text-danger-700" role="alert">{{ error }}</p>
+            <p v-if="error" class="text-sm text-danger-700" role="alert" :data-testid="areaPaused ? 'rebook-area-paused' : undefined">{{ error }}</p>
           </Transition>
 
           <div class="flex flex-col-reverse gap-2 pt-1 sm:flex-row sm:justify-end sm:gap-3">
             <FhButton variant="secondary" size="md" :disabled="busy" @click="emit('close')">Quay lại</FhButton>
-            <FhButton variant="primary" size="md" :loading="busy" :disabled="loading" @click="confirm">Đặt lại</FhButton>
+            <FhButton v-if="areaPaused" variant="primary" size="md" data-testid="rebook-choose-address" @click="chooseAnotherAddress">Chọn địa chỉ khác</FhButton>
+            <FhButton v-else variant="primary" size="md" :loading="busy" :disabled="loading" @click="confirm">Đặt lại</FhButton>
           </div>
         </div>
       </div>

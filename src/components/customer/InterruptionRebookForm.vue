@@ -5,6 +5,7 @@ import { interruptionRebookApi, InterruptionDraftReadError, type InterruptionDra
 import BookingSessionPicker from './BookingSessionPicker.vue';
 import { isSessionUpcoming, upcomingSessions, type BookingSlot } from '../../utils/booking-session';
 import { formatCurrencyVND } from '../../utils/formatters';
+import { serviceAreaPausedMessage } from '../../utils/service-area-paused';
 import { userFacingError } from '../../utils/user-facing-error';
 
 const props = defineProps<{ sourceBookingId: string; customerId: string; sourceBookingIds?: string[] }>();
@@ -91,6 +92,7 @@ async function confirm() {
   }
   busy.value = true;
   error.value = '';
+  areaPaused.value = '';
   const requestGeneration = generation;
   try {
     const result = await interruptionRebookApi.confirm(props.sourceBookingId, props.customerId, pending);
@@ -98,11 +100,26 @@ async function confirm() {
     emit('created', result);
   } catch (reason) {
     if (generation !== requestGeneration) return;
+    // FINAL F05: refused for a paused area: nothing was created, the form stays as typed, another address goes as a new request.
+    const pausedMessage = serviceAreaPausedMessage(reason);
+    if (pausedMessage) {
+      pending = null;
+      areaPaused.value = pausedMessage;
+      return;
+    }
     uncertain.value = true;
     error.value = userFacingError(reason, 'Chưa xác nhận được kết quả. Có thể thử lại đúng yêu cầu hiện tại; không tạo yêu cầu mới.');
   } finally {
     if (generation === requestGeneration) busy.value = false;
   }
+}
+
+const areaPaused = ref('');
+watch(addressId, () => { areaPaused.value = ''; });
+function chooseAnotherAddress() {
+  const fieldset = document.querySelector<HTMLElement>('[data-testid="interruption-address"]');
+  fieldset?.scrollIntoView?.({ block: 'start' });
+  (fieldset?.querySelector<HTMLInputElement>('input[type="radio"]:not(:checked)') ?? fieldset?.querySelector<HTMLInputElement>('input[type="radio"]'))?.focus();
 }
 
 watch(() => [props.sourceBookingId, props.customerId, props.sourceBookingIds?.join(',')], () => { busy.value = false; void load(); }, { immediate: true });
@@ -119,6 +136,10 @@ onBeforeUnmount(() => { generation++; });
     </header>
     <div v-if="loading" class="space-y-3"><FhSkeleton class="h-24 rounded-xl" /><FhSkeleton class="h-40 rounded-xl" /></div>
     <p v-if="error" role="alert" class="rounded-xl border border-danger-200 bg-danger-50 p-3 text-sm text-danger-800">{{ error }}</p>
+    <div v-if="areaPaused" role="alert" class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-warning-200 bg-warning-50 p-3 text-sm text-warning-900" data-testid="interruption-area-paused">
+      <span>{{ areaPaused }}</span>
+      <FhButton variant="secondary" size="sm" data-testid="interruption-choose-address" @click="chooseAnotherAddress">Chọn địa chỉ khác</FhButton>
+    </div>
     <p v-if="diagnostic" class="text-xs text-ink-600" data-testid="interruption-read-diagnostic">Mã hỗ trợ: {{ diagnostic }}</p>
     <FhButton v-if="!loading && !draft" variant="secondary" size="md" data-testid="interruption-rebook-retry-load" @click="load">Thử tải lại</FhButton>
     <template v-if="draft">

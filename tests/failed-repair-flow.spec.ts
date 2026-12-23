@@ -275,4 +275,17 @@ describe('technician incident form', () => {
     await flushPromises();
     expect(w.get('[data-testid="repair-failed-confirm"]').attributes('disabled')).toBeUndefined();
   });
+
+  it('FINAL F05: a paused area is not an uncertain result; "Chọn địa chỉ khác" goes back to the address step', async () => {
+    const api = { ...port(), confirm: vi.fn().mockRejectedValueOnce({ response: { status: 422, data: { success: false, statusCode: 422, code: 'SERVICE_AREA_PAUSED', message: 'Khu vực của địa chỉ này đang tạm dừng nhận đơn sửa chữa mới. Vui lòng chọn địa chỉ khác.' } } }).mockResolvedValue({ kind: 'booking', id: 'new' }) };
+    const w = mountForm(api); await flushPromises();
+    await w.get('[data-testid="choose-slot"]').trigger('click');
+    await w.get('[data-testid="failed-next"]').trigger('click');
+    await w.get('[data-testid="failed-final-confirm"]').trigger('click'); await flushPromises();
+    expect(w.get('[data-testid="failed-area-paused"]').text()).toContain('Khu vực của địa chỉ này đang tạm dừng nhận đơn sửa chữa mới. Vui lòng chọn địa chỉ khác.');
+    expect(w.get('[data-testid="failed-final-confirm"]').attributes('disabled')).toBeUndefined();
+    await w.get('[data-testid="failed-choose-address"]').trigger('click'); await flushPromises();
+    expect(w.find('[data-testid="failed-address"]').exists()).toBe(true);
+    expect(w.get('[data-testid="failed-area-paused"]').exists()).toBe(true);
+  });
 });

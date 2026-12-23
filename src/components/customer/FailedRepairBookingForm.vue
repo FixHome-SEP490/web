@@ -5,6 +5,7 @@ import { FhButton, FhMoney, FhSkeleton, BookingMediaViewer } from '..';
 import BookingSessionPicker from './BookingSessionPicker.vue';
 import { createFailedRepairPort, failedRepairKey, FailedRepairDraftRefreshError, validateFailedRepairDraft, type FailedRepairDraft, type FailedRepairConfirmation } from '../../api/failed-repair.api';
 import { isSessionUpcoming, sessionDayLabel, SLOT_SHORT, upcomingSessions, type BookingSlot } from '../../utils/booking-session';
+import { serviceAreaPausedMessage } from '../../utils/service-area-paused';
 import { userFacingError } from '../../utils/user-facing-error';
 import { deviceFactsText } from '../booking/booking-price';
 import { useStepHistory } from '../booking/use-step-history';
@@ -30,6 +31,7 @@ const sessions = ref(upcomingSessions(14));
 const submitted = ref(false);
 const uncertain = ref(false);
 const refreshRequired = ref(false);
+const areaPaused = ref('');
 let epoch = 0;
 let key = crypto.randomUUID();
 let pendingConfirmation: FailedRepairConfirmation | null = null;
@@ -44,6 +46,7 @@ async function load() {
   submitted.value = false;
   uncertain.value = false;
   refreshRequired.value = false;
+  areaPaused.value = '';
   pendingConfirmation = null;
   error.value = '';
   loading.value = true;
@@ -62,6 +65,12 @@ async function load() {
   }
 }
 watch([() => props.sourceBookingIds.join(','), () => props.customerId], load, { immediate: true });
+watch(selectedAddress, () => { areaPaused.value = ''; });
+async function chooseAnotherAddress() {
+  step.value = 2;
+  await nextTick();
+  document.querySelector<HTMLSelectElement>('[data-testid="failed-address"]')?.focus();
+}
 onBeforeUnmount(() => { epoch++; });
 
 async function review() {
@@ -73,6 +82,7 @@ async function review() {
 async function confirm() {
   if (step.value !== 4 || busy.value || submitted.value || refreshRequired.value || (uncertain.value && !api.retrySafe) || !api.available || !draft.value || !selectedSession.value) return;
   error.value = '';
+  areaPaused.value = '';
   try {
     validateFailedRepairDraft(draft.value, props.sourceBookingIds, props.customerId);
     if (!pendingConfirmation && !isSessionUpcoming(selectedSession.value.date, selectedSession.value.slot)) {
@@ -95,6 +105,14 @@ async function confirm() {
     emit('created', result);
   } catch (err) {
     if (request !== epoch) return;
+    // FINAL F05: refused for a paused area: nothing was created; a new address goes as a new request (new key).
+    const pausedMessage = serviceAreaPausedMessage(err);
+    if (pausedMessage) {
+      pendingConfirmation = null;
+      key = crypto.randomUUID();
+      areaPaused.value = pausedMessage;
+      return;
+    }
     // Only the new endpoint can replay the same immutable key/body safely.
     uncertain.value = true;
     refreshRequired.value = err instanceof FailedRepairDraftRefreshError;
@@ -114,6 +132,10 @@ async function confirm() {
     </header>
     <div v-if="loading" aria-label="Đang tải dữ liệu đặt lại" class="space-y-3"><FhSkeleton class="h-24 rounded-xl" /><FhSkeleton class="h-40 rounded-xl" /></div>
     <p v-if="error" role="alert" class="break-words rounded-xl border border-danger-200 bg-danger-50 p-3 text-sm text-danger-800">{{ error }}</p>
+    <div v-if="areaPaused" role="alert" class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-warning-200 bg-warning-50 p-3 text-sm text-warning-900" data-testid="failed-area-paused">
+      <span class="break-words">{{ areaPaused }}</span>
+      <FhButton v-if="step === 4" variant="secondary" size="sm" data-testid="failed-choose-address" @click="chooseAnotherAddress">Chọn địa chỉ khác</FhButton>
+    </div>
     <FhButton v-if="!loading && !draft && api.available" variant="secondary" size="md" @click="load">Thử lại</FhButton>
     <FhButton v-if="refreshRequired" variant="secondary" size="md" data-testid="failed-reload-draft" :disabled="busy" @click="load">Tải lại dữ liệu & Giá hiện tại</FhButton>
     <template v-if="draft">

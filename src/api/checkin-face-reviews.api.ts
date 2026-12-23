@@ -26,7 +26,15 @@ export interface CheckinFaceReviewDetail extends CheckinFaceReview {
   /** Short-lived signed links; null when a photo could not be read. */
   checkinPhotoUrl: string | null;
   registeredPhotoUrl: string | null;
+  /** FINAL F03 (server): 'missing' = no photo stored, 'unreadable' = stored but the link could not be signed. */
+  checkinPhotoState?: CheckinFacePhotoState;
+  registeredPhotoState?: CheckinFacePhotoState;
+  missing?: ('checkin_photo_missing' | 'registered_photo_missing')[];
+  /** False when the server will refuse approval (a photo is missing, or an old record without its evidence). */
+  canApprove?: boolean;
 }
+
+export type CheckinFacePhotoState = 'ready' | 'missing' | 'unreadable';
 
 const BASE = '/service-manager/checkin-face-reviews';
 

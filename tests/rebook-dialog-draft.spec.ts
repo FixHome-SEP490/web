@@ -68,4 +68,15 @@ describe('RebookDialog 409 → draft (B03)', () => {
     await submit();
     expect(hasDraft).not.toHaveBeenCalled();
   });
+
+  it('FINAL F05: a paused area shows the server message and offers a new booking at another address', async () => {
+    rebook.mockRejectedValue({ response: { status: 422, data: { success: false, statusCode: 422, code: 'SERVICE_AREA_PAUSED', message: 'Khu vực của địa chỉ này đang tạm dừng nhận đơn sửa chữa mới. Vui lòng chọn địa chỉ khác.' } } });
+    const wrapper = await submit();
+    expect(hasDraft).not.toHaveBeenCalled();
+    expect(wrapper.get('[data-testid="rebook-area-paused"]').text()).toBe('Khu vực của địa chỉ này đang tạm dừng nhận đơn sửa chữa mới. Vui lòng chọn địa chỉ khác.');
+    expect(wrapper.findAll('button').some(b => b.text() === 'Đặt lại')).toBe(false);
+    await wrapper.get('[data-testid="rebook-choose-address"]').trigger('click');
+    expect(wrapper.emitted('close')).toHaveLength(1);
+    expect(push).toHaveBeenCalledWith('/app/bookings/new');
+  });
 });

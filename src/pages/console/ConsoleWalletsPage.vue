@@ -20,6 +20,7 @@ import {
   type WalletTransaction,
   type WalletConfig,
   type PayoutOverview,
+  type WalletSummary,
 } from '../../api/wallet.api';
 import { FhButton, FhSkeleton } from '../../components';
 import ConsoleLoadError from '../../components/console/ConsoleLoadError.vue';
@@ -128,10 +129,16 @@ const adjustError = ref<string | null>(null);
 
 // View Tech Transactions Drawer / Modal
 const showTxModal = ref(false);
-const selectedTech = ref<{ id: string; name: string; balance: number; accountNumber?: string | null } | null>(null);
+const selectedTech = ref<{ id: string; name: string; accountNumber?: string | null } | null>(null);
 const techTransactions = ref<WalletTransaction[]>([]);
 const techTxLoading = ref(false);
 const techTxError = ref(false);
+/**
+ * F01: the balance shown in the history is read from that technician's own wallet, never from a withdrawal amount,
+ * so both ways in (wallet list, withdrawal row) show the same numbers. Unknown stays unknown ('error').
+ */
+const techWallet = ref<WalletSummary | 'loading' | 'error' | null>(null);
+let historyRun = 0;
 
 const tabs = computed(() => [
   { key: 'wallets' as const, label: 'Ví kỹ thuật viên', count: walletsTotal.value },
@@ -305,48 +312,40 @@ const handleAdjust = async () => {
   }
 };
 
-const viewTransactions = async (item: WalletListItem) => {
-  selectedTech.value = {
-    id: item.technicianId,
-    name: item.technician.fullName,
-    balance: item.balance,
-  };
+/** One path for both ways in. A newer opening or a close drops the older answers. */
+const openTechHistory = (technicianId: string, name: string, accountNumber?: string | null) => {
+  const own = ++historyRun;
+  selectedTech.value = { id: technicianId, name, accountNumber };
   showTxModal.value = true;
   techTxLoading.value = true;
   techTxError.value = false;
   techTransactions.value = [];
-  try {
-    const res = await walletApi.getWalletTransactions(item.technicianId, { limit: 50 });
-    techTransactions.value = res.data;
-  } catch {
-    techTxError.value = true;
-  } finally {
-    techTxLoading.value = false;
-  }
+  techWallet.value = 'loading';
+  walletApi.getWalletTransactions(technicianId, { limit: 50 })
+    .then((res) => { if (own === historyRun) techTransactions.value = res.data; })
+    .catch(() => { if (own === historyRun) techTxError.value = true; })
+    .finally(() => { if (own === historyRun) techTxLoading.value = false; });
+  walletApi.getWalletDetail(technicianId)
+    .then((wallet) => {
+      if (own !== historyRun) return;
+      // An answer for another technician is never shown as this one's balance.
+      techWallet.value = wallet?.technicianId === technicianId ? wallet : 'error';
+    })
+    .catch(() => { if (own === historyRun) techWallet.value = 'error'; });
+};
+
+const viewTransactions = (item: WalletListItem) => {
+  openTechHistory(item.technicianId, item.technician.fullName);
 };
 
 const viewTransactionsFromWd = (wd: WithdrawalRequest) => {
   if (!wd.technician) return;
-  selectedTech.value = {
-    id: wd.technicianId,
-    name: wd.technician.fullName,
-    balance: wd.amount,
-    accountNumber: wd.bankAccountNumber,
-  };
-  showTxModal.value = true;
-  techTxLoading.value = true;
-  techTxError.value = false;
-  techTransactions.value = [];
-  walletApi.getWalletTransactions(wd.technicianId, { limit: 50 })
-    .then((res) => {
-      techTransactions.value = res.data;
-    })
-    .catch(() => {
-      techTxError.value = true;
-    })
-    .finally(() => {
-      techTxLoading.value = false;
-    });
+  openTechHistory(wd.technicianId, wd.technician.fullName, wd.bankAccountNumber);
+};
+
+const closeTechHistory = () => {
+  ++historyRun;
+  showTxModal.value = false;
 };
 
 function getInitials(name: string): string {
@@ -1109,10 +1108,11 @@ onMounted(() => {
     <TechnicianWalletHistoryModal
       :open="showTxModal"
       :technician="selectedTech"
+      :wallet="techWallet"
       :transactions="techTransactions"
       :loading="techTxLoading"
       :error="techTxError"
-      @close="showTxModal = false"
+      @close="closeTechHistory"
     />
   </div>
 </template>
