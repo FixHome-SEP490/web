@@ -28,3 +28,16 @@ export function isOnVnDay(value: string | null | undefined, dayKey: string): boo
   if (Number.isNaN(d.getTime())) return false;
   return vnDayKey(d) === dayKey;
 }
+
+/** F09: the server range of a preset (lower bound only, inclusive), as ISO instants; empty for ALL. */
+export function vnPresetRange(preset: VnDatePreset, now: Date = new Date()): { dateFrom?: string } {
+  const start = vnPresetStart(preset, now);
+  return start ? { dateFrom: start.toISOString() } : {};
+}
+
+/** F09: the server range of one Vietnam day 'yyyy-MM-dd' ([00:00, next 00:00)); empty for a bad key. */
+export function vnDayRange(dayKey: string): { dateFrom?: string; dateTo?: string } {
+  const from = vnKeyAndClockToDate(dayKey, 0, 0);
+  if (Number.isNaN(from.getTime())) return {};
+  return { dateFrom: from.toISOString(), dateTo: vnKeyAndClockToDate(addDaysToKey(dayKey, 1), 0, 0).toISOString() };
+}

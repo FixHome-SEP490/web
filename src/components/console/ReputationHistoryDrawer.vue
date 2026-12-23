@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, useTemplateRef } from 'vue';
 import {
   ArrowDown,
   ArrowUp,
@@ -15,6 +15,7 @@ import { FhButton, FhSkeleton } from '..';
 import type { ReputationEvent, ReputationRow } from '../../api/reputation.api';
 import { activeBanUntil, REPUTATION_SUSPEND_THRESHOLD } from '../../utils/reputation-rules';
 import { vnDateTimeString } from '../../utils/vn-time';
+import { useDialogFocus } from '../../composables/useDialogFocus';
 
 const props = withDefaults(defineProps<{
   account: ReputationRow | null;
@@ -31,6 +32,10 @@ const emit = defineEmits<{
   (e: 'retry'): void;
   (e: 'adjust', account: ReputationRow): void;
 }>();
+
+// F10: focus moves into the drawer, Tab stays inside, Escape closes, focus returns to the opener.
+const dialogEl = useTemplateRef<HTMLElement>('dialog-root');
+const { onDialogKeydown } = useDialogFocus(dialogEl, () => !!props.account, () => emit('close'));
 
 const KIND_LABELS: Record<ReputationEvent['kind'], string> = {
   violation: 'Trừ điểm',
@@ -96,7 +101,8 @@ function actorLabel(event: ReputationEvent): string | null {
         aria-modal="true"
         aria-labelledby="reputation-history-title"
         @click.self="emit('close')"
-        @keydown.esc="emit('close')"
+        ref="dialog-root"
+        @keydown="onDialogKeydown"
       >
         <section
           class="fh-drawer-panel relative flex h-full w-full max-w-lg flex-col border-l border-ink-200 bg-white shadow-(--shadow-e3)"

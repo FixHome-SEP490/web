@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { isOnVnDay } from '../../../utils/vn-date-filter';
-import { computed, onMounted, ref, watch } from 'vue';
+import { vnDayRange } from '../../../utils/vn-date-filter';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import {
   Calendar,
   Check,
@@ -93,6 +93,27 @@ const loadStats = async () => {
   }
 };
 
+// F09: search (after a short pause) and the picked day (Vietnam time) are asked of the server.
+const appliedSearch = ref('');
+let searchTimer: ReturnType<typeof setTimeout> | undefined;
+watch(searchQuery, (value) => {
+  if (searchTimer) clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => {
+    appliedSearch.value = value.trim().slice(0, 100);
+  }, 300);
+});
+onUnmounted(() => {
+  if (searchTimer) clearTimeout(searchTimer);
+});
+watch([appliedSearch, dateFilter], () => {
+  successMessage.value = '';
+  if (page.value === 1) {
+    void loadVerifications();
+  } else {
+    page.value = 1;
+  }
+});
+
 // ---- Load Verifications List ----
 const loadVerifications = async () => {
   const requestId = ++latestRequest;
@@ -103,6 +124,8 @@ const loadVerifications = async () => {
       page: page.value,
       limit: pageSize,
       status: statusFilter.value === 'ALL' ? undefined : statusFilter.value,
+      search: appliedSearch.value || undefined,
+      ...(dateFilter.value ? vnDayRange(dateFilter.value) : {}),
     });
     if (requestId !== latestRequest) return;
     verifications.value = res.data;
@@ -146,26 +169,8 @@ watch(statusFilter, () => {
 
 watch(page, () => void loadVerifications());
 
-// Client-side filtering for search & date across currently loaded page
-const filteredVerifications = computed(() => {
-  let list = verifications.value;
-
-  if (searchQuery.value.trim()) {
-    const q = searchQuery.value.trim().toLowerCase();
-    list = list.filter((v) => {
-      const name = (v.technician?.fullName || '').toLowerCase();
-      const email = (v.technician?.email || '').toLowerCase();
-      const service = (v.serviceName || '').toLowerCase();
-      return name.includes(q) || email.includes(q) || service.includes(q);
-    });
-  }
-
-  if (dateFilter.value) {
-    list = list.filter((v) => isOnVnDay(v.submittedAt, dateFilter.value));
-  }
-
-  return list;
-});
+// F09: the list as the server filtered it (whole queue, not only this page).
+const filteredVerifications = computed(() => verifications.value);
 
 // Auto-clear success message after 5 seconds
 watch(successMessage, (msg) => {
@@ -426,7 +431,7 @@ const confirmReject = async () => {
         <input
           v-model="searchQuery"
           type="text"
-          placeholder="Tìm theo tên kỹ thuật viên, email..."
+          placeholder="Tìm tên, email, số điện thoại"
           class="h-10.5 w-full rounded-xl border border-ink-200 bg-white pl-10 pr-9 text-xs sm:text-sm text-ink-900 placeholder:text-ink-400 transition-colors focus:border-brand-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/20"
         />
         <button
@@ -484,13 +489,6 @@ const confirmReject = async () => {
         <RotateCw :size="16" :class="{ 'animate-spin': refreshing }" />
       </button>
     </div>
-
-    <p
-      v-if="(searchQuery.trim() || dateFilter) && totalPages > 1"
-      class="rounded-xl border border-ink-200 bg-ink-50 px-4 py-2.5 text-xs text-ink-600"
-      role="note"
-      data-testid="filter-page-only-note"
-    >Bộ lọc tìm kiếm và ngày chỉ áp dụng cho các hồ sơ ở trang đang xem. Chuyển trang để xem tiếp kết quả.</p>
 
     <!-- Main List Section -->
     <div class="animate-slide-up-delay-3 relative z-10">

@@ -144,7 +144,7 @@ const getBadge = (item: NavItem): string | null => {
   return val !== null && val !== undefined && val !== '' ? String(val) : null;
 };
 
-const showTooltip = (event: MouseEvent, label: string, badge?: string | null) => {
+const showTooltip = (event: MouseEvent | FocusEvent, label: string, badge?: string | null) => {
   if (!isCollapsed.value) return;
   const target = event.currentTarget as HTMLElement;
   const rect = target.getBoundingClientRect();
@@ -213,12 +213,12 @@ const isActive = (item: NavItem) => {
           <!-- Collapse Trigger: Separate in Top-Right Corner -->
           <button
             type="button"
-            class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-brand-600 transition-colors duration-150 focus:outline-none flex items-center justify-center p-2 rounded-lg hover:bg-brand-50 cursor-pointer"
+            class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-brand-600 transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 flex items-center justify-center p-2 rounded-lg hover:bg-brand-50 cursor-pointer"
             title="Thu gọn menu"
             aria-label="Thu gọn menu"
             @click="isCollapsed = true"
           >
-            <PanelLeftClose :size="20" />
+            <PanelLeftClose :size="20" aria-hidden="true" />
           </button>
         </template>
 
@@ -226,12 +226,14 @@ const isActive = (item: NavItem) => {
         <button
           v-else
           type="button"
-          class="group/logo relative w-11 h-11 rounded-xl flex items-center justify-center transition-colors duration-150 hover:bg-brand-50 cursor-pointer focus:outline-none"
+          class="group/logo relative w-11 h-11 rounded-xl flex items-center justify-center transition-colors duration-150 hover:bg-brand-50 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
           title="Mở rộng menu"
           aria-label="Mở rộng menu"
           @click="isCollapsed = false"
           @mouseenter="(e) => showTooltip(e, 'Mở rộng menu')"
           @mouseleave="hideTooltip"
+          @focus="(e) => showTooltip(e, 'Mở rộng menu')"
+          @blur="hideTooltip"
         >
           <img
             :src="'/logo.png'"
@@ -240,13 +242,14 @@ const isActive = (item: NavItem) => {
           />
           <PanelLeftOpen
             :size="20"
+            aria-hidden="true"
             class="absolute text-slate-400 group-hover/logo:text-brand-600 opacity-0 group-hover/logo:opacity-100 transition-opacity duration-150"
           />
         </button>
       </div>
 
       <!-- Navigation: fixed Y height per group/item eliminates vertical jumping while preserving the curved active tab -->
-      <div class="nav-container flex-1 overflow-y-auto overflow-x-hidden">
+      <nav class="nav-container flex-1 overflow-y-auto overflow-x-hidden" aria-label="Menu chính">
         <div v-for="(group, idx) in navigation" :key="idx" class="mb-4 last:mb-2">
           <div
             v-if="getGroupTitle(group)"
@@ -268,11 +271,12 @@ const isActive = (item: NavItem) => {
               class="nav-item group"
               :class="{ 'active': isActive(item) }"
               @mouseenter="(e) => { showTooltip(e, item.label, item.badgeLabel ?? getBadge(item)); prefetchRoute(getItemPath(item)); }"
-              @focus="prefetchRoute(getItemPath(item))"
+              @focus="(e) => { showTooltip(e, item.label, item.badgeLabel ?? getBadge(item)); prefetchRoute(getItemPath(item)); }"
+              @blur="hideTooltip"
               @mouseleave="hideTooltip"
             >
               <div class="icon-wrapper shrink-0 relative flex items-center justify-center">
-                <component :is="item.icon" :size="20" stroke-width="2.25" />
+                <component :is="item.icon" :size="20" stroke-width="2.25" aria-hidden="true" />
                 <span
                   v-if="isCollapsed && getBadge(item)"
                   class="absolute -top-1.5 -right-1.5 min-w-4 h-4 px-1 rounded-full text-[10px] font-bold inline-flex items-center justify-center ring-2 ring-white"
@@ -301,7 +305,7 @@ const isActive = (item: NavItem) => {
             </router-link>
           </div>
         </div>
-      </div>
+      </nav>
     </div>
 
     <!-- Quick link back to public website -->
@@ -312,13 +316,15 @@ const isActive = (item: NavItem) => {
         data-testid="sidebar-public-link"
         @mouseenter="(e) => showTooltip(e, 'Trang giới thiệu')"
         @mouseleave="hideTooltip"
+        @focus="(e) => showTooltip(e, 'Trang giới thiệu')"
+        @blur="hideTooltip"
       >
         <div class="icon-wrapper shrink-0 relative flex items-center justify-center">
-          <Globe :size="19" stroke-width="2" />
+          <Globe :size="19" stroke-width="2" aria-hidden="true" />
         </div>
         <span
           class="flex-1 whitespace-nowrap overflow-hidden truncate transition-opacity duration-150"
-          :class="isCollapsed ? 'hidden' : 'opacity-100'"
+          :class="isCollapsed ? 'sr-only' : 'opacity-100'"
         >
           Trang giới thiệu
         </span>
@@ -407,6 +413,7 @@ const isActive = (item: NavItem) => {
     <Teleport to="body">
       <div
         v-if="hoveredItem && isCollapsed"
+        aria-hidden="true"
         class="fixed left-22 px-3 py-2 bg-slate-800 text-white text-xs font-semibold rounded-lg z-[9999] shadow-xl border border-slate-700 pointer-events-none transform -translate-y-1/2 whitespace-nowrap"
         :style="{ top: hoveredItem.top + 'px' }"
       >
@@ -443,6 +450,11 @@ const isActive = (item: NavItem) => {
   font-weight: 600;
   font-size: 0.9rem;
   position: relative;
+}
+
+.nav-item:focus-visible {
+  outline: 2px solid var(--color-brand-500, #2563eb);
+  outline-offset: -2px;
 }
 
 .nav-item:hover:not(.active) {

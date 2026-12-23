@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, useTemplateRef } from 'vue';
 import {
   X,
   CheckCircle2,
@@ -14,6 +14,7 @@ import {
 import type { TechnicianVerification } from '../../api/admin-verifications.api';
 import { useCanDecideReview } from '../../composables/useCanDecideReview';
 import StaffSupplementalEvidencePanel from './StaffSupplementalEvidencePanel.vue';
+import { useDialogFocus } from '../../composables/useDialogFocus';
 
 const canDecide = useCanDecideReview();
 
@@ -28,6 +29,10 @@ const emit = defineEmits<{
   (e: 'approve', verification: TechnicianVerification): void;
   (e: 'reject', verification: TechnicianVerification): void;
 }>();
+
+// F10: focus moves into the drawer, Tab stays inside, Escape closes, focus returns to the opener.
+const dialogEl = useTemplateRef<HTMLElement>('dialog-root');
+const { onDialogKeydown } = useDialogFocus(dialogEl, () => props.open, () => close());
 
 const close = () => {
   emit('update:open', false);
@@ -119,7 +124,8 @@ const recordCode = computed(() => {
       v-if="open"
       class="fixed inset-0 z-50 flex justify-end bg-ink-950/50 backdrop-blur-[2px]"
       @click.self="close"
-      @keydown.esc="close"
+      ref="dialog-root"
+      @keydown="onDialogKeydown"
     >
       <div
         role="dialog"
