@@ -103,8 +103,10 @@ export interface WarrantyLocationEvent {
 /** A booking changed (taken, closed, invitations moved on). */
 export interface BookingUpdatedEvent {
   bookingId: string;
+  /** Lower-case database status; a wake-up only, never shown or compared (read the booking again). */
   status: string;
-  serviceOrderId: string | null;
+  /** Sent to the booking's customer; the staff copy (SM UAT L01) has no order id. */
+  serviceOrderId?: string | null;
 }
 
 /** One of my invitations changed (new, accepted, expired, cancelled). */
