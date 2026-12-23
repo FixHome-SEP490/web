@@ -24,6 +24,7 @@ import ConsoleStatCard, { type ConsoleStatTone } from '../../components/console/
 import AdminDashboardIllustration from '../../components/console/AdminDashboardIllustration.vue';
 import AdminOrderTrendChart from '../../components/console/AdminOrderTrendChart.vue';
 import AdminOrderStatusDonut from '../../components/console/AdminOrderStatusDonut.vue';
+import AdminRevenueStrip from '../../components/console/AdminRevenueStrip.vue';
 import { sharedQueries } from '../../lib/queries';
 import { registerConsoleDashboardRefreshHandler } from '../../lib/query-keys';
 import type { DashboardRecentOrder, OperationalDashboard } from '../../api/dashboard.api';
@@ -41,6 +42,7 @@ const canReadMatchingQueue = computed(() => authStore.hasPermission('booking:rea
 // SM Support Desk P0: two daily entry points. The support queue link follows the same
 // support:read_all permission as the console navigation item.
 const isServiceManager = computed(() => authStore.hasRole('SERVICE_MANAGER'));
+const isAdmin = computed(() => authStore.hasRole('ADMIN'));
 const canOpenSupportDesk = computed(() => isServiceManager.value && authStore.hasPermission('support:read_all'));
 
 const queryClient = useQueryClient();
@@ -558,6 +560,9 @@ function formatAppointmentTime(row: DashboardRecentOrder): string {
           :tone="kpi.tone"
         />
       </section>
+
+      <!-- Admin: platform revenue this month (PO 23/12/2026), same source as the "Doanh thu sàn" page. -->
+      <AdminRevenueStrip v-if="isAdmin" class="animate-slide-up-delay-1" />
 
       <!-- Middle Section: C. Biến động đơn dịch vụ & D. Tình trạng đơn hàng -->
       <section class="animate-slide-up-delay-2 grid grid-cols-1 gap-5 lg:grid-cols-12" aria-label="Biểu đồ phân tích đơn hàng">

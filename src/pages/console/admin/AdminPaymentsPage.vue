@@ -258,8 +258,9 @@ async function handleExportFile() {
 }
 
 onMounted(() => load(1));
-// A paid order, a cash settlement or a wallet top-up shows up here without reloading the page.
-useLiveReload(() => load(page.value, { quiet: true }), { orderKinds: ['order', 'invoice', 'cash'], wallets: true });
+// A paid order, a cash settlement, a wallet top-up or a VNPay attempt that is pending, failed or
+// cancelled (PO 23/12/2026) shows up here without reloading the page.
+useLiveReload(() => load(page.value, { quiet: true }), { orderKinds: ['order', 'invoice', 'cash'], wallets: true, payments: true });
 </script>
 
 <template>

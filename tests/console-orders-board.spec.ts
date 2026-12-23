@@ -608,7 +608,7 @@ describe('R5-51 Console Orders Server Board Filtering', () => {
     });
   });
 
-  describe('5. CSV export reflects actual filtered current page', () => {
+  describe('5. CSV export reflects every order matching the filters (PO 23/12/2026)', () => {
     it('V4b W2: the phone lookup mode never offers or runs the export of the list it hides', async () => {
       signInStaff();
       vi.spyOn(dashboardApi, 'getOperational').mockResolvedValue({ ordersByStatus: [], activeOrders: 0, matchingBookings: 0, pendingCancellations: 0 });
@@ -632,7 +632,7 @@ describe('R5-51 Console Orders Server Board Filtering', () => {
       expect(wrapper.find('[data-testid="orders-export"]').exists()).toBe(true);
     });
 
-    it('exports only the current filtered server page with UTF-8 BOM, ICT timestamps and catalog service name', async () => {
+    it('exports every page matching the filters, not only the page on screen, with UTF-8 BOM, ICT timestamps and catalog service name', async () => {
       vi.useFakeTimers();
       vi.setSystemTime(new Date('2026-12-12T20:00:00Z')); // 2026-12-13 03:00 ICT
 
@@ -647,11 +647,13 @@ describe('R5-51 Console Orders Server Board Filtering', () => {
         data: [{ id: SVC_WASHER, name: 'Sửa máy giặt', categoryId: 'c2', code: 'WM', isActive: true, estimatedMinutes: 60 }],
         meta: { page: 1, limit: 100, total: 1, totalPages: 1 },
       });
-      vi.spyOn(ordersApi, 'getConsoleOrdersBoardPage').mockResolvedValue({
-        items: [makeOrder('csv1', { code: 'FH-CSV-PAGE2', serviceName: 'Sửa máy giặt', grandTotal: 350000 })],
-        total: 25,
-        page: 2,
-        pageSize: 20,
+      const board = vi.spyOn(ordersApi, 'getConsoleOrdersBoardPage').mockImplementation(async (p: number, size: number) => {
+        // The screen reads 20 a page; the export reads 100 a request, two pages for 101 orders.
+        if (size !== 100) return { items: [makeOrder('csv1', { code: 'FH-CSV-PAGE2', serviceName: 'Sửa máy giặt', grandTotal: 350000 })], total: 101, page: 2, pageSize: 20 };
+        const items = p === 1
+          ? Array.from({ length: 100 }, (_, i) => makeOrder(`exp${i}`, { code: `FH-EXP-${i}`, serviceName: 'Sửa máy giặt', grandTotal: 1000 }))
+          : [makeOrder('exp-last', { code: 'FH-EXP-LAST', serviceName: 'Sửa máy giặt', grandTotal: 350000 })];
+        return { items, total: 101, page: p, pageSize: 100 };
       });
 
       let capturedBlob: Blob | null = null;
@@ -673,6 +675,11 @@ describe('R5-51 Console Orders Server Board Filtering', () => {
       const { wrapper } = await mountWithRouter(`/console/orders?serviceId=${SVC_WASHER}&page=2`);
       const exportBtn = wrapper.findAll('button').find((b) => b.text().includes('Xuất dữ liệu'))!;
       await exportBtn.trigger('click');
+      await flushPromises();
+      const exportCalls = board.mock.calls.filter(([, size]) => size === 100);
+      expect(exportCalls.map(([p]) => p)).toEqual([1, 2]);
+      // Same filters as the list on screen.
+      expect(exportCalls[0][2]).toMatchObject({ serviceId: SVC_WASHER });
 
       expect(createObjectURL).toHaveBeenCalledTimes(1);
       expect(clickSpy).toHaveBeenCalledTimes(1);
@@ -681,8 +688,11 @@ describe('R5-51 Console Orders Server Board Filtering', () => {
 
       const csvText = await capturedBlob!.text();
       expect(csvText.startsWith('\uFEFF')).toBe(true);
-      expect(csvText).toContain('FH-CSV-PAGE2');
-      expect(csvText).toContain('Trang hiện tại: 2 (1 / 25 đơn phù hợp)');
+      expect(csvText).toContain('FH-EXP-0');
+      expect(csvText).toContain('FH-EXP-LAST');
+      expect(csvText).not.toContain('FH-CSV-PAGE2');
+      expect(csvText).toContain('Số đơn: 101 đơn phù hợp');
+      expect(csvText).toContain('"Tổng 101 đơn"');
       expect(csvText).toContain('Dịch vụ: Sửa máy giặt');
       expect(csvText).toContain('13/12/2026');
     });

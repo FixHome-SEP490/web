@@ -4,7 +4,7 @@
 import { onUnmounted } from 'vue';
 import type { BookingUpdatedEvent, OrderChangeKind } from '../services/chat-socket.service';
 import { eventsTouch, onAnyOrderChange } from '../services/order-change-bus';
-import { onAnyBookingChange, onResync, onWalletChange } from '../services/live-updates';
+import { onAnyBookingChange, onPaymentChange, onResync, onWalletChange } from '../services/live-updates';
 
 /** Events of one change arrive together; one read covers them. */
 export const LIVE_RELOAD_DELAY_MS = 400;
@@ -14,6 +14,8 @@ export function useLiveReload(
   options: {
     orderKinds?: readonly OrderChangeKind[];
     wallets?: boolean;
+    /** Admin payments (PO 23/12/2026): payment attempts, failed and pending included. */
+    payments?: boolean;
     /** SM UAT L01: any booking change of a burst (true), or only those the screen shows (a filter). */
     bookings?: boolean | ((events: BookingUpdatedEvent[]) => boolean);
   } = {},
@@ -31,6 +33,7 @@ export function useLiveReload(
     onResync(schedule),
     ...(kinds?.length ? [onAnyOrderChange((events) => { if (eventsTouch(events, kinds)) schedule(); })] : []),
     ...(options.wallets ? [onWalletChange(schedule)] : []),
+    ...(options.payments ? [onPaymentChange(schedule)] : []),
     ...(options.bookings
       ? [onAnyBookingChange((events) => {
           const wanted = options.bookings;
