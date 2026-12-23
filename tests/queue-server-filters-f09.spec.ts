@@ -51,6 +51,14 @@ describe('F09 · query parameters', () => {
     expect(readProfileReviewList({ data: [], meta: { total: 0, page: 1, limit: 10, totalPages: 0, complete: true } }, { page: 1, limit: 10 }))
       .toMatchObject({ paged: true, total: 0, totalPages: 1 });
   });
+
+  it('profile reviews send hasVisit as true or false only when the visit filter is set', async () => {
+    apiGet.mockResolvedValue({ data: { data: [], meta: { total: 0, page: 1, limit: 10, totalPages: 0, complete: true } } });
+    await adminOfficeVisitsApi.listReviewsPage({ page: 1, limit: 10, hasVisit: true });
+    await adminOfficeVisitsApi.listReviewsPage({ page: 1, limit: 10, hasVisit: false });
+    await adminOfficeVisitsApi.listReviewsPage({ page: 1, limit: 10 });
+    expect(apiGet.mock.calls.map((c) => c[1].params.hasVisit)).toEqual(['true', 'false', undefined]);
+  });
 });
 
 describe('F09 · profile review page with server pages', () => {
@@ -84,6 +92,20 @@ describe('F09 · profile review page with server pages', () => {
     await flushPromises();
     expect(listReviewsPage).toHaveBeenLastCalledWith({ page: 2, limit: 10 });
     expect(w.text()).toContain('Thợ p2');
+  });
+
+  it('the visit filter is asked of the server from page 1', async () => {
+    listReviewsPage.mockImplementation((q: { page: number }) => Promise.resolve(page(q.page)));
+    const w = await mountPage();
+    await flushPromises();
+    await w.get('button[aria-label="Trang sau"]').trigger('click');
+    await flushPromises();
+    await w.get('select[aria-label="Bộ lọc lịch hẹn"]').setValue('NO_VISIT');
+    await flushPromises();
+    expect(listReviewsPage).toHaveBeenLastCalledWith({ page: 1, limit: 10, hasVisit: false });
+    await w.get('select[aria-label="Bộ lọc lịch hẹn"]').setValue('HAS_VISIT');
+    await flushPromises();
+    expect(listReviewsPage).toHaveBeenLastCalledWith({ page: 1, limit: 10, hasVisit: true });
   });
 
   it('the search goes to the server after a pause, from page 1, and a late answer for the old search is dropped', async () => {
