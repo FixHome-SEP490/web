@@ -195,6 +195,8 @@ export interface ReplacementPart {
 export interface WarrantyLineFindingPayload { kind: 'labor' | 'part'; id: string; reason: string; evidenceRefs: string[] }
 /** What was redone for one faulty labour line, with 1 to 3 photos taken after. */
 export interface WarrantyLineCompletionPayload { id: string; notes: string; evidenceRefs: string[] }
+/** One installed part of the original job as the technician sees it now: seal, serial (when the part has one) and an uploaded photo. */
+export interface WarrantyPartCheckPayload { declarationId: string; sealStatus: 'intact' | 'broken' | 'missing'; observedSerial?: string; photoRef: string }
 
 export interface ProposeInspectionPayload {
   result: InspectionResult;
@@ -204,6 +206,8 @@ export interface ProposeInspectionPayload {
   /** The warranty (labour) lines found faulty; each needs one entry in lineFindings. */
   coveredCoverageIds?: string[];
   lineFindings?: WarrantyLineFindingPayload[];
+  /** Required whenever the original job has installed parts: the seal and serial of each one, as seen now (any result). */
+  partChecks?: WarrantyPartCheckPayload[];
   evidenceRefs?: string[];
   /** Required for covered_part: the part lines of the original invoice that are faulty. */
   faultyInvoiceItemIds?: string[];

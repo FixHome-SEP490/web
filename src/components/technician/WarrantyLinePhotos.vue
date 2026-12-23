@@ -36,7 +36,7 @@ defineProps<{
       >
         <Camera :size="18" />
         <span class="text-[11px] mt-0.5">{{ evidence.uploading.value ? 'Đang tải…' : 'Thêm ảnh' }}</span>
-        <input type="file" accept="image/jpeg,image/png,image/webp" multiple class="sr-only" :aria-label="`Thêm ảnh cho ${lineName}`" @change="evidence.pick" />
+        <input type="file" accept="image/jpeg,image/png,image/webp" :multiple="evidence.maxPhotos > 1" class="sr-only" :aria-label="`Thêm ảnh cho ${lineName}`" @change="evidence.pick" />
       </label>
     </div>
     <p v-if="evidence.error.value" role="alert" class="text-xs text-danger-700">{{ evidence.error.value }}</p>

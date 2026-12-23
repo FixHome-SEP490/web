@@ -326,24 +326,127 @@ describe('TechnicianWarrantyActionModal', () => {
       wrapper.unmount();
     });
 
-    it('does not turn a part into a labour line: a job with installed parts continues on the app', async () => {
-      const wrapper = mountPropose(withLines(['l1'], { originalPartRecords: [{ id: 'part-1', name: 'Tụ khởi động', brandModel: null, quantity: 1, status: 'installed', serial: 'SN-1', noSerial: false }] }));
-      const notice = wrapper.get('[data-testid="warranty-part-app-notice"]');
-      expect(notice.text()).toContain('tiếp tục trên app FixHome');
-      expect(notice.text()).toContain('Tụ khởi động');
-      expect(notice.text()).toContain('tem và serial');
+    const capacitor = { id: 'part-1', name: 'Tụ khởi động', brandModel: 'Hitachi 35µF', quantity: 1, status: 'installed', serial: 'SN-1', noSerial: false };
+    const valve = { id: 'part-2', name: 'Van cấp nước', brandModel: null, quantity: 1, status: 'installed', serial: null, noSerial: true };
+    const withParts = (parts: NonNullable<StaffWarrantyClaim['originalPartRecords']>) => withLines(['l1'], { originalPartRecords: parts });
+    const checkPart = async (wrapper: ReturnType<typeof mountPropose>, id: string, seal: 'intact' | 'broken' | 'missing', serial?: string) => {
+      await wrapper.get(`[data-testid="part-${id}-seal-${seal}"]`).setValue();
+      if (serial !== undefined) await wrapper.get(`#part-serial-${id}`).setValue(serial);
+      await addPhoto(wrapper, `[data-testid="part-check-${id}"]`, `${id}.jpg`);
+    };
+
+    it('lets a labour-only conclusion on a job with installed parts go from the web with the seal and serial of each part', async () => {
+      mediaMock.upload.mockResolvedValueOnce({ url: 'https://cdn.test/seal-1.jpg' }).mockResolvedValueOnce({ url: 'https://cdn.test/seal-2.jpg' });
+      apiClientMock.post.mockResolvedValue({ data: { data: claim({ status: 'in_progress' }) } });
+      const wrapper = mountPropose(withParts([capacitor, valve]));
+      expect(wrapper.find('[data-testid="warranty-part-app-notice"]').exists()).toBe(false);
+      expect(wrapper.get('[data-testid="warranty-part-checks"]').text()).toContain('Serial gốc: SN-1');
+      expect(wrapper.get('[data-testid="part-check-part-2"]').text()).toContain('Không có serial');
+      // A part without a serial has nothing to type.
+      expect(wrapper.find('#part-serial-part-2').exists()).toBe(false);
       await wrapper.get('#finding-reason-l1').setValue(reason);
-      expect(submitButton(wrapper).attributes('disabled')).toBeDefined();
+      expect(submitButton(wrapper).attributes('disabled')).toBeUndefined();
+
+      // Nothing checked yet: each part is marked and nothing is sent.
       await submitButton(wrapper).trigger('click');
+      expect(wrapper.get('[data-testid="part-check-error-part-1"]').text()).toContain('tình trạng tem');
+      expect(wrapper.get('[data-testid="part-check-error-part-2"]').text()).toContain('tình trạng tem');
+      expect(wrapper.text()).toContain('chụp ảnh tem cho từng linh kiện');
       expect(apiClientMock.post).not.toHaveBeenCalled();
+
+      // A seal without its photo is still refused.
+      await wrapper.get('[data-testid="part-part-1-seal-intact"]').setValue();
+      await submitButton(wrapper).trigger('click');
+      expect(wrapper.get('[data-testid="part-check-error-part-1"]').text()).toContain('1 ảnh tem');
+
+      await wrapper.get('#part-serial-part-1').setValue(' sn-1 ');
+      await addPhoto(wrapper, '[data-testid="part-check-part-1"]', 'part-1.jpg');
+      await checkPart(wrapper, 'part-2', 'intact');
+      expect(wrapper.find('[data-testid="warranty-part-mismatch"]').exists()).toBe(false);
+      await submitButton(wrapper).trigger('click');
+      expect(wrapper.get('[data-testid="confirm-result"]').text()).toContain('Được bảo hành: lỗi do công sửa chữa');
+      expect(wrapper.get('[data-testid="confirm-line-part:part-1"]').text()).toContain('Tem: Còn nguyên · Serial đang thấy: sn-1');
+      expect(wrapper.get('[data-testid="confirm-line-part:part-1"]').text()).not.toContain('Không khớp');
+      expect(wrapper.get('[data-testid="confirm-line-part:part-2"]').text()).toContain('Không có serial');
+      expect(apiClientMock.post).not.toHaveBeenCalled();
+      await submitButton(wrapper).trigger('click');
+      await flushPromises();
+      expect(apiClientMock.post).toHaveBeenLastCalledWith('/warranty-claims/claim-1/propose', {
+        result: 'covered_workmanship',
+        coveredCoverageIds: ['l1'],
+        lineFindings: [{ kind: 'labor', id: 'l1', reason, evidenceRefs: [] }],
+        partChecks: [
+          { declarationId: 'part-1', sealStatus: 'intact', observedSerial: 'sn-1', photoRef: 'https://cdn.test/seal-1.jpg' },
+          { declarationId: 'part-2', sealStatus: 'intact', photoRef: 'https://cdn.test/seal-2.jpg' },
+        ],
+      });
+      expect(wrapper.emitted('done')).toHaveLength(1);
       wrapper.unmount();
     });
 
-    it('does not show the app notice for a replaced part or a job without parts', () => {
+    it('suggests "not covered, repaired by someone else" when a seal is torn, and sends the checks with that conclusion', async () => {
+      mediaMock.upload.mockResolvedValueOnce({ url: 'https://cdn.test/seal-1.jpg' }).mockResolvedValueOnce({ url: 'https://cdn.test/reason.jpg' });
+      apiClientMock.post.mockResolvedValue({ data: { data: claim({ status: 'inspected' }) } });
+      const wrapper = mountPropose(withParts([capacitor]));
+      await checkPart(wrapper, 'part-1', 'broken', 'SN-1');
+      expect(wrapper.get('[data-testid="warranty-part-mismatch"]').text()).toContain('Người khác đã sửa hoặc vệ sinh sau đó');
+      // The suggestion is the technician's to take: the conclusion does not change by itself.
+      expect((wrapper.get('input[name="warranty-result"][value="covered_workmanship"]').element as HTMLInputElement).checked).toBe(true);
+      await wrapper.get('[data-testid="warranty-part-apply-suggestion"]').trigger('click');
+      expect((wrapper.get('input[name="warranty-result"][value="not_covered"]').element as HTMLInputElement).checked).toBe(true);
+      expect((wrapper.get('#warranty-not-covered').element as HTMLSelectElement).value).toBe('third_party_repair');
+      expect(wrapper.find('[data-testid="warranty-part-apply-suggestion"]').exists()).toBe(false);
+      await wrapper.get('#warranty-findings').setValue('Tem bảo hành đã bị bóc, có dấu tháo lắp');
+      await addPhoto(wrapper, '[data-testid="warranty-photos"]', 'reason.jpg');
+      await submitButton(wrapper).trigger('click');
+      expect(wrapper.get('[data-testid="confirm-result"]').text()).toContain('Không bảo hành · Người khác đã sửa hoặc vệ sinh sau đó');
+      expect(wrapper.get('[data-testid="confirm-line-part:part-1"]').text()).toContain('Tem: Bị rách, bóc');
+      expect(wrapper.get('[data-testid="confirm-line-part:part-1"]').text()).toContain('Không khớp với lúc lắp');
+      await submitButton(wrapper).trigger('click');
+      await flushPromises();
+      expect(apiClientMock.post).toHaveBeenLastCalledWith('/warranty-claims/claim-1/propose', {
+        result: 'not_covered',
+        notCoveredReasonCode: 'third_party_repair',
+        findings: 'Tem bảo hành đã bị bóc, có dấu tháo lắp',
+        partChecks: [{ declarationId: 'part-1', sealStatus: 'broken', observedSerial: 'SN-1', photoRef: 'https://cdn.test/seal-1.jpg' }],
+        evidenceRefs: ['https://cdn.test/reason.jpg'],
+      });
+      wrapper.unmount();
+    });
+
+    it('flags a serial that differs from the one recorded at installation, whatever its case', async () => {
+      mediaMock.upload.mockResolvedValue({ url: 'https://cdn.test/seal.jpg' });
+      const wrapper = mountPropose(withParts([capacitor]));
+      await checkPart(wrapper, 'part-1', 'intact', 'sn-1');
+      expect(wrapper.find('[data-testid="warranty-part-mismatch"]').exists()).toBe(false);
+      await wrapper.get('#part-serial-part-1').setValue('SN-9');
+      expect(wrapper.find('[data-testid="warranty-part-mismatch"]').exists()).toBe(true);
+      wrapper.unmount();
+    });
+
+    it('keeps what was entered for a part after the server refuses the conclusion', async () => {
+      mediaMock.upload.mockResolvedValue({ url: 'https://cdn.test/seal.jpg' });
+      apiClientMock.post.mockRejectedValueOnce({ isAxiosError: true, response: { status: 400, data: { message: 'Cần kiểm tra tem và serial của tất cả linh kiện đã lắp trong đơn gốc.' } } });
+      const wrapper = mountPropose(withParts([capacitor]));
+      await wrapper.get('#finding-reason-l1').setValue(reason);
+      await checkPart(wrapper, 'part-1', 'missing', 'SN-1');
+      await submitButton(wrapper).trigger('click');
+      await submitButton(wrapper).trigger('click');
+      await flushPromises();
+      expect(wrapper.find('[data-testid="warranty-confirm"]').exists()).toBe(false);
+      expect((wrapper.get('[data-testid="part-part-1-seal-missing"]').element as HTMLInputElement).checked).toBe(true);
+      expect((wrapper.get('#part-serial-part-1').element as HTMLInputElement).value).toBe('SN-1');
+      expect(wrapper.get('[data-testid="part-check-part-1"]').findAll('img')).toHaveLength(1);
+      wrapper.unmount();
+    });
+
+    it('asks for no part check for a replaced part or a job without parts', () => {
       const replaced = mountPropose(withLines(['l1'], { originalPartRecords: [{ id: 'part-1', name: 'Tụ cũ', brandModel: null, quantity: 1, status: 'replaced', serial: null, noSerial: true }] }));
+      expect(replaced.find('[data-testid="warranty-part-checks"]').exists()).toBe(false);
       expect(replaced.find('[data-testid="warranty-part-app-notice"]').exists()).toBe(false);
       replaced.unmount();
       const none = mountPropose(withLines(['l1']));
+      expect(none.find('[data-testid="warranty-part-checks"]').exists()).toBe(false);
       expect(none.find('[data-testid="warranty-part-app-notice"]').exists()).toBe(false);
       none.unmount();
     });

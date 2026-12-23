@@ -80,16 +80,43 @@ const doneLines = computed(() => (props.claim?.visit?.lineFindings ?? [])
   .filter((finding) => finding.kind === 'labor')
   .map((finding) => ({ id: finding.id, name: (props.claim?.order.warrantyLines ?? []).find((line) => line.id === finding.id)?.name ?? 'Hạng mục công' })));
 const completionLineMode = computed(() => props.mode === 'complete' && doneLines.value.length > 0);
-const confirmNeeded = computed(() => lineMode.value || completionLineMode.value);
-// A job with parts installed needs each part's seal and serial checked, and a faulty part needs its replacement recorded;
-// the web has neither, so the technician continues on the app rather than have the web turn a part into a labour line.
+const confirmNeeded = computed(() => lineMode.value || completionLineMode.value || partCheckMode.value);
+// A job with parts installed needs each part's seal and serial checked at every conclusion (the server refuses one
+// without), the same check the app sends. A faulty part (covered_part) and its replacement stay on the app: the web
+// offers labour and "not covered" only, and never turns a part into a labour line.
 const installedParts = computed(() => (props.claim?.originalPartRecords ?? []).filter((part) => part.status === 'installed'));
-const partsNeedApp = computed(() => props.mode === 'propose' && installedParts.value.length > 0);
+const partCheckMode = computed(() => props.mode === 'propose' && installedParts.value.length > 0);
+type SealStatus = 'intact' | 'broken' | 'missing';
+const SEAL_OPTIONS: { value: SealStatus; label: string }[] = [
+  { value: 'intact', label: 'Còn nguyên' },
+  { value: 'broken', label: 'Bị rách, bóc' },
+  { value: 'missing', label: 'Không còn tem' },
+];
+const sealLabel = (value: SealStatus | '') => SEAL_OPTIONS.find((option) => option.value === value)?.label ?? '';
+interface PartCheckForm { seal: Ref<SealStatus | ''>; serial: Ref<string>; photo: ReturnType<typeof useEvidencePhotos> }
+const partForms = shallowReactive<Record<string, PartCheckForm>>({});
+const partKey = (id: string) => `part:${id}`;
+type InstalledPart = NonNullable<StaffWarrantyClaim['originalPartRecords']>[number];
+// Same rule as the app: a torn or missing seal, or a serial that differs from the one recorded at installation.
+function partMismatch(part: InstalledPart): boolean {
+  const form = partForms[part.id];
+  if (!form) return false;
+  if (form.seal.value === 'broken' || form.seal.value === 'missing') return true;
+  const seen = form.serial.value.trim();
+  return !part.noSerial && !!part.serial && !!seen && seen.toUpperCase() !== part.serial.trim().toUpperCase();
+}
+const hasPartMismatch = computed(() => partCheckMode.value && installedParts.value.some(partMismatch));
+const suggestionApplied = computed(() => notCovered.value && notCoveredReason.value === 'third_party_repair');
+function applyMismatchSuggestion() {
+  result.value = 'not_covered';
+  notCoveredReason.value = 'third_party_repair';
+}
 const replacementNeedsApp = computed(() => props.mode === 'complete' && (props.claim?.visit?.faultyPartIds?.length ?? 0) > 0);
-const needsApp = computed(() => partsNeedApp.value || replacementNeedsApp.value);
+const needsApp = computed(() => replacementNeedsApp.value);
 const uploading = computed(() => evidence.uploading.value
   || Object.values(findingForms).some((form) => form.evidence.uploading.value)
-  || Object.values(completionForms).some((form) => form.evidence.uploading.value));
+  || Object.values(completionForms).some((form) => form.evidence.uploading.value)
+  || Object.values(partForms).some((form) => form.photo.uploading.value));
 const proofRequired = computed(() => !!props.claim?.visit?.proof?.proofRequired);
 const proofBeforeCount = computed(() => props.claim?.visit?.proof?.beforeCount ?? 0);
 const proofAfterCount = computed(() => props.claim?.visit?.proof?.afterCount ?? 0);
@@ -129,6 +156,8 @@ watch(open, (isOpen) => {
   confirming.value = false;
   resetForms(findingForms, warrantyLines.value.map((line) => line.id));
   resetForms(completionForms, doneLines.value.map((line) => line.id));
+  for (const key of Object.keys(partForms)) delete partForms[key];
+  for (const part of installedParts.value) partForms[part.id] = { seal: ref(''), serial: ref(''), photo: useEvidencePhotos(1) };
   evidence.reset();
 }, { immediate: true });
 
@@ -151,6 +180,20 @@ async function run(claim: StaffWarrantyClaim, mode: WarrantyActionMode): Promise
       ...(lineMode.value
         ? { lineFindings: coveredIds.value.map((id) => ({ kind: 'labor' as const, id, reason: findingForms[id].reason.value.trim(), evidenceRefs: findingForms[id].evidence.urls() })) }
         : { findings: findings.value.trim() }),
+      ...(partCheckMode.value
+        ? {
+            partChecks: installedParts.value.map((part) => {
+              const form = partForms[part.id];
+              const serial = form.serial.value.trim();
+              return {
+                declarationId: part.id,
+                sealStatus: form.seal.value as SealStatus,
+                ...(!part.noSerial && serial ? { observedSerial: serial } : {}),
+                photoRef: form.photo.urls()[0],
+              };
+            }),
+          }
+        : {}),
       ...((!proofRequired.value || notCovered.value) && !lineMode.value ? refs : {}),
     });
   }
@@ -179,15 +222,25 @@ function validate(mode: WarrantyActionMode): string {
     if (proofRequired.value && proofBeforeCount.value < 1) {
       return 'Cần chụp ít nhất 1 ảnh hiện trường bằng camera trước khi gửi kết luận.';
     }
+    const errors: Record<string, string> = {};
+    for (const part of partCheckMode.value ? installedParts.value : []) {
+      const form = partForms[part.id];
+      if (!form?.seal.value) errors[partKey(part.id)] = 'Chọn tình trạng tem của linh kiện này.';
+      else if (!form.photo.photos.value.length) errors[partKey(part.id)] = 'Cần 1 ảnh tem hiện tại của linh kiện này.';
+    }
     if (lineMode.value) {
-      if (!coveredIds.value.length) return 'Chọn ít nhất một hạng mục bảo hành bị lỗi.';
-      const errors: Record<string, string> = {};
+      if (!coveredIds.value.length) {
+        lineErrors.value = errors;
+        return 'Chọn ít nhất một hạng mục bảo hành bị lỗi.';
+      }
       for (const line of coveredLines.value) {
         if ((findingForms[line.id]?.reason.value.trim().length ?? 0) < LINE_MIN_REASON) errors[line.id] = `Cần nhập lý do lỗi ít nhất ${LINE_MIN_REASON} ký tự.`;
       }
-      lineErrors.value = errors;
-      if (Object.keys(errors).length) return 'Hãy ghi lý do cho từng hạng mục được đánh dấu lỗi.';
-    } else if (findings.value.trim().length < MIN_TEXT) {
+    }
+    lineErrors.value = errors;
+    if (Object.keys(errors).some((key) => key.startsWith('part:'))) return 'Hãy chọn tình trạng tem và chụp ảnh tem cho từng linh kiện đã lắp.';
+    if (Object.keys(errors).length) return 'Hãy ghi lý do cho từng hạng mục được đánh dấu lỗi.';
+    if (!lineMode.value && findings.value.trim().length < MIN_TEXT) {
       return `Vui lòng mô tả kết quả kiểm tra ít nhất ${MIN_TEXT} ký tự.`;
     }
     if (evidenceRequired.value && !evidence.photos.value.length) {
@@ -215,9 +268,31 @@ function validate(mode: WarrantyActionMode): string {
 }
 
 // What the technician is about to send, line by line, for the last look before it goes.
-const summary = computed(() => lineMode.value
-  ? coveredLines.value.map((line) => ({ id: line.id, name: line.name, text: findingForms[line.id]?.reason.value.trim() ?? '', photos: findingForms[line.id]?.evidence.photos.value.length ?? 0 }))
-  : doneLines.value.map((line) => ({ id: line.id, name: line.name, text: completionForms[line.id]?.reason.value.trim() ?? '', photos: completionForms[line.id]?.evidence.photos.value.length ?? 0 })));
+const summary = computed(() => {
+  if (props.mode !== 'propose') {
+    return doneLines.value.map((line) => ({ id: line.id, name: line.name, text: completionForms[line.id]?.reason.value.trim() ?? '', photos: completionForms[line.id]?.evidence.photos.value.length ?? 0 }));
+  }
+  const lines = lineMode.value
+    ? coveredLines.value.map((line) => ({ id: line.id, name: line.name, text: findingForms[line.id]?.reason.value.trim() ?? '', photos: findingForms[line.id]?.evidence.photos.value.length ?? 0 }))
+    : [];
+  const parts = partCheckMode.value
+    ? installedParts.value.map((part) => {
+        const form = partForms[part.id];
+        const serial = form?.serial.value.trim() ?? '';
+        const serialText = part.noSerial ? 'Không có serial' : serial ? `Serial đang thấy: ${serial}` : 'Chưa ghi serial đang thấy';
+        return {
+          id: partKey(part.id),
+          name: `Linh kiện · ${part.name}`,
+          text: `Tem: ${sealLabel(form?.seal.value ?? '')} · ${serialText}${partMismatch(part) ? ' · Không khớp với lúc lắp' : ''}`,
+          photos: form?.photo.photos.value.length ?? 0,
+        };
+      })
+    : [];
+  return [...lines, ...parts];
+});
+const resultSummary = computed(() => (notCovered.value
+  ? `Không bảo hành · ${notCoveredReasonLabels[notCoveredReason.value]}`
+  : selectableInspectionLabels.covered_workmanship));
 
 async function submit() {
   if (!props.claim || !props.mode || submitting.value || uploading.value || needsApp.value) return;
@@ -284,10 +359,7 @@ async function submit() {
 
       <div v-if="needsApp && !confirming" role="status" class="rounded-xl border border-warning-200 bg-warning-50 p-3 text-xs text-warning-900 space-y-1" data-testid="warranty-part-app-notice">
         <p class="font-semibold">Phần linh kiện cần tiếp tục trên app FixHome</p>
-        <p v-if="partsNeedApp">
-          Đơn gốc có {{ installedParts.length }} linh kiện đã lắp ({{ installedParts.map((part) => part.name).join(', ') }}). Kết luận bảo hành phải kiểm tem và serial của từng linh kiện, và nếu lỗi do linh kiện thì phải ghi linh kiện thay thế. Web chưa làm được các bước này nên không gửi kết luận ở đây, kể cả khi chỉ lỗi công. Hãy mở app FixHome để tiếp tục.
-        </p>
-        <p v-else>
+        <p>
           Kết luận có linh kiện lỗi, cần ghi linh kiện mới thay vào trước khi báo hoàn tất. Việc thay linh kiện hiện chỉ làm được trên app FixHome. Hãy mở app FixHome để tiếp tục.
         </p>
       </div>
@@ -306,6 +378,64 @@ async function submit() {
       </template>
 
       <template v-else-if="!confirming && mode === 'propose'">
+        <section v-if="partCheckMode" class="space-y-2" data-testid="warranty-part-checks" aria-labelledby="warranty-part-checks-title">
+          <div class="space-y-0.5">
+            <p id="warranty-part-checks-title" class="text-xs font-semibold text-ink-900">Kiểm tra linh kiện đã lắp</p>
+            <p class="text-xs text-ink-500">Đơn gốc có {{ installedParts.length }} linh kiện đã lắp. Kiểm tem, serial và chụp ảnh tem của từng linh kiện trước khi kết luận.</p>
+          </div>
+          <div v-if="hasPartMismatch" role="status" class="rounded-xl border border-warning-200 bg-warning-50 p-3 text-xs text-warning-900 space-y-2" data-testid="warranty-part-mismatch">
+            <p>Tem hoặc serial không khớp với lúc lắp. Gợi ý: Không bảo hành, lý do "{{ notCoveredReasonLabels.third_party_repair }}".</p>
+            <FhButton v-if="!suggestionApplied" variant="secondary" size="sm" data-testid="warranty-part-apply-suggestion" @click="applyMismatchSuggestion">Dùng gợi ý này</FhButton>
+          </div>
+          <div
+            v-for="part in installedParts"
+            :key="part.id"
+            class="rounded-xl border p-3 space-y-2"
+            :class="lineErrors[partKey(part.id)] ? 'border-danger-300 bg-danger-50/40' : 'border-ink-200'"
+            :data-testid="`part-check-${part.id}`"
+          >
+            <div>
+              <p class="text-xs font-semibold text-ink-900">{{ part.name }}</p>
+              <p class="text-[11px] text-ink-500">
+                {{ part.brandModel ? `${part.brandModel} · ` : '' }}SL {{ part.quantity }} · Serial gốc: {{ part.noSerial ? 'Không có serial' : (part.serial || 'Chưa ghi') }}
+              </p>
+            </div>
+            <fieldset v-if="partForms[part.id]" class="space-y-1">
+              <legend class="text-xs font-medium text-ink-700 mb-1">Tình trạng tem<span class="sr-only"> của {{ part.name }}</span></legend>
+              <div class="flex flex-wrap gap-1.5">
+                <label
+                  v-for="option in SEAL_OPTIONS"
+                  :key="option.value"
+                  class="flex items-center gap-1.5 px-2.5 py-2 rounded-[var(--radius-sm)] border border-ink-300 text-xs cursor-pointer"
+                  :class="partForms[part.id].seal.value === option.value ? 'border-brand-600 bg-brand-50' : ''"
+                >
+                  <input v-model="partForms[part.id].seal.value" type="radio" :name="`seal-${part.id}`" :value="option.value" :data-testid="`part-${part.id}-seal-${option.value}`" />
+                  {{ option.label }}
+                </label>
+              </div>
+            </fieldset>
+            <div v-if="partForms[part.id] && !part.noSerial" class="space-y-1">
+              <label :for="`part-serial-${part.id}`" class="text-xs font-medium text-ink-700">Serial đang thấy<span class="sr-only"> của {{ part.name }}</span></label>
+              <input
+                :id="`part-serial-${part.id}`"
+                v-model="partForms[part.id].serial.value"
+                type="text"
+                maxlength="120"
+                autocapitalize="characters"
+                placeholder="Nhập serial hiện tại trên linh kiện"
+                class="w-full h-[44px] px-3 bg-white border border-ink-300 rounded-[var(--radius-sm)] text-sm"
+              />
+            </div>
+            <WarrantyLinePhotos
+              v-if="partForms[part.id]"
+              :evidence="partForms[part.id].photo"
+              :line-name="part.name"
+              hint="Ảnh tem hiện tại (bắt buộc, 1 ảnh)"
+            />
+            <p v-if="lineErrors[partKey(part.id)]" role="alert" class="text-xs text-danger-700" :data-testid="`part-check-error-${part.id}`">{{ lineErrors[partKey(part.id)] }}</p>
+          </div>
+          <p class="text-xs text-ink-500">Nếu lỗi do chính linh kiện, hãy kết luận trên app FixHome để ghi linh kiện thay thế. Web chỉ ghi lỗi công hoặc không bảo hành.</p>
+        </section>
         <fieldset class="space-y-1.5">
           <legend class="text-xs font-medium text-ink-700 mb-1">Kết luận đề xuất</legend>
           <label
@@ -437,10 +567,13 @@ async function submit() {
       <div v-else data-testid="warranty-confirm" class="space-y-2">
         <p class="text-sm font-semibold text-ink-900">Kiểm tra lại trước khi gửi</p>
         <p class="text-xs text-ink-600">
-          {{ mode === 'propose'
+          {{ mode === 'propose' && notCovered
+            ? 'Kết luận "không bảo hành" là đề xuất: quản lý dịch vụ duyệt trước khi báo cho khách.'
+            : mode === 'propose'
             ? 'Kết luận "được bảo hành" cho yêu cầu còn trong hạn được ghi nhận ngay, bạn sửa lại cho khách; yêu cầu quá hạn thì quản lý dịch vụ duyệt trước.'
             : 'Sau khi gửi, khách sẽ được nhờ xác nhận bảo hành đã hoàn tất.' }}
         </p>
+        <p v-if="mode === 'propose'" class="text-xs text-ink-900" data-testid="confirm-result">Kết luận: <span class="font-semibold">{{ resultSummary }}</span></p>
         <ul class="space-y-2">
           <li v-for="item in summary" :key="item.id" class="rounded-xl border border-ink-200 p-3 text-xs space-y-0.5" :data-testid="`confirm-line-${item.id}`">
             <p class="font-semibold text-ink-900">{{ item.name }}</p>
