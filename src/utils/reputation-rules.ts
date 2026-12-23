@@ -1,16 +1,54 @@
+import { reactive } from 'vue';
 import type { ReputationRow } from '../api/reputation.api';
 
 /**
  * Frontend mirror of `backend/src/modules/reputation/reputation-rules.ts`.
- * Keep thresholds strictly aligned with the official Backend rules:
- *   <= 0   -> account locked permanently
+ * Since 23/12/2026 the admin sets the three steps (reputation.penalty_* config); the backend
+ * sends the steps in force with GET /reputation/stats and GET /reputation/me and the pages
+ * hand them to setPenaltyRules. Until then the defaults below apply:
+ *   <= 0   -> account locked permanently (always)
  *   <= 20  -> suspended 30 days
  *   < 40   -> suspended 7 days
  *   < 70   -> suspended 72 hours
  *   >= 70  -> no penalty (eligible)
  */
 export const REPUTATION_START = 100;
-export const REPUTATION_SUSPEND_THRESHOLD = 70;
+
+export interface PenaltyRules {
+  suspendBelow: number;
+  suspendHours: number;
+  longBelow: number;
+  longHours: number;
+  maxAtMost: number;
+  maxHours: number;
+}
+
+export const DEFAULT_PENALTY_RULES: PenaltyRules = { suspendBelow: 70, suspendHours: 72, longBelow: 40, longHours: 168, maxAtMost: 20, maxHours: 720 };
+
+const active = reactive<PenaltyRules>({ ...DEFAULT_PENALTY_RULES });
+
+/** Takes the steps the backend sent; anything incomplete or out of order is ignored (the backend never sends that). */
+export function setPenaltyRules(rules: Partial<PenaltyRules> | null | undefined): void {
+  if (!rules) return;
+  const next = { ...DEFAULT_PENALTY_RULES, ...rules };
+  const ok = Object.values(next).every((v) => Number.isInteger(v))
+    && next.suspendBelow <= REPUTATION_START && next.suspendBelow > next.longBelow && next.longBelow > next.maxAtMost && next.maxAtMost >= 1;
+  if (ok) Object.assign(active, next);
+}
+
+export function penaltyRules(): PenaltyRules {
+  return active;
+}
+
+/** Below this score a ban starts (70 by default). */
+export function suspendThreshold(): number {
+  return active.suspendBelow;
+}
+
+/** "72 giờ", "7 ngày": the same wording as the backend. */
+export function banLabel(hours: number): string {
+  return hours > 72 && hours % 24 === 0 ? `${hours / 24} ngày` : `${hours} giờ`;
+}
 export const REPUTATION_REASON_MIN = 5;
 export const REPUTATION_REASON_MAX = 500;
 export const REPUTATION_DELTA_MIN = 1;
@@ -33,11 +71,12 @@ export function clampPoints(value: number): number {
   return Math.max(0, Math.min(REPUTATION_START, Math.round(value)));
 }
 
-export function penaltyFor(points: number): ReputationPenalty {
+export function penaltyFor(points: number, rules: PenaltyRules = active): ReputationPenalty {
+  const step = (hours: number): ReputationPenalty => ({ kind: 'suspend', hours, label: banLabel(hours) });
   if (points <= 0) return { kind: 'lock' };
-  if (points <= 20) return { kind: 'suspend', hours: 30 * 24, label: '30 ngày' };
-  if (points < 40) return { kind: 'suspend', hours: 7 * 24, label: '7 ngày' };
-  if (points < 70) return { kind: 'suspend', hours: 72, label: '72 giờ' };
+  if (points <= rules.maxAtMost) return step(rules.maxHours);
+  if (points < rules.longBelow) return step(rules.longHours);
+  if (points < rules.suspendBelow) return step(rules.suspendHours);
   return { kind: 'none' };
 }
 
@@ -49,10 +88,10 @@ export function reputationTierOf(row: Pick<ReputationRow, 'reputationPoints' | '
   if (row.status === 'locked' || row.reputationPoints <= 0) {
     return { key: 'locked', label: 'Hết điểm / Khoá', tone: 'danger' };
   }
-  if (row.reputationPoints < 40) {
+  if (row.reputationPoints < active.longBelow) {
     return { key: 'low', label: 'Điểm thấp', tone: 'danger' };
   }
-  if (row.reputationPoints < REPUTATION_SUSPEND_THRESHOLD) {
+  if (row.reputationPoints < active.suspendBelow) {
     return { key: 'watch', label: 'Cần theo dõi', tone: 'warning' };
   }
   return { key: 'eligible', label: 'Đạt ngưỡng', tone: 'success' };

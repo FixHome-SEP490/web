@@ -2,8 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount, RouterLinkStub } from '@vue/test-utils';
 
 // Admin: every payment attempt (PO 09/10/2026), filtered and summed, read only.
-const { list } = vi.hoisted(() => ({ list: vi.fn() }));
-vi.mock('../src/api/admin-payments.api', () => ({ adminPaymentsApi: { list } }));
+const { list, listAll } = vi.hoisted(() => ({ list: vi.fn(), listAll: vi.fn() }));
+vi.mock('../src/api/admin-payments.api', () => ({ adminPaymentsApi: { list, listAll } }));
 import AdminPaymentsPage from '../src/pages/console/admin/AdminPaymentsPage.vue';
 
 const row = {
@@ -55,6 +55,40 @@ describe('Admin payments', () => {
     await w.get('[data-testid="payments-filters"]').trigger('submit');
     await flushPromises();
     expect(list).toHaveBeenLastCalledWith({ search: 'FH-1', status: 'verified', purpose: 'wallet_top_up', provider: 'vnpay', from: '2026-10-09', to: '2026-10-10', page: 1, pageSize: 20 });
+  });
+
+  it('charts the server series for the last 7 days, never a made-up curve, and has no dead create button', async () => {
+    const today = new Date(Date.now() + 7 * 3_600_000).toISOString().slice(0, 10);
+    list.mockResolvedValue({ ...result([row]), meta: { ...result([row]).meta, total: 10, summary: { verifiedAmount: 9_000_000, verified: 6, pending: 1, failed: 1, refunded: 1, cancelled: 1 }, trend: [{ day: today, amount: 250000, count: 2 }, { day: '2020-01-01', amount: 8_000_000, count: 4 }] } });
+    const w = await mountPage();
+    const text = w.text().replace(/\s+/g, ' ');
+    expect(text).toContain('250.000');
+    expect(text).toContain('Đã thanh toán trong 7 ngày qua');
+    expect(text).not.toContain('Doanh thu đã đối soát thực tế');
+    // Slices share the cards' base (10): 6 paid is 60%, and refunded plus cancelled get their own slice.
+    expect(text).toContain('60%');
+    expect(text).toContain('Đã hoàn hoặc huỷ');
+    expect(w.findAll('button').some((b) => b.text().includes('Tạo giao dịch'))).toBe(false);
+    list.mockResolvedValue({ ...result([]), meta: { ...result([]).meta, summary: { verifiedAmount: 9_000_000, verified: 0, pending: 0, failed: 0 }, trend: [] } });
+    const empty = await mountPage();
+    // The old chart drew 8% of the all-time total (720.000) on an empty week.
+    const chart = empty.findComponent({ name: 'PaymentTrendMiniChart' }).text();
+    expect(chart).not.toContain('720.000');
+    expect(chart).toMatch(/(^|\D)0\s?(₫|đ)/);
+  });
+
+  it('exports every matching payment, not only the page on screen', async () => {
+    const many = Array.from({ length: 25 }, (_, i) => ({ ...row, id: 'x' + i }));
+    listAll.mockResolvedValue({ rows: many, total: 25 });
+    const created: Blob[] = [];
+    URL.createObjectURL = vi.fn((b: Blob) => { created.push(b); return 'blob:x'; }) as typeof URL.createObjectURL;
+    URL.revokeObjectURL = vi.fn();
+    const w = await mountPage();
+    await w.findAll('button').find((b) => b.text().includes('Xuất file'))!.trigger('click');
+    await flushPromises();
+    expect(listAll).toHaveBeenCalledWith(expect.objectContaining({ status: '', purpose: '' }));
+    const csv = await created[0].text();
+    expect(csv.trim().split('\r\n')).toHaveLength(26);
   });
 
   it('says so when nothing matches', async () => {

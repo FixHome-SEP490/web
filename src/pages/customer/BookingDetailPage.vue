@@ -998,6 +998,7 @@ const confirmMatchingExtension = async () => {
       :open="showRebook"
       :booking-id="booking.id"
       :service-name="booking.serviceName"
+      :service-id="booking.serviceId"
       @close="showRebook = false"
     />
   </div>

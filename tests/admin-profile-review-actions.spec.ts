@@ -14,11 +14,17 @@ function deferred<T>() {
 
 // QA 22/11/2026: sau khi mở lại hồ sơ, khung chi tiết vẫn hiện "Duyệt hồ sơ" dù thợ chưa gặp lại;
 // bấm vào chỉ ra lỗi chung. Nút duyệt chỉ có khi hồ sơ đang ở bước duyệt (đã gặp trực tiếp).
-const { listReviews, getReview, approveReview, setReviewMode, reopenReview, rejectReview } = vi.hoisted(() => ({
+const { listReviews, reviewSummary, getReview, approveReview, setReviewMode, reopenReview, rejectReview } = vi.hoisted(() => ({
+  reviewSummary: vi.fn(() => Promise.resolve({ state: 'unavailable' })),
   listReviews: vi.fn(), getReview: vi.fn(), approveReview: vi.fn(), setReviewMode: vi.fn(), reopenReview: vi.fn(), rejectReview: vi.fn(),
 }));
+// F09: a server without paging answers the old array; the page reads it through listReviewsPage as { paged: false }.
+const { oldServerPage } = vi.hoisted(() => ({
+  oldServerPage: (listReviews: (q: { stage?: string }) => unknown) => (q: { stage?: string }) =>
+    Promise.resolve(listReviews(q.stage ? { stage: q.stage } : {})).then((rows) => ({ paged: false, rows })),
+}));
 vi.mock('../src/api/admin-office-visits.api', () => ({
-  adminOfficeVisitsApi: { listReviews, getReview, approveReview, reopenReview, rejectReview, setReviewMode },
+  adminOfficeVisitsApi: { listReviews, listReviewsPage: oldServerPage(listReviews), reviewSummary, getReview, approveReview, reopenReview, rejectReview, setReviewMode },
 }));
 vi.mock('../src/api/admin-verifications.api', () => ({ adminVerificationsApi: { getDocumentAccess: vi.fn() } }));
 
@@ -470,6 +476,47 @@ describe('Review drafts and in-flight mutations stay in their dossier', () => {
 
     expect(wrapper.text()).toContain('Xác minh hồ sơ: Kỹ thuật viên t2');
     expect(wrapper.text()).not.toContain('Chưa lưu được hình thức xác minh.');
+  });
+
+  // V6 WEB-01: the save itself is done; the reads after it (dossier, then list) are still running.
+  it('a save of A whose dossier re-read is still running never shows its banner in B', async () => {
+    setReviewMode.mockResolvedValue(undefined);
+    const wrapper = await mountReviews({ t1: reviewDetail('t1'), t2: reviewDetail('t2') });
+    await openRow(wrapper, 0);
+    const reread = deferred<unknown>();
+    getReview.mockImplementationOnce(() => reread.promise);
+    await button(wrapper, 'Xác minh trực tuyến').trigger('click');
+    await flushPromises();
+    await openRow(wrapper, 1);
+    reread.resolve(reviewDetail('t1'));
+    await flushPromises();
+    expect(wrapper.text()).toContain('Xác minh hồ sơ: Kỹ thuật viên t2');
+    expect(wrapper.text()).not.toContain('Đã chọn xác minh trực tuyến cho hồ sơ này.');
+  });
+
+  it('a save of A whose list reload is still running never shows its banner after the drawer closed', async () => {
+    setReviewMode.mockResolvedValue(undefined);
+    const wrapper = await mountReviews({ t1: reviewDetail('t1') });
+    await openRow(wrapper, 0);
+    const reload = deferred<unknown>();
+    listReviews.mockReturnValueOnce(reload.promise);
+    await button(wrapper, 'Xác minh trực tuyến').trigger('click');
+    await flushPromises();
+    await drawer(wrapper).trigger('click');
+    await flushPromises();
+    reload.resolve(listRows());
+    await flushPromises();
+    expect(wrapper.find('[role="dialog"][aria-labelledby="profile-review-title"]').exists()).toBe(false);
+    expect(wrapper.text()).not.toContain('Đã chọn xác minh trực tuyến cho hồ sơ này.');
+  });
+
+  it('V6 WEB-01: a save of A that stays on A still says so', async () => {
+    setReviewMode.mockResolvedValue(undefined);
+    const wrapper = await mountReviews({ t1: reviewDetail('t1') });
+    await openRow(wrapper, 0);
+    await button(wrapper, 'Xác minh trực tuyến').trigger('click');
+    await flushPromises();
+    expect(wrapper.text()).toContain('Đã chọn xác minh trực tuyến cho hồ sơ này.');
   });
 
   it('clears the internal in-person reason when the dialog is cancelled', async () => {

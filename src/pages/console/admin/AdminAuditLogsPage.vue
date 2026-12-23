@@ -128,7 +128,8 @@ const openDetail = async (row: AuditLogRecord) => {
   detailError.value = '';
   detailLoading.value = true;
   try {
-    selected.value = await auditLogsApi.getLog(row.id);
+    // The single-entry endpoint has no actor name; keep the one the list row carried.
+    selected.value = { ...(await auditLogsApi.getLog(row.id)), actorName: row.actorName, actorEmail: row.actorEmail };
   } catch (reason) {
     detailError.value = getErrorMessage(reason, CONSOLE_LOAD_ERROR);
   } finally {
@@ -257,8 +258,11 @@ const actionPillClass = (action: string) => {
           </button>
         </template>
         <template #cell-actor="{ row }">
-          <span class="inline-flex items-center whitespace-nowrap rounded-full border border-ink-200/80 bg-ink-50 px-2.5 py-0.5 text-xs font-medium text-ink-700">
-            {{ row.actorUserId ? roleLabel(row.actorRole) : 'Hệ thống' }}
+          <span class="block min-w-0 space-y-0.5">
+            <span v-if="row.actorUserId && row.actorName" class="block max-w-[14rem] truncate text-sm font-medium text-ink-900" :title="row.actorEmail || undefined">{{ row.actorName }}</span>
+            <span class="inline-flex items-center whitespace-nowrap rounded-full border border-ink-200/80 bg-ink-50 px-2.5 py-0.5 text-xs font-medium text-ink-700">
+              {{ row.actorUserId ? roleLabel(row.actorRole) : 'Hệ thống' }}
+            </span>
           </span>
         </template>
         <template #cell-createdAt="{ row }">
@@ -300,6 +304,7 @@ const actionPillClass = (action: string) => {
               <dl class="divide-y divide-ink-100 rounded-[var(--radius-sm)] border border-ink-200/80 bg-ink-50/70 px-4">
                 <div class="flex justify-between gap-3 py-2.5"><dt class="text-ink-500">Đối tượng</dt><dd class="text-right font-medium text-ink-900">{{ auditResourceLabel(selected.resourceType) }}</dd></div>
                 <div class="flex justify-between gap-3 py-2.5"><dt class="shrink-0 text-ink-500">Mã đối tượng</dt><dd class="break-all text-right font-num text-ink-900">{{ selected.resourceId || '—' }}</dd></div>
+                <div v-if="selected.actorName" class="flex justify-between gap-3 py-2.5"><dt class="shrink-0 text-ink-500">Người thực hiện</dt><dd class="break-all text-right font-medium text-ink-900">{{ selected.actorName }}<span v-if="selected.actorEmail" class="block text-xs font-normal text-ink-500">{{ selected.actorEmail }}</span></dd></div>
                 <div class="flex justify-between gap-3 py-2.5"><dt class="text-ink-500">Vai trò</dt><dd class="text-right font-medium text-ink-900">{{ selected.actorUserId ? roleLabel(selected.actorRole) : 'Hệ thống' }}</dd></div>
                 <div class="flex justify-between gap-3 py-2.5"><dt class="shrink-0 text-ink-500">Mã người thực hiện</dt><dd class="break-all text-right font-num text-ink-900">{{ selected.actorUserId || '—' }}</dd></div>
                 <div class="flex justify-between gap-3 py-2.5"><dt class="text-ink-500">Địa chỉ IP</dt><dd class="text-right font-num text-ink-900">{{ selected.ip || '—' }}</dd></div>

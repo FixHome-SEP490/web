@@ -29,6 +29,18 @@ describe('support chat api', () => {
     expect(channel).toMatchObject({ canSend: false, readOnlyReason: 'unclaimed', unreadCount: 2, counterpart: { fullName: null } });
   });
 
+  it('F06: reads the message each read mark stops at, and none on an older server', async () => {
+    apiClientMock.get.mockResolvedValueOnce(ok([
+      { caseId: CASE, channel: 'customer', canSend: true, readOnlyReason: null, counterpart: null, unreadCount: 0, lastMessage: null,
+        lastReadAt: '2026-12-18T02:00:00.000Z', counterpartLastReadAt: '2026-12-18T02:01:00.000Z', lastReadMessageId: 'm-1', counterpartLastReadMessageId: MSG },
+    ]));
+    expect((await supportChatApi.channels(CASE))[0]).toMatchObject({ lastReadMessageId: 'm-1', counterpartLastReadMessageId: MSG });
+    apiClientMock.get.mockResolvedValueOnce(ok([
+      { caseId: CASE, channel: 'customer', canSend: true, readOnlyReason: null, counterpart: null, unreadCount: 0, lastMessage: null, lastReadAt: null, counterpartLastReadAt: null },
+    ]));
+    expect((await supportChatApi.channels(CASE))[0]).toMatchObject({ lastReadMessageId: null, counterpartLastReadMessageId: null });
+  });
+
   it('pages with before and returns nextBefore', async () => {
     apiClientMock.get.mockResolvedValue(ok([message()], { nextBefore: MSG }));
     const page = await supportChatApi.mineMessages(CASE, { before: MSG });

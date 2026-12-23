@@ -1347,6 +1347,56 @@ describe('ConsoleMatchingQueuePage behavior', () => {
     expect(wrapper.find('[data-testid="matching-invite-notice"]').exists()).toBe(false);
   });
 
+  it('F08: an invitation left on the way is checked on return with the same requestId, never sent again by itself', async () => {
+    const pending = deferred<never>();
+    sendInvitation.mockImplementationOnce(() => pending.promise);
+    const { wrapper } = await mountPage();
+    await flushPromises();
+    await openGroupDetail(wrapper);
+    await wrapper.get('[data-testid="matching-invite-t2"]').trigger('click');
+    await wrapper.get('[data-testid="matching-invite-reason"]').setValue('Kỹ thuật viên phù hợp khu vực và tay nghề');
+    await wrapper.get('[data-testid="matching-invite-confirm"]').trigger('click');
+    await flushPromises();
+    const firstId = sendInvitation.mock.calls[0][1].requestId;
+
+    // The SM moves to another unit while the answer is on the way, then comes back.
+    await wrapper.get('[data-testid="matching-row-b1"] button').trigger('click');
+    await flushPromises();
+    await openGroupDetail(wrapper);
+    expect(sendInvitation).toHaveBeenCalledTimes(1);
+    expect(wrapper.get('[data-testid="matching-invite-checking"]').text()).toContain('Lê Kỹ Thuật');
+
+    // A new invitation to the same technician is not opened while the first is unconfirmed.
+    await wrapper.get('[data-testid="matching-invite-t2"]').trigger('click');
+    expect(wrapper.find('[data-testid="matching-invite-dialog"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="matching-invite-notice"]').text()).toContain('Kiểm tra lại');
+
+    sendInvitation.mockResolvedValueOnce({ invitationId: 'inv-manual-1', groupId: 'ig-1', unitId: 'vg1', status: 'pending', expiresAt: '2099-12-12T02:00:00Z', technicianId: 't2' });
+    await wrapper.get('[data-testid="matching-invite-recheck"]').trigger('click');
+    await flushPromises();
+    expect(sendInvitation).toHaveBeenCalledTimes(2);
+    expect(sendInvitation.mock.calls[1][1]).toMatchObject({ technicianId: 't2', requestId: firstId });
+    expect(wrapper.find('[data-testid="matching-invite-checking"]').exists()).toBe(false);
+  });
+
+  it('F08: an unknown result settles from the history read when the invitation is already there', async () => {
+    sendInvitation.mockRejectedValueOnce({ response: { status: 503 } });
+    const { wrapper } = await mountPage();
+    await flushPromises();
+    await openGroupDetail(wrapper);
+    await wrapper.get('[data-testid="matching-invite-t2"]').trigger('click');
+    await wrapper.get('[data-testid="matching-invite-reason"]').setValue('Kỹ thuật viên phù hợp khu vực và tay nghề');
+    getUnitDetail.mockResolvedValue({
+      ...groupDetail,
+      invitations: [...groupDetail.invitations, { ...groupDetail.invitations[0], id: 'inv-recorded', source: 'staff_manual', status: 'pending', technician: { id: 't2', fullName: 'Lê Kỹ Thuật' } }],
+    });
+    await wrapper.get('[data-testid="matching-invite-confirm"]').trigger('click');
+    await flushPromises();
+    expect(sendInvitation).toHaveBeenCalledTimes(1);
+    expect(wrapper.find('[data-testid="matching-invite-checking"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="matching-invite-notice"]').text()).toContain('đã được ghi nhận');
+  });
+
   it('withholds order and support links when permissions are missing', async () => {
     signIn('sm-no-links', ['booking:read_all']);
     const { wrapper } = await mountPage();

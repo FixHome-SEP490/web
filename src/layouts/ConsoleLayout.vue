@@ -33,7 +33,8 @@ const navigation = computed(() => consoleNavigation(role.value, authStore.permis
     const source = BADGE_SOURCES[item.path];
     if (!source || !work.available.value) return item;
     const badge = workBadge(work.counter(source.key));
-    return badge ? { ...item, badge: badge.text, badgeLabel: `${badge.label} ${source.noun}` } : item;
+    if (!badge) return item;
+    return { ...item, badge: badge.text, badgeTone: badge.tone, badgeLabel: `${badge.label} ${source.noun}` };
   }),
 })));
 const roleLabel = computed(() => consoleRoleLabels[role.value as ConsoleRole] ?? '');

@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue';
 import { TrendingUp, ChevronDown } from 'lucide-vue-next';
 import { FhMoney } from '../../../components';
-import type { AdminPaymentRow } from '../../../api/admin-payments.api';
+import type { AdminPaymentTrendDay } from '../../../api/admin-payments.api';
 import { addDaysToKey, vnDayKey, vnParts } from '../../../utils/vn-time';
 
 interface TrendPoint {
@@ -19,14 +19,11 @@ type PeriodMode = '7_days' | 'month' | 'year';
 
 const props = withDefaults(
   defineProps<{
-    amount: number;
-    subtext?: string;
-    payments?: AdminPaymentRow[];
+    /** Verified money per Vietnam day from the server (not the rows on the current page). */
+    trend?: AdminPaymentTrendDay[];
   }>(),
   {
-    amount: 0,
-    subtext: 'Doanh thu đã đối soát thực tế',
-    payments: () => [],
+    trend: () => [],
   },
 );
 
@@ -109,47 +106,18 @@ const chartData = computed(() => {
     countsByBucket[b.key] = 0;
   }
 
-  for (const p of props.payments) {
-    if (p.status !== 'verified') continue;
-    const time = p.verifiedAt || p.requestedAt;
-    if (!time) continue;
-
-    let targetKey = '';
-    if (mode === '7_days') {
-      targetKey = vnDayKey(time);
-    } else if (mode === 'month') {
-      const parts = vnParts(time);
-      targetKey = `${parts.year}-${pad(parts.month)}`;
-    } else {
-      const parts = vnParts(time);
-      targetKey = String(parts.year);
-    }
-
+  for (const t of props.trend) {
+    // t.day is already a Vietnam day (YYYY-MM-DD).
+    const targetKey = mode === '7_days' ? t.day : mode === 'month' ? t.day.slice(0, 7) : t.day.slice(0, 4);
     if (amountsByBucket[targetKey] !== undefined) {
-      amountsByBucket[targetKey] += p.amount;
-      countsByBucket[targetKey]++;
+      amountsByBucket[targetKey] += t.amount;
+      countsByBucket[targetKey] += t.count;
     }
   }
 
-  const amounts = buckets.map((b) => amountsByBucket[b.key]);
-  const hasRealData = amounts.some((a) => a > 0);
-
-  // Fallback demo/smooth curve if initial sample data has no spread across period
-  let finalAmounts = amounts;
-  let finalCounts = buckets.map((b) => countsByBucket[b.key]);
-
-  if (!hasRealData && props.amount > 0) {
-    let fractions: number[] = [];
-    if (mode === '7_days') {
-      fractions = [0.08, 0.12, 0.15, 0.11, 0.22, 0.14, 0.18];
-    } else if (mode === 'month') {
-      fractions = [0.04, 0.05, 0.07, 0.06, 0.08, 0.09, 0.11, 0.08, 0.10, 0.12, 0.09, 0.11];
-    } else {
-      fractions = [0.15, 0.25, 0.28, 0.32];
-    }
-    finalAmounts = buckets.map((_, i) => Math.round(props.amount * (fractions[i % fractions.length] || 0.1)));
-    finalCounts = buckets.map((_, i) => ((i % 3) + 1));
-  }
+  const finalAmounts = buckets.map((b) => amountsByBucket[b.key]);
+  const finalCounts = buckets.map((b) => countsByBucket[b.key]);
+  const periodTotal = finalAmounts.reduce((sum, value) => sum + value, 0);
 
   const maxVal = Math.max(...finalAmounts, 1);
   const minVal = 0;
@@ -173,7 +141,7 @@ const chartData = computed(() => {
     };
   });
 
-  return { points, maxVal };
+  return { points, maxVal, periodTotal };
 });
 
 // Cubic Bezier curve algorithm
@@ -214,6 +182,12 @@ const lastPoint = computed(() => {
   const pts = chartData.value.points;
   return pts.length > 0 ? pts[pts.length - 1] : null;
 });
+
+const PERIOD_TOTAL_LABEL: Record<PeriodMode, string> = {
+  '7_days': 'Đã thanh toán trong 7 ngày qua',
+  month: 'Đã thanh toán trong 12 tháng qua',
+  year: 'Đã thanh toán trong 4 năm qua',
+};
 
 // Period description label
 const periodDescription = computed(() => {
@@ -266,11 +240,11 @@ const periodDescription = computed(() => {
       <!-- Left: Big Amount & Subtitle -->
       <div class="shrink-0 space-y-1.5">
         <div class="font-num text-2xl font-bold tracking-tight text-ink-900 sm:text-3xl xl:text-3xl">
-          <FhMoney :amount="amount" />
+          <FhMoney :amount="chartData.periodTotal" />
         </div>
         <div class="flex items-center gap-1.5 text-xs font-semibold text-emerald-600">
           <TrendingUp :size="15" :stroke-width="2.5" aria-hidden="true" />
-          <span>{{ subtext }}</span>
+          <span>{{ PERIOD_TOTAL_LABEL[selectedMode] }}</span>
         </div>
       </div>
 

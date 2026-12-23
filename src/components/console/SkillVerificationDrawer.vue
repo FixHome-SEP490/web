@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, ref, watch, useTemplateRef } from 'vue';
 import {
   X,
   CheckCircle2,
@@ -20,6 +20,7 @@ import { adminSkillVerificationsApi } from '../../api/admin-skill-verifications.
 import { evidenceRows } from './skill-evidence-rows';
 import { vnDateString } from '../../utils/vn-time';
 import { useCanDecideReview } from '../../composables/useCanDecideReview';
+import { useDialogFocus } from '../../composables/useDialogFocus';
 
 const canDecide = useCanDecideReview();
 
@@ -35,6 +36,10 @@ const emit = defineEmits<{
   (e: 'reject', verification: SkillVerification): void;
   (e: 'preview', title: string, documentId: string): void;
 }>();
+
+// F10: focus moves into the drawer, Tab stays inside, Escape closes, focus returns to the opener.
+const dialogEl = useTemplateRef<HTMLElement>('dialog-root');
+const { onDialogKeydown } = useDialogFocus(dialogEl, () => props.open, () => close());
 
 const close = () => {
   emit('update:open', false);
@@ -70,33 +75,37 @@ const isImageDoc = (doc: SkillVerificationDocument) => {
   );
 };
 
+/** One name per document, used on its card and as the preview title, so the two always match. */
+const docLabel = (doc: SkillVerificationDocument) =>
+  doc.issuedById ? 'Chứng chỉ FixHome cấp' : (doc.fileName || 'Chứng chỉ chuyên môn');
+
 const documentUrls = ref<Record<string, string>>({});
 const isLoadingUrls = ref(false);
 
+// F02: links belong to one dossier and its current documents. The full read of the same dossier (with more
+// documents) loads them; a switch drops the previous links at once and a late answer for it is never stored.
+let urlsRun = 0;
 watch(
-  () => [props.open, props.verification?.id],
+  () => [props.open, props.verification?.id, (props.verification?.documents ?? []).map((doc) => doc.id).join(',')] as const,
   async ([isOpen]) => {
-    if (isOpen && props.verification) {
-      isLoadingUrls.value = true;
-      documentUrls.value = {};
-      const promises = props.verification.documents.map(async (doc) => {
-        if (doc.id) {
-          try {
-            const { signedUrl } = await adminSkillVerificationsApi.getDocumentAccess(
-              props.verification!.id,
-              doc.id,
-            );
-            documentUrls.value[doc.id] = signedUrl;
-          } catch (e) {
-            console.error('Failed to load document access URL:', e);
-          }
-        }
-      });
-      await Promise.all(promises);
+    const own = ++urlsRun;
+    const verification = props.verification;
+    documentUrls.value = {};
+    if (!isOpen || !verification) {
       isLoadingUrls.value = false;
-    } else {
-      documentUrls.value = {};
+      return;
     }
+    isLoadingUrls.value = true;
+    await Promise.all(verification.documents.map(async (doc) => {
+      if (!doc.id) return;
+      try {
+        const { signedUrl } = await adminSkillVerificationsApi.getDocumentAccess(verification.id, doc.id);
+        if (own === urlsRun && props.verification?.id === verification.id) documentUrls.value = { ...documentUrls.value, [doc.id]: signedUrl };
+      } catch {
+        // This document shows "Chưa tải được" with the rest still readable.
+      }
+    }));
+    if (own === urlsRun) isLoadingUrls.value = false;
   },
   { immediate: true },
 );
@@ -127,7 +136,8 @@ const handlePreview = (title: string, documentId: string) => {
       aria-modal="true"
       aria-labelledby="skill-drawer-title"
       @click.self="close"
-      @keydown.esc="close"
+      ref="dialog-root"
+      @keydown="onDialogKeydown"
     >
       <div
         class="fh-drawer-panel relative flex h-full w-full max-w-[540px] flex-col border-l border-ink-100 bg-white shadow-2xl"
@@ -262,14 +272,14 @@ const handlePreview = (title: string, documentId: string) => {
                 class="space-y-1.5"
               >
                 <p class="text-xs font-medium text-ink-600 truncate px-0.5" :title="doc.fileName">
-                  {{ doc.issuedById ? 'Chứng chỉ FixHome cấp' : (doc.fileName || 'Chứng chỉ chuyên môn') }}
+                  {{ docLabel(doc) }}
                 </p>
                 <button
                   type="button"
                   class="group relative flex aspect-[1.5/1] w-full flex-col items-center justify-center overflow-hidden rounded-xl border border-ink-200 bg-ink-25 p-1 transition-all hover:border-brand-300 hover:shadow-xs focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 cursor-pointer"
                   :disabled="!doc.id"
                   :title="doc.fileName ? `Nhấn để xem: ${doc.fileName}` : 'Xem chứng chỉ'"
-                  @click="handlePreview(doc.fileName, doc.id)"
+                  @click="handlePreview(docLabel(doc), doc.id)"
                 >
                   <div v-if="isLoadingUrls" class="flex flex-col items-center gap-2">
                     <Loader2 class="animate-spin text-brand-600" :size="22" />

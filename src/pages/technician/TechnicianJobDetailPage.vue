@@ -2357,7 +2357,8 @@ const toggleMore = async () => {
             />
           </div>
           <div class="relative z-10 flex flex-wrap items-start justify-between gap-3 sm:pr-32">
-            <div class="flex items-start gap-3.5 min-w-0 flex-1">
+            <!-- On a phone the name takes the whole row and the status pill goes below it, instead of squeezing the name. -->
+            <div class="flex items-start gap-3.5 min-w-0 basis-full lg:basis-0 flex-1">
               <div class="w-14 h-14 sm:w-16 sm:h-16 rounded-xl bg-brand-50/70 border border-brand-100/80 flex items-center justify-center shrink-0 p-1.5 overflow-hidden">
                 <img
                   :src="getServiceArtworkUrl({ name: job.serviceName })"

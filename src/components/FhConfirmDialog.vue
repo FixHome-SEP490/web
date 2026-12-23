@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { useId } from 'vue';
+import { useId, useTemplateRef } from 'vue';
 import { AlertTriangle, X } from 'lucide-vue-next';
 import FhButton from './FhButton.vue';
+import { useDialogFocus } from '../composables/useDialogFocus';
 
 interface Props {
   open: boolean;
@@ -14,7 +15,7 @@ interface Props {
   confirmDisabled?: boolean;
 }
 
-withDefaults(defineProps<Props>(), {
+const props = withDefaults(defineProps<Props>(), {
   confirmText: 'Xác nhận',
   cancelText: 'Quay lại',
   danger: true,
@@ -29,6 +30,12 @@ const emit = defineEmits<{
   (e: 'confirm'): void;
   (e: 'cancel'): void;
 }>();
+
+// F10: focus starts on the safe choice, stays inside the box, Escape cancels (not while the action runs).
+const dialogEl = useTemplateRef<HTMLElement>('dialog-root');
+const { onDialogKeydown } = useDialogFocus(dialogEl, () => props.open, () => {
+  if (!props.loading) emit('cancel');
+});
 </script>
 
 <template>
@@ -39,10 +46,12 @@ const emit = defineEmits<{
         class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-ink-900/60 backdrop-blur-xs"
       >
         <div
+          ref="dialog-root"
           role="dialog"
           aria-modal="true"
           :aria-labelledby="titleId"
           :aria-describedby="consequenceId"
+          @keydown="onDialogKeydown"
           class="fh-modal-panel bg-white rounded-lg border border-ink-200 shadow-(--shadow-e3) max-w-md w-full overflow-hidden p-6 space-y-4"
         >
         <!-- Header -->
@@ -52,7 +61,7 @@ const emit = defineEmits<{
               class="w-10 h-10 rounded-sm flex items-center justify-center shrink-0"
               :class="danger ? 'bg-danger-50 text-danger-600' : 'bg-warning-50 text-warning-600'"
             >
-              <AlertTriangle :size="22" :stroke-width="1.75" />
+              <AlertTriangle :size="22" :stroke-width="1.75" aria-hidden="true" />
             </div>
             <h3 :id="titleId" class="text-h2 font-semibold text-ink-900">
               {{ title }}
@@ -61,10 +70,11 @@ const emit = defineEmits<{
           <button
             type="button"
             aria-label="Đóng"
-            class="text-ink-400 hover:text-ink-700 p-1 rounded transition-colors"
+            :disabled="loading"
+            class="text-ink-400 hover:text-ink-700 p-1 rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
             @click="emit('cancel')"
           >
-            <X :size="20" />
+            <X :size="20" aria-hidden="true" />
           </button>
         </div>
 
@@ -85,6 +95,7 @@ const emit = defineEmits<{
           <FhButton
             variant="secondary"
             size="md"
+            data-autofocus
             :disabled="loading"
             @click="emit('cancel')"
           >

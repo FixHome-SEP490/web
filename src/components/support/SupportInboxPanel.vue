@@ -90,6 +90,10 @@ let listController: AbortController | null = null;
 let rowsKey = '';
 const viewKey = () => [principal.value, committedSearch.value, unreadOnly.value, assignee.value, page.value].join('|');
 const hasFilters = computed(() => !!committedSearch.value || unreadOnly.value || assignee.value !== 'ALL');
+/** F07: rows on screen belong to another filter or page while the new read runs: they stay visible but cannot be opened. */
+const viewNow = computed(() => [principal.value, committedSearch.value, unreadOnly.value, assignee.value, page.value].join('|'));
+const rowsOutdated = ref(false);
+watch(viewNow, (key) => { rowsOutdated.value = rows.value.length > 0 && key !== rowsKey; });
 const filtersOpen = ref(assignee.value !== 'ALL');
 
 async function loadList(options: { background?: boolean } = {}) {
@@ -115,6 +119,7 @@ async function loadList(options: { background?: boolean } = {}) {
     total.value = result.meta.total;
     totalPages.value = result.meta.totalPages;
     rowsKey = key;
+    rowsOutdated.value = key !== viewKey();
     refreshError.value = '';
     emit('total', result.meta.total);
     if (result.data.length === 0 && page.value > result.meta.totalPages) page.value = result.meta.totalPages;
@@ -128,6 +133,7 @@ async function loadList(options: { background?: boolean } = {}) {
     rows.value = [];
     total.value = 0;
     rowsKey = '';
+    rowsOutdated.value = false;
     emit('total', null);
     if (status === 403) error.value = 'Bạn không có quyền xem hộp thư hỗ trợ.';
     else if (status === 400) error.value = 'Bộ lọc hoặc từ khoá chưa hợp lệ. Tìm bằng tên, mã đơn hoặc mã hồ sơ.';
@@ -445,16 +451,22 @@ function inboxQueueCarry(): string | undefined {
     ichannel: selectedChannel.value,
   });
 }
-function caseTarget(hash: string | null = null) {
+/**
+ * F07: a cash case has a read-only reconciliation page; a next step that opens a form (a hash) or the full case
+ * goes to the case page, where the forms are.
+ */
+function caseTarget(hash: string | null = null, view: 'auto' | 'case' = 'auto') {
   const current = detail.value;
   if (!current) return null;
-  const path = isCashCase(current.caseType)
+  const path = view === 'auto' && !hash && isCashCase(current.caseType)
     ? `/console/support/cash/${encodeURIComponent(current.id)}`
     : `/console/support/${encodeURIComponent(current.id)}`;
   const queue = inboxQueueCarry();
   return { path, ...(queue ? { query: { queue } } : {}), ...(hash ? { hash: `#${hash}` } : {}) };
 }
 const caseLink = computed(() => caseTarget());
+const fullCaseLink = computed(() => caseTarget(null, 'case'));
+const isCashOpen = computed(() => !!detail.value && isCashCase(detail.value.caseType));
 
 async function claim() {
   const current = detail.value;
@@ -703,11 +715,13 @@ function trapFocus(event: KeyboardEvent) {
         <p v-else-if="loaded && rows.length === 0" class="p-4 text-sm text-ink-600" data-testid="inbox-empty">
           {{ hasFilters ? 'Không tìm thấy trong bộ lọc này.' : 'Chưa có hội thoại nào.' }}
         </p>
-        <ul v-else class="min-h-0 flex-1 divide-y divide-ink-100 overflow-y-auto" :aria-busy="loading">
+        <p v-if="rowsOutdated && rows.length && !error" class="border-b border-ink-100 px-3 py-2 text-xs text-ink-600" role="status" data-testid="inbox-rows-outdated">Đang tải theo bộ lọc mới… Danh sách bên dưới là kết quả cũ.</p>
+        <ul v-if="!error && rows.length" class="min-h-0 flex-1 divide-y divide-ink-100 overflow-y-auto" :class="rowsOutdated ? 'opacity-60' : ''" :aria-busy="loading">
           <li v-for="row in rows" :key="`${row.caseId}:${row.channel}`">
             <button
               type="button"
-              class="flex w-full cursor-pointer gap-3 border-l-2 px-3 py-2.5 text-left hover:bg-ink-25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500"
+              :disabled="rowsOutdated"
+              class="flex w-full cursor-pointer gap-3 disabled:cursor-not-allowed border-l-2 px-3 py-2.5 text-left hover:bg-ink-25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500"
               :class="selectedKey === `${row.caseId}:${row.channel}` ? 'border-brand-600 bg-brand-50' : 'border-transparent'"
               :aria-current="selectedKey === `${row.caseId}:${row.channel}` ? 'true' : undefined"
               :data-testid="`inbox-row-${row.caseId}-${row.channel}`"
@@ -813,7 +827,7 @@ function trapFocus(event: KeyboardEvent) {
                   :to="caseLink"
                   class="inline-flex min-h-11 items-center px-1 text-sm font-medium text-brand-700 hover:underline focus-visible:ring-2 focus-visible:ring-brand-500"
                   data-testid="inbox-open-case"
-                >Xem hồ sơ</router-link>
+                >{{ isCashOpen ? 'Xem đối soát' : 'Xem hồ sơ' }}</router-link>
               </div>
             </div>
             <p v-if="notice" role="status" class="text-sm text-success-700" data-testid="inbox-notice">{{ notice }}</p>
@@ -916,8 +930,8 @@ function trapFocus(event: KeyboardEvent) {
               <p class="whitespace-pre-line text-ink-700 [overflow-wrap:anywhere]">{{ detail.reason }}</p>
             </details>
             <router-link
-              v-if="caseLink"
-              :to="caseLink"
+              v-if="fullCaseLink"
+              :to="fullCaseLink"
               class="mt-1 inline-flex min-h-11 items-center font-medium text-brand-700 hover:underline focus-visible:ring-2 focus-visible:ring-brand-500"
               data-testid="inbox-details-case-link"
             >Mở hồ sơ đầy đủ</router-link>

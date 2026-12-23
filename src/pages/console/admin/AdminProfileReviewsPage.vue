@@ -7,8 +7,6 @@ import {
   Calendar,
   CheckCircle2,
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
   Droplets,
   FileText,
   Loader2,
@@ -26,6 +24,7 @@ import {
 } from 'lucide-vue-next';
 import { FhButton, FhConfirmDialog, FhStatusPill } from '../../../components';
 import ConsoleLoadError from '../../../components/console/ConsoleLoadError.vue';
+import ConsolePagination from '../../../components/console/ConsolePagination.vue';
 import ConsoleStatCard from '../../../components/console/ConsoleStatCard.vue';
 import ConsoleTitleArtwork from '../../../components/console/ConsoleTitleArtwork.vue';
 import ConsoleMoreMenu from '../../../components/console/ConsoleMoreMenu.vue';
@@ -38,6 +37,7 @@ import { adminVerificationsApi, type TechnicianVerification } from '../../../api
 import {
   adminOfficeVisitsApi,
   type ProfileReviewDetail,
+  type ProfileReviewSummary,
   type ProfileReviewRow,
   type ReviewMode,
   type ReviewStage,
@@ -46,6 +46,7 @@ import ProfileSkillGroups from '../../../components/console/ProfileSkillGroups.v
 import StaffSupplementalEvidencePanel from '../../../components/console/StaffSupplementalEvidencePanel.vue';
 import { useCanDecideReview } from '../../../composables/useCanDecideReview';
 import { useAuthStore } from '../../../stores/auth';
+import { useQueryChoice } from '../../../composables/useQueryState';
 import { getHttpStatus, type StaffKycRequestScope } from '../../../api/client';
 
 const router = useRouter();
@@ -56,41 +57,61 @@ const auth = useAuthStore();
 // Duyệt hồ sơ cuối: thợ đã được xác nhận danh tính và (sau khi gặp trực tiếp) admin kiểm bằng cấp, xác nhận cấp độ rồi duyệt.
 const PROFILE_REVIEW_LIST_LIMIT = 200;
 const rows = ref<ProfileReviewRow[]>([]);
-const isListCapped = computed(() => rows.value.length >= PROFILE_REVIEW_LIST_LIMIT);
+/** F09: the page the server sent (whole queue filtered there); null when the server answered the old array. */
+const serverPage = ref<{ total: number; totalPages: number; complete: boolean } | null>(null);
+const isListCapped = computed(() => !serverPage.value && rows.value.length >= PROFILE_REVIEW_LIST_LIMIT);
 const loading = ref(true);
 const loadError = ref('');
 const error = ref('');
 const successMessage = ref('');
 const busy = ref(false);
 
-// Stats cards counters computed across all actual data rows
+/**
+ * V6 WEB-02: one rule for each card, from the stage the server derived (never guessed from the visit). The count, the
+ * filter a card applies and the "chờ duyệt" badge (server: stage profile_review) all use it. Other stages count
+ * only in the total.
+ */
+type ReviewCard = 'WAITING_BOOKING' | 'BOOKED' | 'WAITING_SKILL';
+const CARD_STAGE: Record<ReviewCard, ReviewStage> = {
+  WAITING_BOOKING: 'visit_required',
+  BOOKED: 'visit_scheduled',
+  WAITING_SKILL: 'profile_review',
+};
+const inCard = (row: ProfileReviewRow, card: ReviewCard) => row.stage === CARD_STAGE[card];
+/**
+ * V6: the cards count the whole queue from `/summary` (same stage rule as the rows). A failed or `unavailable`
+ * summary reads "Chưa tải được", never 0. The total falls back to the unfiltered list only: its own length, or "200+".
+ */
+const summary = ref<ProfileReviewSummary | 'error' | null>(null);
+const COUNT_UNAVAILABLE = 'Chưa tải được';
+const cardCount = (card: ReviewCard): number | string => {
+  const value = summary.value;
+  if (value === null) return '';
+  return value !== 'error' && value.state === 'ok' ? value.stages[CARD_STAGE[card]] ?? 0 : COUNT_UNAVAILABLE;
+};
 const stats = computed(() => {
-  let waitingBooking = 0;
-  let booked = 0;
-  let waitingSkillApproval = 0;
-
-  for (const r of rows.value) {
-    if (r.stage === 'profile_review' || r.visit?.status === 'attended') {
-      waitingSkillApproval++;
-    } else if (r.stage === 'visit_scheduled' || r.visit?.status === 'scheduled') {
-      booked++;
-    } else {
-      waitingBooking++;
-    }
+  const value = summary.value;
+  let total: number | string = COUNT_UNAVAILABLE;
+  if (value === null) total = '';
+  else if (value !== 'error' && value.state === 'ok') total = value.total;
+  else if (listStage.value === null && !loadError.value && !loading.value) {
+    total = isListCapped.value ? `${PROFILE_REVIEW_LIST_LIMIT}+` : rows.value.length;
   }
-
   return {
-    waitingBooking,
-    booked,
-    waitingSkillApproval,
+    total,
+    waitingBooking: cardCount('WAITING_BOOKING'),
+    booked: cardCount('BOOKED'),
+    waitingSkillApproval: cardCount('WAITING_SKILL'),
   };
 });
+const summaryLoading = computed(() => summary.value === null);
 
 // Search and filters
 const searchQuery = ref('');
 const stageFilter = ref<'ALL' | ReviewStage>('ALL');
 const appointmentFilter = ref<'ALL' | 'HAS_VISIT' | 'NO_VISIT'>('ALL');
-const activeCardFilter = ref<'ALL' | 'WAITING_BOOKING' | 'BOOKED' | 'WAITING_SKILL'>('ALL');
+// The card is kept in the address (?card=), so a counter link opens the same rule and Back keeps it.
+const activeCardFilter = useQueryChoice<'ALL' | ReviewCard>('card', ['ALL', 'WAITING_BOOKING', 'BOOKED', 'WAITING_SKILL'], 'ALL');
 
 const hasFilters = computed(
   () =>
@@ -114,35 +135,25 @@ const filterByCard = (type: 'ALL' | 'WAITING_BOOKING' | 'BOOKED' | 'WAITING_SKIL
     stageFilter.value = 'ALL';
     appointmentFilter.value = 'ALL';
   } else {
+    // A card is its own rule: the dropdowns are cleared so the rows match the card's number exactly.
     activeCardFilter.value = type;
-    if (type === 'WAITING_BOOKING') {
-      stageFilter.value = 'ALL';
-      appointmentFilter.value = 'NO_VISIT';
-    } else if (type === 'BOOKED') {
-      stageFilter.value = 'ALL';
-      appointmentFilter.value = 'HAS_VISIT';
-    } else if (type === 'WAITING_SKILL') {
-      stageFilter.value = 'profile_review';
-      appointmentFilter.value = 'ALL';
-    }
+    stageFilter.value = 'ALL';
+    appointmentFilter.value = 'ALL';
   }
   page.value = 1;
 };
 
 const filteredRows = computed(() => {
+  if (serverPage.value) {
+    // F09: card, stage, search and the visit filter were applied by the server; the same visit rule is kept here
+    // so a row never shows under the wrong filter.
+    return rows.value.filter((r) =>
+      appointmentFilter.value === 'HAS_VISIT' ? !!r.visit : appointmentFilter.value === 'NO_VISIT' ? !r.visit : true);
+  }
   const q = searchQuery.value.trim().toLowerCase();
   return rows.value.filter((r) => {
-    // Card active filter
-    if (activeCardFilter.value === 'WAITING_BOOKING') {
-      const isWaiting = r.stage === 'visit_required' || (!r.visit && r.stage !== 'profile_review' && r.stage !== 'visit_scheduled');
-      if (!isWaiting) return false;
-    } else if (activeCardFilter.value === 'BOOKED') {
-      const isBooked = r.stage === 'visit_scheduled' || Boolean(r.visit && r.visit.status === 'scheduled');
-      if (!isBooked) return false;
-    } else if (activeCardFilter.value === 'WAITING_SKILL') {
-      const isWaitingSkill = r.stage === 'profile_review' || Boolean(r.visit && r.visit.status === 'attended');
-      if (!isWaitingSkill) return false;
-    }
+    // Card active filter: the same rule as its count.
+    if (activeCardFilter.value !== 'ALL' && !inCard(r, activeCardFilter.value)) return false;
 
     // Dropdown Stage filter
     if (stageFilter.value !== 'ALL' && r.stage !== stageFilter.value) return false;
@@ -162,42 +173,108 @@ const filteredRows = computed(() => {
 // Pagination
 const page = ref(1);
 const pageSize = ref(10);
-const totalPages = computed(() => Math.max(1, Math.ceil(filteredRows.value.length / pageSize.value)));
+const totalPages = computed(() =>
+  serverPage.value ? Math.max(1, serverPage.value.totalPages) : Math.max(1, Math.ceil(filteredRows.value.length / pageSize.value)));
+/** Rows across every page for the footer; "≥ n" when the server could not count past its cap. */
+const listTotalText = computed(() => {
+  if (!serverPage.value) return String(filteredRows.value.length);
+  return serverPage.value.complete ? String(serverPage.value.total) : `≥ ${serverPage.value.total}`;
+});
 const paginatedRows = computed(() => {
+  if (serverPage.value) return filteredRows.value;
   const start = (page.value - 1) * pageSize.value;
   return filteredRows.value.slice(start, start + pageSize.value);
 });
 
-const matchesCardPreset = (card: typeof activeCardFilter.value) => {
-  if (card === 'WAITING_BOOKING') return stageFilter.value === 'ALL' && appointmentFilter.value === 'NO_VISIT';
-  if (card === 'BOOKED') return stageFilter.value === 'ALL' && appointmentFilter.value === 'HAS_VISIT';
-  if (card === 'WAITING_SKILL') return stageFilter.value === 'profile_review' && appointmentFilter.value === 'ALL';
-  return stageFilter.value === 'ALL' && appointmentFilter.value === 'ALL';
-};
-
-watch([stageFilter, appointmentFilter], () => {
-  if (activeCardFilter.value !== 'ALL' && !matchesCardPreset(activeCardFilter.value)) {
-    activeCardFilter.value = 'ALL';
-  }
+// Choosing a dropdown leaves the card: what is shown is then the dropdowns' rule, and no card claims its number.
+watch([stageFilter, appointmentFilter], ([stage, appointment]) => {
+  if (activeCardFilter.value !== 'ALL' && (stage !== 'ALL' || appointment !== 'ALL')) activeCardFilter.value = 'ALL';
   page.value = 1;
 });
 
-watch(searchQuery, () => {
-  page.value = 1;
+// F09: the search is asked of the server after a short pause; a late answer for an older search is dropped.
+const appliedSearch = ref('');
+let searchTimer: ReturnType<typeof setTimeout> | undefined;
+watch(searchQuery, (value) => {
+  if (!serverPage.value) page.value = 1; // old list: filtered here at once
+  if (searchTimer) clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => {
+    appliedSearch.value = value.trim().slice(0, 100);
+  }, 300);
 });
 
-const load = async () => {
+/** V6: a card or a stage chosen in the dropdown is asked of the server, so the rows cover the whole queue. */
+const requestedStage = computed<ReviewStage | null>(() =>
+  activeCardFilter.value !== 'ALL' ? CARD_STAGE[activeCardFilter.value] : stageFilter.value !== 'ALL' ? stageFilter.value : null);
+/** F09: the visit filter is asked of the server too (an old array answer is still filtered on this page). */
+const requestedHasVisit = computed<boolean | undefined>(() =>
+  appointmentFilter.value === 'HAS_VISIT' ? true : appointmentFilter.value === 'NO_VISIT' ? false : undefined);
+/** The stage the rows on screen were read for (null: the unfiltered first 200). */
+const listStage = ref<ReviewStage | null>(null);
+let listRun = 0;
+let summaryRun = 0;
+const loadList = async () => {
+  const own = ++listRun;
+  const stage = requestedStage.value;
   loading.value = true;
   loadError.value = '';
   try {
-    rows.value = (await adminOfficeVisitsApi.listReviews()).slice(0, PROFILE_REVIEW_LIST_LIMIT);
+    const result = await adminOfficeVisitsApi.listReviewsPage({
+      page: page.value,
+      limit: pageSize.value,
+      ...(stage ? { stage } : {}),
+      ...(appliedSearch.value ? { search: appliedSearch.value } : {}),
+      ...(requestedHasVisit.value !== undefined ? { hasVisit: requestedHasVisit.value } : {}),
+    });
+    if (own !== listRun) return; // a newer filter asked again; this answer is for an old one
+    if (result.paged) {
+      rows.value = result.rows;
+      serverPage.value = { total: result.total, totalPages: result.totalPages, complete: result.complete };
+    } else {
+      // A server without paging: the old first 200, filtered and paged on this screen.
+      rows.value = result.rows.slice(0, PROFILE_REVIEW_LIST_LIMIT);
+      serverPage.value = null;
+    }
+    listStage.value = stage;
   } catch (reason) {
+    if (own !== listRun) return;
     rows.value = [];
+    serverPage.value = null;
+    listStage.value = stage;
     loadError.value = userFacingError(reason, CONSOLE_LOAD_ERROR);
   } finally {
-    loading.value = false;
+    if (own === listRun) loading.value = false;
   }
 };
+const loadSummary = async () => {
+  const own = ++summaryRun;
+  try {
+    const result = await adminOfficeVisitsApi.reviewSummary();
+    if (own === summaryRun) summary.value = result;
+  } catch {
+    if (own === summaryRun) summary.value = 'error';
+  }
+};
+const load = async () => {
+  await Promise.all([loadList(), loadSummary()]);
+};
+/** Back to page 1 and read again; with server pages the page watcher does the read. */
+function reloadFromFirstPage() {
+  if (serverPage.value && page.value !== 1) {
+    page.value = 1;
+    return;
+  }
+  page.value = 1;
+  void loadList();
+}
+watch([requestedStage, requestedHasVisit], reloadFromFirstPage);
+watch(appliedSearch, () => {
+  if (serverPage.value || loading.value) reloadFromFirstPage();
+});
+// F09: with server pages, each page is read from the server (past the old 200 rows).
+watch(page, (next, previous) => {
+  if (next !== previous && serverPage.value) void loadList();
+});
 onMounted(() => {
   void load();
   // V4b W2: "Việc cần làm" opens the exact profile (?technicianId=). A read only; the server checks access again.
@@ -255,15 +332,16 @@ const getStageDotTone = (stage: ReviewStage | null) => {
   return 'bg-amber-500';
 };
 
+// V6: the row says the same group as the cards (stage only), so a row never reads as a group it is not counted in.
 const getProfileStatusBadge = (row: ProfileReviewRow) => {
-  if (row.stage === 'profile_review' || row.visit?.status === 'attended') {
+  if (row.stage === 'profile_review') {
     return {
       label: 'Chờ duyệt kỹ năng',
       tone: 'blue' as const,
       icon: Award,
     };
   }
-  if (row.stage === 'visit_scheduled' || row.visit?.status === 'scheduled') {
+  if (row.stage === 'visit_scheduled') {
     return {
       label: 'Đã xác nhận lịch',
       tone: 'emerald' as const,
@@ -292,7 +370,7 @@ const getProfileStatusBadge = (row: ProfileReviewRow) => {
     };
   }
   return {
-    label: 'Chờ đặt lịch',
+    label: row.stage === 'visit_required' ? 'Chờ đặt lịch' : reviewStageLabel(row.stage),
     tone: 'amber' as const,
     icon: ShieldAlert,
   };
@@ -596,6 +674,7 @@ watch(
 );
 
 onBeforeUnmount(() => {
+  if (searchTimer) clearTimeout(searchTimer);
   latestDetailRequestId += 1;
   detailRequestController?.abort();
   detailRequestController = null;
@@ -664,10 +743,14 @@ const act = async (
     // A canceled or superseded request never closes, reloads or notifies the drawer that replaced it.
     if (!isCurrentReviewAction(context)) return false;
     if (options.closeOnSuccess) closeDetail();
-    await refreshDetail();
+    else await openDetail(context.technicianId);
+    // V6 WEB-01: the drawer generation after the reload. Opening another dossier or closing the drawer while the list
+    // reloads moves it on, and then this result is never shown, neither in that dossier nor on the list.
+    const settled = latestDetailRequestId;
+    await load();
     // The reload intentionally aborts the old signal, so only the staff session and target are checked again.
-    if (!isSameReviewStaff(context)) return false;
-    if (detail.value && detail.value.technicianId !== context.technicianId) return false;
+    if (!isSameReviewStaff(context) || latestDetailRequestId !== settled) return false;
+    if (options.closeOnSuccess ? detail.value !== null : detail.value?.technicianId !== context.technicianId) return false;
     successMessage.value = success;
     return true;
   } catch (reason) {
@@ -915,9 +998,9 @@ const confirmReject = async () => {
       <ConsoleStatCard
         interactive
         :active="activeCardFilter === 'ALL' && stageFilter === 'ALL' && appointmentFilter === 'ALL'"
-        :loading="loading"
+        :loading="summaryLoading"
         label="Tổng hồ sơ"
-        :value="rows.length"
+        :value="stats.total"
         sublabel="Hồ sơ đang theo dõi"
         :icon="FileText"
         tone="brand"
@@ -928,7 +1011,7 @@ const confirmReject = async () => {
       <ConsoleStatCard
         interactive
         :active="activeCardFilter === 'WAITING_BOOKING'"
-        :loading="loading"
+        :loading="summaryLoading"
         label="Chờ đặt lịch"
         :value="stats.waitingBooking"
         sublabel="Chưa xếp lịch trụ sở"
@@ -936,12 +1019,16 @@ const confirmReject = async () => {
         tone="warning"
         title="Nhấn để lọc hồ sơ chờ đặt lịch"
         @click="filterByCard('WAITING_BOOKING')"
-      />
+      >
+        <template v-if="typeof stats.waitingBooking === 'string'" #default>
+          <span class="font-sans text-base font-semibold tracking-normal text-ink-600" data-testid="profile-count-unavailable">{{ stats.waitingBooking }}</span>
+        </template>
+      </ConsoleStatCard>
 
       <ConsoleStatCard
         interactive
         :active="activeCardFilter === 'BOOKED'"
-        :loading="loading"
+        :loading="summaryLoading"
         label="Đã đặt lịch"
         :value="stats.booked"
         sublabel="Có lịch hẹn trụ sở"
@@ -949,12 +1036,16 @@ const confirmReject = async () => {
         tone="success"
         title="Nhấn để lọc hồ sơ đã đặt lịch"
         @click="filterByCard('BOOKED')"
-      />
+      >
+        <template v-if="typeof stats.booked === 'string'" #default>
+          <span class="font-sans text-base font-semibold tracking-normal text-ink-600" data-testid="profile-count-unavailable">{{ stats.booked }}</span>
+        </template>
+      </ConsoleStatCard>
 
       <ConsoleStatCard
         interactive
         :active="activeCardFilter === 'WAITING_SKILL'"
-        :loading="loading"
+        :loading="summaryLoading"
         label="Chờ duyệt kỹ năng"
         :value="stats.waitingSkillApproval"
         sublabel="Hồ sơ đủ điều kiện duyệt"
@@ -962,11 +1053,16 @@ const confirmReject = async () => {
         tone="brand"
         title="Nhấn để lọc hồ sơ chờ duyệt kỹ năng"
         @click="filterByCard('WAITING_SKILL')"
-      />
+      >
+        <template v-if="typeof stats.waitingSkillApproval === 'string'" #default>
+          <span class="font-sans text-base font-semibold tracking-normal text-ink-600" data-testid="profile-count-unavailable">{{ stats.waitingSkillApproval }}</span>
+        </template>
+      </ConsoleStatCard>
     </div>
 
     <p v-if="isListCapped" role="status" class="rounded-xl border border-warning-200 bg-warning-50 px-4 py-3 text-sm text-warning-800">
-      Đang hiển thị tối đa 200 hồ sơ. Số liệu thống kê phản ánh danh sách đã tải và có thể còn hồ sơ khác.
+      <template v-if="listStage">Đang hiển thị 200 hồ sơ đầu của nhóm này. Dùng tìm kiếm để tìm đúng hồ sơ.</template>
+      <template v-else>Đang hiển thị tối đa 200 hồ sơ. Chọn một nhóm hoặc dùng tìm kiếm để tìm đúng hồ sơ.</template>
     </p>
 
     <!-- Thanh tìm kiếm và bộ lọc: cùng 1 hàng, cân đối, bố trí hiện đại -->
@@ -1227,44 +1323,10 @@ const confirmReject = async () => {
         <!-- Pagination Footer -->
         <div v-if="filteredRows.length > 0" class="flex flex-wrap items-center justify-between gap-3 border-t border-ink-100 bg-white px-4 py-3.5 text-xs text-ink-600">
           <div class="font-num">
-            Hiển thị <span class="font-semibold text-ink-900">{{ (page - 1) * pageSize + 1 }} - {{ Math.min(page * pageSize, filteredRows.length) }}</span> trên <span class="font-semibold text-ink-900">{{ filteredRows.length }}</span> hồ sơ
+            Hiển thị <span class="font-semibold text-ink-900">{{ (page - 1) * pageSize + 1 }} - {{ serverPage ? (page - 1) * pageSize + filteredRows.length : Math.min(page * pageSize, filteredRows.length) }}</span> trên <span class="font-semibold text-ink-900">{{ listTotalText }}</span> hồ sơ
           </div>
 
-          <div v-if="totalPages > 1" class="flex items-center gap-1">
-            <!-- Nút Trước -->
-            <button
-              type="button"
-              class="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-ink-200 bg-white text-ink-600 transition-colors hover:bg-ink-50 disabled:cursor-not-allowed disabled:opacity-40"
-              :disabled="page <= 1"
-              aria-label="Trang trước"
-              @click="page = Math.max(1, page - 1)"
-            >
-              <ChevronLeft :size="15" aria-hidden="true" />
-            </button>
-
-            <!-- Các nút trang -->
-            <button
-              v-for="p in totalPages"
-              :key="`page-${p}`"
-              type="button"
-              class="flex h-8 min-w-8 cursor-pointer items-center justify-center rounded-lg px-2 text-xs font-medium font-num transition-colors"
-              :class="p === page ? 'bg-brand-600 font-semibold text-white shadow-2xs' : 'border border-ink-200 bg-white text-ink-700 hover:bg-ink-50'"
-              @click="page = p"
-            >
-              {{ p }}
-            </button>
-
-            <!-- Nút Sau -->
-            <button
-              type="button"
-              class="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-ink-200 bg-white text-ink-600 transition-colors hover:bg-ink-50 disabled:cursor-not-allowed disabled:opacity-40"
-              :disabled="page >= totalPages"
-              aria-label="Trang sau"
-              @click="page = Math.min(totalPages, page + 1)"
-            >
-              <ChevronRight :size="15" aria-hidden="true" />
-            </button>
-          </div>
+          <ConsolePagination v-if="totalPages > 1" v-model:page="page" :total-pages="totalPages" :disabled="loading" />
         </div>
       </div>
     </div>

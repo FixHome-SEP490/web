@@ -57,7 +57,7 @@ const activeTab = useQueryChoice<Tab>('tab', TAB_KEYS, 'ALL');
 const filterParam = useQueryState<string | null>('filter', (raw) => raw ?? null, (value) => value ?? undefined);
 
 // "Đặt lại thợ" from a completed or cancelled order, or a booking cancelled before any technician accepted.
-const rebookFor = ref<{ bookingId: string; serviceName?: string } | null>(null);
+const rebookFor = ref<{ bookingId: string; serviceName?: string; serviceId?: string | null } | null>(null);
 const canRebookOrder = (order: ServiceOrderItem) => ['COMPLETED', 'CANCELLED'].includes(String(order.status).toUpperCase());
 // Searches on the server (order code, service, technician; accents ignored), kept as ?q=.
 const { input: searchQuery, search } = useQuerySearch();
@@ -1185,7 +1185,7 @@ function cancelStale() {
                     variant="secondary"
                     size="sm"
                     :data-testid="`rebook-booking-${booking.id}`"
-                    @click.stop="rebookFor = { bookingId: booking.id, serviceName: booking.serviceName }"
+                    @click.stop="rebookFor = { bookingId: booking.id, serviceName: booking.serviceName, serviceId: booking.serviceId }"
                   >
                     Đặt lại
                   </FhButton>
@@ -1350,6 +1350,7 @@ function cancelStale() {
       :open="!!rebookFor"
       :booking-id="rebookFor?.bookingId ?? ''"
       :service-name="rebookFor?.serviceName"
+      :service-id="rebookFor?.serviceId"
       @close="rebookFor = null"
     />
 

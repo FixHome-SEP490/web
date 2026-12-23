@@ -51,6 +51,11 @@ const browserOnline = ref(navigator.onLine !== false);
 const dashboardEnabled = computed(() => pageActive.value && documentVisible.value && browserOnline.value);
 const verificationState = ref<'checking' | 'ready' | 'error' | 'paused'>('checking');
 const verifiedOps = ref<OperationalDashboard | null>(null);
+// PO 23/12/2026: a background re-read of the same account's dashboard (every 30 s, or a live order event) keeps the
+// numbers already verified on screen until the fresh ones arrive. Clearing them made the cards and charts drop to
+// the skeleton and count up from 0 each time, so for a moment they disagreed with the order table. A new account
+// or scope, a hidden tab, going offline or a failed read still hides them.
+const keepShownWhileChecking = ref(false);
 const verificationError = ref<unknown>(null);
 // V4b: switching "Việc cần làm" ↔ "Tổng quan số liệu" unmounts this page; the chosen period comes back with it.
 const selectedTrendRange = ref(trendRangeMemory.value);
@@ -104,7 +109,8 @@ const loadErrorMessage = computed(() =>
   getHttpStatus(dashboardQuery.query.error.value) === 403 ? 'Bạn không có quyền xem dữ liệu tổng quan.' : '',
 );
 // Hide cache while a fresh permission-scoped read runs or after it fails.
-const ops = computed(() => verificationState.value === 'ready' ? verifiedOps.value : null);
+const ops = computed(() =>
+  verificationState.value === 'ready' || (verificationState.value === 'checking' && keepShownWhileChecking.value) ? verifiedOps.value : null);
 const recentOrders = computed<DashboardRecentOrder[] | undefined>(() => ops.value?.recentOrders?.slice(0, 6));
 
 const canVerifyNow = () => dashboardEnabled.value;
@@ -114,21 +120,24 @@ function clearRefreshTimer() {
   refreshTimer = null;
 }
 
-function beginVerification(state: 'checking' | 'paused') {
+function beginVerification(state: 'checking' | 'paused', keepShown = false) {
   verificationGeneration++;
   clearRefreshTimer();
-  verifiedOps.value = null;
+  const canKeep = keepShown && state === 'checking' && verifiedOps.value !== null
+    && (verificationState.value === 'ready' || (verificationState.value === 'checking' && keepShownWhileChecking.value));
+  keepShownWhileChecking.value = canKeep;
+  if (!canKeep) verifiedOps.value = null;
   verificationError.value = null;
   verificationState.value = state;
   return verificationGeneration;
 }
 
-async function verifyDashboard() {
+async function verifyDashboard(keepShown = false) {
   if (!canVerifyNow()) {
     beginVerification('paused');
     return;
   }
-  const generation = beginVerification('checking');
+  const generation = beginVerification('checking', keepShown);
   await dashboardQuery.query.refetch({ cancelRefetch: true });
   if (generation !== verificationGeneration) return;
 }
@@ -144,10 +153,11 @@ function acceptFreshResult(result: typeof dashboardQuery.query.data.value) {
     !canVerifyNow()
   ) return;
   verifiedOps.value = result.result.ops;
+  keepShownWhileChecking.value = false;
   verificationError.value = null;
   verificationState.value = 'ready';
   clearRefreshTimer();
-  refreshTimer = setTimeout(() => void verifyDashboard(), STALE_TIME);
+  refreshTimer = setTimeout(() => void verifyDashboard(true), STALE_TIME);
 }
 
 watch(() => dashboardQuery.query.data.value, acceptFreshResult);
@@ -209,8 +219,8 @@ async function waitForLatestVerification() {
   }
 }
 
-function setVerificationContext(state: 'checking' | 'paused') {
-  const generation = beginVerification(state);
+function setVerificationContext(state: 'checking' | 'paused', keepShown = false) {
+  const generation = beginVerification(state, keepShown);
   if (state === 'checking') void nextTick().then(() => ensureGenerationFetch(generation));
   return generation;
 }
@@ -256,7 +266,8 @@ const stopCacheSubscription = queryClient.getQueryCache().subscribe((event) => {
       helperInvalidationEventsToSkip--;
       return;
     }
-    setVerificationContext(canVerifyNow() ? 'checking' : 'paused');
+    // A live order event or a write of this user: same account and scope, keep the numbers until the new ones.
+    setVerificationContext(canVerifyNow() ? 'checking' : 'paused', true);
   }
 });
 
@@ -265,7 +276,7 @@ const stopDashboardRefreshHandler = registerConsoleDashboardRefreshHandler(query
 
   const activeQuery = queryClient.getQueryCache().find({ queryKey: dashboardKey.value, exact: true });
   if (activeQuery && !activeQuery.state.isInvalidated) helperInvalidationEventsToSkip++;
-  setVerificationContext('checking');
+  setVerificationContext('checking', true);
   await waitForLatestVerification();
 });
 

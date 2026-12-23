@@ -79,6 +79,8 @@ const error = ref('');
 const notice = ref('');
 const orderPhotos = ref<OrderEvidenceRecord[]>([]);
 const proofEvidences = ref<WarrantyEvidenceItem[]>([]);
+// F04: "the technician sent no photo" and "the photos did not load" are different answers.
+const proofEvidenceState = ref<'idle' | 'loading' | 'ok' | 'error'>('idle');
 const modalMode = ref<WarrantyDecisionMode | null>(null);
 const activeTab = ref<'general' | 'history'>('general');
 let activeController: AbortController | null = null;
@@ -393,6 +395,7 @@ function clearDetailScope(message = '') {
   claim.value = null;
   orderPhotos.value = [];
   proofEvidences.value = [];
+  proofEvidenceState.value = 'idle';
   modalMode.value = null;
   notice.value = '';
   loading.value = false;
@@ -403,17 +406,32 @@ async function loadProofEvidence(id: string, scope: { accessToken: string; signa
   const session = sessionKey.value;
   if (!visitProof.value?.proofRequired) {
     proofEvidences.value = [];
+    proofEvidenceState.value = 'idle';
     return;
   }
+  proofEvidenceState.value = 'loading';
   try {
     const evidence = await warrantyManagerApi.listEvidence(id, scope);
-    if (!scope.signal.aborted && session === sessionKey.value && claim.value?.id === id) proofEvidences.value = evidence;
+    if (!scope.signal.aborted && session === sessionKey.value && claim.value?.id === id) {
+      proofEvidences.value = evidence;
+      proofEvidenceState.value = 'ok';
+    }
   } catch (reason) {
     if (!scope.signal.aborted && session === sessionKey.value && claim.value?.id === id) {
       if (getHttpStatus(reason) === 401) clearDetailScope('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
-      else proofEvidences.value = [];
+      else {
+        proofEvidences.value = [];
+        proofEvidenceState.value = 'error';
+      }
     }
   }
+}
+
+function retryProofEvidence() {
+  const token = authStore.token;
+  const controller = activeController;
+  if (!claim.value || !token || !controller || controller.signal.aborted) return;
+  void loadProofEvidence(claim.value.id, { accessToken: token, signal: controller.signal });
 }
 
 async function load() {
@@ -1025,6 +1043,12 @@ onUnmounted(() => { loadGeneration++; activeController?.abort(); });
                 </div>
                 <div v-if="visitProof.completeDistanceMeters !== null" class="flex justify-between gap-2"><dt class="text-ink-500">Cách điểm hẹn</dt><dd class="font-num text-ink-900 text-right">{{ Math.round(visitProof.completeDistanceMeters) }} m</dd></div>
               </dl>
+              <p v-if="proofEvidenceState === 'loading'" class="text-ink-500" data-testid="warranty-proof-loading">Đang tải ảnh minh chứng…</p>
+              <div v-else-if="proofEvidenceState === 'error'" class="flex flex-wrap items-center gap-x-2 rounded-lg bg-danger-50 px-3 py-2 text-danger-800" role="alert" data-testid="warranty-proof-error">
+                <span>Chưa tải được ảnh minh chứng.</span>
+                <button type="button" class="min-h-11 cursor-pointer font-semibold text-brand-700 hover:underline" @click="retryProofEvidence">Thử lại</button>
+              </div>
+              <p v-else-if="proofEvidenceState === 'ok' && !proofEvidences.length" class="text-ink-500" data-testid="warranty-proof-empty">Kỹ thuật viên chưa gửi ảnh minh chứng.</p>
               <div v-if="proofFaceUrls.length" class="pt-1" data-testid="warranty-face-photos">
                 <div class="mb-1 text-ink-500">Ảnh khuôn mặt check-in ({{ proofFaceUrls.length }})</div>
                 <WarrantyPhotoStrip :urls="proofFaceUrls" label="Ảnh khuôn mặt check-in" />

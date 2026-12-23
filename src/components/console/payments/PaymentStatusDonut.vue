@@ -17,12 +17,15 @@ const props = withDefaults(
     verified: number;
     pending: number;
     failed: number;
+    /** Refunded and cancelled: counted in the total, so the slices add up to it like the cards do. */
+    other?: number;
     total?: number;
   }>(),
   {
     verified: 0,
     pending: 0,
     failed: 0,
+    other: 0,
     total: 0,
   },
 );
@@ -36,13 +39,14 @@ const radius = (size - strokeWidth) / 2 - 2;
 const circumference = 2 * Math.PI * radius;
 
 const totalCount = computed(() => {
-  const sum = props.verified + props.pending + props.failed;
+  const sum = props.verified + props.pending + props.failed + props.other;
   return props.total > 0 ? props.total : sum;
 });
 
 const slices = computed<StatusSlice[]>(() => {
-  const sum = props.verified + props.pending + props.failed;
-  const total = sum > 0 ? sum : 1;
+  const sum = props.verified + props.pending + props.failed + props.other;
+  // Same base as the cards above: every payment in the filter.
+  const total = Math.max(sum, totalCount.value, 1);
 
   const rawSlices = [
     {
@@ -66,6 +70,9 @@ const slices = computed<StatusSlice[]>(() => {
       dotClass: 'bg-[#EF4444]',
       count: props.failed,
     },
+    ...(props.other > 0
+      ? [{ key: 'other', label: 'Đã hoàn hoặc huỷ', color: '#94A3B8', dotClass: 'bg-[#94A3B8]', count: props.other }]
+      : []),
   ];
 
   if (sum === 0) {
@@ -111,7 +118,7 @@ const slices = computed<StatusSlice[]>(() => {
     </div>
 
     <!-- Body: Donut on Left, Legend on Right, Centered Vertically -->
-    <div class="flex flex-1 items-center justify-between gap-4 py-2">
+    <div class="flex flex-1 flex-wrap items-center justify-center gap-4 py-2">
       <!-- Donut Visual -->
       <div class="relative shrink-0 select-none">
         <svg
@@ -161,7 +168,7 @@ const slices = computed<StatusSlice[]>(() => {
       </div>
 
       <!-- Legend -->
-      <div class="flex min-w-[130px] flex-1 flex-col justify-center gap-2.5">
+      <div class="flex min-w-[150px] flex-1 flex-col justify-center gap-2.5">
         <div
           v-for="slice in slices"
           :key="'legend-' + slice.key"
@@ -179,7 +186,7 @@ const slices = computed<StatusSlice[]>(() => {
               class="h-2 w-2 shrink-0 rounded-full"
               :class="slice.dotClass"
             />
-            <span class="text-ink-700">{{ slice.label }}</span>
+            <span class="whitespace-nowrap text-ink-700">{{ slice.label }}</span>
           </div>
 
           <!-- Right: Value (Percentage%) -->
