@@ -11,6 +11,7 @@ import ReputationCard from '../src/components/account/ReputationCard.vue';
 import ConsoleReputationPage from '../src/pages/console/ConsoleReputationPage.vue';
 import { useAuthStore } from '../src/stores/auth';
 import { UserRole } from '../src/types/auth.types';
+import { banLabel, DEFAULT_PENALTY_RULES, penaltyFor, penaltyRules, setPenaltyRules } from '../src/utils/reputation-rules';
 
 const future = new Date(Date.now() + 72 * 3600_000).toISOString();
 const button = (w: ReturnType<typeof mount>, text: string) => w.findAll('button').find((b) => b.text().includes(text))!;
@@ -26,6 +27,15 @@ describe('Reputation card on the profile', () => {
     expect(w.text()).toContain('đã có thợ nhận bị trừ 10 điểm');
     expect(w.text()).toContain('09/12/2026');
     expect(w.find('[data-testid="reputation-ban"]').exists()).toBe(false);
+  });
+
+  it('states the rules the admin set, not copies of the defaults (PO 23/12/2026)', async () => {
+    mine.mockResolvedValue({ points: 90, periodStart: null, resetsAt: '2026-12-09T00:00:00Z', suspendedUntil: null, locked: false, events: [],
+      rules: { violationPoints: 15, resetMonths: 3, steps: [{ below: 80, hours: 24, label: '24 giờ' }, { below: 50, hours: 96, label: '4 ngày' }, { atMost: 10, hours: 2160, label: '90 ngày' }] } });
+    const w = mount(ReputationCard, { props: { role: 'technician' } });
+    await flushPromises();
+    expect(w.text()).toContain('bị trừ 15 điểm. Dưới 80 điểm tạm khoá nhận đơn 24 giờ, dưới 50 điểm 4 ngày, từ 10 điểm trở xuống 90 ngày');
+    expect(w.text()).not.toContain('72 giờ');
   });
 
   it('tells a customer when booking opens again and why points moved', async () => {
@@ -191,6 +201,16 @@ describe('Service Manager reputation page', () => {
     expect(w.findAll('button').filter((b) => b.text() === 'Lịch sử')).toHaveLength(2);
   });
   // BUG 318: the cards and the role counts come from GET /reputation/stats, not from the page on screen.
+  it('labels the "low" card and previews a ban with the steps the backend sends (PO 23/12/2026)', async () => {
+    stats.mockResolvedValue({ ...allStats, rules: { suspendBelow: 80, suspendHours: 24, longBelow: 50, longHours: 96, maxAtMost: 10, maxHours: 2160 } });
+    const w = mountPage();
+    await flushPromises();
+    expect(w.get('[data-testid="reputation-stat-low"]').text()).toContain('Điểm thấp (< 80)');
+    expect(penaltyFor(79)).toEqual({ kind: 'suspend', hours: 24, label: '24 giờ' });
+    setPenaltyRules(DEFAULT_PENALTY_RULES);
+    stats.mockResolvedValue(allStats);
+  });
+
   it('shows the stat cards and the role counts from the stats API, whatever the page holds', async () => {
     const w = mountPage();
     await flushPromises();
@@ -257,5 +277,16 @@ describe('Service Manager reputation page', () => {
     expect(w.get('[data-testid="reputation-role"]').findAll('option').map((o) => o.text())).toEqual(['Tất cả vai trò', 'Khách hàng', 'Kỹ thuật viên']);
     expect(w.text()).toContain('Khách Hàng 2');
     expect(w.text()).not.toMatch(/network|Error|\b[45]\d\d\b/);
+  });
+});
+
+
+describe('reputation penalty steps (PO 23/12/2026)', () => {
+  it('words bans like the backend and ignores steps out of order', () => {
+    expect([72, 168, 720, 48].map(banLabel)).toEqual(['72 giờ', '7 ngày', '30 ngày', '48 giờ']);
+    setPenaltyRules({ ...DEFAULT_PENALTY_RULES, longBelow: 75 });
+    expect(penaltyRules()).toEqual(DEFAULT_PENALTY_RULES);
+    expect(penaltyFor(60)).toEqual({ kind: 'suspend', hours: 72, label: '72 giờ' });
+    expect(penaltyFor(0)).toEqual({ kind: 'lock' });
   });
 });

@@ -2,6 +2,7 @@
 // Admin: every customer's wallet, one customer's history and a correction
 // with a reason (PO 09/10/2026). FixHome bears refunds; this is the tool to
 // fix a mistake, the customer is notified and the change is audited.
+import { useLiveReload } from '../../../composables/useLiveReload';
 import { computed, onMounted, ref } from 'vue';
 import { Search } from 'lucide-vue-next';
 import { FhButton, FhConfirmDialog, FhMoney, FhSkeleton } from '../../../components';
@@ -44,9 +45,11 @@ const confirmText = computed(() =>
   `${adjustType.value === 'CREDIT' ? 'Cộng' : 'Trừ'} ${amount.value.toLocaleString('vi-VN')} ₫ ${adjustType.value === 'CREDIT' ? 'vào' : 'khỏi'} ví của ${detail.value?.customer.fullName ?? ''}. Khách nhận thông báo kèm lý do, thao tác được ghi nhật ký và không sửa lại được.`,
 );
 
-async function load(next = 1) {
-  loading.value = true;
-  error.value = '';
+async function load(next = 1, options: { quiet?: boolean } = {}) {
+  if (!options.quiet) {
+    loading.value = true;
+    error.value = '';
+  }
   try {
     const result = await adminCustomerWalletsApi.list({ search: search.value.trim() || undefined, withBalance: withBalance.value || undefined, page: next, pageSize: 20 });
     rows.value = result.data;
@@ -55,9 +58,9 @@ async function load(next = 1) {
     page.value = result.meta.page;
     totalPages.value = result.meta.totalPages;
   } catch (err) {
-    error.value = userFacingError(err, CONSOLE_LOAD_ERROR);
+    if (!options.quiet) error.value = userFacingError(err, CONSOLE_LOAD_ERROR);
   } finally {
-    loading.value = false;
+    if (!options.quiet) loading.value = false;
   }
 }
 
@@ -115,6 +118,8 @@ function resetFilters() {
 }
 
 onMounted(() => load(1));
+// Balances follow top-ups, payments and refunds as they happen.
+useLiveReload(() => load(page.value, { quiet: true }), { wallets: true });
 </script>
 
 <template>

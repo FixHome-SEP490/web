@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // Admin: every payment attempt (PO 09/10/2026): invoices paid by VNPay or the
 // customer wallet, technician dues, wallet top-ups. Read only, for reconciling.
+import { useLiveReload } from '../../../composables/useLiveReload';
 import { computed, onMounted, ref } from 'vue';
 import {
   Wallet,
@@ -122,13 +123,16 @@ const failedPercent = computed(() => {
   return Number(((summary.value.failed / total.value) * 100).toFixed(1));
 });
 
-async function load(next = 1) {
+async function load(next = 1, options: { quiet?: boolean } = {}) {
   if (from.value && to.value && from.value > to.value) {
     error.value = 'Ngày bắt đầu phải trước ngày kết thúc.';
     return;
   }
-  loading.value = true;
-  error.value = '';
+  // A live re-read keeps the rows on screen and stays silent if it fails.
+  if (!options.quiet) {
+    loading.value = true;
+    error.value = '';
+  }
   try {
     const result = await adminPaymentsApi.list({
       search: search.value.trim() || undefined,
@@ -147,9 +151,9 @@ async function load(next = 1) {
     page.value = result.meta.page;
     totalPages.value = result.meta.totalPages;
   } catch (err) {
-    error.value = userFacingError(err, CONSOLE_LOAD_ERROR);
+    if (!options.quiet) error.value = userFacingError(err, CONSOLE_LOAD_ERROR);
   } finally {
-    loading.value = false;
+    if (!options.quiet) loading.value = false;
   }
 }
 
@@ -254,6 +258,8 @@ async function handleExportFile() {
 }
 
 onMounted(() => load(1));
+// A paid order, a cash settlement or a wallet top-up shows up here without reloading the page.
+useLiveReload(() => load(page.value, { quiet: true }), { orderKinds: ['order', 'invoice', 'cash'], wallets: true });
 </script>
 
 <template>

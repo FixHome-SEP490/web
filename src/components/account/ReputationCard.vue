@@ -16,6 +16,15 @@ const showHistory = ref(false);
 const showTooltip = ref(false);
 
 const banWhat = computed(() => (props.role === 'customer' ? 'đặt lịch' : 'nhận đơn'));
+// The rules the admin set (GET /reputation/me), the defaults until they load or from an older backend.
+const ruleText = computed(() => {
+  const rules = data.value?.rules;
+  const steps = rules?.steps?.length === 3 ? rules.steps : [
+    { below: 70, hours: 72, label: '72 giờ' }, { below: 40, hours: 168, label: '7 ngày' }, { atMost: 20, hours: 720, label: '30 ngày' },
+  ];
+  const cost = rules?.violationPoints ?? 10;
+  return `bị trừ ${cost} điểm. Dưới ${steps[0].below} điểm tạm khoá ${banWhat.value} ${steps[0].label}, dưới ${steps[1].below} điểm ${steps[1].label}, từ ${steps[2].atMost} điểm trở xuống ${steps[2].label}, hết điểm thì khoá tài khoản.`;
+});
 const barWidth = computed(() => `${Math.max(0, Math.min(100, data.value?.points ?? 0))}%`);
 const signed = (delta: number) => (delta > 0 ? `+${delta}` : String(delta));
 const KIND_LABELS: Record<string, string> = { violation: 'Trừ điểm', adjustment: 'Quản lý điều chỉnh', reset: 'Làm mới định kỳ' };
@@ -77,7 +86,7 @@ onMounted(load);
                 Quy tắc điểm uy tín
               </p>
               <p class="text-ink-600">
-                Huỷ đơn khi đã có {{ role === 'customer' ? 'thợ nhận' : 'khách đặt' }} bị trừ 10 điểm. Dưới 70 điểm tạm khoá {{ banWhat }} 72 giờ, dưới 40 điểm 7 ngày, từ 20 điểm trở xuống 30 ngày, hết điểm thì khoá tài khoản.<template v-if="data?.resetsAt"> Điểm được làm mới về 100 vào ngày {{ vnDateString(data.resetsAt) }}.</template>
+                Huỷ đơn khi đã có {{ role === 'customer' ? 'thợ nhận' : 'khách đặt' }} {{ ruleText }}<template v-if="data?.resetsAt"> Điểm được làm mới về 100 vào ngày {{ vnDateString(data.resetsAt) }}.</template>
               </p>
             </div>
           </div>

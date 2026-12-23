@@ -35,6 +35,7 @@ const locationListeners = new Map<string, Set<(event: OrderLocationEvent) => voi
 const warrantyLocationListeners = new Map<string, Set<(event: WarrantyLocationEvent) => void>>();
 const bookingListeners = new Map<string, Set<(event: BookingUpdatedEvent) => void>>();
 const resyncListeners = new Set<() => void>();
+const walletListeners = new Set<() => void>();
 const listListeners = new Set<() => void>();
 
 function register<T>(map: Map<string, Set<T>>, key: string, listener: T): () => void {
@@ -73,6 +74,12 @@ export { eventsTouch, onAnyOrderChange } from './order-change-bus';
 export function onOrderListsChange(listener: () => void): () => void {
   listListeners.add(listener);
   return () => listListeners.delete(listener);
+}
+
+/** Called (once per burst) when a wallet moved: the user's own, or any for staff (admin finance screens). */
+export function onWalletChange(listener: () => void): () => void {
+  walletListeners.add(listener);
+  return () => walletListeners.delete(listener);
 }
 
 /** Called when changes may have been missed (socket or server reconnected): read once. */
@@ -210,6 +217,7 @@ export function startLiveUpdates(client: QueryClient): () => void {
     if (walletsChanged) keys.push(queryKeys.wallet.all, queryKeys.earnings.all);
     if (notificationsChanged) keys.push(queryKeys.notifications.all);
     if (lists) for (const listener of [...listListeners]) listener();
+    if (walletsChanged) for (const listener of [...walletListeners]) listener();
     invitationsChanged = false;
     walletsChanged = false;
     notificationsChanged = false;

@@ -73,6 +73,9 @@ describe('admin inspection fee settings', () => {
       config('commission.rate_bps', '1000', 'int'),
       config('reputation.violation_points', '10', 'int'),
       config('reputation.reset_months', '2', 'int'),
+      config('reputation.penalty_1_below_points', '70', 'int'),
+      config('reputation.penalty_2_hours', '168', 'int'),
+      config('reputation.penalty_1_hours', '72', 'int'),
       { ...config('strike.customer.threshold', '2', 'int'), effectStatus: 'STALE_REVIEW' },
     ]);
     const w = await mountPage();
@@ -81,6 +84,10 @@ describe('admin inspection fee settings', () => {
     expect(text).toContain('1.000 (10%)');
     expect(text).toContain('Số điểm uy tín bị trừ mỗi lần huỷ đơn');
     expect(text).toContain('Điểm uy tín về lại 100');
+    // The penalty steps (PO 23/12/2026): points as they are, hours also in days when whole.
+    expect(text).toContain('Mức phạt 1: điểm uy tín dưới mức này');
+    expect(text).toContain('168 giờ (7 ngày)');
+    expect(text).toContain('72 giờ (3 ngày)');
     expect(text).not.toContain('Số lần vi phạm của khách trước khi bị tạm khoá');
   });
 

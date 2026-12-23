@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useLiveReload } from '../../composables/useLiveReload';
 import { ref, computed, onMounted, watch } from 'vue';
 import { useAuthStore } from '../../stores/auth';
 import {
@@ -158,9 +159,12 @@ const refreshActiveTab = () => {
   } else void loadConfig();
 };
 
-const loadWallets = async () => {
-  walletsLoading.value = true;
-  walletsError.value = false;
+const loadWallets = async (options?: { quiet?: boolean }) => {
+  const quiet = options?.quiet === true;
+  if (!quiet) {
+    walletsLoading.value = true;
+    walletsError.value = false;
+  }
   try {
     const res = await walletApi.listWallets({
       page: walletsPage.value,
@@ -172,15 +176,18 @@ const loadWallets = async () => {
     walletsTotal.value = res.meta.total;
     walletsTotalPages.value = res.meta.totalPages || 1;
   } catch {
-    walletsError.value = true;
+    if (!quiet) walletsError.value = true;
   } finally {
-    walletsLoading.value = false;
+    if (!quiet) walletsLoading.value = false;
   }
 };
 
-const loadWithdrawals = async () => {
-  wdLoading.value = true;
-  wdError.value = false;
+const loadWithdrawals = async (options?: { quiet?: boolean }) => {
+  const quiet = options?.quiet === true;
+  if (!quiet) {
+    wdLoading.value = true;
+    wdError.value = false;
+  }
   try {
     const res = await walletApi.listWithdrawals({
       page: wdPage.value,
@@ -191,20 +198,21 @@ const loadWithdrawals = async () => {
     wdTotal.value = res.meta.total;
     wdTotalPages.value = res.meta.totalPages || 1;
   } catch {
-    wdError.value = true;
+    if (!quiet) wdError.value = true;
   } finally {
-    wdLoading.value = false;
+    if (!quiet) wdLoading.value = false;
   }
 };
 
-const loadPayoutOverview = async () => {
-  payoutOverviewLoading.value = true;
+const loadPayoutOverview = async (options?: { quiet?: boolean }) => {
+  const quiet = options?.quiet === true;
+  if (!quiet) payoutOverviewLoading.value = true;
   try {
     payoutOverview.value = await walletApi.getPayoutOverview();
   } catch {
-    payoutOverview.value = null;
+    if (!quiet) payoutOverview.value = null;
   } finally {
-    payoutOverviewLoading.value = false;
+    if (!quiet) payoutOverviewLoading.value = false;
   }
 };
 
@@ -382,6 +390,11 @@ watch(payoutTab, (tab) => {
     loadPayoutOverview();
   }
 });
+
+// PO 23/12/2026: balances, withdrawals and the payout overview follow wallet moves and settled orders live.
+useLiveReload(async () => {
+  await Promise.all([loadWallets({ quiet: true }), loadWithdrawals({ quiet: true }), loadPayoutOverview({ quiet: true })]);
+}, { orderKinds: ['status', 'cash'], wallets: true });
 
 onMounted(() => {
   loadWallets();
