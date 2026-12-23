@@ -1,7 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
-import { flushPromises, mount } from '@vue/test-utils';
-import { createPinia, setActivePinia } from 'pinia';
-import { isOnVnDay, matchesVnDatePreset, vnPresetStart } from '../src/utils/vn-date-filter';
+import { describe, expect, it } from 'vitest';
+import { isOnVnDay, matchesVnDatePreset, vnDayRange, vnPresetRange, vnPresetStart } from '../src/utils/vn-date-filter';
 
 // 2026-12-23 00:30 in Vietnam = 2026-12-22 17:30 UTC.
 const now = new Date('2026-12-22T17:30:00Z');
@@ -34,19 +32,11 @@ describe('F09 date filters count Vietnam calendar days', () => {
   });
 });
 
-describe('F09 · page-only filter note', () => {
-  it('the skill queue says the search covers only the page on screen when there are more pages', async () => {
-    vi.resetModules();
-    const row = { id: 'A', technicianSkillId: 'ts-A', serviceName: 'Điện', status: 'PENDING', submittedAt: '2026-12-20T00:00:00Z', reviewedAt: null, rejectionReason: null, attemptNumber: 1, previousRejectionReason: null, documents: [], technician: { fullName: 'Thợ A', email: 'a@example.test' } };
-    const api = { list: vi.fn().mockResolvedValue({ data: [row], meta: { total: 25, page: 1, limit: 10, totalPages: 3 } }), get: vi.fn(), getDocumentAccess: vi.fn(), approve: vi.fn(), reject: vi.fn() };
-    vi.doMock('../src/api/admin-skill-verifications.api', () => ({ adminSkillVerificationsApi: api }));
-    const Page = (await import('../src/pages/console/admin/AdminSkillVerificationsPage.vue')).default;
-    setActivePinia(createPinia());
-    const w = mount(Page, { global: { stubs: { Teleport: true, SkillVerificationDrawer: true } } });
-    await flushPromises();
-    expect(w.find('[data-testid="filter-page-only-note"]').exists()).toBe(false);
-    await w.get('input[type="search"], input[placeholder]').setValue('Thợ');
-    expect(w.find('[data-testid="filter-page-only-note"]').exists()).toBe(true);
-    vi.doUnmock('../src/api/admin-skill-verifications.api');
+describe('F09 · server ranges', () => {
+  it('a preset sends only its lower bound; a picked day sends [00:00, next 00:00) in Vietnam time', () => {
+    expect(vnPresetRange('ALL', now)).toEqual({});
+    expect(vnPresetRange('TODAY', now)).toEqual({ dateFrom: '2026-12-22T17:00:00.000Z' });
+    expect(vnDayRange('2026-12-23')).toEqual({ dateFrom: '2026-12-22T17:00:00.000Z', dateTo: '2026-12-23T17:00:00.000Z' });
+    expect(vnDayRange('bad')).toEqual({});
   });
 });

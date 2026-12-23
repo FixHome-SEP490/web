@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import { matchesVnDatePreset } from '../../utils/vn-date-filter';
-import { foldForSearch } from '../../utils/formatters';
+import { vnPresetRange } from '../../utils/vn-date-filter';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import {
   Users,
@@ -173,12 +172,14 @@ const loadVerifications = async () => {
       page: page.value,
       limit: pageSize.value,
       status: statusFilter.value === 'ALL' ? undefined : statusFilter.value,
+      search: appliedSearch.value || undefined,
+      ...vnPresetRange(dateFilter.value),
     });
     if (requestId !== latestRequest) return;
     verifications.value = response.data;
     total.value = response.meta.total;
-    // Keep total count synced
-    if (statusFilter.value === 'ALL') {
+    // Keep total count synced (only the unfiltered queue is the card's number)
+    if (statusFilter.value === 'ALL' && !appliedSearch.value && dateFilter.value === 'ALL') {
       techStats.value.total = response.meta.total;
     }
   } catch (reason) {
@@ -289,33 +290,28 @@ watch(page, (nextPage, previousPage) => {
   if (nextPage !== previousPage) void loadVerifications();
 });
 
-function matchesDateFilter(dateStr?: string | null): boolean {
-  return matchesVnDatePreset(dateStr, dateFilter.value);
-}
-
-const filteredVerifications = computed(() => {
-  let list = verifications.value;
-  const query = searchQuery.value.trim().toLowerCase();
-  if (query) {
-    list = list.filter((verification) => {
-      const technician = verification.technician;
-      return [
-        verification.id,
-        verification.technicianId,
-        technician?.fullName,
-        technician?.email,
-        technician?.phoneNumber,
-        ...verification.documents.map((document) => document.fileName),
-      ]
-        .filter(Boolean)
-        .some((value) => foldForSearch(value).includes(foldForSearch(query)));
-    });
-  }
-  if (dateFilter.value !== 'ALL') {
-    list = list.filter((v) => matchesDateFilter(v.submittedAt));
-  }
-  return list;
+// F09: search (after a short pause) and the date preset are asked of the server, so they cover every page.
+const appliedSearch = ref('');
+let searchTimer: ReturnType<typeof setTimeout> | undefined;
+watch(searchQuery, (value) => {
+  if (searchTimer) clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => {
+    appliedSearch.value = value.trim().slice(0, 100);
+  }, 300);
 });
+onUnmounted(() => {
+  if (searchTimer) clearTimeout(searchTimer);
+});
+watch([appliedSearch, dateFilter], () => {
+  successMessage.value = '';
+  if (page.value !== 1) {
+    page.value = 1;
+  } else {
+    void loadVerifications();
+  }
+});
+
+const filteredVerifications = verifications;
 
 const showRejectModal = ref(false);
 const verificationToReject = ref<TechnicianVerification | null>(null);
@@ -655,13 +651,6 @@ function getInitials(name?: string | null): string {
       <Transition name="fh-fade-slide">
         <p v-if="successMessage" class="rounded-xl border border-success-200 bg-success-50 px-4 py-3 text-sm text-success-800" role="status">{{ successMessage }}</p>
       </Transition>
-
-      <p
-        v-if="(searchQuery.trim() || dateFilter !== 'ALL') && totalPages > 1"
-        class="rounded-xl border border-ink-200 bg-ink-50 px-4 py-2.5 text-xs text-ink-600"
-        role="note"
-        data-testid="filter-page-only-note"
-      >Bộ lọc tìm kiếm và ngày chỉ áp dụng cho các hồ sơ ở trang đang xem. Chuyển trang để xem tiếp kết quả.</p>
 
       <!-- Table Section -->
       <div class="animate-slide-up-delay-2 relative z-10 space-y-4">

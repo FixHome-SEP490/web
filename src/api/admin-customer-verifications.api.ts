@@ -7,6 +7,9 @@ import type { CustomerVerification, CustomerVerificationRecordStatus } from './c
 export interface CustomerVerificationQuery {
   status?: CustomerVerificationRecordStatus;
   search?: string;
+  /** F09: ISO instants on submitted_at, >= dateFrom and < dateTo. */
+  dateFrom?: string;
+  dateTo?: string;
   page: number;
   limit: number;
 }
@@ -17,6 +20,8 @@ export const adminCustomerVerificationsApi = {
     if (query.status) params.status = query.status;
     const search = query.search?.trim();
     if (search) params.search = search;
+    if (query.dateFrom) params.dateFrom = query.dateFrom;
+    if (query.dateTo) params.dateTo = query.dateTo;
     const res = await apiClient.get<unknown>('/admin/customer-verifications', { params });
     return readPage<CustomerVerification>(res.data, { page: query.page, pageSize: query.limit });
   },

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { matchesVnDatePreset } from '../../utils/vn-date-filter';
+import { vnPresetRange } from '../../utils/vn-date-filter';
 // Admin: customers' identity checks (PO 14/10/2026), the tab "Khách hàng" of
 // the review page. Waiting ones first by default; the server filters, searches
 // (name without accents, email, phone, CCCD) and pages.
@@ -107,14 +107,18 @@ onUnmounted(() => {
   window.removeEventListener('click', onDocClick);
 });
 
+// F09: the date preset is asked of the server (00:00 Vietnam time), so it covers every page.
+const dateRange = computed(() => vnPresetRange(dateFilter.value));
+
 const { page, items, total, loading, error, load, changingPage, prefetch } = usePagedList<CustomerVerification>({
-  key: () => queryKeys.identity.adminCustomers({ status: status.value, search: search.value }),
+  key: () => queryKeys.identity.adminCustomers({ status: status.value, search: search.value, dateFrom: dateRange.value.dateFrom }),
   pageSize: PAGE_SIZE,
   page: useQueryPage('cpage'),
   fetch: (p, size) =>
     adminCustomerVerificationsApi.list({
       status: status.value === 'all' ? undefined : status.value,
       search: search.value,
+      dateFrom: dateRange.value.dateFrom,
       page: p,
       limit: size,
     }),
@@ -129,14 +133,8 @@ const selected = ref<CustomerVerification | null>(null);
 
 const nameOf = (v: CustomerVerification) => v.customer?.fullName || v.fullName || 'Khách hàng';
 
-function matchesDateFilter(dateStr?: string | null): boolean {
-  return matchesVnDatePreset(dateStr, dateFilter.value);
-}
 
-const displayItems = computed(() => {
-  if (dateFilter.value === 'ALL') return items.value;
-  return items.value.filter((v) => matchesDateFilter(v.submittedAt));
-});
+const displayItems = items;
 
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)));
 
@@ -332,13 +330,6 @@ function getInitials(name?: string | null): string {
         <span>Đặt lại</span>
       </button>
     </div>
-
-    <p
-      v-if="dateFilter !== 'ALL' && totalPages > 1"
-      class="rounded-xl border border-ink-200 bg-ink-50 px-4 py-2.5 text-xs text-ink-600"
-      role="note"
-      data-testid="filter-page-only-note"
-    >Bộ lọc ngày chỉ áp dụng cho các hồ sơ ở trang đang xem. Chuyển trang để xem tiếp kết quả.</p>
 
     <!-- Alert status messages -->
     <Transition name="fh-fade-slide">
