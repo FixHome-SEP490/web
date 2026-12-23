@@ -4,11 +4,11 @@ import { Wallet } from 'lucide-vue-next';
 import FhMoney from '../FhMoney.vue';
 import { smFinanceTraceApi, type FinanceTraceWarrantyClaim } from '../../api/sm-finance-trace.api';
 
-const props = defineProps<{ orderId: string; claimId: string; accessToken: string | null; sessionKey: string; canRead: boolean }>();
+const props = defineProps<{ orderId: string; claimId: string; accessToken: string | null; sessionKey: string; canRead: boolean; /** Changes whenever the claim's status, refund or handovers change, so the money is read again. */ refreshKey?: string }>();
 
 const kindLabels: Record<string, string> = {
   handover_advance: 'Tạm ứng công thu từ thợ cũ', handover_refund: 'Hoàn tạm ứng cho thợ cũ', replacement_payout: 'Trả thợ mới (công và linh kiện)',
-  replacement_visit: 'Phí đi lại trả thợ mới', unfixed_charge: 'Trừ thợ gốc do không khắc phục được', parts_charge: 'Thu thợ cũ tiền linh kiện',
+  replacement_visit: 'Phí đi lại trả thợ mới', unfixed_charge: 'Trừ thợ gốc do không khắc phục được', parts_charge: 'Trừ ví thợ gốc phần linh kiện (theo tiền thợ nhận)',
 };
 const directionLabels: Record<string, string> = { credit: 'Cộng ví', debit: 'Trừ ví' };
 const claim = ref<FinanceTraceWarrantyClaim | null>(null);
@@ -33,7 +33,7 @@ async function load() {
     if (controller === own) loading.value = false;
   }
 }
-watch(() => [props.orderId, props.claimId, props.sessionKey, props.canRead] as const, () => { void load(); }, { immediate: true });
+watch(() => [props.orderId, props.claimId, props.sessionKey, props.canRead, props.refreshKey] as const, () => { void load(); }, { immediate: true });
 onUnmounted(() => controller?.abort());
 </script>
 

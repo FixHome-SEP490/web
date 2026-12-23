@@ -62,7 +62,7 @@ export interface FinanceTraceWarrantyClaim {
   handovers: Array<{ sequence: number | null; advanceAmount: number | null; charged: boolean; refundedAt: string | null; platformCoveredAmount: number | null }>;
   walletTransactions: Array<{ id: string; kind: FinanceTraceWarrantyKind | null; direction: 'credit' | 'debit' | null; amount: number | null; createdAt: string | null }>;
 }
-export interface FinanceTracePart { id: string; name: string; status: string | null; referencePriceVnd: number | null; billed: boolean; warrantyClaimId: string | null }
+export interface FinanceTracePart { id: string; name: string; status: string | null; referencePriceVnd: number | null; billed: boolean; warrantyClaimId: string | null; warrantyDays: number | null }
 export interface FinanceTraceVoucherLink {
   id: string; scopeKind: FinanceTraceScope; rail: string | null; originalGrossVnd?: number | null;
   eligibleBaseVnd?: number | null; subsidyVnd?: number | null; customerDueVnd?: number | null;
@@ -232,7 +232,7 @@ function normalizeFinanceTrace(value: unknown, expectedOrderId: string, includeS
       walletTransactions: (Array.isArray(k.walletTransactions) ? k.walletTransactions : []).map(t => { const o = raw(t); return { id: text(o.id) ?? '', kind: kinds.includes(String(o.kind)) ? o.kind as FinanceTraceWarrantyKind : null, direction: dir(o.direction), amount: amount(o.amount), createdAt: text(o.createdAt) }; }),
     };
   }).filter(c => c.id) };
-  result.parts = (Array.isArray(x.parts) ? x.parts : []).map(p => { const o = raw(p); return { id: text(o.id) ?? '', name: text(o.name) ?? '', status: text(o.status), referencePriceVnd: amount(o.referencePriceVnd), billed: o.billed === true, warrantyClaimId: text(o.warrantyClaimId) }; }).filter(p => p.id);
+  result.parts = (Array.isArray(x.parts) ? x.parts : []).map(p => { const o = raw(p); return { id: text(o.id) ?? '', name: text(o.name) ?? '', status: text(o.status), referencePriceVnd: amount(o.referencePriceVnd), billed: o.billed === true, warrantyClaimId: text(o.warrantyClaimId), warrantyDays: typeof o.warrantyDays === 'number' && o.warrantyDays >= 0 ? o.warrantyDays : null }; }).filter(p => p.id);
   return result;
 }
 

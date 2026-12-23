@@ -25,6 +25,8 @@ export interface PartDeclarationView {
   source: PartDeclarationSource;
   referencePriceVnd: number;
   note: string | null;
+  /** Days the technician promised for the part (0 = none, null = not recorded); evidence only, FixHome warrants labour. */
+  warrantyDays: number | null;
   status: PartDeclarationStatus;
   serial: string | null;
   noSerial: boolean;
@@ -104,6 +106,7 @@ function readPart(value: unknown): PartDeclarationView | null {
     source: item.source as PartDeclarationSource,
     referencePriceVnd: item.referencePriceVnd,
     note: text(item.note),
+    warrantyDays: typeof item.warrantyDays === 'number' && Number.isInteger(item.warrantyDays) && item.warrantyDays >= 0 ? item.warrantyDays : null,
     status: item.status as PartDeclarationStatus,
     serial: text(item.serial),
     noSerial: item.noSerial === true,

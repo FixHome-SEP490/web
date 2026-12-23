@@ -68,7 +68,7 @@ describe('Public how-it-works page', () => {
     expect(text).toContain('Chi phí phát sinh cần bạn đồng ý.');
     expect(text).toContain('Thanh toán theo hóa đơn; bảo hành theo hạng mục trên đơn.');
     expect(text).toContain('Tiền công hiển thị từ trước; không cần báo giá khảo sát.');
-    expect(text).toContain('phụ thuộc hạng mục, linh kiện và thông tin đơn hoàn tất');
+    expect(text).toContain('FixHome bảo hành tiền công theo hạng mục trên đơn hoàn tất');
 
     // The second polish pass keeps the page short; details hold only optional clarification.
     expect(text.length).toBeLessThan(1600);

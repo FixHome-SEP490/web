@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { X } from 'lucide-vue-next';
 import FhButton from '../FhButton.vue';
 import WarrantyPhotoStrip from './WarrantyPhotoStrip.vue';
@@ -24,7 +24,7 @@ const props = defineProps<{
   mode: WarrantyDecisionMode | null;
   readScope?: { accessToken: string | null; sessionKey: string; canRead: boolean; active: boolean };
 }>();
-const emit = defineEmits<{ (e: 'close'): void; (e: 'done', claim: StaffWarrantyClaim): void }>();
+const emit = defineEmits<{ (e: 'close'): void; (e: 'done', claim: StaffWarrantyClaim): void; (e: 'unsure'): void }>();
 let evidenceController: AbortController | null = null;
 let mutationController: AbortController | null = null;
 let modalGeneration = 0;
@@ -41,7 +41,13 @@ const refundAmount = ref('');
 const overrideReason = ref('');
 const reviewValid = ref(true);
 const reviewNote = ref('');
-const technicians = ref<{ id: string; fullName: string }[]>([]);
+const technicians = ref<{ id: string; fullName: string; averageRating?: number | null; openClaims?: number }[]>([]);
+const techLabel = (tech: { fullName: string; averageRating?: number | null; openClaims?: number }) => [
+  tech.fullName,
+  typeof tech.averageRating === 'number' ? `${tech.averageRating.toFixed(1)}★` : null,
+  typeof tech.openClaims === 'number' ? `${tech.openClaims} bảo hành đang xử lý` : null,
+].filter(Boolean).join(' · ');
+const panel = ref<HTMLElement | null>(null);
 const technicianId = ref('');
 const loadingTechnicians = ref(false);
 // The warranty lines the claim covers: what the technician named, which the manager can change.
@@ -124,6 +130,7 @@ watch(effectiveScopeKey, () => {
   mutationController?.abort();
   mutationController = null;
   clearDrafts();
+  if (open.value) void nextTick(() => panel.value?.focus());
   if (!open.value || !props.claim || !props.readScope?.active) return;
   if (props.mode === 'assign' && props.readScope.canRead && props.readScope.accessToken) {
     const id = props.claim.id;
@@ -179,6 +186,10 @@ function validate(mode: WarrantyDecisionMode): string {
   }
   if (mode === 'close' && unfixed.value && refundAmount.value.trim() && !/^[1-9]\d*$/.test(refundAmount.value.trim())) {
     return 'Số tiền hoàn phải là số nguyên VND lớn hơn 0.';
+  }
+  const preview = props.claim?.refundPreview;
+  if (mode === 'close' && unfixed.value && preview && refundAmount.value.trim() && Number(refundAmount.value.trim()) > preview.maxRefund) {
+    return `Số tiền hoàn tối đa là ${preview.maxRefund.toLocaleString('vi-VN')} ₫.`;
   }
   if (mode === 'assign' && !technicianId.value) return 'Chọn kỹ thuật viên nhận yêu cầu.';
   if (mode === 'review' && reviewNote.value.trim().length < MIN_NOTE) {
@@ -240,6 +251,9 @@ async function submit() {
       emit('close');
       return;
     }
+    // A timeout or a 5xx may still have changed the claim: have the page read it again so the screen shows the truth.
+    const status = getHttpStatus(reason);
+    if (status === undefined || status === null || status >= 500) emit('unsure');
     error.value = getSupportErrorMessage(
       reason,
       'Chưa xác nhận được kết quả. Vui lòng tải lại danh sách trước khi thực hiện lại.',
@@ -259,6 +273,8 @@ async function submit() {
       @keydown.esc="close"
     >
       <div
+        ref="panel"
+        tabindex="-1"
         role="dialog"
         aria-modal="true"
         aria-labelledby="warranty-decision-title"
@@ -348,7 +364,7 @@ async function submit() {
               ></textarea>
             </div>
             <fieldset v-if="showCoveredLines" class="space-y-1.5" data-testid="approve-covered-lines">
-              <legend class="text-xs font-medium text-ink-700 mb-1">Hạng mục được bảo hành (tiền hoàn mặc định tính theo các dòng này)</legend>
+              <legend class="text-xs font-medium text-ink-700 mb-1">Hạng mục được bảo hành (FixHome chỉ bảo hành tiền công)</legend>
               <label
                 v-for="line in eligibleLines"
                 :key="line.id"
@@ -413,13 +429,13 @@ async function submit() {
               <label for="warranty-assign-tech" class="text-xs font-medium text-ink-700">Kỹ thuật viên nhận yêu cầu</label>
               <select id="warranty-assign-tech" v-model="technicianId" :class="[consoleField, 'w-full']" :disabled="loadingTechnicians">
                 <option value="" disabled>{{ loadingTechnicians ? 'Đang tải…' : technicians.length ? 'Chọn kỹ thuật viên' : 'Chưa có kỹ thuật viên phù hợp' }}</option>
-                <option v-for="tech in technicians" :key="tech.id" :value="tech.id">{{ tech.fullName }}</option>
+                <option v-for="tech in technicians" :key="tech.id" :value="tech.id">{{ techLabel(tech) }}</option>
               </select>
               <p class="text-xs text-ink-500">
                 Chỉ hiện kỹ thuật viên đã xác minh, đang nhận việc, có kỹ năng của dịch vụ và đủ số dư ví tối thiểu. Khách sẽ chọn lại buổi hẹn theo lịch của kỹ thuật viên mới.
               </p>
               <p class="text-xs text-ink-500">
-                FixHome ứng công cho kỹ thuật viên mới. Tiền công (có trần) bị trừ ngay từ ví kỹ thuật viên gốc và được hoàn lại nếu bạn xét lý do chính đáng. Nếu kết luận không thuộc bảo hành, kỹ thuật viên mới nhận phí đi lại cố định, khách không phải trả.
+                Giao lại là ngoại lệ (thợ không nhận, báo không đến được, báo không khắc phục được hoặc bị khóa); thợ làm đơn nào mặc định bảo hành đơn đó. FixHome ứng công và linh kiện thay thế (theo giá thật có hóa đơn) cho kỹ thuật viên mới. Tiền công (có trần) bị trừ ngay từ ví kỹ thuật viên gốc, có thể âm, và được hoàn lại nếu bạn xét lý do chính đáng; FixHome chịu phần thiếu. Nếu kết luận không thuộc bảo hành, kỹ thuật viên mới nhận phí đi lại cố định, khách không phải trả.
               </p>
             </div>
           </template>
@@ -437,7 +453,7 @@ async function submit() {
                 <input v-model="reviewValid" type="radio" name="warranty-review" :value="true" class="accent-brand-600" /> Hợp lệ, không trừ điểm; khách chọn lại buổi hẹn với kỹ thuật viên này
               </label>
               <label class="flex items-center gap-2 p-2.5 rounded-[var(--radius-sm)] border text-xs transition-colors duration-150 cursor-pointer" :class="!reviewValid ? 'border-brand-600 bg-brand-50/70' : 'border-ink-200 bg-white hover:bg-ink-50'">
-                <input v-model="reviewValid" type="radio" name="warranty-review" :value="false" class="accent-brand-600" /> Không chính đáng, trừ điểm uy tín; sau đó có thể giao lại
+                <input v-model="reviewValid" type="radio" name="warranty-review" :value="false" class="accent-brand-600" /> Không chính đáng, trừ điểm uy tín và tạm ngưng nhận đơn mới theo cấu hình (bảo hành vẫn nhận bình thường); sau đó có thể giao lại
               </label>
             </fieldset>
             <div class="space-y-1.5">
@@ -461,19 +477,25 @@ async function submit() {
               <label class="flex items-center gap-2 p-2.5 rounded-[var(--radius-sm)] border text-xs transition-colors duration-150 cursor-pointer" :class="outcome === 'rejected' ? 'border-brand-600 bg-brand-50/70' : 'border-ink-200 bg-white hover:bg-ink-50'">
                 <input v-model="outcome" type="radio" name="warranty-outcome" value="rejected" class="accent-brand-600" /> Không được bảo hành
               </label>
-              <label v-if="!finalNotCovered" class="flex items-center gap-2 p-2.5 rounded-[var(--radius-sm)] border text-xs transition-colors duration-150 cursor-pointer" :class="outcome === 'unfixed' ?'border-brand-600 bg-brand-50/70' : 'border-ink-200 bg-white hover:bg-ink-50'">
+              <label v-if="!finalNotCovered && (claim.handoverCount ?? 0) >= 1" class="flex items-center gap-2 p-2.5 rounded-[var(--radius-sm)] border text-xs transition-colors duration-150 cursor-pointer" :class="outcome === 'unfixed' ?'border-brand-600 bg-brand-50/70' : 'border-ink-200 bg-white hover:bg-ink-50'">
                 <input v-model="outcome" type="radio" name="warranty-outcome" value="unfixed" class="accent-brand-600" /> Không khắc phục được: hoàn tiền cho khách
               </label>
+              <p v-else-if="!finalNotCovered" class="text-xs text-ink-500" data-testid="unfixed-needs-handover">Chỉ hoàn tiền khi kỹ thuật viên thứ hai cũng không khắc phục được. Hãy giao yêu cầu cho kỹ thuật viên khác trước.</p>
             </fieldset>
             <div v-if="unfixed" class="space-y-1.5">
-              <label for="warranty-refund" class="text-xs font-medium text-ink-700">Số tiền hoàn vào ví khách (₫, để trống = cả hạng mục)</label>
+              <label for="warranty-refund" class="text-xs font-medium text-ink-700">Số tiền hoàn vào ví khách (₫, để trống = toàn bộ số khách đã thanh toán, gồm cả linh kiện)</label>
               <input
                 id="warranty-refund"
                 v-model="refundAmount"
                 inputmode="numeric"
                 :class="[consoleField, 'w-full font-num']"
               />
-              <p class="text-xs text-ink-500">Số tiền này bị trừ từ ví kỹ thuật viên đã làm đơn gốc và kỹ thuật viên nhận bảo hành bị trừ điểm uy tín.</p>
+              <ul v-if="claim.refundPreview" class="rounded-lg bg-ink-50 px-3 py-2 text-xs text-ink-700" data-testid="refund-preview">
+                <li>Khách đã trả: <strong class="font-num">{{ claim.refundPreview.paid.toLocaleString('vi-VN') }} ₫</strong>, đã hoàn: <strong class="font-num">{{ claim.refundPreview.refunded.toLocaleString('vi-VN') }} ₫</strong></li>
+                <li>Hoàn tối đa: <strong class="font-num">{{ claim.refundPreview.maxRefund.toLocaleString('vi-VN') }} ₫</strong></li>
+                <li>Nếu hoàn tối đa: thợ làm đơn gốc bị trừ <strong class="font-num">{{ claim.refundPreview.technicianDebitIfAll.toLocaleString('vi-VN') }} ₫</strong>, FixHome chịu <strong class="font-num">{{ Math.max(0, claim.refundPreview.maxRefund - claim.refundPreview.technicianDebitIfAll).toLocaleString('vi-VN') }} ₫</strong></li>
+              </ul>
+              <p class="text-xs text-ink-500">Khách được hoàn toàn bộ số đã trả. Thợ làm đơn gốc chỉ bị trừ phần tiền thực nhận của đơn (sau hoa hồng và phí vận hành), FixHome chịu phần còn lại. Kỹ thuật viên nhận bảo hành bị trừ điểm uy tín.</p>
             </div>
             <p v-if="claim.status === 'disputed'" class="text-xs text-warning-700">
               Yêu cầu bị khách phản đối: quản lý dịch vụ đã duyệt lần đầu không thể tự đóng, cần một quản lý dịch vụ khác xem xét.

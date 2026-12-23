@@ -11,15 +11,13 @@ import { upcomingSessions, type BookingSlot } from '../../utils/booking-session'
 import { chosenSessionLabel } from '../../utils/warranty-schedule';
 import { vnKeyAndClockToDate } from '../../utils/vn-time';
 import {
-  declineReasonLabels,
   selectableInspectionLabels,
   notCoveredReasonLabels,
-  type DeclineReason,
   type InspectionResult,
   type NotCoveredReason,
 } from '../../utils/warranty-claim';
 
-export type WarrantyActionMode = 'accept' | 'reschedule' | 'decline' | 'propose' | 'complete';
+export type WarrantyActionMode = 'accept' | 'reschedule' | 'propose' | 'complete';
 
 const props = defineProps<{ claim: StaffWarrantyClaim | null; mode: WarrantyActionMode | null }>();
 const emit = defineEmits<{ (e: 'close'): void; (e: 'done', claim: StaffWarrantyClaim): void }>();
@@ -40,7 +38,6 @@ watch(session, (picked) => {
 });
 // The customer picks the session from the technician's free calendar; the technician only confirms it.
 const customerSession = computed(() => (props.claim ? chosenSessionLabel(props.claim) : ''));
-const declineReason = ref<DeclineReason>('busy');
 const note = ref('');
 const result = ref<InspectionResult>('covered_workmanship');
 const notCoveredReason = ref<NotCoveredReason>('other_component');
@@ -69,7 +66,6 @@ const title = computed(
     ({
       accept: 'Nhận yêu cầu bảo hành',
       reschedule: 'Đổi lịch kiểm tra',
-      decline: 'Không nhận được yêu cầu bảo hành',
       propose: 'Gửi kết luận kiểm tra',
       complete: 'Báo đã bảo hành xong',
     })[props.mode ?? 'accept'],
@@ -79,7 +75,6 @@ const submitLabel = computed(
     ({
       accept: 'Nhận yêu cầu',
       reschedule: 'Đổi lịch và báo khách',
-      decline: 'Gửi lý do',
       propose: 'Gửi kết luận',
       complete: 'Báo hoàn tất',
     })[props.mode ?? 'accept'],
@@ -90,7 +85,6 @@ watch(open, (isOpen) => {
   if (!isOpen) return;
   session.value = null;
   scheduledAt.value = '';
-  declineReason.value = 'busy';
   note.value = '';
   result.value = 'covered_workmanship';
   notCoveredReason.value = 'other_component';
@@ -110,12 +104,6 @@ async function run(claim: StaffWarrantyClaim, mode: WarrantyActionMode): Promise
   if (mode === 'accept' || mode === 'reschedule') {
     const payload = customerSession.value ? {} : { scheduledAt: new Date(scheduledAt.value).toISOString() };
     return mode === 'accept' ? warrantyClaimsApi.accept(claim.id, payload) : warrantyClaimsApi.reschedule(claim.id, { scheduledAt: new Date(scheduledAt.value).toISOString() });
-  }
-  if (mode === 'decline') {
-    return warrantyClaimsApi.decline(claim.id, {
-      reasonCode: declineReason.value,
-      ...(note.value.trim() ? { note: note.value.trim() } : {}),
-    });
   }
   if (mode === 'propose') {
     return warrantyClaimsApi.propose(claim.id, {
@@ -144,9 +132,6 @@ function validate(mode: WarrantyActionMode): string {
   if ((mode === 'accept' || mode === 'reschedule') && !customerSession.value) {
     const at = Date.parse(scheduledAt.value);
     if (!Number.isFinite(at) || at <= Date.now()) return 'Vui lòng chọn lịch kiểm tra ở thời điểm sau hiện tại.';
-  }
-  if (mode === 'decline' && declineReason.value === 'other' && note.value.trim().length < MIN_TEXT) {
-    return `Vui lòng ghi rõ lý do ít nhất ${MIN_TEXT} ký tự.`;
   }
   if (mode === 'propose') {
     if (proofRequired.value && proofBeforeCount.value < 1) {
@@ -229,32 +214,6 @@ async function submit() {
           <BookingSessionPicker v-model="session" :sessions="sessions" compact />
           <p class="text-xs text-ink-500">Bạn hãy liên hệ khách hàng để thống nhất lịch. Bảo hành không thu phí công.</p>
         </div>
-      </template>
-
-      <template v-else-if="mode === 'decline'">
-        <div class="space-y-1">
-          <label for="warranty-decline-reason" class="text-xs font-medium text-ink-700">Lý do</label>
-          <select
-            id="warranty-decline-reason"
-            v-model="declineReason"
-            class="w-full h-[44px] px-3 bg-white border border-ink-300 rounded-[var(--radius-sm)] text-sm"
-          >
-            <option v-for="(label, value) in declineReasonLabels" :key="value" :value="value">{{ label }}</option>
-          </select>
-        </div>
-        <div class="space-y-1">
-          <label for="warranty-decline-note" class="text-xs font-medium text-ink-700">
-            Ghi chú {{ declineReason === 'other' ? '' : '(không bắt buộc)' }}
-          </label>
-          <textarea
-            id="warranty-decline-note"
-            v-model="note"
-            rows="3"
-            maxlength="2000"
-            class="w-full p-2.5 bg-white border border-ink-300 rounded-[var(--radius-sm)] text-sm"
-          ></textarea>
-        </div>
-        <p class="text-xs text-ink-500">Nghỉ phép và ngoài khu vực được hệ thống kiểm tra. Lý do khác chờ quản lý xét; không chính đáng sẽ bị trừ điểm uy tín.</p>
       </template>
 
       <template v-else-if="mode === 'propose'">

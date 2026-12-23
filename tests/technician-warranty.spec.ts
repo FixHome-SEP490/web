@@ -100,13 +100,11 @@ describe('warrantyClaimsApi (technician)', () => {
 
     apiClientMock.post.mockResolvedValue({ data: { data: claim() } });
     await warrantyClaimsApi.accept('claim-1', { scheduledAt: '2026-10-02T02:00:00.000Z' });
-    await warrantyClaimsApi.decline('claim-1', { reasonCode: 'busy' });
     await warrantyClaimsApi.checkIn('claim-1', { lat: 10.7, lng: 106.6 });
     await warrantyClaimsApi.propose('claim-1', { result: 'covered_part', findings: 'Linh kiện bị nứt' });
     await warrantyClaimsApi.complete('claim-1', { notes: 'Đã thay mới linh kiện' });
     expect(apiClientMock.post.mock.calls.map((call) => call[0])).toEqual([
       '/warranty-claims/claim-1/accept',
-      '/warranty-claims/claim-1/decline',
       '/warranty-claims/claim-1/check-in',
       '/warranty-claims/claim-1/propose',
       '/warranty-claims/claim-1/complete',
@@ -117,7 +115,7 @@ describe('warrantyClaimsApi (technician)', () => {
 describe('TechnicianWarrantyActionModal', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  const mountModal = (mode: 'accept' | 'decline' | 'propose' | 'complete') =>
+  const mountModal = (mode: 'accept' | 'propose' | 'complete') =>
     mount(TechnicianWarrantyActionModal, { props: { claim: claim(), mode }, attachTo: document.body });
   const submitButton = (wrapper: ReturnType<typeof mountModal>) => wrapper.findAll('button').at(-1)!;
 
@@ -142,24 +140,6 @@ describe('TechnicianWarrantyActionModal', () => {
     await submitButton(wrapper).trigger('click');
     await flushPromises();
     expect(apiClientMock.post).toHaveBeenCalledWith('/warranty-claims/claim-1/reschedule', { scheduledAt: at.toISOString() });
-    wrapper.unmount();
-  });
-
-  it('requires a written reason when declining with "other"', async () => {
-    const wrapper = mountModal('decline');
-    await wrapper.get('#warranty-decline-reason').setValue('other');
-    await submitButton(wrapper).trigger('click');
-    expect(apiClientMock.post).not.toHaveBeenCalled();
-    expect(wrapper.text()).toContain('ghi rõ lý do');
-
-    apiClientMock.post.mockResolvedValueOnce({ data: { data: claim({ technician: null }) } });
-    await wrapper.get('#warranty-decline-note').setValue('Tôi đang công tác tỉnh khác tuần này');
-    await submitButton(wrapper).trigger('click');
-    await flushPromises();
-    expect(apiClientMock.post).toHaveBeenCalledWith('/warranty-claims/claim-1/decline', {
-      reasonCode: 'other',
-      note: 'Tôi đang công tác tỉnh khác tuần này',
-    });
     wrapper.unmount();
   });
 
@@ -232,15 +212,6 @@ describe('TechnicianWarrantyActionModal', () => {
     await flushPromises();
     expect(apiClientMock.post).toHaveBeenLastCalledWith('/warranty-claims/claim-1/propose', { result: 'covered_workmanship', coveredCoverageIds: ['cov-labor'], findings: 'Mối nối bị lỏng do lắp chưa chặt' });
 
-    wrapper.unmount();
-  });
-
-  it('tells the technician which decline reasons are checked and which wait for a manager', async () => {
-    const wrapper = mountModal('decline');
-    const options = wrapper.findAll('#warranty-decline-reason option').map((o) => o.text());
-    expect(options).toContain('Đang nghỉ (hệ thống kiểm tra)');
-    expect(options).toContain('Đang bận (quản lý dịch vụ xác nhận)');
-    expect(wrapper.text()).toContain('trừ điểm uy tín');
     wrapper.unmount();
   });
 

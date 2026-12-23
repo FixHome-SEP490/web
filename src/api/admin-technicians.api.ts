@@ -15,6 +15,7 @@ export interface AdminTechnicianRow {
   ratingCount: number;
   initialRating?: number | null;
   workSuspendedUntil: string | null;
+  newJobBannedUntil?: string | null;
   createdAt: string;
 }
 
@@ -28,7 +29,7 @@ export interface AdminTechnicianDetail {
     id: string; verificationStatus: string; yearsExperience: number; bio: string | null; averageRating: number | null;
     ratingCount: number; reliabilityScore: number; isAvailable: boolean; serviceRadiusKm: number; fullAddress: string | null;
     initialRating?: number | null;
-    workSuspendedUntil: string | null; priorityBoostUntil: string | null; lastLocationAt: string | null; onboardingStep: number;
+    workSuspendedUntil: string | null; newJobBannedUntil?: string | null; priorityBoostUntil: string | null; lastLocationAt: string | null; onboardingStep: number;
   } | null;
   skills: Array<{ serviceName: string; listedLaborPrice: number | null; verificationStatus: string; isActive: boolean }>;
   serviceAreas: Array<{ provinceCode: string; districtCode: string }>;
@@ -46,6 +47,10 @@ export const adminTechniciansApi = {
   async search(params: { search?: string; page?: number; pageSize?: number }) {
     const res = await apiClient.get<{ data: AdminTechnicianRow[]; meta: { page: number; limit: number; total: number; totalPages: number } }>('/admin/technicians', { params });
     return { data: res.data.data ?? [], meta: res.data.meta ?? { page: 1, limit: 20, total: 0, totalPages: 0 } };
+  },
+  /** Lifts the ban on new jobs after an unjustified warranty decline (audited). */
+  async clearJobBan(id: string): Promise<void> {
+    await apiClient.post(`/admin/technicians/${id}/clear-job-ban`);
   },
   async detail(id: string): Promise<AdminTechnicianDetail> {
     const res = await apiClient.get<{ data: AdminTechnicianDetail }>(`/admin/technicians/${id}`);

@@ -7,6 +7,8 @@ import type { WarrantyClaimView, WarrantyCoverageRecord } from '../src/api/order
 vi.mock('../src/api/warranty-claims.api', () => ({
   warrantyClaimsApi: { getTracking: vi.fn() },
 }));
+const cancelWarrantyClaim = vi.hoisted(() => vi.fn());
+vi.mock('../src/api/orders.api', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/api/orders.api')>()), ordersApi: { ...(await importOriginal<typeof import('../src/api/orders.api')>()).ordersApi, cancelWarrantyClaim } }));
 vi.mock('../src/components/common/MapTilerMap.vue', () => ({
   default: { props: ['center', 'markers'], template: '<div data-testid="stub-map" />' },
 }));
@@ -26,10 +28,24 @@ const inspection = {
 };
 
 describe('customer warranty claim card', () => {
+  it('lets the customer withdraw a claim until the technician sets out, after one confirmation', async () => {
+    cancelWarrantyClaim.mockResolvedValue(claim({ status: 'rejected' }));
+    const wrapper = mount(WarrantyClaimCard, { props: { claim: claim({ status: 'accepted', visitCheckedInAt: null, proof: null }) } });
+    await wrapper.get('[data-testid="claim-cancel"] button').trigger('click');
+    expect(cancelWarrantyClaim).not.toHaveBeenCalled();
+    await wrapper.get('[data-testid="claim-cancel-confirm"]').trigger('click');
+    await flushPromises();
+    expect(cancelWarrantyClaim).toHaveBeenCalledWith('o1', 'c1');
+    expect(wrapper.text()).not.toContain('Chưa hủy được');
+    expect(wrapper.emitted('updated')).toHaveLength(1);
+    const moving = mount(WarrantyClaimCard, { props: { claim: claim({ status: 'accepted', proof: { enRouteAt: '2026-11-22T01:00:00.000Z', beforePhotos: [], afterPhotos: [] } as never }) } });
+    expect(moving.find('[data-testid="claim-cancel"]').exists()).toBe(false);
+  });
+
   it('shows what the technician found and did once the claim is decided', () => {
     const wrapper = mount(WarrantyClaimCard, { props: { claim: claim({ inspection, outcomeCode: 'fixed' }) } });
     const text = wrapper.get('[data-testid="claim-inspection"]').text();
-    for (const expected of ['Kết luận kiểm tra', 'Được bảo hành: lỗi do linh kiện', 'Chẩn đoán', 'Van xả bị hỏng']) expect(text).toContain(expected);
+    for (const expected of ['Kết luận kiểm tra', 'Được xử lý miễn phí: lỗi do linh kiện', 'Chẩn đoán', 'Van xả bị hỏng']) expect(text).toContain(expected);
     expect(wrapper.get('[data-testid="claim-after-service"]').text()).toContain('Đã thay van mới');
     // The result is said once, in the banner: no separate "Kết cục" line.
     expect(wrapper.get('[data-testid="warranty-next-step"]').text()).toContain('Đã khắc phục xong');

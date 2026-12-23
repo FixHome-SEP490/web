@@ -24,6 +24,8 @@ export interface Availability {
   certainty: AvailabilityCertainty;
   isManualAvailable: boolean;
   workSuspendedUntil: string | null;
+  /** No new jobs until then (an unjustified warranty decline); warranty claims still reach the technician. */
+  newJobBannedUntil?: string | null;
 }
 
 export interface ServiceArea {
@@ -301,6 +303,7 @@ function mapAvailability(value: unknown): Availability {
     certainty: certainty === 'known' ? 'known' : 'unknown',
     isManualAvailable: booleanOrFalse(a.isManualAvailable),
     workSuspendedUntil: optionalString(a.workSuspendedUntil),
+    newJobBannedUntil: optionalString(a.newJobBannedUntil),
   };
 }
 

@@ -546,6 +546,9 @@ onBeforeUnmount(() => {
                     <div><dt class="text-ink-500">Bán kính phục vụ</dt><dd class="font-num text-ink-900">{{ detail.serviceRadiusKm !== null ? `${detail.serviceRadiusKm} km` : '—' }}</dd></div>
                     <div><dt class="text-ink-500">Mã tài khoản</dt><dd class="break-all font-num text-xs text-ink-600">{{ detail.id }}</dd></div>
                   </dl>
+                  <p v-if="detail.availability.newJobBannedUntil && new Date(detail.availability.newJobBannedUntil) > new Date()" class="mt-2 text-xs text-danger-700" data-testid="sm-job-ban">
+                    Tạm ngưng nhận đơn mới tới <span class="font-num">{{ vnDateTimeString(detail.availability.newJobBannedUntil) }}</span> (từ chối bảo hành không chính đáng). Bảo hành vẫn nhận bình thường.
+                  </p>
                   <p v-if="detail.availability.workSuspendedUntil" class="mt-2 text-xs text-danger-700">
                     Tạm khoá nhận việc tới <span class="font-num">{{ vnDateTimeString(detail.availability.workSuspendedUntil) }}</span>
                   </p>

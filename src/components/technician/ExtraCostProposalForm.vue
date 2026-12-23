@@ -178,7 +178,7 @@ defineExpose({ focus: () => reasonInput.value?.focus() });
 
 <template>
   <div class="space-y-3 pt-3 border-t border-ink-100" data-testid="additional-cost-form">
-    <p class="text-sm text-ink-600">Khách duyệt từng báo giá bổ sung riêng. Chỉ báo tiền công phát sinh; linh kiện và vật tư thỏa thuận trực tiếp với khách, ngoài FixHome. Báo giá gốc được giữ nguyên.</p>
+    <p class="text-sm text-ink-600">Khách duyệt từng báo giá bổ sung riêng. Chỉ báo tiền công phát sinh; linh kiện thay thêm được khai trong ứng dụng di động và tính chung vào hóa đơn. Báo giá gốc được giữ nguyên.</p>
     <label class="block">
       <span class="block mb-1 font-medium text-ink-700">Lý do phát sinh <span class="text-danger-600" aria-hidden="true">*</span></span>
       <textarea

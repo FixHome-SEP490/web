@@ -4,7 +4,6 @@ import type { PaginationMeta } from '../types';
 import type { WarrantyClaimView } from './orders.api';
 import type {
   ClaimOutcome,
-  DeclineReason,
   DeclineReview,
   InspectionResult,
   NotCoveredReason,
@@ -61,6 +60,10 @@ export interface WarrantyVisitView {
   faultyQuantities?: Record<string, number> | null;
   /** covered_part: how many part records of the original job the technician found faulty (the web has no part records yet). */
   faultyPartIds?: string[] | null;
+  /** Reason and photos the technician gave for each faulty labour line and part; absent on older visits. */
+  lineFindings?: { kind: 'labor' | 'part'; id: string; reason: string; evidenceRefs: string[] }[] | null;
+  /** What was redone for each faulty labour line, with photos; absent on older visits. */
+  lineCompletions?: { id: string; notes: string; evidenceRefs: string[] }[] | null;
   reServiceNotes: string | null;
   reServiceEvidenceRefs: string[] | null;
   completedAt: string | null;
@@ -94,6 +97,16 @@ export interface StaffWarrantyClaim extends WarrantyClaimView {
   /** Whole VND returned to the customer wallet when the item could not be fixed. */
   refundAmount?: number | null;
   noShowFlaggedAt?: string | null;
+  /** The technician reported the item cannot be fixed: hand the claim to another technician before any refund. */
+  unfixableReportedAt?: string | null;
+  unfixableNote?: string | null;
+  unfixableEvidenceRefs?: string[] | null;
+  /** The claim waits for a manager now (server rule behind the "needs me" filter). */
+  needsAction?: boolean;
+  /** What closing as "unfixed" would refund and cost (open claims after a handover, from the server). */
+  refundPreview?: { paid: number; refunded: number; maxRefund: number; technicianDebitIfAll: number } | null;
+  /** Whole VND charged to the technician who did the order when the claim ended unfixed. */
+  technicianDebit?: number | null;
   /** What the technician wrote when reporting they cannot come. */
   declineNote?: string | null;
   /** Photos or documents the technician attached to the reason for not coming. */
@@ -108,6 +121,7 @@ export interface StaffWarrantyClaim extends WarrantyClaimView {
   originalPartRecords?: {
     id: string; name: string; brandModel: string | null; quantity: number; status: string;
     serial: string | null; noSerial: boolean;
+    source?: string; warrantyDays?: number | null;
   }[];
   partChecks?: { declarationId: string; sealStatus: 'intact' | 'broken' | 'missing'; observedSerial: string | null; serialMatches: boolean | null; photoRef: string }[] | null;
   partSuggestion?: { result: 'not_covered'; reasonCode: 'third_party_repair' } | null;
@@ -236,9 +250,6 @@ export const warrantyClaimsApi = {
   /** Moves the inspection time until check-in; the customer is told. */
   reschedule: (claimId: string, payload: { scheduledAt: string }) => post(claimId, 'reschedule', payload),
 
-  decline: (claimId: string, payload: { reasonCode: DeclineReason; note?: string }) =>
-    post(claimId, 'decline', payload),
-
   async depart(claimId: string): Promise<{ enRouteAt: string }> {
     const res = await apiClient.post<{ data: { enRouteAt: string } }>(
       `/warranty-claims/${encodeURIComponent(claimId)}/en-route`,
@@ -335,6 +346,8 @@ export interface WarrantyQueueQuery {
   technicianId?: string;
   /** Only claims whose decline or missed response a manager still has to judge. */
   declineReview?: 'pending';
+  /** Only claims that wait for a manager. */
+  needsAction?: boolean;
   search?: string;
 }
 
@@ -417,8 +430,8 @@ export const warrantyManagerApi = {
     managerPost(claimId, 'review-decline', payload, scope),
 
   /** Technicians a claim can be handed to (verified, taking jobs, offering the service, wallet above the minimum). */
-  async eligibleTechnicians(claimId: string, scope?: StaffKycRequestScope): Promise<{ id: string; fullName: string }[]> {
-    const res = await apiClient.get<{ data: { id: string; fullName: string }[] }>(`${MANAGER_BASE}/eligible-technicians`, { ...(scope ? staffKycRequestConfig(scope) : {}), params: { claimId } });
+  async eligibleTechnicians(claimId: string, scope?: StaffKycRequestScope): Promise<{ id: string; fullName: string; averageRating?: number | null; openClaims?: number }[]> {
+    const res = await apiClient.get<{ data: { id: string; fullName: string; averageRating?: number | null; openClaims?: number }[] }>(`${MANAGER_BASE}/eligible-technicians`, { ...(scope ? staffKycRequestConfig(scope) : {}), params: { claimId } });
     return Array.isArray(res.data?.data) ? res.data.data : [];
   },
 

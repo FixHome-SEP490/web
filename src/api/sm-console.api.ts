@@ -133,7 +133,7 @@ function readInboxRow(raw: unknown): SupportInboxRow | null {
 
 // ---------------------------------------------------------------- B1b work summary
 
-export const WORK_COUNTER_KEYS = ['unreadThreads', 'actionableCases', 'pendingProfileReviews', 'pendingReturns'] as const;
+export const WORK_COUNTER_KEYS = ['unreadThreads', 'actionableCases', 'pendingProfileReviews', 'pendingReturns', 'pendingWarrantyClaims'] as const;
 export type WorkCounterKey = (typeof WORK_COUNTER_KEYS)[number];
 /** `unavailable`: the source failed, never shown as 0. `hidden`: the role cannot read that source. */
 export type WorkCounter = { state: 'ok'; count: number } | { state: 'unavailable' } | { state: 'hidden' };

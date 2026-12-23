@@ -68,6 +68,7 @@ const statusFilter = ref<WarrantyClaimStatus | ''>('');
 const technicianFilter = ref<{ id: string; name: string } | null>(null);
 const searchQuery = ref('');
 const reviewOnly = ref(false);
+const needsActionOnly = ref(false);
 const artworkErrors = ref<Record<string, boolean>>({});
 function onArtworkError(id: string) {
   artworkErrors.value[id] = true;
@@ -244,6 +245,7 @@ async function loadQueue(quiet = false) {
       limit,
       status: statusFilter.value || undefined,
       declineReview: reviewOnly.value ? 'pending' : undefined,
+      needsAction: needsActionOnly.value || undefined,
       technicianId: technicianFilter.value?.id,
       search: searchQuery.value.trim().slice(0, 100) || undefined,
     }, { accessToken: token, signal: controller.signal });
@@ -315,16 +317,24 @@ function onDone(updated: StaffWarrantyClaim) {
 
 const pct = (value: number | null) => (value === null ? '—' : `${Math.round(value * 100)}%`);
 const meta = (claim: StaffWarrantyClaim) => managerClaimDisplayMeta(claim);
+/** How long a claim has waited for a manager, as a chip: hours up to two days, then days. */
+function waitedLabel(claim: StaffWarrantyClaim): string {
+  const since = Date.parse(String(claim.submittedAt));
+  if (!Number.isFinite(since)) return '';
+  const hours = Math.max(0, Math.floor((Date.now() - since) / 3_600_000));
+  return hours < 48 ? `Chờ ${hours} giờ` : `Chờ ${Math.floor(hours / 24)} ngày`;
+}
 const closed = (claim: StaffWarrantyClaim) => ['resolved', 'rejected'].includes(claim.status);
 
 const statusOptions = Object.entries(warrantyClaimStatusMeta) as [WarrantyClaimStatus, { label: string }][];
 
-const hasQueueFilters = computed(() => Boolean(statusFilter.value || technicianFilter.value || searchQuery.value || reviewOnly.value));
+const hasQueueFilters = computed(() => Boolean(statusFilter.value || technicianFilter.value || searchQuery.value || reviewOnly.value || needsActionOnly.value));
 const resetQueueFilters = () => {
   statusFilter.value = '';
   technicianFilter.value = null;
   searchQuery.value = '';
   reviewOnly.value = false;
+  needsActionOnly.value = false;
 };
 
 const filteredClaims = computed(() => claims.value);
@@ -359,7 +369,7 @@ function statusBadgeIcon(claim: StaffWarrantyClaim): Component {
   return Clock;
 }
 
-watch([statusFilter, reviewOnly, technicianFilter], () => {
+watch([statusFilter, reviewOnly, needsActionOnly, technicianFilter], () => {
   if (page.value !== 1) page.value = 1;
   else void loadQueue();
 });
@@ -535,6 +545,10 @@ useLiveOrderRefresh(['warranty'], () => { if (tab.value === 'queue') void loadQu
         <!-- Special Manager Filter Checkboxes & Reset -->
         <div class="flex flex-wrap items-center justify-between gap-3 border-t border-ink-100/70 pt-2 text-xs text-ink-600">
           <div class="flex flex-wrap items-center gap-4">
+            <label class="flex cursor-pointer items-center gap-2 whitespace-nowrap text-ink-700 hover:text-ink-900 select-none">
+              <input v-model="needsActionOnly" type="checkbox" class="h-4 w-4 rounded accent-brand-600" data-testid="needs-action-filter" />
+              <span>Cần tôi xử lý</span>
+            </label>
             <label class="flex cursor-pointer items-center gap-2 whitespace-nowrap text-ink-700 hover:text-ink-900 select-none">
               <input v-model="reviewOnly" type="checkbox" class="h-4 w-4 rounded accent-brand-600" />
               <span>Chờ xét không đến hoặc không phản hồi</span>
@@ -717,6 +731,7 @@ useLiveOrderRefresh(['warranty'], () => { if (tab.value === 'queue') void loadQu
                       <Clock :size="12" class="text-ink-400 shrink-0 hidden sm:inline" />
                       <span>{{ formatDateTimeVN(row.submittedAt) }}</span>
                     </div>
+                    <span v-if="row.needsAction" class="mt-1 inline-block rounded-full bg-warning-50 px-2 py-0.5 text-[11px] font-medium text-warning-700" data-testid="wait-chip">{{ waitedLabel(row) }}</span>
                   </td>
 
                   <!-- 7. Thao tác -->
@@ -1216,6 +1231,7 @@ useLiveOrderRefresh(['warranty'], () => { if (tab.value === 'queue') void loadQu
       :read-scope="{ accessToken: authStore.token, sessionKey, canRead: canReadConsole, active: canDecide && canReadConsole && !!modalClaim && !!modalMode }"
       @close="modalClaim = null; modalMode = null"
       @done="onDone"
+      @unsure="void loadQueue(true)"
     />
   </div>
 </template>

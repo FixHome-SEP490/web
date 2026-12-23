@@ -64,6 +64,23 @@ async function open(row: AdminTechnicianRow) {
     detailLoading.value = false;
   }
 }
+const clearingBan = ref(false);
+const banError = ref('');
+async function clearBan() {
+  if (!detail.value?.profile || clearingBan.value) return;
+  clearingBan.value = true;
+  banError.value = '';
+  try {
+    await adminTechniciansApi.clearJobBan(detail.value.user.id);
+    detail.value.profile.newJobBannedUntil = null;
+  } catch (err) {
+    banError.value = userFacingError(err, 'Chưa gỡ được lệnh cấm. Vui lòng thử lại.');
+  } finally {
+    clearingBan.value = false;
+  }
+}
+const jobBanned = (until?: string | null) => !!until && new Date(until) > new Date();
+
 function resetSearch() {
   search.value = '';
   rows.value = [];
@@ -172,6 +189,13 @@ function resetSearch() {
               <div><dt class="text-ink-500">Kinh nghiệm</dt><dd class="font-num text-ink-900">{{ detail.profile.yearsExperience }} năm</dd></div>
               <div class="sm:col-span-2"><dt class="text-ink-500">Địa chỉ</dt><dd class="text-ink-900">{{ detail.profile.fullAddress || '—' }}</dd></div>
               <div v-if="detail.profile.workSuspendedUntil"><dt class="text-ink-500">Tạm khoá nhận việc</dt><dd class="font-num text-danger-700">Tới {{ vnDateTimeString(detail.profile.workSuspendedUntil) }}</dd></div>
+              <div v-if="jobBanned(detail.profile.newJobBannedUntil)" class="sm:col-span-2" data-testid="admin-job-ban">
+                <dt class="text-ink-500">Tạm ngưng nhận đơn mới</dt>
+                <dd class="text-danger-700">Tới <span class="font-num">{{ vnDateTimeString(detail.profile.newJobBannedUntil!) }}</span> vì từ chối bảo hành không chính đáng (bảo hành vẫn nhận bình thường).
+                  <FhButton size="sm" variant="secondary" class="ml-2" :disabled="clearingBan" data-testid="admin-clear-job-ban" @click="clearBan">{{ clearingBan ? 'Đang gỡ…' : 'Gỡ lệnh cấm' }}</FhButton>
+                </dd>
+                <p v-if="banError" class="mt-1 text-danger-700" role="alert">{{ banError }}</p>
+              </div>
               <div><dt class="text-ink-500">Vị trí gần nhất</dt><dd class="font-num text-ink-900">{{ detail.profile.lastLocationAt ? vnDateTimeString(detail.profile.lastLocationAt) : 'Chưa có' }}</dd></div>
             </dl>
           </section>

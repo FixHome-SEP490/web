@@ -325,7 +325,7 @@ describe('WarrantyDecisionModal', () => {
   });
 
   it('closes an unfixed claim with a refund: needs a note even when the customer agreed, and a whole-VND amount', async () => {
-    const wrapper = mountModal('close', claim({ status: 'awaiting_customer', customerResponse: 'agreed' }));
+    const wrapper = mountModal('close', claim({ status: 'awaiting_customer', customerResponse: 'agreed', handoverCount: 1 }));
     await wrapper.get('input[value="unfixed"]').setValue();
     await submit(wrapper).trigger('click');
     expect(apiClientMock.post).not.toHaveBeenCalled();
@@ -349,8 +349,35 @@ describe('WarrantyDecisionModal', () => {
     wrapper.unmount();
   });
 
+  it('asks the page to read the claim again after a timeout or a 5xx, but not after a plain refusal', async () => {
+    const wrapper = mountModal('close', claim({ status: 'in_progress', handoverCount: 1 }));
+    await wrapper.get('input[value="rejected"]').setValue();
+    await wrapper.get('#warranty-close-note').setValue('Không thuộc phạm vi bảo hành của FixHome.');
+    apiClientMock.post.mockRejectedValueOnce({ response: { status: 503 } });
+    await submit(wrapper).trigger('click');
+    await flushPromises();
+    expect(wrapper.emitted('unsure')).toHaveLength(1);
+    apiClientMock.post.mockRejectedValueOnce({ response: { status: 409, data: { message: 'Đã đổi.' } } });
+    await submit(wrapper).trigger('click');
+    await flushPromises();
+    expect(wrapper.emitted('unsure')).toHaveLength(1);
+    wrapper.unmount();
+  });
+
+  it('shows what a full refund costs and refuses more than the paid, unrefunded amount', async () => {
+    const wrapper = mountModal('close', claim({ status: 'in_progress', handoverCount: 1, refundPreview: { paid: 1000000, refunded: 200000, maxRefund: 800000, technicianDebitIfAll: 600000 } }));
+    await wrapper.get('input[value="unfixed"]').setValue();
+    expect(wrapper.get('[data-testid="refund-preview"]').text()).toContain('800.000');
+    await wrapper.get('#warranty-close-note').setValue('Đã thử hai lần nhưng không khắc phục được.');
+    await wrapper.get('#warranty-refund').setValue('900000');
+    await submit(wrapper).trigger('click');
+    expect(apiClientMock.post).not.toHaveBeenCalled();
+    expect(wrapper.text()).toContain('tối đa');
+    wrapper.unmount();
+  });
+
   it('leaves the refund blank to refund the whole covered line', async () => {
-    const wrapper = mountModal('close', claim({ status: 'in_progress' }));
+    const wrapper = mountModal('close', claim({ status: 'in_progress', handoverCount: 1 }));
     await wrapper.get('input[value="unfixed"]').setValue();
     await wrapper.get('#warranty-close-note').setValue('Linh kiện không còn bán, không sửa được.');
     apiClientMock.post.mockResolvedValueOnce({ data: { data: claim({ status: 'resolved' }) } });
@@ -361,6 +388,13 @@ describe('WarrantyDecisionModal', () => {
       note: 'Linh kiện không còn bán, không sửa được.',
     });
     wrapper.unmount();
+  });
+
+  it('offers the refund outcome only after the claim was handed to a second technician', async () => {
+    const first = mountModal('close', claim({ status: 'in_progress' }));
+    expect(first.find('input[value="unfixed"]').exists()).toBe(false);
+    expect(first.text()).toContain('kỹ thuật viên thứ hai');
+    first.unmount();
   });
 
   it('needs a written explanation to reject', async () => {
@@ -471,7 +505,7 @@ describe('ConsoleWarrantyPage', () => {
     const wrapper = mount(ConsoleWarrantyPage, { global: { stubs: routerStub } });
     await flushPromises();
 
-    await wrapper.findAll('input[type="checkbox"]')[0].setValue(true);
+    await wrapper.findAll('input[type="checkbox"]')[1].setValue(true);
     await flushPromises();
     expect(apiClientMock.get).toHaveBeenLastCalledWith('/service-manager/warranty-claims', {
       params: { page: 1, limit: 10, declineReview: 'pending' },
@@ -479,6 +513,24 @@ describe('ConsoleWarrantyPage', () => {
       signal: expect.any(AbortSignal),
       staffKycScoped: true,
     });
+  });
+
+  it('filters the queue to what needs the manager', async () => {
+    asRole('service_manager');
+    apiClientMock.get.mockResolvedValue(listResponse([]));
+    const wrapper = mount(ConsoleWarrantyPage, { global: { stubs: routerStub } });
+    await flushPromises();
+    await wrapper.get('[data-testid="needs-action-filter"]').setValue(true);
+    await flushPromises();
+    expect(apiClientMock.get.mock.calls.at(-1)![1].params).toMatchObject({ needsAction: true });
+  });
+
+  it('shows how long a claim that needs the manager has waited', async () => {
+    asRole('service_manager');
+    apiClientMock.get.mockResolvedValue(listResponse([claim({ id: 'w', needsAction: true, submittedAt: new Date(Date.now() - 5 * 3_600_000).toISOString() })]));
+    const wrapper = mount(ConsoleWarrantyPage, { global: { stubs: routerStub } });
+    await flushPromises();
+    expect(wrapper.get('[data-testid="wait-chip"]').text()).toBe('Chờ 5 giờ');
   });
 
   it('sends trimmed search to the server without filtering the current page', async () => {

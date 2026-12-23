@@ -23,6 +23,7 @@ const BADGE_SOURCES: Record<string, { key: WorkCounterKey; noun: string }> = {
   '/console/support': { key: 'unreadThreads', noun: 'hội thoại chưa đọc' },
   '/console/admin/profile-reviews': { key: 'pendingProfileReviews', noun: 'hồ sơ chờ duyệt' },
   '/console/directory/technicians': { key: 'pendingReturns', noun: 'yêu cầu quay lại' },
+  '/console/warranty': { key: 'pendingWarrantyClaims', noun: 'yêu cầu bảo hành cần xử lý' },
 };
 useWorkSummaryDriver();
 const work = useWorkSummary();

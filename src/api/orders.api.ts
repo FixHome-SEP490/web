@@ -1207,6 +1207,10 @@ export const ordersApi = {
 
   // ── Invoice & Warranties ──
 
+  async getPartDeclarations(orderId: string): Promise<{ id: string; name: string; quantity: number; source: string; status: string; warrantyDays?: number | null }[]> {
+    const res = await apiClient.get<{ data: { id: string; name: string; quantity: number; source: string; status: string; warrantyDays?: number | null }[] }>(`/service-orders/${orderId}/part-declarations`);
+    return Array.isArray(res.data.data) ? res.data.data : [];
+  },
   async getInvoice(orderId: string): Promise<Record<string, unknown>> { const res = await apiClient.get<{data: Record<string,unknown>}>(`/service-orders/${orderId}/invoice`); return res.data.data; },
 
   async payInvoice(invoiceId: string): Promise<Record<string, unknown>> {
@@ -1325,6 +1329,12 @@ export const ordersApi = {
       `/service-orders/${orderId}/warranty-claims`,
       payload,
     );
+    return res.data.data;
+  },
+
+  /** The customer withdraws a claim until the technician sets out. */
+  async cancelWarrantyClaim(orderId: string, claimId: string): Promise<WarrantyClaimView> {
+    const res = await apiClient.post<{ data: WarrantyClaimView }>(`/service-orders/${orderId}/warranty-claims/${claimId}/cancel`, {});
     return res.data.data;
   },
 

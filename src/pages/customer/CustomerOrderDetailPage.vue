@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { readSupportCaseIdQuery, useOrderSupportAnchor } from '../../composables/useOrderSupportAnchor';
 import { useAuthStore } from '../../stores/auth';
+import OrderPartsCommitments from '../../components/customer/OrderPartsCommitments.vue';
 import VoucherCheckoutChooser from '../../components/vouchers/VoucherCheckoutChooser.vue';
 import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -2152,6 +2153,7 @@ const parsedReview = computed(() => {
           <p v-if="quotationPending" role="status" class="text-sm text-ink-600">Đang duyệt báo giá và kiểm tra trạng thái…</p>
           <FhButton v-if="quotationCheckId && !quotationPending" variant="secondary" size="md" :disabled="actionLoading" data-testid="quotation-check-status" @click="checkQuotationApproval">Kiểm tra trạng thái</FhButton>
         </div>
+        <OrderPartsCommitments v-if="order?.id && !oldFinanceReview" :order-id="String(order.id)" />
       </section>
 
       <!-- 7. Warranty of this order -->

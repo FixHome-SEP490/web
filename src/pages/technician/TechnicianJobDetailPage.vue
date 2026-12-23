@@ -2521,7 +2521,7 @@ const toggleMore = async () => {
         <div v-if="showQuotationForm" class="mt-4 space-y-3" data-testid="quotation-form">
           <details class="text-xs text-ink-600 rounded-xl border border-ink-200/70 bg-ink-50/75 px-3 py-2">
             <summary class="cursor-pointer font-medium text-brand-700"><Info :size="15" aria-hidden="true" class="inline-block align-middle mr-1" /> Thông tin báo giá</summary>
-            <p class="mt-2">Báo giá chỉ gồm tiền công. Linh kiện và vật tư do bạn thỏa thuận và thanh toán trực tiếp với khách, ngoài FixHome.</p>
+            <p class="mt-2">Báo giá chỉ gồm tiền công. Linh kiện bạn thay được khai trong ứng dụng di động, có giá và tính chung vào hóa đơn khách trả qua FixHome.</p>
           </details>
           <div
             v-for="(item, idx) in quotationItems"

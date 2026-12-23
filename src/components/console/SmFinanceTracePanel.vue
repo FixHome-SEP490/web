@@ -2,6 +2,7 @@
 import { onUnmounted, ref, watch } from 'vue';
 import { ChevronDown, ChevronUp, ReceiptText } from 'lucide-vue-next';
 import FhMoney from '../FhMoney.vue';
+import { partWarrantyLabel } from '../../utils/part-warranty';
 import { smFinanceTraceApi, type FinanceTrace, type FinanceTraceAllocation, type FinanceTraceDue } from '../../api/sm-finance-trace.api';
 import { vnDateTimeString } from '../../utils/vn-time';
 
@@ -49,7 +50,7 @@ function label(map: Record<string, string>, value: string | null | undefined, fa
 }
 const warrantyKindLabels: Record<string, string> = {
   handover_advance: 'Tạm ứng công thợ cũ khi giao thợ khác', handover_refund: 'Hoàn tạm ứng cho thợ cũ', replacement_payout: 'Trả thợ mới (công và linh kiện)',
-  replacement_visit: 'Phí đi lại thợ mới', unfixed_charge: 'Trừ thợ gốc do không khắc phục được', parts_charge: 'Thu thợ cũ tiền linh kiện',
+  replacement_visit: 'Phí đi lại thợ mới', unfixed_charge: 'Trừ thợ gốc do không khắc phục được', parts_charge: 'Trừ ví thợ gốc phần linh kiện (theo tiền thợ nhận)',
 };
 const directionLabels: Record<string, string> = { credit: 'Cộng ví', debit: 'Trừ ví' };
 /** The technician's share of the invoice: grand total less commission, the warranty-operations fee, FixHome parts and shipping (same formula as the backend snapshot). */
@@ -158,7 +159,7 @@ onUnmounted(invalidate);
                 { label: 'Linh kiện snapshot', amount: trace.invoice.partsTotal },
                 { label: 'Linh kiện FixHome snapshot', amount: trace.invoice.fixHomePartsTotal },
                 { label: 'Linh kiện kỹ thuật viên snapshot', amount: trace.invoice.technicianPartsTotal },
-                { label: 'Phí bảo hành linh kiện snapshot', amount: trace.invoice.technicianPartWarrantyFeeTotal },
+                { label: 'Phí vận hành bảo hành (snapshot)', amount: trace.invoice.technicianPartWarrantyFeeTotal },
                 { label: 'Phí giao hàng snapshot', amount: trace.invoice.shippingFee },
                 { label: 'Phần giao hàng của khách', amount: trace.invoice.customerShippingShare },
                 { label: 'Phần giao hàng của kỹ thuật viên', amount: trace.invoice.technicianShippingShare },
@@ -181,7 +182,7 @@ onUnmounted(invalidate);
               <h5 class="text-sm font-semibold text-ink-800">Linh kiện thợ khai</h5>
               <p v-if="!trace.parts.length" class="text-sm text-ink-500">Đơn không có linh kiện khai báo.</p>
               <ul v-else class="divide-y divide-ink-100 rounded-xl border border-ink-100">
-                <li v-for="part in trace.parts" :key="part.id" class="flex flex-wrap items-center justify-between gap-2 p-3 text-sm"><span>{{ part.name }} · {{ part.warrantyClaimId ? 'Thay trong bảo hành, không tính tiền' : part.billed ? 'Đã tính vào tổng hóa đơn' : 'Không tính tiền (khai trước 21/12/2026)' }}</span><span class="font-num"><FhMoney v-if="part.referencePriceVnd !== null" :amount="part.referencePriceVnd" /></span></li>
+                <li v-for="part in trace.parts" :key="part.id" class="flex flex-wrap items-center justify-between gap-2 p-3 text-sm"><span>{{ part.name }} · {{ part.warrantyClaimId ? 'Thay trong bảo hành, không tính tiền' : part.billed ? 'Đã tính vào tổng hóa đơn' : 'Không tính tiền (khai trước 21/12/2026)' }}<span class="text-ink-600"> · {{ partWarrantyLabel({ source: 'technician_bought', warrantyDays: part.warrantyDays }) }}</span></span><span class="font-num"><FhMoney v-if="part.referencePriceVnd !== null" :amount="part.referencePriceVnd" /></span></li>
               </ul>
             </div>
             <div class="space-y-2">

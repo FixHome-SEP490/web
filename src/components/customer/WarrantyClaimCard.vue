@@ -156,6 +156,23 @@ watch(
 );
 onBeforeUnmount(stopTracking);
 
+const canCancel = computed(() => props.claim.status === 'submitted'
+  || (props.claim.status === 'accepted' && !props.claim.proof?.enRouteAt && !props.claim.visitCheckedInAt));
+const confirmingCancel = ref(false);
+async function cancelClaim() {
+  if (submitting.value) return;
+  submitting.value = true;
+  error.value = '';
+  try {
+    emit('updated', await ordersApi.cancelWarrantyClaim(props.claim.serviceOrderId, props.claim.id));
+    confirmingCancel.value = false;
+  } catch (reason) {
+    error.value = getSupportErrorMessage(reason, 'Chưa hủy được yêu cầu. Vui lòng tải lại trạng thái rồi thử lại.');
+  } finally {
+    submitting.value = false;
+  }
+}
+
 async function respond(decision: 'agree' | 'dispute') {
   if (submitting.value) return;
   if (decision === 'dispute' && note.value.trim().length < MIN_NOTE) {
@@ -351,6 +368,18 @@ async function respond(decision: 'agree' | 'dispute') {
         </div>
       </div>
     </section>
+
+    <div v-if="canCancel" class="space-y-2" data-testid="claim-cancel">
+      <FhButton v-if="!confirmingCancel" variant="secondary" size="md" :disabled="submitting" @click="confirmingCancel = true">Hủy yêu cầu</FhButton>
+      <div v-else class="rounded-xl border border-ink-200 bg-ink-25/80 p-3 space-y-2">
+        <p class="text-sm text-ink-800">Bạn muốn hủy yêu cầu này? Kỹ thuật viên sẽ được báo và buổi hẹn được nhả.</p>
+        <div class="flex gap-2">
+          <FhButton variant="primary" size="md" :loading="submitting" :disabled="submitting" data-testid="claim-cancel-confirm" @click="cancelClaim">Xác nhận hủy</FhButton>
+          <FhButton variant="secondary" size="md" :disabled="submitting" @click="confirmingCancel = false">Giữ lại</FhButton>
+        </div>
+      </div>
+      <p v-if="error && !waitingForMe" class="text-sm text-danger-700" role="alert">{{ error }}</p>
+    </div>
 
     <!-- Single warm focus surface only when customer action is requested -->
     <div v-if="waitingForMe" class="rounded-xl border border-warning-200 bg-warning-50/55 p-4 space-y-3" data-testid="claim-decision">

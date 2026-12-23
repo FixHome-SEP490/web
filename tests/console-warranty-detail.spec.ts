@@ -88,7 +88,7 @@ describe('service manager warranty claim page', () => {
     }));
     const text = wrapper.text();
     for (const expected of ['Board X', '#SO-1', 'Máy giặt lại không vắt được', '0911222333', '12 Lê Lợi, Quận 1', 'Thợ Hai',
-      'Thợ Một', 'Đã thanh toán', '90 ngày', 'Công thay bo mạch', 'Bo mạch cháy ở chân cắm', 'Được bảo hành: lỗi do linh kiện']) {
+      'Thợ Một', 'Đã thanh toán', '90 ngày', 'Công thay bo mạch', 'Bo mạch cháy ở chân cắm', 'Được xử lý miễn phí: lỗi do linh kiện']) {
       expect(text).toContain(expected);
     }
   });
@@ -213,6 +213,26 @@ describe('service manager warranty claim page', () => {
     expect(list).not.toMatch(/Board X[\s\S]{0,20}Bị lỗi/);
     const none = await mountPage(claim({}, { originalJob: { ...base.detail.originalJob, lines: base.detail.originalJob.lines.map((l) => ({ ...l, faulty: false })) } }));
     expect(none.get('[data-testid="warranty-claimed-part"]').text()).toContain('Chưa xác định');
+  });
+
+  it('shows the reason the technician gave for each faulty part', async () => {
+    const wrapper = await mountPage(claim({
+      originalPartRecords: [{ id: 'part-1', name: 'Bơm nước', brandModel: 'PX-2', quantity: 1, status: 'installed', serial: null, noSerial: true }],
+      visit: { ...claim().visit!, id: 'v1', status: 'inspected', proposedResult: 'covered_part', findings: 'Chung', lineFindings: [{ kind: 'part', id: 'part-1', reason: 'Bơm bị rò nước ở gioăng', evidenceRefs: [] }] } as never,
+    }));
+    const row = wrapper.get('[data-testid="warranty-line-finding"]').text();
+    expect(row).toContain('Bơm nước');
+    expect(row).toContain('Bơm bị rò nước ở gioăng');
+  });
+
+  it('shows what was redone for each faulty labour line', async () => {
+    const base = claim();
+    const lineId = base.detail.originalJob.lines[0].id;
+    const wrapper = await mountPage(claim({
+      visit: { ...base.visit!, id: 'v1', status: 'completed', proposedResult: 'covered_workmanship', reServiceNotes: 'Siết lại mối nối', lineCompletions: [{ id: lineId, notes: 'Siết lại mối nối', evidenceRefs: [] }] } as never,
+    }));
+    const row = wrapper.get('[data-testid="warranty-line-completion"]').text();
+    expect(row).toContain('Siết lại mối nối');
   });
 
   it('renders saved original part and inspection observations without turning suggestions into decisions', async () => {

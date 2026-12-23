@@ -41,6 +41,8 @@ const SERVER_LIMITS: Record<string, { min?: number; max?: number; maxLength?: nu
   'warranty.tech_response_hours': { min: 1, max: 720 },
   'warranty.inspection_hours': { min: 1, max: 720 },
   'warranty.customer_response_hours': { min: 1, max: 720 },
+  'warranty.customer_slot_expire_days': { min: 1, max: 60 },
+  'warranty.decline_ban_days': { min: 0, max: 90 },
   'reputation.warranty_violation_points': { min: 1, max: 100 },
   'office.support_phone': { maxLength: 32 },
   'office.max_missed_visits': { min: 1, max: 5 },

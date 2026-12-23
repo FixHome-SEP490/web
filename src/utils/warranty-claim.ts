@@ -125,7 +125,7 @@ export type SelectableInspectionResult = Exclude<InspectionResult, 'covered_part
 
 export const inspectionResultLabels: Record<InspectionResult, string> = {
   covered_workmanship: 'Được bảo hành: lỗi do công sửa chữa',
-  covered_part: 'Được bảo hành: lỗi do linh kiện',
+  covered_part: 'Được xử lý miễn phí: lỗi do linh kiện',
   not_covered: 'Không được bảo hành',
 };
 
@@ -198,7 +198,7 @@ export const claimOutcomeLabels: Record<ClaimOutcome, string> = {
 /** The inspection result in the customer's words (the labels above are the technician's and the manager's). */
 export const customerInspectionLabels: Record<InspectionResult, string> = {
   covered_workmanship: 'Được bảo hành miễn phí: lỗi do công sửa chữa',
-  covered_part: 'Được bảo hành: lỗi do linh kiện',
+  covered_part: 'Được xử lý miễn phí: lỗi do linh kiện',
   not_covered: 'Không thuộc phạm vi bảo hành',
 };
 
@@ -223,8 +223,12 @@ export function customerNextStep(claim: {
   visitCheckedInAt?: string | null;
   outcomeCode?: ClaimOutcome | null;
   refundAmount?: number | null;
+  customerSlotRequired?: boolean;
 }): NextStep {
   const step = (title: string, text: string, tone: ClaimTone, urgent = false): NextStep => ({ title, text, tone, urgent });
+  if (claim.customerSlotRequired && ['submitted', 'accepted'].includes(claim.status)) {
+    return step('Hãy chọn buổi hẹn mới', 'Buổi hẹn trước không còn phù hợp. Bạn chọn buổi mới trong ứng dụng FixHome theo lịch của kỹ thuật viên phụ trách; yêu cầu tự đóng nếu quá hạn.', 'warning', true);
+  }
   switch (claim.status) {
     case 'submitted':
       return step('Chờ kỹ thuật viên nhận', 'Kỹ thuật viên sẽ nhận yêu cầu và hẹn lịch kiểm tra với bạn.', 'info');
