@@ -36,6 +36,11 @@ interface ConfigDefinition {
 
 // Ranges the server enforces (admin-config.service KEY_VALIDATION) for settings this page
 // lists without a definition of its own, so a bad value is caught here in Vietnamese.
+// Settings whose stored description is still in English: show the Vietnamese wording instead.
+const REMOTE_DESCRIPTIONS: Record<string, string> = {
+  'warranty.customer_slot_expire_days': 'Số ngày khách được chọn lại buổi bảo hành; quá hạn thì yêu cầu tự đóng',
+};
+
 const SERVER_LIMITS: Record<string, { min?: number; max?: number; maxLength?: number }> = {
   'wallet.minimum_balance': { min: 0, max: 100_000_000 },
   'warranty.tech_response_hours': { min: 1, max: 720 },
@@ -77,12 +82,15 @@ const configDefinitions: ConfigDefinition[] = [
   { key: 'evidence.before.min_count', valueType: 'int', effectStatus: 'ACTIVE', min: 0, max: 10, description: 'Số ảnh trước sửa chữa tối thiểu.' },
   { key: 'evidence.after.min_count', valueType: 'int', effectStatus: 'ACTIVE', min: 0, max: 10, description: 'Số ảnh sau sửa chữa tối thiểu.' },
   { key: 'evidence.max_file_mb', valueType: 'int', effectStatus: 'TO_WIRE', min: 1, max: 50, description: 'Dung lượng tối đa mỗi ảnh bằng chứng (MB).' },
-  { key: 'strike.window.days', valueType: 'int', effectStatus: 'ACTIVE', min: 1, max: 365, description: 'Số ngày một lần vi phạm còn được tính.' },
-  { key: 'strike.customer.threshold', valueType: 'int', effectStatus: 'ACTIVE', min: 1, max: 20, description: 'Số lần vi phạm của khách trước khi bị tạm khoá.' },
-  { key: 'strike.technician.threshold', valueType: 'int', effectStatus: 'ACTIVE', min: 1, max: 20, description: 'Số lần vi phạm của kỹ thuật viên trước khi bị tạm khoá.' },
-  { key: 'customer.suspension.hours', valueType: 'int', effectStatus: 'ACTIVE', min: 1, max: 8760, description: 'Thời gian tạm khoá khách (giờ).' },
-  { key: 'technician.suspension.hours', valueType: 'int', effectStatus: 'ACTIVE', min: 1, max: 8760, description: 'Thời gian tạm khoá kỹ thuật viên (giờ).' },
-  { key: 'cancel.grace_minutes_after_accept', valueType: 'int', effectStatus: 'ACTIVE', min: 0, max: 120, description: 'Số phút sau khi thợ nhận đơn mà huỷ vẫn không bị tính vi phạm.' },
+  { key: 'strike.window.days', valueType: 'int', effectStatus: 'STALE_REVIEW', min: 1, max: 365, description: 'Số ngày một lần vi phạm còn được tính.' },
+  { key: 'strike.customer.threshold', valueType: 'int', effectStatus: 'STALE_REVIEW', min: 1, max: 20, description: 'Số lần vi phạm của khách trước khi bị tạm khoá.' },
+  { key: 'strike.technician.threshold', valueType: 'int', effectStatus: 'STALE_REVIEW', min: 1, max: 20, description: 'Số lần vi phạm của kỹ thuật viên trước khi bị tạm khoá.' },
+  { key: 'customer.suspension.hours', valueType: 'int', effectStatus: 'STALE_REVIEW', min: 1, max: 8760, description: 'Thời gian tạm khoá khách (giờ).' },
+  { key: 'technician.suspension.hours', valueType: 'int', effectStatus: 'STALE_REVIEW', min: 1, max: 8760, description: 'Thời gian tạm khoá kỹ thuật viên (giờ).' },
+  { key: 'cancel.grace_minutes_after_accept', valueType: 'int', effectStatus: 'STALE_REVIEW', min: 0, max: 120, description: 'Số phút sau khi thợ nhận đơn mà huỷ vẫn không bị tính vi phạm.' },
+  // From 08/10/2026 discipline runs on reputation points: these two are the settings in force (the strike keys above are not read).
+  { key: 'reputation.violation_points', valueType: 'int', effectStatus: 'ACTIVE', min: 1, max: 100, description: 'Số điểm uy tín bị trừ mỗi lần huỷ đơn đã có người nhận (khách hoặc thợ).' },
+  { key: 'reputation.reset_months', valueType: 'int', effectStatus: 'ACTIVE', min: 1, max: 24, description: 'Điểm uy tín về lại 100 sau bấy nhiêu tháng (tài khoản đã khoá giữ nguyên).' },
   { key: 'order.departure_grace_minutes', valueType: 'int', effectStatus: 'ACTIVE', min: 0, max: 240, description: 'Số phút sau giờ hẹn mà kỹ thuật viên chưa xuất phát thì gửi cảnh báo.' },
   { key: 'order.departure_cancel_minutes', valueType: 'int', effectStatus: 'ACTIVE', min: 1, max: 240, description: 'Số phút sau cảnh báo mà kỹ thuật viên vẫn chưa xuất phát thì tự huỷ đơn.' },
   { key: 'compensation.arrival.amount', valueType: 'bigint', effectStatus: 'STALE_REVIEW', min: 0, max: 0, description: 'Tiền bù khi thợ đã đến nơi (không còn dùng).' },
@@ -136,8 +144,11 @@ const displayValue = (row: { key: string; value: string | null }): string | null
   if (!value) return null;
   if (ONE_ZERO_SWITCHES.has(row.key) && (value === '1' || value === '0')) return value === '1' ? 'Bật' : 'Tắt';
   if (VALUE_LABELS[value]) return VALUE_LABELS[value];
-  if (/^-?\d+$/.test(value) && Math.abs(Number(value)) >= 1000) return Number(value).toLocaleString('vi-VN');
-  return value;
+  const isInt = /^-?\d+$/.test(value);
+  const shown = isInt && Math.abs(Number(value)) >= 1000 ? Number(value).toLocaleString('vi-VN') : value;
+  // Rates kept in basis points read as a percentage too: 150 is 1,5%.
+  if (isInt && row.key.endsWith('_bps')) return `${shown} (${(Number(value) / 100).toLocaleString('vi-VN')}%)`;
+  return shown;
 };
 const foldText = (value: string) => toBankAccountName(value).toLowerCase();
 
@@ -153,7 +164,7 @@ const CATEGORY_PILLS: { key: ConfigCategory; label: string }[] = [
 function categoryOf(key: string): Exclude<ConfigCategory, 'ALL'> {
   if (COOPERATION_KEYS.includes(key)) return 'COOPERATION';
   if (key.startsWith('matching.') || key.startsWith('geofence.') || key.startsWith('order.')) return 'MATCHING_GPS';
-  if (key.startsWith('strike.') || key.includes('suspension') || key.startsWith('cancel.')) return 'STRIKE_CANCEL';
+  if (key.startsWith('strike.') || key.includes('suspension') || key.startsWith('cancel.') || key.startsWith('reputation.')) return 'STRIKE_CANCEL';
   return 'OTHER';
 }
 const categoryLabel = (key: string) => CATEGORY_PILLS.find((c) => c.key === categoryOf(key))?.label ?? 'Khác';
@@ -191,7 +202,7 @@ const configRows = computed<ConfigRow[]>(() => {
       value: config.value,
       valueType: config.valueType,
       effectStatus: config.effectStatus ?? 'NOT_IMPLEMENTED',
-      description: config.description || 'Tham số khác',
+      description: REMOTE_DESCRIPTIONS[config.key] || config.description || 'Tham số khác',
       consumerEvidence: config.consumerEvidence,
       updatedAt: config.updatedAt,
       available: true,
