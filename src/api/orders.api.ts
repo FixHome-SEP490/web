@@ -8,6 +8,15 @@ import type { BookingSlot, SessionOption } from '../utils/booking-session';
 import { readFailedWorkFinance } from './stopped-work-finance.api';
 import { isOrderWorkStopped } from '../utils/order-work-stopped';
 import { parseDayKey } from '../utils/vn-time';
+import {
+  readAssignmentHistory,
+  readCancellationCounts,
+  readTechnicianAtCancel,
+  type AssignmentHistory,
+  type CancelActorKey,
+  type CancellationCounts,
+  type TechnicianAtCancel,
+} from '../utils/cancellation-history';
 
 export type ConsoleOrderBoardDateField = 'createdAt' | 'scheduledAt';
 
@@ -351,6 +360,19 @@ export interface CancellationRecord {
   reputationDelta?: number | null;
   /** The manager may still grant a Priority Boost for it (customer cancellation after check-in, not yet reviewed). */
   boostEligible?: boolean;
+  /** L02: the technician who held the order at cancel, from the recorded assignment only (never guessed). */
+  technicianAtCancel?: TechnicianAtCancel;
+}
+
+/** L02: the cancellations page's filters (its tabs). */
+export interface CancellationListFilter {
+  actor?: CancelActorKey | null;
+  boostPending?: boolean;
+}
+
+export interface CancellationPage extends PageResult<CancellationRecord> {
+  /** Whole-list counts for the tabs, or null when the server did not send all of them. */
+  counts: CancellationCounts | null;
 }
 
 export interface WarrantyItem {
@@ -1352,9 +1374,28 @@ export const ordersApi = {
 
   // ── SM/Admin: Cancellations & Strikes ──
 
-  async getCancellationsPage(page: number, pageSize: number): Promise<PageResult<CancellationRecord>> {
-    const res = await apiClient.get<unknown>('/cancellations', { params: { page, pageSize } });
-    return readPage(res.data, { page, pageSize });
+  async getCancellationsPage(page: number, pageSize: number, filter: CancellationListFilter = {}): Promise<CancellationPage> {
+    const params: Record<string, string | number> = { page, pageSize };
+    if (filter.actor) params.actor = filter.actor;
+    if (filter.boostPending) params.boostPending = 'true';
+    const res = await apiClient.get<unknown>('/cancellations', { params });
+    const result = readPage<CancellationRecord, CancellationRecord>(res.data, { page, pageSize }, (row) => ({
+      ...row,
+      technicianAtCancel: readTechnicianAtCancel((row as { technicianAtCancel?: unknown } | null)?.technicianAtCancel),
+    }));
+    const body = res.data as { meta?: { counts?: unknown } } | null;
+    return { ...result, counts: readCancellationCounts(body?.meta?.counts) };
+  },
+
+  /** L02, SM/Admin with order:read_related: every technician who held the order and the one each cancellation ended. */
+  async getAssignmentHistory(orderId: string, scope?: StaffKycRequestScope): Promise<AssignmentHistory> {
+    const url = `/service-orders/${encodeURIComponent(orderId)}/assignment-history`;
+    const res = scope
+      ? await apiClient.get<{ data?: unknown }>(url, staffKycRequestConfig(scope))
+      : await apiClient.get<{ data?: unknown }>(url);
+    const history = readAssignmentHistory(res.data?.data);
+    if (!history) throw new Error('Lịch sử thợ không đọc được.');
+    return history;
   },
 
   async reviewCancellation(

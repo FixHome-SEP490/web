@@ -5,8 +5,10 @@ import ConsolePageHeader from '../../components/console/ConsolePageHeader.vue';
 import ConsoleLoadError from '../../components/console/ConsoleLoadError.vue';
 import ConsolePagination from '../../components/console/ConsolePagination.vue';
 import ConsoleTable, { type ConsoleColumn } from '../../components/console/ConsoleTable.vue';
+import ConsoleTabs from '../../components/console/ConsoleTabs.vue';
 import { cancelReasonLabel, orderStatusLabel, roleLabel } from '../../components/console/console-labels';
-import { ordersApi, type CancellationRecord } from '../../api/orders.api';
+import { ordersApi, type CancellationListFilter, type CancellationPage, type CancellationRecord } from '../../api/orders.api';
+import { technicianAtCancelView, type CancelActorKey, type TechnicianAtCancelView } from '../../utils/cancellation-history';
 import { useAuthStore } from '../../stores/auth';
 import { usePagedList } from '../../composables/usePagedList';
 import { useCacheUpdates } from '../../composables/useCachedQuery';
@@ -15,11 +17,15 @@ import { affectedBy, queryKeys } from '../../lib/query-keys';
 interface CancellationRow extends CancellationRecord {
   orderCode: string;
   actorName: string;
+  technician: TechnicianAtCancelView;
 }
+
+type CancellationTab = 'all' | CancelActorKey | 'boost';
 
 const columns: ConsoleColumn[] = [
   { key: 'orderCode', label: 'Mã đơn' },
   { key: 'actor', label: 'Người huỷ' },
+  { key: 'technician', label: 'Thợ lúc huỷ' },
   { key: 'state', label: 'Lúc huỷ', hideBelow: 'xl' },
   { key: 'reason', label: 'Lý do', hideBelow: 'lg' },
   { key: 'remedy', label: 'Điểm uy tín' },
@@ -32,6 +38,12 @@ const canDecideCompensation = computed(() => auth.userRole === 'SERVICE_MANAGER'
 const boostError = ref('');
 const busyId = ref('');
 const cache = useCacheUpdates();
+const tab = ref<CancellationTab>('all');
+const filter = computed<CancellationListFilter>(() => {
+  if (tab.value === 'boost') return { boostPending: true };
+  if (tab.value === 'all') return {};
+  return { actor: tab.value };
+});
 
 // The list carries the order code and who cancelled: Service Managers may
 // not read user records, and one request per row was slow besides.
@@ -40,22 +52,39 @@ const {
   items,
   total,
   loading,
+  result,
   error: loadError,
   load: loadCancellations,
   changingPage,
   prefetch,
-} = usePagedList<CancellationRecord>({
-  key: () => queryKeys.orders.cancellations,
+} = usePagedList<CancellationRecord, CancellationPage>({
+  key: () => [...queryKeys.orders.cancellations, filter.value],
   pageSize: PAGE_SIZE,
-  fetch: (p, size) => ordersApi.getCancellationsPage(p, size),
+  fetch: (p, size) => ordersApi.getCancellationsPage(p, size, filter.value),
 });
 const rows = computed<CancellationRow[]>(() =>
   items.value.map((c) => ({
     ...c,
     orderCode: c.orderCode ?? '—',
     actorName: c.actorName ?? 'Không rõ',
+    technician: technicianAtCancelView(c.technicianAtCancel),
   })),
 );
+
+/** L02: whole-list counts from the server; a tab shows no number rather than a made-up one. */
+const counts = computed(() => result.value?.counts ?? null);
+const tabs = computed(() => {
+  const c = counts.value;
+  return [
+    { key: 'all' as const, label: 'Tất cả', count: c?.all ?? null, testId: 'cancellation-tab-all' },
+    { key: 'customer' as const, label: 'Khách huỷ', count: c?.byActor.customer ?? null, testId: 'cancellation-tab-customer' },
+    { key: 'technician' as const, label: 'Thợ huỷ', count: c?.byActor.technician ?? null, testId: 'cancellation-tab-technician' },
+    { key: 'service_manager' as const, label: 'Quản lý huỷ', count: c?.byActor.service_manager ?? null, testId: 'cancellation-tab-service_manager' },
+    { key: 'admin' as const, label: 'Quản trị huỷ', count: c?.byActor.admin ?? null, testId: 'cancellation-tab-admin' },
+    { key: 'boost' as const, label: 'Chờ xét Boost', count: c?.boostReviewPending ?? null, testId: 'cancellation-tab-boost' },
+  ];
+});
+const emptyText = computed(() => (tab.value === 'all' ? 'Chưa có đơn nào bị huỷ.' : 'Không có đơn huỷ nào trong mục này.'));
 
 /**
  * Cancelling costs reputation points by itself (PO 09/10/2026); the list only
@@ -106,6 +135,7 @@ async function handleGrantBoost(row: CancellationRow) {
     </Transition>
 
     <div class="animate-slide-up-delay-1 space-y-5">
+      <ConsoleTabs v-model="tab" :tabs="tabs" aria-label="Lọc đơn huỷ" />
       <ConsoleLoadError v-if="loadError" @retry="loadCancellations" />
       <ConsoleTable
         v-else
@@ -114,15 +144,31 @@ async function handleGrantBoost(row: CancellationRow) {
         :loading="loading"
         class="transition-opacity"
         :class="{ 'opacity-60': changingPage }"
-        empty-text="Chưa có đơn nào bị huỷ."
+        :empty-text="emptyText"
       >
         <template #cell-orderCode="{ row }">
-          <span class="whitespace-nowrap font-num font-medium text-ink-900">{{ row.orderCode }}</span>
+          <RouterLink
+            v-if="row.serviceOrderId"
+            :to="`/console/orders/${encodeURIComponent(row.serviceOrderId)}`"
+            class="whitespace-nowrap font-num font-medium text-brand-700 hover:text-brand-800 hover:underline"
+            data-testid="cancellation-order-link"
+          >{{ row.orderCode }}</RouterLink>
+          <span v-else class="whitespace-nowrap font-num font-medium text-ink-900">{{ row.orderCode }}</span>
         </template>
 
         <template #cell-actor="{ row }">
           <div class="whitespace-nowrap text-ink-900">{{ row.actorName }}</div>
           <div class="whitespace-nowrap text-xs text-ink-500">{{ roleLabel(row.actor) }}</div>
+        </template>
+
+        <template #cell-technician="{ row }">
+          <div data-testid="cancellation-technician">
+            <div
+              class="whitespace-nowrap"
+              :class="row.technician.tone === 'warning' ? 'font-medium text-warning-700' : row.technician.tone === 'muted' ? 'text-ink-500' : 'text-ink-900'"
+            >{{ row.technician.title }}</div>
+            <div v-if="row.technician.detail" class="whitespace-nowrap font-num text-xs text-ink-500">{{ row.technician.detail }}</div>
+          </div>
         </template>
 
         <template #cell-state="{ row }">
