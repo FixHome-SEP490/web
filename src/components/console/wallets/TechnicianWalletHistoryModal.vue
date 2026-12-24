@@ -7,6 +7,7 @@ import {
   ArrowDown,
 } from 'lucide-vue-next';
 import { FhSkeleton } from '../../../components';
+import ConsolePagination from '../ConsolePagination.vue';
 import type { WalletSummary, WalletTransaction } from '../../../api/wallet.api';
 import { formatCurrencyVND, formatDateTimeVN, formatWalletTxType } from '../../../utils/formatters';
 import { CONSOLE_LOAD_ERROR } from '../console-ui';
@@ -23,12 +24,21 @@ interface Props {
   transactions: WalletTransaction[];
   loading?: boolean;
   error?: boolean;
+  /** L08-1: server paging. total is the server's count for the list, null when it is not known. */
+  page?: number;
+  pageSize?: number;
+  total?: number | null;
+  totalPages?: number | null;
 }
 
 const props = withDefaults(defineProps<Props>(), {
   wallet: null,
   loading: false,
   error: false,
+  page: 1,
+  pageSize: 20,
+  total: null,
+  totalPages: null,
 });
 /** Only a wallet read for the technician on screen counts. */
 const walletRead = computed<WalletSummary | null>(() =>
@@ -36,6 +46,7 @@ const walletRead = computed<WalletSummary | null>(() =>
 
 const emit = defineEmits<{
   (e: 'close'): void;
+  (e: 'update:page', value: number): void;
 }>();
 
 // Map transaction details to clear Vietnamese user-friendly format
@@ -78,8 +89,6 @@ function txDetails(tx: WalletTransaction) {
     statusBadge,
   };
 }
-
-const totalCount = computed(() => props.transactions.length);
 </script>
 
 <template>
@@ -207,19 +216,31 @@ const totalCount = computed(() => props.transactions.length);
           </div>
 
           <!-- Footer (Fixed) -->
-          <div class="flex items-center justify-between border-t border-ink-100/80 pt-3.5">
-            <div class="flex items-center gap-1.5 text-xs text-ink-500">
-              <span class="flex h-2 w-2 rounded-full bg-blue-500" />
-              <span>Tổng số giao dịch: <strong class="font-num text-ink-800 font-semibold">{{ totalCount }}</strong></span>
-            </div>
+          <div class="space-y-3 border-t border-ink-100/80 pt-3">
+            <ConsolePagination
+              :page="page"
+              :page-size="pageSize"
+              :total="total"
+              :total-pages="totalPages"
+              :disabled="loading"
+              @update:page="emit('update:page', $event)"
+            />
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div class="flex items-center gap-1.5 text-xs text-ink-500" data-testid="tx-total">
+                <span class="flex h-2 w-2 rounded-full bg-blue-500" />
+                <span v-if="total !== null">Tổng số giao dịch: <strong class="font-num text-ink-800 font-semibold">{{ total }}</strong></span>
+                <span v-else-if="loading">Đang tải tổng số giao dịch…</span>
+                <span v-else>Tổng số giao dịch: <strong class="font-semibold text-ink-700">Chưa tải được</strong></span>
+              </div>
 
-            <button
-              type="button"
-              class="cursor-pointer rounded-xl border border-ink-200 bg-white px-5 py-2 text-xs font-semibold text-ink-700 shadow-2xs transition-colors hover:bg-ink-50 active:bg-ink-100"
-              @click="emit('close')"
-            >
-              Đóng
-            </button>
+              <button
+                type="button"
+                class="cursor-pointer rounded-xl border border-ink-200 bg-white px-5 py-2 text-xs font-semibold text-ink-700 shadow-2xs transition-colors hover:bg-ink-50 active:bg-ink-100"
+                @click="emit('close')"
+              >
+                Đóng
+              </button>
+            </div>
           </div>
         </div>
       </div>

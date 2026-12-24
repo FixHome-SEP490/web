@@ -151,6 +151,12 @@ const techTxError = ref(false);
  */
 const techWallet = ref<WalletSummary | 'loading' | 'error' | null>(null);
 let historyRun = 0;
+/** L08-1: the history pages as the server counts them; total is the server's, never the rows on screen. */
+const TECH_TX_PAGE_SIZE = 20;
+const techTxPage = ref(1);
+const techTxTotal = ref<number | null>(null);
+const techTxTotalPages = ref<number | null>(null);
+let techTxRun = 0;
 
 const tabs = computed(() => [
   { key: 'wallets' as const, label: 'Ví kỹ thuật viên', count: walletsTotal.value },
@@ -369,19 +375,47 @@ const handleAdjust = async () => {
   }
 };
 
+/** Reads one page of the open history. A newer page, opening or close drops the older answer. */
+const loadTechTransactions = (page: number, fresh = false) => {
+  const technicianId = selectedTech.value?.id;
+  if (!technicianId) return;
+  const own = ++techTxRun;
+  const opening = historyRun;
+  const current = () => own === techTxRun && opening === historyRun;
+  techTxPage.value = page;
+  techTxLoading.value = true;
+  techTxError.value = false;
+  techTransactions.value = [];
+  // Another page of the same list keeps the pager; a new list starts unknown.
+  if (fresh) {
+    techTxTotal.value = null;
+    techTxTotalPages.value = null;
+  }
+  walletApi.getWalletTransactions(technicianId, { page, limit: TECH_TX_PAGE_SIZE })
+    .then((res) => {
+      if (!current()) return;
+      techTransactions.value = res.data;
+      const total = res.meta?.total;
+      techTxTotal.value = typeof total === 'number' && Number.isFinite(total) && total >= 0 ? total : null;
+      const pages = res.meta?.totalPages;
+      techTxTotalPages.value = typeof pages === 'number' && Number.isFinite(pages) && pages >= 0 ? pages : null;
+    })
+    .catch(() => {
+      if (!current()) return;
+      techTxError.value = true;
+      techTxTotal.value = null;
+      techTxTotalPages.value = null;
+    })
+    .finally(() => { if (current()) techTxLoading.value = false; });
+};
+
 /** One path for both ways in. A newer opening or a close drops the older answers. */
 const openTechHistory = (technicianId: string, name: string, accountNumber?: string | null) => {
   const own = ++historyRun;
   selectedTech.value = { id: technicianId, name, accountNumber };
   showTxModal.value = true;
-  techTxLoading.value = true;
-  techTxError.value = false;
-  techTransactions.value = [];
   techWallet.value = 'loading';
-  walletApi.getWalletTransactions(technicianId, { limit: 50 })
-    .then((res) => { if (own === historyRun) techTransactions.value = res.data; })
-    .catch(() => { if (own === historyRun) techTxError.value = true; })
-    .finally(() => { if (own === historyRun) techTxLoading.value = false; });
+  loadTechTransactions(1, true);
   walletApi.getWalletDetail(technicianId)
     .then((wallet) => {
       if (own !== historyRun) return;
@@ -1187,6 +1221,11 @@ onMounted(() => {
       :transactions="techTransactions"
       :loading="techTxLoading"
       :error="techTxError"
+      :page="techTxPage"
+      :page-size="TECH_TX_PAGE_SIZE"
+      :total="techTxTotal"
+      :total-pages="techTxTotalPages"
+      @update:page="(page: number) => loadTechTransactions(page)"
       @close="closeTechHistory"
     />
   </div>
