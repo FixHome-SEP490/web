@@ -432,7 +432,7 @@ function handleHeaderClick() {
           class="px-3 py-2 bg-warning-50 border-b border-warning-200 text-warning-800 text-xs flex items-center gap-2 flex-shrink-0"
         >
           <Lock :size="14" class="flex-shrink-0 text-warning-600" />
-          <span>Cuộc trò chuyện này đang ở chế độ chỉ đọc do đơn dịch vụ đã chuyển trạng thái.</span>
+          <span>{{ conversation.serviceOrderId ? 'Cuộc trò chuyện này đang ở chế độ chỉ đọc do đơn dịch vụ đã chuyển trạng thái.' : 'Cuộc trò chuyện này chỉ xem được vì lời mời không còn hiệu lực.' }}</span>
         </div>
 
         <!-- Message Stream -->

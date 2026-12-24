@@ -773,6 +773,34 @@ describe('Technician Order Receiving & Execution Workspace', () => {
     wrapper.unmount();
   });
 
+  it.each([[50000, 100000], [150000, 0]])('collects only what is left after a guarantee of %i', async (applied, due) => {
+    const orderId = '33333333-3333-4333-8333-333333333333';
+    mockRouteControl.current!.params.id = orderId;
+    mockGet.mockImplementation(async (path: string) => {
+      if (path === `/service-orders/${orderId}`) return { data: { data: { ...activeOrder, id: orderId, status: 'UNDER_REPAIR', arrivalVerified: true, beforeEvidenceCount: 1, afterEvidenceCount: 1, completionRequestedAt: '2026-10-01T10:00:00Z' } } };
+      if (path === `/service-orders/${orderId}/invoice`) return { data: { data: { id: 'i1', grandTotal: 150000, laborTotal: 150000, partsTotal: 0, items: [], guaranteeAppliedVnd: applied, amountDueVnd: due } } };
+      if (path === `/service-orders/${orderId}/cash-settlement`) return { data: { data: null } };
+      if (path === `/finance/cash-intents/SOLO/${orderId}`) return { data: { success: true, statusCode: 200, message: 'Success', data: null, meta: { cashFirstEnabled: false } } };
+      if (path === `/finance/funded/solo/${orderId}/cash/reservation`) return { data: { success: true, data: { voucherReservationId: null, customerDueVnd: null } } };
+      return { data: { data: [] } };
+    });
+    mockPost.mockResolvedValueOnce({ data: { data: { status: 'pending_confirmation' } } });
+    const wrapper = mount(TechnicianJobDetailPage, { global: { stubs } });
+    await flushPromises();
+    const cash = wrapper.findAll('button').find((b) => b.text().includes('Có thu tiền mặt'));
+    if (due === 0) {
+      expect(wrapper.get('[data-testid="technician-guarantee-due"]').text()).toContain('Khách không cần trả thêm');
+      expect(cash).toBeUndefined();
+    } else {
+      expect(wrapper.find('[data-testid="technician-guarantee-due"]').exists()).toBe(true);
+      await cash!.trigger('click');
+      await wrapper.findAll('button').find((b) => b.text().includes('Khai báo đã thu tiền mặt'))!.trigger('click');
+      await flushPromises();
+      expect(mockPost).toHaveBeenCalledWith(`/service-orders/${orderId}/cash-settlement/declare`, expect.objectContaining({ declaredAmount: due }));
+    }
+    wrapper.unmount();
+  });
+
   it('receives cash only for a server-attested pending SOLO intent at the server amount', async () => {
     const orderId = '33333333-3333-4333-8333-333333333333';
     const intentId = '11111111-1111-4111-8111-111111111111';

@@ -31,6 +31,9 @@ import type { ServiceOrderItem } from '../../api/orders.api';
 import { technicianEarningsApi, type EarningsSummary } from '../../api/technician-earnings.api';
 import { periodContaining } from '../../utils/earnings-period';
 import { hasRating, ratingLabel } from '../../utils/formatters';
+import GuaranteeIndicator from '../../components/technician/GuaranteeIndicator.vue';
+import InvitationAcceptDialog from '../../components/technician/InvitationAcceptDialog.vue';
+import { useInvitationAccept } from '../../composables/useInvitationAccept';
 import CustomerHighRiskBadge from '../../components/technician/CustomerHighRiskBadge.vue';
 import { bookingsApi, type InvitationItem } from '../../api/bookings.api';
 import { sessionLabel } from '../../utils/booking-session';
@@ -88,17 +91,20 @@ const acceptingInvitation = ref(false);
 
 const topInvitation = computed(() => invitations.value[0] ?? null);
 
+const { invitation: acceptInvitation, gone: acceptGone, ask: askAccept, confirm: confirmAccept, close: closeAccept } = useInvitationAccept(invitations);
+
 /** Drops the invitation from the cached list at once; the server copy is read again. */
 const dropInvitation = (id: string) => {
   if (invitationsQuery.data.value) invitationsQuery.setData(invitationsQuery.data.value.filter((i) => i.id !== id));
 };
 
-const declineTopInvitation = async () => {
-  const inv = topInvitation.value;
-  if (!inv) return;
+const declineTopInvitation = async (target?: InvitationItem) => {
+  const inv = target ?? topInvitation.value;
+  if (!inv || decliningInvitation.value) return;
   decliningInvitation.value = true;
   try {
     await bookingsApi.respondInvitation(inv.id, 'DECLINE');
+    closeAccept();
     dropInvitation(inv.id);
     cache.markChanged(affectedBy.invitationResponse);
   } catch (err) {
@@ -108,12 +114,18 @@ const declineTopInvitation = async () => {
   }
 };
 
-const handleAcceptTopInvitation = async () => {
+const handleAcceptTopInvitation = () => {
   const inv = topInvitation.value;
-  if (!inv) return;
+  if (!inv || acceptingInvitation.value || askAccept(inv)) return;
+  void acceptInvitationNow(inv);
+};
+
+const acceptInvitationNow = async (inv: InvitationItem) => {
+  if (acceptingInvitation.value) return;
   acceptingInvitation.value = true;
   try {
     const result = await bookingsApi.respondInvitation(inv.id, 'ACCEPT');
+    closeAccept();
     dropInvitation(inv.id);
     void cache.refresh(affectedBy.invitationResponse);
     if (result?.serviceOrderId) {
@@ -124,6 +136,7 @@ const handleAcceptTopInvitation = async () => {
   } catch (error) {
     if (isPhoneNotVerified(error)) return; // the global notice already tells them
     toast.error('Không thể nhận đơn lúc này. Vui lòng kiểm tra lại danh sách công việc.');
+    if (acceptInvitation.value) void invitationsQuery.refetch();
   } finally {
     acceptingInvitation.value = false;
   }
@@ -288,6 +301,7 @@ const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible
             </span>
           </div>
           <CustomerHighRiskBadge v-if="topInvitation.customerHighRisk === true" stage="invite" />
+          <GuaranteeIndicator :guarantee="topInvitation.guarantee" :high-risk="topInvitation.customerHighRisk === true" />
 
           <div>
             <h2 class="text-lg sm:text-xl font-bold text-ink-900 tracking-tight text-balance">
@@ -313,7 +327,7 @@ const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible
             size="md"
             class="h-11 px-5 rounded-xl font-semibold border-ink-200 hover:bg-ink-100 text-ink-700"
             :loading="decliningInvitation"
-            @click="declineTopInvitation"
+            @click="declineTopInvitation()"
           >
             Từ chối
           </FhButton>
@@ -331,6 +345,18 @@ const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible
       </section>
     </Transition>
 
+
+    <InvitationAcceptDialog
+      :invitation="acceptInvitation"
+      :gone="acceptGone"
+      :accepting="acceptingInvitation"
+      :declining="decliningInvitation"
+      :refreshing="invitationsQuery.refreshing.value"
+      @accept="(inv) => { confirmAccept(inv); acceptInvitationNow(inv); }"
+      @decline="declineTopInvitation"
+      @refresh="invitationsQuery.refetch()"
+      @close="closeAccept"
+    />
 
     <!-- 2-Card Summary: Thu nhập & Số dư ví -->
     <section data-testid="dashboard-summary" aria-label="Thu nhập và ví" class="animate-slide-up-delay-1 grid grid-cols-1 md:grid-cols-2 gap-4">

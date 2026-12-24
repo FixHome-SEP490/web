@@ -4,6 +4,10 @@ import OrderWarrantyLinks from '../../components/common/OrderWarrantyLinks.vue';
 import { getServiceArtworkUrl } from '../../utils/service-presentation';
 import TechnicianPrivateNote from '../../components/technician/TechnicianPrivateNote.vue';
 import InspectionFeeCollectCard from '../../components/technician/InspectionFeeCollectCard.vue';
+import GuaranteeIndicator from '../../components/technician/GuaranteeIndicator.vue';
+import QuoteDeclinedActions from '../../components/technician/QuoteDeclinedActions.vue';
+import QuoteDisputeNotice from '../../components/common/QuoteDisputeNotice.vue';
+import { invoiceGuaranteeLines, readQuoteDeclined, readTechnicianGuarantee } from '../../utils/guarantee';
 import CustomerHighRiskBadge from '../../components/technician/CustomerHighRiskBadge.vue';
 import { cancelledInspectionInvoice, readVisitInspectionFee } from '../../utils/inspection-fee';
 import { canDepartNow, sessionLabel } from '../../utils/booking-session';
@@ -265,7 +269,7 @@ async function loadVisitCheckout() {
     if (version !== visitCheckoutReadVersion || orderId !== jobIdRef.value || groupId !== visitGroupId.value) return;
     visitCheckout.value = result?.visitGroupId === groupId ? result : null;
     if (visitCheckout.value) {
-      if (visitCheckout.value.ready) declaredCashAmount.value = visitCheckout.value.total;
+      if (visitCheckout.value.ready) declaredCashAmount.value = invoiceGuaranteeLines(visitCheckout.value)?.due ?? visitCheckout.value.total;
       prefetchVisitSiblingOrders(visitCheckout.value, orderId, groupId);
     }
   })();
@@ -703,6 +707,8 @@ const hasBeforePhoto = computed(() => beforePhotoUploaded.value || beforeEvidenc
 const hasAfterPhoto = computed(() => afterPhotoUploaded.value || afterEvidences.value.length > 0);
 const canRecoverFixedPriceRepair = computed(() => skipsQuote.value && statusUpper.value === 'EN_ROUTE' &&
   gpsCheckedIn.value && hasBeforePhoto.value && !pendingEvidenceUpload.value && uploadingPhase.value === null);
+/** The customer refused the quote: acknowledge it, or ask a manager to look at it. */
+const quoteDeclined = computed(() => historicalJob.value?.quoteDeclined ?? readQuoteDeclined(job.value?.quoteDeclined));
 const quotationRejected = computed(() => String(job.value?.quotation?.status ?? '').toLowerCase() === 'rejected');
 const isRepairing = computed(() => statusUpper.value === 'UNDER_REPAIR' || statusUpper.value === 'IN_PROGRESS');
 const completionBlockers = computed(() => {
@@ -759,7 +765,7 @@ const showQuotationForm = computed(
 /** The payment step asks how the customer pays until a cash declaration exists. */
 const showPaymentChoice = computed(
   () => completionRequested.value && !isCompleted.value && !isPaid.value && !cashSettled.value
-    && cashIntentCapability.value?.cashFirstEnabled === false,
+    && cashIntentCapability.value?.cashFirstEnabled === false && guaranteeLines.value?.due !== 0,
 );
 
 interface PrimaryAction {
@@ -1351,7 +1357,7 @@ function applyJobBundle(bundle: TechnicianJobBundle) {
   isCompleted.value = data.status === 'COMPLETED';
   completionRequested.value = !!data.completionRequestedAt;
   quotationSubmitted.value = !!data.quotation;
-  declaredCashAmount.value = Number(data.grandTotal);
+  declaredCashAmount.value = invoiceGuaranteeLines(jobInvoice.value)?.due ?? Number(data.grandTotal);
   // Assigned group jobs need sibling navigation before completion too.
   void loadVisitCheckout();
   bookingForMedia.value = bundle.booking;
@@ -1757,6 +1763,9 @@ function costLineLabel(item: { type: string; description: string; quantity: numb
 }
 const quotationStatusLabel = computed(() => ({ approved: 'Khách đã duyệt', accepted: 'Khách đã duyệt', sent: 'Chờ khách duyệt', pending: 'Chờ khách duyệt', rejected: 'Khách từ chối', superseded: 'Đã thay bằng bản mới', draft: 'Bản nháp' } as Record<string, string>)[String(job.value?.quotation?.status ?? '').toLowerCase()] ?? '');
 const jobBilling = computed(() => orderBilling(job.value, jobInvoice.value, additionalCosts.value));
+/** The customer's guarantee paid part of the bill: the server says what is left to collect. Null: the whole bill, as before. */
+const guaranteeLines = computed(() => invoiceGuaranteeLines(visitGroupId.value ? visitCheckout.value : jobInvoice.value));
+const cashDue = computed(() => guaranteeLines.value?.due ?? jobBilling.value.total);
 const financialStage = computed(() => jobInvoice.value ? (isPaid.value ? 'Hóa đơn · Đã thanh toán' : 'Hóa đơn cuối cùng')
   : String(job.value?.quotation?.status).toLowerCase() === 'approved' ? 'Báo giá đã duyệt · Tạm tính' : 'Báo giá dự kiến');
 const quotationValid = computed(() => quotationItems.value.length > 0 && quotationItems.value.every(item =>
@@ -2335,6 +2344,7 @@ const toggleMore = async () => {
         :error="inspectionCollectError"
         @declare="declareInspectionCash"
       />
+      <QuoteDeclinedActions v-if="quoteDeclined" :key="quoteDeclined.quotationId" :declined="quoteDeclined" @changed="loadJob(jobId)" />
       <!-- L03: the only way in to an appeal of the cancellation (PO default 0.2.2). -->
       <TechnicianHistoricalAppeal v-if="historicalJob.status === 'CANCELLED'" :key="historicalJob.id" :order-id="historicalJob.id" />
       <nav class="flex flex-wrap gap-2" aria-label="Tiếp tục công việc">
@@ -2399,6 +2409,7 @@ const toggleMore = async () => {
                   <span>{{ sessionLabel({ bookingMode: job.bookingMode, slot: job.slot, start: job.scheduledAt }) }}</span>
                 </p>
                 <CustomerHighRiskBadge v-if="job.customerHighRisk === true" stage="assigned" class="mt-2.5" />
+                <GuaranteeIndicator :guarantee="readTechnicianGuarantee(job)" :high-risk="job.customerHighRisk === true" class="mt-2" />
               </div>
             </div>
             <div class="flex flex-wrap items-center gap-2 shrink-0">
@@ -2407,6 +2418,8 @@ const toggleMore = async () => {
           </div>
         </div>
       </div>
+      <QuoteDeclinedActions v-if="quoteDeclined" :key="quoteDeclined.quotationId" :declined="quoteDeclined" :items="job.quotation?.items" @changed="loadJob(jobId)" />
+      <QuoteDisputeNotice v-if="job.quotation?.dispute" :dispute="job.quotation.dispute" audience="technician" />
       <section
         v-if="visitGroupId"
         class="rounded-2xl bg-white border border-ink-200 p-4 flex flex-wrap items-center gap-3 text-sm"
@@ -2667,6 +2680,12 @@ const toggleMore = async () => {
           @declare="declareInspectionCash"
         />
 
+        <p v-if="guaranteeLines" class="mt-3 text-sm text-ink-700" data-testid="technician-guarantee-due">
+          Hóa đơn đã trừ <span class="font-num whitespace-nowrap"><FhMoney :amount="guaranteeLines.applied" /></span> đảm bảo.
+          <template v-if="guaranteeLines.due === 0">Khách không cần trả thêm.</template>
+          <template v-else>Khách còn trả <strong class="font-num whitespace-nowrap"><FhMoney :amount="guaranteeLines.due" /></strong>.</template>
+        </p>
+
         <!-- Payment: how the customer pays, then the cash amount -->
         <div v-if="showPaymentChoice" class="mt-4 space-y-3" data-testid="payment-choice">
           <div class="grid grid-cols-2 gap-2.5" role="radiogroup" aria-label="Khách trả bằng cách nào">
@@ -2676,7 +2695,7 @@ const toggleMore = async () => {
               :aria-checked="hasCashPayment === 'YES'"
               class="h-11 px-3 rounded-xl border text-sm font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap transition-[background-color,border-color,color,box-shadow] duration-150 cursor-pointer"
               :class="hasCashPayment === 'YES' ? 'border-brand-600 bg-brand-50 text-brand-700 shadow-2xs' : 'border-ink-200 bg-white text-ink-700 hover:bg-ink-50'"
-              @click="hasCashPayment = 'YES'; if (!declaredCashAmount && jobBilling.total) declaredCashAmount = jobBilling.total"
+              @click="hasCashPayment = 'YES'; if (!declaredCashAmount && cashDue) declaredCashAmount = cashDue"
             >
               <Banknote :size="16" /> Có thu tiền mặt
             </button>
@@ -2697,10 +2716,10 @@ const toggleMore = async () => {
                 <div class="flex items-center justify-between mb-1">
                   <span class="font-medium text-ink-700">Số tiền đã thu (₫)</span>
                   <button
-                    v-if="jobBilling.total && declaredCashAmount !== jobBilling.total"
+                    v-if="cashDue && declaredCashAmount !== cashDue"
                     type="button"
                     class="text-xs text-brand-700 hover:underline font-medium"
-                    @click="declaredCashAmount = jobBilling.total"
+                    @click="declaredCashAmount = cashDue"
                   >
                     Thu đủ theo hóa đơn
                   </button>
@@ -2724,9 +2743,9 @@ const toggleMore = async () => {
                 />
               </label>
             </div>
-            <p v-if="jobBilling.total && declaredCashAmount === jobBilling.total" class="text-xs text-brand-800 font-medium flex items-center gap-1.5">
+            <p v-if="cashDue && declaredCashAmount === cashDue" class="text-xs text-brand-800 font-medium flex items-center gap-1.5">
               <CheckCircle2 :size="14" class="text-success-600 shrink-0" />
-              <span>Đã tự động điền số tiền theo hóa đơn ({{ jobBilling.total.toLocaleString('vi-VN') }} ₫).</span>
+              <span>Đã tự động điền số tiền theo hóa đơn ({{ cashDue.toLocaleString('vi-VN') }} ₫).</span>
             </p>
           </div>
         </div>
