@@ -28,6 +28,9 @@ vi.mock('../src/services/chat-socket.service', () => ({
   chatSocketService: { subscribe: () => () => undefined, connected: true },
 }));
 
+const upload = vi.hoisted(() => vi.fn());
+vi.mock('../src/api/media.api', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/api/media.api')>()), mediaApi: { upload } }));
+
 import MySupportCasesPanel from '../src/components/support/MySupportCasesPanel.vue';
 import TechnicianHistoricalAppeal from '../src/components/technician/TechnicianHistoricalAppeal.vue';
 import { resetSupportChatSession } from '../src/composables/useSupportChat';
@@ -269,6 +272,25 @@ describe('L03 appeal on a cancelled job', () => {
     await wrapper.get('[data-testid="historical-appeal-reason"]').setValue('Tôi đã đến đúng giờ nhưng đơn bị hủy');
     return wrapper;
   }
+
+  it('sends the optional photos of the appeal, holding the button while one uploads', async () => {
+    const wrapper = await mountAppeal();
+    let finish: (value: { url: string }) => void = () => {};
+    upload.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    await wrapper.get('[data-testid="historical-appeal-reason"]').setValue('Tôi đã đến đúng giờ nhưng đơn bị hủy');
+    const input = wrapper.get('[data-testid="historical-appeal-photos"] input[type="file"]');
+    Object.defineProperty(input.element, 'files', { value: [new File(['x'], 'a.jpg', { type: 'image/jpeg' })], configurable: true });
+    await input.trigger('change');
+    expect(wrapper.get('[data-testid="historical-appeal-submit"]').attributes('disabled')).toBeDefined();
+    finish({ url: 'https://res.cloudinary.com/demo/image/upload/v1/fixhome/media/a.jpg' });
+    await flushPromises();
+    expect(wrapper.get('[data-testid="historical-appeal-one-open"]').text()).toContain('không thêm ảnh ở đây vào');
+    cases.createHistoricalAppeal.mockResolvedValueOnce({ case: general({ scope: 'HISTORICAL_APPEAL' }), reused: false, replayed: false });
+    await wrapper.get('[data-testid="historical-appeal-form"]').trigger('submit');
+    await flushPromises();
+    expect(cases.createHistoricalAppeal.mock.calls[0][0]).toMatchObject({ evidenceRefs: ['https://res.cloudinary.com/demo/image/upload/v1/fixhome/media/a.jpg'] });
+    wrapper.unmount();
+  });
 
   it('sends the appeal and opens it in the support tab; reused opens the open one with a note', async () => {
     cases.createHistoricalAppeal.mockResolvedValueOnce({ case: general({ scope: 'HISTORICAL_APPEAL' }), reused: true, replayed: false });
