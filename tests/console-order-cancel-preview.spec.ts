@@ -93,6 +93,24 @@ describe('Service Manager cancel with preview (L02)', () => {
     });
   });
 
+  it.each([
+    [{ outcome: 'RELEASE', outcomeIfOnBehalf: 'REVIEW' }, 'chuyển Quản lý dịch vụ xem xét'],
+    [{ outcome: 'RELEASE', outcomeIfOnBehalf: 'RELEASE' }, 'trả đủ về ví khách'],
+    [{ outcome: 'RELEASE', outcomeIfOnBehalf: 'LATER' }, 'chuyển Quản lý dịch vụ xem xét'],
+    [{ outcome: 'RELEASE' }, 'trả đủ về ví khách'],
+  ])('says what happens to the guarantee when cancelling for the customer: %j', async (outcomes, onBehalf) => {
+    mocks.previewOrder.mockResolvedValue(preview({ guarantee: { amountVnd: 50000, ...outcomes } }));
+    const wrapper = await mountPage();
+    await wrapper.get('[data-testid="order-cancel-open"]').trigger('click');
+    await flushPromises();
+    const line = () => wrapper.get('[data-testid="cancel-preview-guarantee"]').text();
+    expect(line()).toContain('trả đủ về ví khách');
+    await wrapper.get('[data-testid="order-cancel-for-customer"]').setValue(true);
+    expect(line()).toContain(onBehalf);
+    await wrapper.get('[data-testid="order-cancel-for-customer"]').setValue(false);
+    expect(line()).toContain('trả đủ về ví khách');
+  });
+
   it('on CANCEL_PREVIEW_STALE closes, reads the order again and says it changed (no second confirm with an old snapshot)', async () => {
     mocks.previewOrder.mockResolvedValue(preview());
     mocks.cancelOrder.mockRejectedValueOnce({ response: { status: 409, data: { code: 'CANCEL_PREVIEW_STALE' } } });

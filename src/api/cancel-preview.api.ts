@@ -74,9 +74,14 @@ export interface CancelPreview {
    * the fee applies only when the customer refuses the quotation after the technician checked.
    */
   inspectionFee?: { agreedAmountVnd: number };
-  /** The optional guarantee: returned in full at once, or reviewed by a manager first. */
-  guarantee?: { amountVnd: number; outcome: 'RELEASE' | 'REVIEW' };
+  /**
+   * The optional guarantee: returned in full at once, or reviewed by a manager first. Staff also get
+   * `outcomeIfOnBehalf`: what happens when they cancel for the customer.
+   */
+  guarantee?: { amountVnd: number; outcome: GuaranteeOutcome; outcomeIfOnBehalf?: GuaranteeOutcome };
 }
+
+type GuaranteeOutcome = 'RELEASE' | 'REVIEW';
 
 const RULES = new Set<CancelPenaltyRule>([
   'CUSTOMER_CANCEL_HELD_ORDER', 'CUSTOMER_CANCEL_WAITING_REPLACEMENT', 'TECHNICIAN_WITHDRAWAL',
@@ -180,11 +185,14 @@ function readCancelInspectionFee(value: unknown): { inspectionFee: { agreedAmoun
 }
 
 /** An outcome this page does not know reads as a review, never as an automatic refund. */
+const guaranteeOutcome = (value: unknown): GuaranteeOutcome => (value === 'RELEASE' ? 'RELEASE' : 'REVIEW');
+
 function readCancelGuarantee(value: unknown): Pick<CancelPreview, 'guarantee'> {
   const row = record(value);
   const amountVnd = int(row?.amountVnd);
   return row && amountVnd !== null && amountVnd > 0
-    ? { guarantee: { amountVnd, outcome: row.outcome === 'RELEASE' ? 'RELEASE' : 'REVIEW' } } : {};
+    ? { guarantee: { amountVnd, outcome: guaranteeOutcome(row.outcome),
+      ...(row.outcomeIfOnBehalf == null ? {} : { outcomeIfOnBehalf: guaranteeOutcome(row.outcomeIfOnBehalf) }) } } : {};
 }
 
 /** 409 CANCEL_PREVIEW_STALE: what the preview showed changed; nothing was written. */

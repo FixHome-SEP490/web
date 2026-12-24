@@ -1143,6 +1143,7 @@ function scrollToAudit() {
               :state="cancelPreview.state.value"
               :stale="cancelPreview.stale.value"
               audience="staff"
+              :on-behalf="cancelForCustomer"
             />
             <label class="flex flex-col gap-1.5 text-sm font-medium text-ink-700">Lý do huỷ (10–2.000 ký tự)
               <textarea ref="cancelReasonInput" v-model="cancelReason" :disabled="cancelBusy" rows="3" maxlength="2000" :class="consoleTextarea" data-testid="order-cancel-reason" />

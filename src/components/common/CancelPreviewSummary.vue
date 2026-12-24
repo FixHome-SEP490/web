@@ -11,6 +11,8 @@ const props = defineProps<{
   state: CancelPreviewState;
   stale?: CancelPreviewStale;
   audience: 'customer' | 'technician' | 'staff';
+  /** Staff ticked "Huỷ theo yêu cầu của khách": the guarantee may then go to a review. */
+  onBehalf?: boolean;
 }>();
 
 const BLOCKED: Record<string, string> = {
@@ -88,7 +90,8 @@ const guaranteeText = computed(() => {
   const g = props.audience !== 'technician' && props.preview?.allowed ? props.preview.guarantee : undefined;
   if (!g) return '';
   const amount = formatCurrencyVND(g.amountVnd);
-  return g.outcome === 'RELEASE'
+  const outcome = props.onBehalf ? g.outcomeIfOnBehalf ?? g.outcome : g.outcome;
+  return outcome === 'RELEASE'
     ? `Khoản đảm bảo ${amount} được trả đủ về ví${props.audience === 'staff' ? ' khách' : ''}.`
     : `Khoản đảm bảo ${amount} được chuyển Quản lý dịch vụ xem xét, chưa tự động bị thu.`;
 });
