@@ -75,6 +75,7 @@ import {
   isSafeEvidenceLink,
   isResponseOverdue,
   liablePartyLabels,
+  guaranteeDecisionCodeLabels,
   resolutionCodeLabels,
   cashResolutionCodeLabels,
   CASH_CONFIRMED_BY_MANAGER,
@@ -856,7 +857,7 @@ const confirmConsequence = computed(() => {
 function resolutionLabel(code: string | null | undefined): string {
   if (!code) return '—';
   if (code === 'interrupted_for_rebook') return 'Kết thúc đơn để khách đặt lại';
-  return resolutionCodeLabels[code] ?? cashResolutionCodeLabels[code] ?? 'Kết quả khác';
+  return resolutionCodeLabels[code] ?? guaranteeDecisionCodeLabels[code] ?? cashResolutionCodeLabels[code] ?? 'Kết quả khác';
 }
 
 function openEvidence(refValue: string) {

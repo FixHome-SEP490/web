@@ -80,6 +80,8 @@ describe('L07(a) · what a case or claim belongs to', () => {
     expect(directoryContextLine(detail.warrantyClaims![0].context)).toEqual({ text: 'Đơn sửa chữa không còn dữ liệu', orderId: null });
     expect(supportCodesText(withOrder)).toBe('Lý do: Thiếu kỹ năng hoặc thao tác chưa đúng · Kết luận: Cảnh cáo');
     expect(supportCodesText({ id: 'x', code: null, status: 'open', reasonCode: 'raw_code', resolutionCode: null })).toBe('');
+    expect(supportCodesText({ id: 'x', code: null, status: 'resolved', reasonCode: null, resolutionCode: 'quote_unreasonable' })).toBe('Kết luận: Báo giá không hợp lý');
+    expect(supportCodesText({ id: 'x', code: null, status: 'resolved', reasonCode: null, resolutionCode: 'guarantee_retained' })).toBe('Kết luận: Giữ lại khoản đảm bảo');
   });
 
   it('links the order only when the viewer may open orders, and shows nothing for restricted', () => {

@@ -13,7 +13,7 @@ import type {
 import type { SupportCaseStatus, SupportCaseType } from '../../api/support-cases.api';
 import { bookingStatusLabel, orderStatusLabel } from '../../components/console/console-labels';
 import { claimStatusMeta } from '../../utils/warranty-claim';
-import { resolutionCodeLabels, supportCaseStatusLabels, supportCaseTypeLabels, technicianReportCodeLabels } from './support-cases.utils';
+import { guaranteeDecisionCodeLabels, resolutionCodeLabels, supportCaseStatusLabels, supportCaseTypeLabels, technicianReportCodeLabels } from './support-cases.utils';
 import { vnDateString, vnDateTimeString } from '../../utils/vn-time';
 
 export interface DirectoryRowText {
@@ -68,7 +68,7 @@ export function supportRowText(item: DirectorySupportRef): DirectoryRowText {
 /** L07(a): the reason picked and the conclusion, in plain words; a code without a label is left out. */
 export function supportCodesText(item: DirectorySupportRef): string {
   const reason = item.reasonCode ? (technicianReportCodeLabels as Record<string, string>)[item.reasonCode] : undefined;
-  const resolution = item.resolutionCode ? resolutionCodeLabels[item.resolutionCode] : undefined;
+  const resolution = item.resolutionCode ? resolutionCodeLabels[item.resolutionCode] ?? guaranteeDecisionCodeLabels[item.resolutionCode] : undefined;
   return join([reason ? `Lý do: ${reason}` : null, resolution ? `Kết luận: ${resolution}` : null]);
 }
 

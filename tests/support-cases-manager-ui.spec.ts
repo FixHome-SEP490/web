@@ -23,6 +23,7 @@ vi.mock('../src/api/client', async (importOriginal) => ({
 
 import { supportCasesApi, type SupportCaseDetail, type SupportWorkbench } from '../src/api/support-cases.api';
 import { supportChatApi } from '../src/api/support-chat.api';
+import { RESOLUTION_CODES } from '../src/pages/console/support-cases.utils';
 import SupportDetailPage from '../src/pages/console/SupportDetailPage.vue';
 import SupportQueuePage from '../src/pages/console/SupportQueuePage.vue';
 import { supportQueueHref } from '../src/pages/console/support-cases.utils';
@@ -544,6 +545,17 @@ describe('SupportDetailPage for a complaint', () => {
     expect(apiClientMock.post).not.toHaveBeenCalled();
     expect(wrapper.find('form').exists()).toBe(false);
     wrapper.unmount();
+  });
+
+  it.each([
+    ['quote_reasonable', 'Báo giá hợp lý'], ['quote_unreasonable', 'Báo giá không hợp lý'], ['quote_revision_requested', 'Yêu cầu gửi báo giá mới'],
+    ['guarantee_released', 'Trả khoản đảm bảo cho khách'], ['guarantee_retained', 'Giữ lại khoản đảm bảo'],
+  ])('names the closed quote or guarantee decision %s', async (resolutionCode, label) => {
+    const wrapper = await mountPage(claimedCase({ status: 'resolved', resolutionCode }));
+    expect(wrapper.findAll('dd').map((cell) => cell.text())).toContain(label);
+    expect(wrapper.text()).not.toContain('Kết quả khác');
+    // The server refuses these codes in the general resolve, so its picker is built without them.
+    expect(RESOLUTION_CODES).not.toContain(resolutionCode);
   });
 
   describe('D02 Admin response', () => {

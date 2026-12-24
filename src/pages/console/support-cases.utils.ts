@@ -57,6 +57,15 @@ export const resolutionCodeLabels: Record<string, string> = {
 
 export const RESOLUTION_CODES = Object.keys(resolutionCodeLabels);
 
+/** Written only by the quote and guarantee decision; never offered in the general resolve picker above. */
+export const guaranteeDecisionCodeLabels: Record<string, string> = {
+  quote_reasonable: 'Báo giá hợp lý',
+  quote_unreasonable: 'Báo giá không hợp lý',
+  quote_revision_requested: 'Yêu cầu gửi báo giá mới',
+  guarantee_released: 'Trả khoản đảm bảo cho khách',
+  guarantee_retained: 'Giữ lại khoản đảm bảo',
+};
+
 /** D02: the Admin's conclusion on an escalated case, as the manager and the Admin read it. */
 export const adminConclusionLabels: Record<string, string> = {
   SUPPORT_MANAGER_PLAN: 'Đồng ý hướng xử lý của quản lý',
