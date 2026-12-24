@@ -502,6 +502,24 @@ export interface WarrantyClaimView {
   canReschedule?: boolean;
   /** Only on the single-claim read: the order the claim is about. */
   order?: { id: string; code: string; serviceName?: string } | null;
+  /** Parts installed on the original job (the technician warrants them himself); absent on an older server. */
+  originalPartRecords?: WarrantyClaimPartRecord[];
+  /** Parts swapped during warranty visits, each linked to the part it replaced. */
+  replacedPartRecords?: WarrantyClaimPartRecord[];
+  /** Seal checks the technician made on installed parts at the inspection. */
+  partChecks?: { declarationId: string; sealStatus: 'intact' | 'broken' | 'missing'; observedSerial?: string | null; serialMatches?: boolean | null; photoRef: string }[] | null;
+}
+
+/** The part record fields the customer's warranty view needs. */
+export interface WarrantyClaimPartRecord {
+  id: string;
+  name: string;
+  source?: string;
+  status: string;
+  warrantyDays?: number | null;
+  installedAt?: string | null;
+  warrantyClaimId?: string | null;
+  replacesId?: string | null;
 }
 
 export interface WarrantyInspectionResult {
@@ -512,6 +530,8 @@ export interface WarrantyInspectionResult {
   reServiceNotes: string | null;
   reServiceEvidenceRefs: string[] | null;
   faultyPartIds?: string[] | null;
+  /** Reason and photos the technician gave for each faulty labour line and part; absent on older visits. */
+  lineFindings?: { kind: 'labor' | 'part'; id: string; reason: string; evidenceRefs: string[] }[] | null;
   /**
    * What was redone on each faulty labour line, with its 1 to 3 after photos (id = the warranty coverage of
    * that line); null or absent on older visits and older servers.
