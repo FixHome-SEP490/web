@@ -136,7 +136,8 @@ onBeforeUnmount(() => {
 const hoveredItem = ref<{ label: string, top: number } | null>(null);
 
 const getItemPath = (item: NavItem): string => item.path || item.to || '';
-const getItemLink = (item: NavItem): string => (item.badgeTo && getBadge(item) ? item.badgeTo : getItemPath(item));
+// L09: a counted badge links to the list filtered to what it counts; the menu item keeps its own page.
+const getBadgeLink = (item: NavItem): string | null => (item.badgeTo && getBadge(item) ? item.badgeTo : null);
 const badgeClass = (item: NavItem) =>
   item.badgeTone === 'alert' ? 'bg-danger-600 text-white' : item.badgeTone === 'unknown' ? 'bg-ink-200 text-ink-800' : 'bg-brand-600 text-white';
 const getGroupTitle = (group: NavGroup): string => group.group || group.title || '';
@@ -267,45 +268,58 @@ const isActive = (item: NavItem) => {
           </div>
 
           <div class="flex flex-col gap-1">
-            <router-link
-              v-for="item in group.items"
-              :key="getItemPath(item)"
-              :to="getItemLink(item)"
-              class="nav-item group"
-              :class="{ 'active': isActive(item) }"
-              @mouseenter="(e) => { showTooltip(e, item.label, item.badgeLabel ?? getBadge(item)); prefetchRoute(getItemPath(item)); }"
-              @focus="(e) => { showTooltip(e, item.label, item.badgeLabel ?? getBadge(item)); prefetchRoute(getItemPath(item)); }"
-              @blur="hideTooltip"
-              @mouseleave="hideTooltip"
-            >
-              <div class="icon-wrapper shrink-0 relative flex items-center justify-center">
-                <component :is="item.icon" :size="20" stroke-width="2.25" aria-hidden="true" />
+            <div v-for="item in group.items" :key="getItemPath(item)" class="relative">
+              <router-link
+                :to="getItemPath(item)"
+                class="nav-item group"
+                :class="{ 'active': isActive(item) }"
+                @mouseenter="(e) => { showTooltip(e, item.label, item.badgeLabel ?? getBadge(item)); prefetchRoute(getItemPath(item)); }"
+                @focus="(e) => { showTooltip(e, item.label, item.badgeLabel ?? getBadge(item)); prefetchRoute(getItemPath(item)); }"
+                @blur="hideTooltip"
+                @mouseleave="hideTooltip"
+              >
+                <div class="icon-wrapper shrink-0 relative flex items-center justify-center">
+                  <component :is="item.icon" :size="20" stroke-width="2.25" aria-hidden="true" />
+                  <span
+                    v-if="isCollapsed && getBadge(item)"
+                    class="absolute -top-1.5 -right-1.5 min-w-4 h-4 px-1 rounded-full text-[10px] font-bold inline-flex items-center justify-center ring-2 ring-white"
+                    :class="badgeClass(item)"
+                    data-testid="sidebar-badge"
+                  >
+                    <span aria-hidden="true">{{ getBadge(item) }}</span>
+                    <span v-if="item.badgeLabel" class="sr-only">{{ item.badgeLabel }}</span>
+                  </span>
+                </div>
                 <span
-                  v-if="isCollapsed && getBadge(item)"
-                  class="absolute -top-1.5 -right-1.5 min-w-4 h-4 px-1 rounded-full text-[10px] font-bold inline-flex items-center justify-center ring-2 ring-white"
-                  :class="badgeClass(item)"
+                  class="flex-1 whitespace-nowrap overflow-hidden truncate transition-opacity duration-150"
+                  :class="isCollapsed ? 'sr-only' : 'opacity-100'"
+                >
+                  {{ item.label }}
+                </span>
+                <span
+                  v-if="!isCollapsed && getBadge(item)"
+                  class="min-w-5 h-5 px-1.5 rounded-full text-[11px] font-semibold font-num inline-flex items-center justify-center shrink-0 ml-auto"
+                  :class="[badgeClass(item), getBadgeLink(item) ? 'invisible' : '']"
+                  :aria-hidden="getBadgeLink(item) ? 'true' : undefined"
                   data-testid="sidebar-badge"
                 >
                   <span aria-hidden="true">{{ getBadge(item) }}</span>
-                  <span v-if="item.badgeLabel" class="sr-only">{{ item.badgeLabel }}</span>
+                  <span v-if="item.badgeLabel && !getBadgeLink(item)" class="sr-only">{{ item.badgeLabel }}</span>
                 </span>
-              </div>
-              <span
-                class="flex-1 whitespace-nowrap overflow-hidden truncate transition-opacity duration-150"
-                :class="isCollapsed ? 'sr-only' : 'opacity-100'"
-              >
-                {{ item.label }}
-              </span>
-              <span
-                v-if="!isCollapsed && getBadge(item)"
-                class="min-w-5 h-5 px-1.5 rounded-full text-[11px] font-semibold font-num inline-flex items-center justify-center shrink-0 ml-auto"
+              </router-link>
+              <!-- L09: only the count opens the filtered list; the menu item itself keeps its usual page.
+                   It sits beside the menu link (never inside it) over the space the link keeps for it. -->
+              <router-link
+                v-if="!isCollapsed && getBadgeLink(item)"
+                :to="getBadgeLink(item)!"
+                class="absolute right-6 top-1/2 -translate-y-1/2 min-w-5 h-5 px-1.5 rounded-full text-[11px] font-semibold font-num inline-flex items-center justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
                 :class="badgeClass(item)"
-                data-testid="sidebar-badge"
+                :aria-label="`Xem ${item.badgeLabel ?? getBadge(item)}`"
+                data-testid="sidebar-badge-link"
               >
                 <span aria-hidden="true">{{ getBadge(item) }}</span>
-                <span v-if="item.badgeLabel" class="sr-only">{{ item.badgeLabel }}</span>
-              </span>
-            </router-link>
+              </router-link>
+            </div>
           </div>
         </div>
       </nav>

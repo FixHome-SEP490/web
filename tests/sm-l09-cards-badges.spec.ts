@@ -56,6 +56,41 @@ describe('L09 · repair order cards', () => {
     }
   });
 
+  it('keeps "Chưa tải được" on the small line, never in the large number slot', async () => {
+    vi.spyOn(dashboardApi, 'getOperational').mockRejectedValue(new Error('offline'));
+    const { wrapper } = await mountPage();
+    const card = wrapper.get('[data-testid="orders-kpi-total"]');
+    const number = card.get('.font-num');
+    expect(number.text()).not.toContain('Chưa tải được');
+    expect(number.text()).toBe('—');
+    expect(card.get('p').text()).toBe('Toàn hệ thống · Chưa tải được');
+  });
+
+  it('never borrows the filtered list total when the status counts are missing', async () => {
+    // The list below holds 7 orders under its filters; the platform counts came back without statuses.
+    vi.spyOn(dashboardApi, 'getOperational').mockResolvedValue({
+      activeOrders: 5, matchingBookings: 0, pendingCancellations: 0,
+    } as never);
+    const { wrapper } = await mountPage();
+    for (const key of ['total', 'completed', 'cancelled']) {
+      const card = wrapper.get(`[data-testid="orders-kpi-${key}"]`);
+      expect(card.get('.font-num').text()).toBe('—');
+      expect(card.text()).toContain('Chưa có dữ liệu');
+      expect(card.text()).not.toMatch(/(^|\D)[07](\D|$)/);
+    }
+    expect(wrapper.get('[data-testid="orders-kpi-active"] .font-num').text()).toBe('5');
+  });
+
+  it('counts a status missing from a returned list as 0, and never uses the list total', async () => {
+    vi.spyOn(dashboardApi, 'getOperational').mockResolvedValue({
+      ordersByStatus: [], activeOrders: 0, matchingBookings: 0, pendingCancellations: 0,
+    });
+    const { wrapper } = await mountPage();
+    expect(wrapper.get('[data-testid="orders-kpi-total"] .font-num').text()).toBe('0');
+    expect(wrapper.get('[data-testid="orders-kpi-total"]').text()).not.toContain('7');
+    expect(wrapper.get('[data-testid="orders-kpi-cancelled"] .font-num').text()).toBe('0');
+  });
+
   it('shows the platform-wide counts with their scope, and a card still filters the list', async () => {
     vi.spyOn(dashboardApi, 'getOperational').mockResolvedValue({
       ordersByStatus: [{ status: 'completed', count: 5 }, { status: 'cancelled', count: 2 }, { status: 'accepted', count: 3 }],
@@ -96,7 +131,7 @@ describe('L09 · sidebar badge opens the matching filter', () => {
     }));
     expect(find(groups, '/console/support')).toMatchObject({ badge: '3', badgeTo: '/console/support?tab=inbox&iunread=1' });
     expect(find(groups, '/console/admin/profile-reviews')).toMatchObject({ badge: '2', badgeTo: '/console/admin/profile-reviews?card=WAITING_SKILL' });
-    expect(find(groups, '/console/directory/technicians')).toMatchObject({ badge: '1', badgeTo: '/console/directory/technicians?tab=cooperation&creturn=REQUESTED' });
+    expect(find(groups, '/console/directory/technicians')).toMatchObject({ badge: '1', badgeTo: '/console/directory/technicians?tab=cooperation&cstate=EXITED&creturn=REQUESTED' });
     // The warranty queue has no filter in the address yet: its badge opens the page as is.
     expect(find(groups, '/console/warranty')?.badge).toBe('4');
     expect(find(groups, '/console/warranty')?.badgeTo).toBeUndefined();

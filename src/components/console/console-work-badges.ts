@@ -9,7 +9,7 @@ import type { ConsoleNavGroup, ConsoleNavItem } from './console-navigation';
 export const BADGE_SOURCES: Record<string, { key: WorkCounterKey; noun: string; to?: string }> = {
   '/console/support': { key: 'unreadThreads', noun: 'hội thoại chưa đọc', to: '/console/support?tab=inbox&iunread=1' },
   '/console/admin/profile-reviews': { key: 'pendingProfileReviews', noun: 'hồ sơ chờ duyệt', to: '/console/admin/profile-reviews?card=WAITING_SKILL' },
-  '/console/directory/technicians': { key: 'pendingReturns', noun: 'yêu cầu quay lại', to: '/console/directory/technicians?tab=cooperation&creturn=REQUESTED' },
+  '/console/directory/technicians': { key: 'pendingReturns', noun: 'yêu cầu quay lại', to: '/console/directory/technicians?tab=cooperation&cstate=EXITED&creturn=REQUESTED' },
   '/console/warranty': { key: 'pendingWarrantyClaims', noun: 'yêu cầu bảo hành cần xử lý' },
 };
 

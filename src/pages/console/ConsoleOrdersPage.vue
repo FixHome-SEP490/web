@@ -575,56 +575,69 @@ const ops = computed<OperationalDashboard | null>(() => {
   return data as OperationalDashboard;
 });
 
-const countOf = (status: string) =>
-  Number(ops.value?.ordersByStatus?.find((s) => s.status.toLowerCase() === status.toLowerCase())?.count ?? 0);
+// L09: the cards count every order on the platform. `ordersByStatus` groups by status, so a
+// status missing from a list that was returned means 0; a list that was not returned at all
+// leaves "Tổng đơn", "Hoàn thành" and "Đã hủy" without a number instead of borrowing the
+// filtered list's total.
+const statusCounts = computed(() => (Array.isArray(ops.value?.ordersByStatus) ? ops.value.ordersByStatus : null));
+const countOf = (status: string): number | null => {
+  if (!statusCounts.value) return null;
+  return Number(statusCounts.value.find((s) => s.status.toLowerCase() === status.toLowerCase())?.count ?? 0);
+};
 
 const completedCount = computed(() => countOf('completed'));
 const cancelledCount = computed(() => countOf('cancelled'));
-const activeCount = computed(() => ops.value?.activeOrders ?? 0);
+const activeCount = computed<number | null>(() => (typeof ops.value?.activeOrders === 'number' ? ops.value.activeOrders : null));
 
-const totalOrdersCount = computed(() => {
-  if (ops.value?.ordersByStatus?.length) {
-    const sumStatuses = ops.value.ordersByStatus.reduce((sum, s) => sum + Number(s.count), 0);
-    return Math.max(sumStatuses, completedCount.value + activeCount.value + cancelledCount.value);
-  }
-  return total.value ?? 0;
+const totalOrdersCount = computed<number | null>(() => {
+  if (!statusCounts.value) return null;
+  const sumStatuses = statusCounts.value.reduce((sum, s) => sum + Number(s.count), 0);
+  return Math.max(sumStatuses, (completedCount.value ?? 0) + (activeCount.value ?? 0) + (cancelledCount.value ?? 0));
 });
+// The pill next to the title (shown only once the list below has loaded) may use the list total.
+const headerOrdersCount = computed(() => totalOrdersCount.value ?? total.value);
 
-// L09: the cards count every order on the platform (not the filters below), and a
-// failed read says so instead of showing 0.
+// A failed read says so instead of showing 0; the reason goes on the small line under the
+// card so the large number style only ever holds a number.
 const kpiState = computed<'loading' | 'ready' | 'unavailable'>(() => {
   if (ops.value) return 'ready';
   return opsQuery.data.value === undefined && effectiveDeniedState.value === 'none' ? 'loading' : 'unavailable';
 });
-const kpiValue = (count: number): number | string => (kpiState.value === 'ready' ? count : kpiState.value === 'loading' ? '' : 'Chưa tải được');
+const KPI_SCOPE = 'Toàn hệ thống';
+const kpiDisplay = (count: number | null): { value: number | string; sublabel: string } => {
+  if (kpiState.value === 'loading') return { value: '', sublabel: KPI_SCOPE };
+  if (kpiState.value === 'unavailable') return { value: '—', sublabel: `${KPI_SCOPE} · Chưa tải được` };
+  if (count === null) return { value: '—', sublabel: `${KPI_SCOPE} · Chưa có dữ liệu` };
+  return { value: count, sublabel: KPI_SCOPE };
+};
 
 // 4 KPI Cards configuration - clean interactive filters synced with statusFilter
-const kpiCards = computed<{ key: 'total' | 'active' | 'completed' | 'cancelled'; label: string; value: number | string; icon: typeof FileText; tone: ConsoleStatTone }[]>(() => [
+const kpiCards = computed<{ key: 'total' | 'active' | 'completed' | 'cancelled'; label: string; value: number | string; sublabel: string; icon: typeof FileText; tone: ConsoleStatTone }[]>(() => [
   {
     key: 'total',
     label: 'Tổng đơn',
-    value: kpiValue(totalOrdersCount.value),
+    ...kpiDisplay(totalOrdersCount.value),
     icon: FileText,
     tone: 'neutral',
   },
   {
     key: 'active',
     label: 'Đang thực hiện',
-    value: kpiValue(activeCount.value),
+    ...kpiDisplay(activeCount.value),
     icon: CirclePlay,
     tone: 'brand',
   },
   {
     key: 'completed',
     label: 'Hoàn thành',
-    value: kpiValue(completedCount.value),
+    ...kpiDisplay(completedCount.value),
     icon: CheckCircle2,
     tone: 'success',
   },
   {
     key: 'cancelled',
     label: 'Đã hủy',
-    value: kpiValue(cancelledCount.value),
+    ...kpiDisplay(cancelledCount.value),
     icon: CircleX,
     tone: 'danger',
   },
@@ -942,10 +955,10 @@ async function exportToCsv() {
               Đơn sửa chữa
             </h1>
             <span
-              v-if="effectiveDeniedState === 'none' && !loading && !loadError && totalOrdersCount != null"
+              v-if="effectiveDeniedState === 'none' && !loading && !loadError && headerOrdersCount != null"
               class="inline-flex items-center justify-center rounded-full bg-slate-100 px-2.5 py-0.5 font-num text-xs font-semibold text-slate-700"
             >
-              {{ totalOrdersCount }}
+              {{ headerOrdersCount }}
             </span>
           </div>
           <p class="mt-0.5 text-sm text-ink-500">
@@ -965,7 +978,7 @@ async function exportToCsv() {
         :loading="kpiState === 'loading'"
         :label="kpi.label"
         :value="kpi.value"
-        sublabel="Toàn hệ thống"
+        :sublabel="kpi.sublabel"
         :data-testid="`orders-kpi-${kpi.key}`"
         :icon="kpi.icon"
         :tone="kpi.tone"
