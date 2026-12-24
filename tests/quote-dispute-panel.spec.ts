@@ -75,6 +75,16 @@ describe('SM · quotation dispute', () => {
     expect(text).toContain('Khoản đảm bảo 50.000 ₫ vẫn được giữ.');
   });
 
+  it('a refused device of a visit still going on: the conclusion is recorded, no money moves', () => {
+    const text = flat(panel(raw({ orderClosed: true, guarantee: { ...pending, status: 'HELD' } })).text());
+    expect(text.match(/Chỉ ghi nhận kết luận\. Khoản đảm bảo 50\.000 ₫ vẫn được giữ đến khi cả lượt xong/g)).toHaveLength(2);
+    expect(text).not.toContain('Giữ lại 50.000 ₫');
+    expect(text).not.toContain('Trả đủ 50.000 ₫');
+    // An open order may be one device of a visit too: the refund is said to wait for the visit.
+    expect(flat(panel(raw({ orderClosed: false, guarantee: { ...pending, status: 'HELD' } })).text())).toContain('khoản đảm bảo chỉ được trả khi cả lượt xong');
+    expect(flat(panel(raw({ orderClosed: false, guarantee: null })).text())).not.toContain('cả lượt');
+  });
+
   it('works without a guarantee and shows no share', () => {
     const text = flat(panel(raw({ guarantee: null })).text());
     expect(text).toContain('Đơn này không có khoản đảm bảo.');

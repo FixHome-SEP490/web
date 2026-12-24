@@ -156,6 +156,18 @@ describe('Notification bell role-safe references', () => {
     await clickNotice('TECHNICIAN', notification({ type, referenceType, referenceId: 'episode-1', title: 'Yêu cầu quay lại', message }), '/tech/cooperation');
   });
 
+  // PO 24/12/2026: these notices carry a reason typed by a person; "tin nhắn" in it is not a chat notice.
+  it.each([
+    ['CUSTOMER', 'GUARANTEE_RETAINED', 'Khách không trả lời tin nhắn của kỹ thuật viên.', '/app/orders/order-1'],
+    ['TECHNICIAN', 'QUOTATION_REJECTED', 'Lý do: tôi đã gửi tin nhắn hẹn lại.', '/tech/jobs/order-1'],
+  ])('%s %s opens the order whatever the reason says', async (role, type, message, expected) => {
+    await clickNotice(role, notification({ type, referenceType: 'SERVICE_ORDER', referenceId: 'order-1', message }), expected);
+  });
+
+  it('a notice without a reference that speaks of a message still opens the chat', async () => {
+    await clickNotice('CUSTOMER', notification({ type: 'GENERAL', referenceType: null, referenceId: null, message: 'Bạn có tin nhắn mới' }), '/app/messages');
+  });
+
   it('opens the skill review when a technician sends a refused skill back', async () => {
     await clickNotice('SERVICE_MANAGER', notification({ type: 'SKILL_VERIFICATION_RESUBMITTED', referenceType: 'technician_skill_verification', referenceId: 'rq-1' }), '/console/admin/skill-verifications');
   });

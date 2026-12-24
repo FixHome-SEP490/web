@@ -145,7 +145,7 @@ describe('SupportDetailPage for a complaint', () => {
 
   let adviceSpy: { mockRestore: () => void } | null = null;
   afterEach(() => { adviceSpy?.mockRestore(); adviceSpy = null; });
-  const mountPage = async (data = baseCase(), { advise = !apiClientMock.get.getMockImplementation() } = {}) => {
+  const mountPage = async (data = baseCase(), { advise = !apiClientMock.get.getMockImplementation(), hash = '' } = {}) => {
     if (advise) adviceSpy = vi.spyOn(supportCasesApi, 'getWorkbench').mockImplementation(async row => serverAdvice(row));
     const router = createRouter({
       history: createMemoryHistory(),
@@ -156,7 +156,7 @@ describe('SupportDetailPage for a complaint', () => {
       ],
     });
     apiClientMock.get.mockResolvedValueOnce(envelope(data));
-    await router.push('/console/support/case-1');
+    await router.push(`/console/support/case-1${hash}`);
     const wrapper = mount({ template: '<router-view />' }, { global: { plugins: [router] }, attachTo: document.body });
     mounted.push(wrapper);
     await router.isReady();
@@ -898,6 +898,31 @@ describe('SupportDetailPage for a complaint', () => {
     expect(wrapper.text()).not.toContain('Đơn đã được hoàn tất.');
     finishCurrent(envelope(claimedCase({ id: 'case-2', serviceOrderId: 'order-2', holdCompletion: true })));
     await flushPromises();
+  });
+
+  it.each([
+    ['quoteDispute', { quotationId: 'q1', quotationNo: 'BG-1', orderClosed: false, items: [], guarantee: null, allowedDecisions: ['REASONABLE', 'UNREASONABLE'] }],
+    ['guaranteeReview', { guarantee: { id: 'g1', status: 'REVIEW_PENDING', amountVnd: 50000 }, allowedDecisions: ['RELEASE', 'RETAIN'] }],
+  ])('PO 24/12: an open %s is the next step, not the form it locks', async (block, value) => {
+    const wrapper = await mountPage(claimedCase({ [block]: value }));
+    expect(wrapper.find('[data-testid="next-step-resolve"]').exists()).toBe(false);
+    const next = wrapper.get('[data-testid="next-step-decision"]');
+    expect(next.attributes('href')).toBe('#case-quote-dispute');
+    expect(wrapper.find('#case-quote-dispute').exists()).toBe(true);
+    // The reason the form is locked is read before the fields.
+    const form = wrapper.get('#case-resolve form').element;
+    expect(form.firstElementChild?.getAttribute('data-testid')).toBe('resolve-decision-hint');
+  });
+
+  it.each([[['REASONABLE'], 'case-quote-dispute'], [[], 'case-resolve']])('the inbox link to the result form lands on the part to act on (%j)', async (allowedDecisions, part) => {
+    await mountPage(claimedCase({ quoteDispute: { quotationId: 'q1', quotationNo: 'BG-1', orderClosed: false, items: [], guarantee: null, allowedDecisions } }), { hash: '#case-resolve' });
+    expect(document.activeElement?.id).toBe(part);
+  });
+
+  it('once concluded, the next step is the result again', async () => {
+    const wrapper = await mountPage(claimedCase({ quoteDispute: { quotationId: 'q1', quotationNo: 'BG-1', orderClosed: false, items: [], guarantee: null, allowedDecisions: [] } }));
+    expect(wrapper.find('[data-testid="next-step-decision"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="next-step-resolve"]').attributes('href')).toBe('#case-resolve');
   });
 
   it('D01: a safety pause blocks closing the case and points to the release first', async () => {

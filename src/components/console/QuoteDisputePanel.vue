@@ -53,12 +53,17 @@ function effect(value: QuoteDecision): string {
   const retained = g?.technicianShareVnd != null && g.platformShareVnd != null && g.technicianShareVnd + g.platformShareVnd === g.amountVnd
     ? `Giữ lại ${amount}: ${formatCurrencyVND(g.technicianShareVnd)} cho kỹ thuật viên, ${formatCurrencyVND(g.platformShareVnd)} cho FixHome.`
     : `Giữ lại ${amount}: 90% cho kỹ thuật viên, 10% cho FixHome.`;
+  // HELD on a closed order: one refused device of a visit still going on. Its guarantee moves only when the visit ends.
+  if (props.dispute?.orderClosed && g?.status === 'HELD' && (value === 'REASONABLE' || value === 'UNREASONABLE')) {
+    return `Chỉ ghi nhận kết luận. Khoản đảm bảo ${amount} vẫn được giữ đến khi cả lượt xong: có máy được sửa thì trừ vào hóa đơn của lượt, không có máy nào được sửa thì xử lý theo kết luận.`;
+  }
   switch (value) {
     case 'REASONABLE':
       if (!props.dispute?.orderClosed) return 'Đơn vẫn mở, khách được duyệt hoặc từ chối báo giá. Chưa có khoản tiền nào thay đổi.';
       return live.value ? retained : 'Đơn đã đóng, chỉ ghi nhận kết luận. Không có khoản tiền nào thay đổi.';
     case 'UNREASONABLE':
-      return `${released} ${props.dispute?.orderClosed ? 'Khách không mất phí.' : 'Đơn sẽ đóng, khách không mất phí và không bị tính lỗi.'}`;
+      return `${released} ${props.dispute?.orderClosed ? 'Khách không mất phí.' : 'Đơn sẽ đóng, khách không mất phí và không bị tính lỗi.'}${
+        !props.dispute?.orderClosed && live.value ? ' Với lượt nhiều máy, khoản đảm bảo chỉ được trả khi cả lượt xong và không có máy nào được sửa.' : ''}`;
     case 'REQUEST_REVISION':
       return `Báo giá hiện tại hết hiệu lực, kỹ thuật viên gửi báo giá mới.${live.value ? ` Khoản đảm bảo ${amount} vẫn được giữ.` : ' Không có khoản tiền nào thay đổi.'}`;
     case 'RELEASE': return released;

@@ -517,7 +517,8 @@ watch(() => [route.fullPath, workbench.value] as const, async ([path, advice]) =
   if (!advice || !NEXT_STEP_ANCHORS.has(route.hash) || anchoredFor === path) return;
   anchoredFor = path;
   await nextTick();
-  const target = typeof document !== 'undefined' ? document.getElementById(route.hash.slice(1)) : null;
+  const part = route.hash === '#case-resolve' && caseDecisionOpen.value ? 'case-quote-dispute' : route.hash.slice(1);
+  const target = typeof document !== 'undefined' ? document.getElementById(part) : null;
   if (!target) return;
   const reduce = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   target.scrollIntoView?.({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
@@ -763,8 +764,9 @@ const safetyPaused = computed(() => !!workbench.value?.safetyPause);
 const SAFETY_PAUSE_CLOSE_HINT = 'Gỡ tạm dừng trước khi đóng ca.';
 /** A guarantee or quotation still waits for its own conclusion: the general form may only escalate. */
 const DECISION_PENDING_HINT = 'Kết luận báo giá hoặc khoản đảm bảo ở mục phía trên trước khi đóng ca.';
-const decisionPending = computed(() => resolutionCode.value !== 'escalate_admin' && !!(supportCase.value?.quoteDispute?.allowedDecisions.length
+const caseDecisionOpen = computed(() => !!(supportCase.value?.quoteDispute?.allowedDecisions.length
   || supportCase.value?.guaranteeReview?.allowedDecisions.length));
+const decisionPending = computed(() => resolutionCode.value !== 'escalate_admin' && caseDecisionOpen.value);
 const resolutionBlockedByPause = computed(() => safetyPaused.value && resolutionCode.value !== 'escalate_admin');
 
 function submitResolution() {
@@ -1084,6 +1086,8 @@ watch([caseId, principal], ([id]) => {
               @click="startReview">
               Nhận phụ trách
             </FhButton>
+            <!-- The resolve form is locked until the quote or the guarantee is concluded. -->
+            <a v-else-if="nextStepCta === 'resolve' && caseDecisionOpen" href="#case-quote-dispute" data-testid="next-step-decision" :class="nextStepLinkClass">Kết luận hồ sơ</a>
             <a v-else-if="nextStepCta === 'resolve'" href="#case-resolve" data-testid="next-step-resolve" :class="nextStepLinkClass">{{ adminIncidentClosure ? 'Chốt và báo kết quả' : 'Ghi nhận kết quả' }}</a>
             <a v-else-if="nextStepCta === 'replacement'" href="#case-replacement" data-testid="next-step-replacement" :class="nextStepLinkClass">Xem phương án dừng sửa / đổi thợ</a>
             <a v-else-if="nextStepCta === 'escalate'" href="#case-escalate" data-testid="next-step-escalate" :class="nextStepLinkClass">Chuyển quản trị viên</a>
@@ -1644,6 +1648,9 @@ watch([caseId, principal], ([id]) => {
         </div>
 
         <form class="space-y-4" @submit.prevent="submitResolution">
+          <p v-if="decisionPending" class="rounded-lg border border-warning-200 bg-warning-50 px-3 py-2 text-sm text-warning-800" data-testid="resolve-decision-hint">
+            <a href="#case-quote-dispute" class="underline">{{ DECISION_PENDING_HINT }}</a>
+          </p>
           <p v-if="refundLocksResolve" class="rounded-lg border border-warning-200 bg-warning-50 px-3 py-2 text-sm text-warning-800" data-testid="resolve-refund-pending-hint">
             <a href="#case-refund" class="underline">{{ REFUND_PENDING_HINT }}</a>
           </p>
@@ -1709,9 +1716,6 @@ watch([caseId, principal], ([id]) => {
             <FhButton v-if="resolutionNeedsReload" type="button" variant="secondary" @click="loadCase(caseId)">Tải lại hồ sơ</FhButton>
             <FhButton v-else type="submit" :disabled="!writeReady || submitting || resolutionBlockedByPause || decisionPending || refundLocksResolve">{{ resolutionRetry ? 'Thử lại cùng lệnh' : 'Kiểm tra và xác nhận' }}</FhButton>
           </div>
-          <p v-if="decisionPending" class="text-right text-sm text-warning-800" data-testid="resolve-decision-hint">
-            <a href="#case-quote-dispute" class="underline">{{ DECISION_PENDING_HINT }}</a>
-          </p>
           <p v-if="resolutionBlockedByPause" class="text-right text-sm text-warning-800" data-testid="resolve-safety-pause-hint">
             <a href="#case-safety-pause" class="underline">{{ SAFETY_PAUSE_CLOSE_HINT }}</a>
           </p>

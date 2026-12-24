@@ -149,7 +149,8 @@ const handleItemClick = async (item: NotificationItem) => {
       router.push('/tech/profile');
       return;
     }
-    if (refType === 'CONVERSATION' || itemType.includes('CHAT') || item.message?.toLowerCase().includes('tin nhắn')) {
+    // The words are a guess for notices without a reference: a reason typed by a person may say "tin nhắn" too.
+    if (refType === 'CONVERSATION' || itemType.includes('CHAT') || (!refType && item.message?.toLowerCase().includes('tin nhắn'))) {
       router.push('/tech/messages');
       return;
     }
@@ -225,7 +226,7 @@ const handleItemClick = async (item: NotificationItem) => {
     router.push('/403');
     return;
   }
-  if (refType === 'CONVERSATION' || itemType.includes('CHAT') || item.message?.toLowerCase().includes('tin nhắn')) {
+  if (refType === 'CONVERSATION' || itemType.includes('CHAT') || (!refType && item.message?.toLowerCase().includes('tin nhắn'))) {
     router.push('/app/messages');
     return;
   }
