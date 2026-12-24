@@ -35,6 +35,7 @@ import {
   type MatchingDistanceBand,
   type MatchingInvitationStatus,
   type MatchingQueueBucket,
+  type MatchingQueueCounts,
   type MatchingQueueRow,
   type MatchingQueueSort,
   type MatchingState,
@@ -748,7 +749,57 @@ function abortLiveDetail() {
   liveDetailController = null;
 }
 
+// ---- L07(c): units per bucket for the same filters as the list. null = not read yet; 'failed' = could not be read
+// (a 503 included): the options then carry no number and a line says so, never 0.
+const bucketCounts = ref<MatchingQueueCounts | null | 'failed'>(null);
+let countsGeneration = 0;
+let countsController: AbortController | null = null;
+let countsKey = '';
+function countsFilters() {
+  return {
+    status: bucket.value === 'all' && status.value ? status.value : undefined,
+    bookingMode: bookingMode.value || undefined,
+    unitType: unitType.value || undefined,
+    overdue: overdue.value ? true : undefined,
+    search: search.value.trim() || undefined,
+  };
+}
+/** Read with each list read whose filters changed, on a live re-read, and while the last read failed. */
+async function loadCounts(force: boolean) {
+  const accessToken = auth.token ?? '';
+  if (!canRead.value || !accessToken) return;
+  const filters = countsFilters();
+  const key = `${principal.value}|${JSON.stringify(filters)}`;
+  if (!force && key === countsKey && bucketCounts.value !== 'failed') return;
+  countsKey = key;
+  const run = ++countsGeneration;
+  countsController?.abort();
+  const controller = new AbortController();
+  countsController = controller;
+  if (bucketCounts.value === 'failed') bucketCounts.value = null;
+  try {
+    const result = await smMatchingApi.queueCounts(filters, { accessToken, signal: controller.signal });
+    if (run !== countsGeneration || controller.signal.aborted) return;
+    bucketCounts.value = result;
+  } catch {
+    if (run !== countsGeneration || controller.signal.aborted) return;
+    bucketCounts.value = 'failed';
+    countsKey = '';
+  } finally {
+    if (countsController === controller) countsController = null;
+  }
+}
+function bucketOptionLabel(key: MatchingQueueBucket): string {
+  const counts = bucketCounts.value;
+  const n = counts && counts !== 'failed' ? counts.counts[key] : null;
+  return n === null ? BUCKET_LABELS[key] : `${BUCKET_LABELS[key]} (${n})`;
+}
+
 function abortReads() {
+  countsGeneration += 1;
+  countsController?.abort();
+  countsController = null;
+  countsKey = '';
   listGeneration += 1;
   listController?.abort();
   listController = null;
@@ -782,6 +833,7 @@ function clearDrawerState() {
 
 function clearVisibleData() {
   abortReads();
+  bucketCounts.value = null;
   rows.value = [];
   total.value = null;
   state.value = 'idle';
@@ -815,6 +867,7 @@ async function loadList(options: { quiet?: boolean } = {}) {
   // A live re-read keeps the rows on screen (no skeleton) and stays silent if it fails.
   // Only a list already shown can stay: otherwise it is an ordinary read.
   const quiet = options.quiet === true && state.value === 'ready';
+  void loadCounts(options.quiet === true);
   if (!quiet) {
     state.value = 'loading';
     loadError.value = '';
@@ -1333,9 +1386,10 @@ onBeforeUnmount(() => {
         placeholder="Mã đơn vị, dịch vụ hoặc tên khách hàng"
         label="Tìm đơn vị điều phối"
       />
-      <select v-model="bucket" :class="consoleField" aria-label="Nhóm trạng thái">
-        <option v-for="(labelText, key) in BUCKET_LABELS" :key="key" :value="key">{{ labelText }}</option>
+      <select v-model="bucket" :class="consoleField" aria-label="Nhóm trạng thái" data-testid="matching-bucket">
+        <option v-for="key in MATCHING_QUEUE_BUCKETS" :key="key" :value="key">{{ bucketOptionLabel(key) }}</option>
       </select>
+      <span v-if="bucketCounts === 'failed'" class="text-xs text-ink-600" role="status" data-testid="matching-counts-failed">Chưa tải được số theo nhóm</span>
       <select v-if="bucket === 'all'" v-model="status" :class="consoleField" aria-label="Trạng thái đặt lịch">
         <option value="">Tất cả trạng thái đặt lịch</option>
         <option v-for="bookingStatus in MATCHING_BOOKING_STATUSES" :key="bookingStatus" :value="bookingStatus">
