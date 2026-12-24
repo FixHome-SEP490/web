@@ -24,6 +24,7 @@ import { sharedQueries } from '../../lib/queries';
 import { useQueryChoice, useQueryPage } from '../../composables/useQueryState';
 import { useChatStore } from '../../stores/chat.store';
 import { userFacingError } from '../../utils/user-facing-error';
+import { HISTORICAL_APPEAL_ANCHOR } from '../../utils/my-support-case';
 import { vnDateString, vnDateTimeString } from '../../utils/vn-time';
 import { getServiceArtworkUrl } from '../../utils/service-presentation';
 import { isArrivedWaiting, isVisitArrived, VISIT_DEVICE_ARRIVED_LABEL, VISIT_GROUP_ARRIVED_LABEL } from '../../utils/visit-arrival';
@@ -581,6 +582,17 @@ const cooperationExited = computed(
                 </span>
                 <ChevronRight :size="18" class="shrink-0 text-ink-400" aria-hidden="true" />
               </button>
+              <!-- L03, as on mobile: a cancelled job the technician no longer holds links straight to the appeal form. -->
+              <div v-if="row.old.status === 'CANCELLED'" class="border-t border-ink-100 px-4 py-2 sm:px-5">
+                <a
+                  :href="`/tech/jobs/${row.old.id}#${HISTORICAL_APPEAL_ANCHOR}`"
+                  class="inline-flex min-h-9 items-center gap-1 rounded-lg text-sm font-medium text-brand-700 hover:text-brand-800"
+                  :class="focusRing"
+                  :aria-label="`Khiếu nại sau hủy cho đơn ${row.old.code}`"
+                  data-testid="technician-historical-appeal-link"
+                  @click.prevent="router.push({ path: `/tech/jobs/${row.old.id}`, hash: `#${HISTORICAL_APPEAL_ANCHOR}` })"
+                >Khiếu nại sau hủy <ChevronRight :size="16" aria-hidden="true" /></a>
+              </div>
             </li>
 
             <!-- Active & completed job card: scannable 3-zone hierarchy -->

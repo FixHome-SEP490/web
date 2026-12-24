@@ -2,13 +2,14 @@
 // L03: on the summary of a cancelled job the technician no longer holds, ask FixHome to review the cancellation
 // (POST /support/cases/historical-appeals). This is the only way in (PO default 0.2.2). The appeal then lives in the
 // "Hỗ trợ FixHome" tab like any of my cases; an appeal already open for this job is opened instead of a new one.
-import { computed, nextTick, ref, useId, useTemplateRef } from 'vue';
+import { computed, nextTick, onMounted, ref, useId, useTemplateRef } from 'vue';
 import { useRouter } from 'vue-router';
 import { MessageSquareWarning } from 'lucide-vue-next';
 import FhButton from '../FhButton.vue';
 import { supportCasesApi } from '../../api/support-cases.api';
 import { useSupportCommand } from '../../composables/useSupportCommand';
 import {
+  HISTORICAL_APPEAL_ANCHOR,
   SCOPED_RATE_LIMIT_TEXT,
   SCOPED_RETRY_TEXT,
   SCOPED_REUSED_TEXT,
@@ -58,6 +59,14 @@ async function start() {
   reasonInput.value?.focus();
 }
 
+// "Khiếu nại sau hủy ›" on the jobs list lands here with this anchor: the form opens, as on mobile.
+const sectionEl = useTemplateRef<HTMLElement>('section-el');
+onMounted(() => {
+  if (typeof window === 'undefined' || window.location.hash !== `#${HISTORICAL_APPEAL_ANCHOR}`) return;
+  sectionEl.value?.scrollIntoView?.({ block: 'start' });
+  void start();
+});
+
 function cancel() {
   open.value = false;
   touched.value = false;
@@ -96,7 +105,7 @@ async function submit() {
 </script>
 
 <template>
-  <section class="rounded-[var(--radius-md)] border border-ink-200 p-4" aria-labelledby="historical-appeal-heading" data-testid="historical-appeal">
+  <section :id="HISTORICAL_APPEAL_ANCHOR" ref="section-el" class="rounded-[var(--radius-md)] border border-ink-200 p-4" aria-labelledby="historical-appeal-heading" data-testid="historical-appeal">
     <h2 id="historical-appeal-heading" class="flex items-center gap-2 text-sm font-semibold text-ink-900">
       <MessageSquareWarning :size="16" class="shrink-0 text-brand-600" aria-hidden="true" />
       Khiếu nại về việc hủy đơn
@@ -125,7 +134,8 @@ async function submit() {
         data-testid="historical-appeal-reason"
       />
       <p v-if="reasonError" :id="ids.error" class="text-xs font-medium text-danger-700">{{ reasonError }}</p>
-      <p :id="ids.hint" class="text-xs text-ink-600">Nội dung này là tin nhắn đầu tiên gửi FixHome.</p>
+      <p :id="ids.hint" class="text-xs text-ink-600">Nội dung này là tin nhắn đầu tiên gửi FixHome. Nội dung chỉ gửi tới FixHome, khách hàng không xem được.</p>
+      <p class="text-xs text-ink-600" data-testid="historical-appeal-one-open">Mỗi đơn chỉ có một khiếu nại đang mở. Nếu bạn đã gửi trước đó, ứng dụng mở lại khiếu nại đó.</p>
       <p
         v-if="failureText"
         ref="error-el"

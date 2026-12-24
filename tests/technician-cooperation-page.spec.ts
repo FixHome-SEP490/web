@@ -339,18 +339,19 @@ describe('W6–W7 and error codes on confirm', () => {
     await toStep2(wrapper);
     await click(wrapper, 'cooperation-confirm');
     expect(api.getMine).toHaveBeenCalledTimes(3);
-    expect(byTest(wrapper, 'cooperation-notice').text()).toBe('Thông tin đã thay đổi, vui lòng xem lại');
+    expect(byTest(wrapper, 'cooperation-notice').text()).toBe('FixHome vừa cập nhật yêu cầu của bạn. Vui lòng xem trạng thái mới trước khi gửi.');
   });
 });
 
 describe('reserve on the preview', () => {
-  it('sharedHold wins: "Dùng chung…" with its own amount, not the quote amount', async () => {
+  it('sharedHold wins: "dùng lại khoản đang giữ…" with its own amount, not the quote amount', async () => {
     api.getMine.mockResolvedValue(active());
     api.preview.mockResolvedValue(preview({ reserve: { status: 'QUOTED', amountVnd: 900000, live: false, sufficient: true, sandbox: true, sharedHold: { id: HOLD, amountVnd: 300000 } } }));
     wrapper = await mountPage();
     await toPreview(wrapper);
     const text = byTest(wrapper, 'cooperation-preview-result').text();
-    expect(text).toContain('Dùng chung khoản bảo đảm đang giữ: 300.000 ₫');
+    // reserve.sandbox alone does not add the test-ledger phrase: no hold was read with the page.
+    expect(text).toContain('Khoản bảo đảm: dùng lại khoản đang giữ 300.000 ₫, giữ tới khi các việc trên kết thúc. Không giữ thêm.');
     expect(text).not.toContain('900.000');
   });
 
@@ -361,7 +362,7 @@ describe('reserve on the preview', () => {
     api.preview.mockResolvedValue(preview());
     wrapper = await mountPage();
     await toPreview(wrapper);
-    expect(byTest(wrapper, 'cooperation-preview-result').text()).toContain('Dùng chung khoản bảo đảm đang giữ: 250.000 ₫, không giữ thêm');
+    expect(byTest(wrapper, 'cooperation-preview-result').text()).toContain('Khoản bảo đảm: dùng lại khoản đang giữ 250.000 ₫ (sổ thử nghiệm, ví của bạn không bị trừ), giữ tới khi các việc trên kết thúc. Không giữ thêm.');
   });
 
   it('a live quote adds the "tạm không rút được" sentence; an unknown sandbox stays neutral', async () => {
@@ -455,6 +456,20 @@ describe('asking to come back', () => {
     expect(byTest(wrapper, 'cooperation-notice').text()).toContain('Đã gửi yêu cầu quay lại.');
   });
 
+  it('a request of an earlier exit sends only the current exit, never its id or version (as on mobile)', async () => {
+    const old = request({ episodeId: '22222222-2222-4222-8222-222222222222', status: 'REJECTED', version: 4 });
+    api.getMine.mockResolvedValue(exited({ returnRequest: old }));
+    api.requestReturn.mockResolvedValue({ request: request({ status: 'REQUESTED', version: 1 }), replayed: false });
+    wrapper = await mountPage();
+    await byTest(wrapper, 'cooperation-return-reason').setValue('Tôi muốn quay lại làm việc sau lần ngừng này.');
+    await click(wrapper, 'cooperation-return-send');
+    expect(api.requestReturn).toHaveBeenCalledTimes(1);
+    const sent = api.requestReturn.mock.calls[0][0];
+    expect(sent.episodeId).toBe(EP);
+    expect(sent.returnRequestId).toBeUndefined();
+    expect(sent.expectedVersion).toBeUndefined();
+  });
+
   it('a decision made while typing (fresh read differs) is not overwritten: no send, draft kept, notice', async () => {
     api.getMine.mockResolvedValueOnce(exited({ returnRequest: request() }))
       .mockResolvedValue(exited({ returnRequest: request({ status: 'REJECTED', version: 2, publicNote: 'Chưa đủ điều kiện.' }) }));
@@ -462,7 +477,7 @@ describe('asking to come back', () => {
     await byTest(wrapper, 'cooperation-return-reason').setValue('Nội dung mới đang viết dở cho FixHome.');
     await click(wrapper, 'cooperation-return-send');
     expect(api.requestReturn).not.toHaveBeenCalled();
-    expect(byTest(wrapper, 'cooperation-notice').text()).toBe('Thông tin đã thay đổi, vui lòng xem lại');
+    expect(byTest(wrapper, 'cooperation-notice').text()).toBe('FixHome vừa cập nhật yêu cầu của bạn. Vui lòng xem trạng thái mới trước khi gửi.');
     expect((byTest(wrapper, 'cooperation-return-reason').element as HTMLTextAreaElement).value).toBe('Nội dung mới đang viết dở cho FixHome.');
   });
 
@@ -472,7 +487,7 @@ describe('asking to come back', () => {
     wrapper = await mountPage();
     await byTest(wrapper, 'cooperation-return-reason').setValue('Tôi đã sắp xếp xong việc nhà.');
     await click(wrapper, 'cooperation-return-send');
-    expect(byTest(wrapper, 'cooperation-notice').text()).toBe('Thông tin đã thay đổi, vui lòng xem lại');
+    expect(byTest(wrapper, 'cooperation-notice').text()).toBe('FixHome vừa cập nhật yêu cầu của bạn. Vui lòng xem trạng thái mới trước khi gửi.');
     expect((byTest(wrapper, 'cooperation-return-reason').element as HTMLTextAreaElement).value).toBe('Tôi đã sắp xếp xong việc nhà.');
     expect(api.getMine).toHaveBeenCalledTimes(3);
   });

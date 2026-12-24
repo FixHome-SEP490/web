@@ -28,17 +28,23 @@ const axiosError = (status: number, code?: string) => ({ response: { status, dat
 describe('previewReserveLine', () => {
   it('uses reserve.sharedHold with its own amount, never the quote amount', () => {
     const line = previewReserveLine(quote({ amountVnd: 999000, sharedHold: { id: HOLD_ID, amountVnd: 250000 } }), null);
-    expect(line).toContain('Dùng chung khoản bảo đảm đang giữ: 250.000 ₫');
+    expect(line).toBe('Khoản bảo đảm: dùng lại khoản đang giữ 250.000 ₫, giữ tới khi các việc trên kết thúc. Không giữ thêm.');
     expect(line).not.toContain('999.000');
+    // Same sentence as mobile; the test-ledger phrase only from the hold itself (same id, SANDBOX ledger).
+    const shared = quote({ sandbox: true, sharedHold: { id: HOLD_ID, amountVnd: 250000 } });
+    expect(previewReserveLine(shared, hold())).toBe('Khoản bảo đảm: dùng lại khoản đang giữ 250.000 ₫ (sổ thử nghiệm, ví của bạn không bị trừ), giữ tới khi các việc trên kết thúc. Không giữ thêm.');
+    expect(previewReserveLine(shared, hold({ ledger: 'LIVE' }))).toBe('Khoản bảo đảm: dùng lại khoản đang giữ 250.000 ₫, giữ tới khi các việc trên kết thúc. Không giữ thêm.');
+    expect(previewReserveLine(shared, hold({ id: 'another-hold' }))).toBe('Khoản bảo đảm: dùng lại khoản đang giữ 250.000 ₫, giữ tới khi các việc trên kết thúc. Không giữ thêm.');
     expect(previewHoldsLiveMoney(quote({ live: true, sharedHold: { id: HOLD_ID, amountVnd: 1 } }), null)).toBe(false);
   });
 
   it('without sharedHold, falls back to a HELD hold read at the same time when the quote is not live', () => {
-    expect(previewReserveLine(quote({ amountVnd: 999000 }), hold())).toBe('Dùng chung khoản bảo đảm đang giữ: 250.000 ₫, không giữ thêm');
+    expect(previewReserveLine(quote({ amountVnd: 999000 }), hold())).toBe('Khoản bảo đảm: dùng lại khoản đang giữ 250.000 ₫ (sổ thử nghiệm, ví của bạn không bị trừ), giữ tới khi các việc trên kết thúc. Không giữ thêm.');
+    expect(previewReserveLine(quote({ amountVnd: 999000 }), hold({ ledger: 'LIVE' }))).toBe('Khoản bảo đảm: dùng lại khoản đang giữ 250.000 ₫, giữ tới khi các việc trên kết thúc. Không giữ thêm.');
     // Live quote: the hold rule does not apply.
     expect(previewReserveLine(quote({ live: true }), hold())).toContain('Sẽ giữ trong ví');
     // A released hold is not shared.
-    expect(previewReserveLine(quote(), hold({ state: 'RELEASED' }))).not.toContain('Dùng chung');
+    expect(previewReserveLine(quote(), hold({ state: 'RELEASED' }))).not.toContain('dùng lại');
   });
 
   it('maps NOT_APPLIED, QUOTED enough (live, sandbox, unknown), QUOTED short and UNKNOWN; status before sufficient', () => {

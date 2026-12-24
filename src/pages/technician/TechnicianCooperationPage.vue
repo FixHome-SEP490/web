@@ -406,11 +406,14 @@ async function sendReturn() {
   notice.value = null;
   const basis = returnBasis(mine.value);
   // L06b guard: what the technician sees is what the server must still hold.
+  // As on mobile: the shown request's id and version go only as a pair, and only when it belongs to the current exit.
   const shown = mine.value;
+  const episodeId = shown.currentReceipt?.episodeId || undefined;
+  const request = shown.returnRequest && episodeId && shown.returnRequest.episodeId === episodeId ? shown.returnRequest : null;
   const guard = {
-    episodeId: shown.currentReceipt?.episodeId || undefined,
-    expectedVersion: shown.returnRequest ? shown.returnRequest.version : undefined,
-    returnRequestId: shown.returnRequest?.id || undefined,
+    episodeId,
+    expectedVersion: request ? request.version : undefined,
+    returnRequestId: request ? request.id : undefined,
   };
   try {
     // Compare with a fresh read before sending: a decision made while typing must not be overwritten.

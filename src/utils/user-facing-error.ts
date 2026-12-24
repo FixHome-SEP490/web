@@ -17,6 +17,11 @@ export const FORBIDDEN = 'Bạn không có quyền thực hiện thao tác này.
 /** 503s that are a known business state with a Vietnamese reason worth showing (gateway not switched on). */
 const KNOWN_UNAVAILABLE = new Set(['PAYMENT_PROVIDER_UNAVAILABLE']);
 
+/** Business refusals whose sentence is fixed by code, the same as the mobile app's. */
+const CODE_MESSAGES: Record<string, string> = {
+  VOUCHER_NOT_APPLICABLE_INSPECTION_FEE: 'Không áp dụng ưu đãi cho phí kiểm tra.',
+};
+
 const VIETNAMESE_LETTER = /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i;
 
 /** Library, transport and framework wording that must never reach the screen. */
@@ -176,6 +181,8 @@ export function userFacingError(err: unknown, fallback: string = GENERIC_ERROR):
   // server wrote is dropped; the screen's own sentence, or the generic one, is shown.
   const code = (axiosLike.response?.data as { error?: { code?: unknown } } | undefined)?.error?.code;
   if (status !== undefined && status >= 500 && !(typeof code === 'string' && KNOWN_UNAVAILABLE.has(code))) return fallback || GENERIC_ERROR;
+
+  if (typeof code === 'string' && Object.hasOwn(CODE_MESSAGES, code)) return CODE_MESSAGES[code];
 
   for (const candidate of serverMessages(axiosLike.response?.data)) {
     const message = toUserFacingMessage(candidate, '');

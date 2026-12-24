@@ -30,17 +30,23 @@ export function isTestLedger(source: { holdId?: string | null; ledger?: string |
   return (source.holdId ?? null) !== null || source.ledger === 'SANDBOX';
 }
 
+/** Same sentence as the mobile app (L06). */
+const sharedHoldLine = (amount: number, sandbox: boolean) =>
+  `Khoản bảo đảm: dùng lại khoản đang giữ ${money(amount)}${sandbox ? ' (sổ thử nghiệm, ví của bạn không bị trừ)' : ''}, giữ tới khi các việc trên kết thúc. Không giữ thêm.`;
+
 /**
  * The reserve line of an exit preview.
- * 1. preview.reserve.sharedHold (Backend 47734de): "Dùng chung…" with its own amount, never the quote's.
+ * 1. preview.reserve.sharedHold (Backend 47734de): "dùng lại khoản đang giữ…" with its own amount, never the quote's.
  * 2. Older server: the HELD hold read by getMine at the same time, when the quote is not live.
  * 3. Otherwise the quote: status first, then sufficient.
  */
 export function previewReserveLine(reserve: ExitPreviewReserve, currentHold: SecurityHold | null): string {
-  if (reserve.sharedHold) return `Dùng chung khoản bảo đảm đang giữ: ${money(reserve.sharedHold.amountVnd)}, không giữ thêm`;
-  if (currentHold?.state === 'HELD' && !reserve.live) {
-    return `Dùng chung khoản bảo đảm đang giữ: ${money(currentHold.amountVnd)}, không giữ thêm`;
+  if (reserve.sharedHold) {
+    // The test-ledger phrase needs the hold itself (FINAL F11): the hold read with the page, same id, SANDBOX ledger.
+    const sandbox = currentHold?.id === reserve.sharedHold.id && currentHold.ledger === 'SANDBOX';
+    return sharedHoldLine(reserve.sharedHold.amountVnd, sandbox);
   }
+  if (currentHold?.state === 'HELD' && !reserve.live) return sharedHoldLine(currentHold.amountVnd, currentHold.ledger === 'SANDBOX');
   if (reserve.status === 'NOT_APPLIED') return 'Khoản bảo đảm: chưa áp dụng';
   if (reserve.status !== 'QUOTED' || reserve.sufficient !== true) return `Khoản bảo đảm ${money(reserve.amountVnd)} · ${UNVERIFIED_RESERVE}`;
   if (reserve.live) return `Khoản bảo đảm ${money(reserve.amountVnd)} · Sẽ giữ trong ví (tạm không rút được)`;
@@ -128,4 +134,4 @@ export function classifyCommandError(error: unknown): CommandOutcome {
   return 'other';
 }
 
-export const VERSION_CHANGED_TEXT = 'Thông tin đã thay đổi, vui lòng xem lại';
+export const VERSION_CHANGED_TEXT = 'FixHome vừa cập nhật yêu cầu của bạn. Vui lòng xem trạng thái mới trước khi gửi.';

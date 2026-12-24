@@ -246,6 +246,7 @@ interface BackendInvitationPreview {
     pricingMode?: string | null;
     fixedUnitPrice?: number | string | null;
     distanceBand?: { minKm?: unknown; maxKm?: unknown } | null;
+    customerHighRisk?: unknown;
   };
 }
 
@@ -291,7 +292,8 @@ function normalizeInvitationPreview(invitation: BackendInvitationPreview): Invit
     status: invitation.status.toUpperCase() as InvitationItem['status'],
     invitedAt: invitation.invitedAt,
     expiresAt: invitation.expiresAt,
-    ...(invitation.customerHighRisk === true ? { customerHighRisk: true as const } : {}),
+    // Backend sends it on the invitation; the booking copy is also read, as the mobile app does.
+    ...(invitation.customerHighRisk === true || booking.customerHighRisk === true ? { customerHighRisk: true as const } : {}),
     ...(devices.length > 1 ? { visitDevices: devices.map((device) => ({ sequence: device.sequence, deviceLabel: device.deviceLabel ?? null, booking: normalizeBookingPreview(device.booking) })) } : {}),
     booking: normalizeBookingPreview(booking),
   };

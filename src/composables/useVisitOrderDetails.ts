@@ -84,6 +84,11 @@ export function useVisitOrderDetails(visitId: () => string, refresh: () => Promi
     // Rejecting a device's quotation stops the repair of that device: asked in a dialog first.
     if (!cost && action === 'REJECT') {
       rejectPrompt.value = { orderId, amountVnd: null, acknowledged: false };
+      const prompt = rejectPrompt.value;
+      // As on mobile: the fee this device's booking agreed to is read first, so the acknowledgement shows at once.
+      // A failed read leaves it to the server's 422, as before.
+      const amount = await agreedFeeOfBooking(bundle.order.bookingId);
+      if (amount && rejectPrompt.value === prompt && !deciding.value) rejectPrompt.value = { orderId, amountVnd: amount, acknowledged: false };
       return;
     }
     await send(orderId, action, cost ?? null);

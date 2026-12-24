@@ -71,10 +71,14 @@ describe('customer high-risk label: reading the field', () => {
       invitation({ id: 'b', customerHighRisk: false }),
       invitation({ id: 'c', customerHighRisk: 'true' }),
       invitation({ id: 'd' }),
+      invitation({ id: 'e', customerHighRisk: false, booking: { ...preview, customerHighRisk: true } }),
+      invitation({ id: 'f', booking: { ...preview, customerHighRisk: 'true' } }),
     ]);
     const result = await bookingsApi.getMyInvitations();
-    expect(result.map((i) => i.customerHighRisk)).toEqual([true, undefined, undefined, undefined]);
-    expect(result.slice(1).every((i) => !('customerHighRisk' in i))).toBe(true);
+    // The booking copy counts too, as on mobile; only an explicit true.
+    expect(result.map((i) => i.customerHighRisk)).toEqual([true, undefined, undefined, undefined, true, undefined]);
+    expect([1, 2, 3, 5].every((n) => !('customerHighRisk' in result[n]))).toBe(true);
+    expect(result[4].booking).not.toHaveProperty('customerHighRisk');
   });
 
   it.each([

@@ -386,11 +386,13 @@ async function declareInspectionCash() {
     inspectionCollectState.value = 'declared';
   } catch (error) {
     inspectionCollectState.value = 'idle';
-    // A single cancelled order: the former holder cannot read the cash-first flag (403), so a 409 is the signal.
+    // A cancelled order or visit the technician no longer holds: the cash-first flag may be unreadable (403), so a 409 is the signal.
     // Read the fee again; still due means cash cannot be declared here and the customer pays through the invoice.
-    if (!visit && getHttpStatus(error) === 409 && historicalJob.value?.id === orderId) {
-      await loadInspectionCollection(orderId, null);
-      if (inspectionCollectShownState.value === 'idle' && inspectionCollect.value) {
+    if (getHttpStatus(error) === 409 && historicalJob.value?.id === orderId) {
+      // A visit's fee too, as on mobile: the checkout is read again and a fee still due means the invoice.
+      await loadInspectionCollection(orderId, visit ? visit.groupId : null);
+      const stillDue = visit ? !!inspectionVisitDue.value : !!inspectionCollect.value;
+      if (inspectionCollectShownState.value === 'idle' && stillDue) {
         inspectionCashFirst.value = true;
         return;
       }
@@ -2329,6 +2331,7 @@ const toggleMore = async () => {
         :amount="inspectionCollectAmount"
         :state="inspectionCollectShownState"
         :cash-first="inspectionCollectCashFirst"
+        :visit="!!inspectionVisitDue"
         :error="inspectionCollectError"
         @declare="declareInspectionCash"
       />
@@ -2659,6 +2662,7 @@ const toggleMore = async () => {
           :amount="inspectionVisitDue.total"
           :state="inspectionCollectShownState"
           :cash-first="inspectionCollectCashFirst"
+          :visit="!!inspectionVisitDue"
           :error="inspectionCollectError"
           @declare="declareInspectionCash"
         />

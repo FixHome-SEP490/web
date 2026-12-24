@@ -102,17 +102,54 @@ describe('visit refusal · inspection fee acknowledgement', () => {
     const version = visit.invalidate();
     const bundle = await visit.read('o1', 'b1', version);
     visit.publish({ o1: bundle! }, version);
+    // Opening the dialog reads this device's booking first (mobile parity); here it froze no fee.
+    bookings.getBooking.mockResolvedValueOnce({ id: 'b1' });
     await visit.decide('o1', 'REJECT');
+    expect(bookings.getBooking).toHaveBeenCalledTimes(1);
     expect(visit.rejectPrompt.value).toEqual({ orderId: 'o1', amountVnd: null, acknowledged: false });
     return visit;
   }
+
+  it('shows the acknowledgement at once when the booking froze the fee (as on mobile)', async () => {
+    orders.getOrder.mockResolvedValue(order);
+    orders.getEvidence.mockResolvedValue([]);
+    const visit = useVisitOrderDetails(() => 'v1', async () => undefined);
+    const version = visit.invalidate();
+    visit.publish({ o1: (await visit.read('o1', 'b1', version))! }, version);
+    bookings.getBooking.mockResolvedValueOnce({ id: 'b1', inspectionFeeTerms: { enabled: true, amountVnd: 60000, policyVersion: 'IF1-60000', acceptedAt: '2026-12-24T01:00:00Z' } });
+    await visit.decide('o1', 'REJECT');
+    expect(bookings.getBooking).toHaveBeenCalledWith('b1');
+    expect(visit.rejectPrompt.value).toEqual({ orderId: 'o1', amountVnd: 60000, acknowledged: false });
+    await visit.confirmReject();
+    expect(orders.rejectQuotation).not.toHaveBeenCalled();
+    visit.rejectPrompt.value = { ...visit.rejectPrompt.value!, acknowledged: true };
+    orders.rejectQuotation.mockResolvedValueOnce({});
+    await visit.confirmReject();
+    expect(orders.rejectQuotation).toHaveBeenCalledWith('q1', 'Khách từ chối báo giá', { inspectionFeeAcknowledged: true });
+  });
+
+  it('a dialog closed before the booking read answers is not reopened by it', async () => {
+    orders.getOrder.mockResolvedValue(order);
+    orders.getEvidence.mockResolvedValue([]);
+    const visit = useVisitOrderDetails(() => 'v1', async () => undefined);
+    const version = visit.invalidate();
+    visit.publish({ o1: (await visit.read('o1', 'b1', version))! }, version);
+    let answer!: (value: unknown) => void;
+    bookings.getBooking.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    const opening = visit.decide('o1', 'REJECT');
+    expect(visit.rejectPrompt.value).toEqual({ orderId: 'o1', amountVnd: null, acknowledged: false });
+    visit.cancelReject();
+    answer({ id: 'b1', inspectionFeeTerms: { enabled: true, amountVnd: 60000, policyVersion: 'IF1-60000', acceptedAt: '2026-12-24T01:00:00Z' } });
+    await opening;
+    expect(visit.rejectPrompt.value).toBeNull();
+  });
 
   it('uses the amount the 422 carries', async () => {
     const visit = await ready();
     orders.rejectQuotation.mockRejectedValueOnce(ack({ amountVnd: 50000, policyVersion: 'IF1-50000' }));
     await visit.confirmReject();
     expect(visit.rejectPrompt.value).toEqual({ orderId: 'o1', amountVnd: 50000, acknowledged: false });
-    expect(bookings.getBooking).not.toHaveBeenCalled();
+    expect(bookings.getBooking).toHaveBeenCalledTimes(1);
   });
 
   it('falls back to the fee the booking froze when the 422 has no details', async () => {
@@ -140,12 +177,12 @@ describe('visit refusal · inspection fee acknowledgement', () => {
     expect(visit.feedback.value).toMatchObject({ orderId: 'o1', error: true });
   });
 
-  it('feature OFF: a plain refusal sends no acknowledgement and reads no booking', async () => {
+  it('feature OFF: a plain refusal sends no acknowledgement and reads the booking only on opening', async () => {
     const visit = await ready();
     orders.rejectQuotation.mockResolvedValueOnce({});
     await visit.confirmReject();
     expect(orders.rejectQuotation).toHaveBeenCalledWith('q1', 'Khách từ chối báo giá', {});
-    expect(bookings.getBooking).not.toHaveBeenCalled();
+    expect(bookings.getBooking).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -114,3 +114,17 @@ describe('known business 503', () => {
     expect(userFacingError(err, 'Không thể nạp.')).toBe('Nạp tiền chưa mở vì cổng thanh toán chưa bật. Vui lòng liên hệ FixHome.');
   });
 });
+
+describe('fixed sentences by code (mobile parity)', () => {
+  const refusal = (code: string, message: string, status = 422) => ({ response: { status, data: { error: { code, message } } } });
+  it('says the voucher does not apply to the inspection fee, in the mobile sentence, whatever the server wrote', () => {
+    expect(userFacingError(refusal('VOUCHER_NOT_APPLICABLE_INSPECTION_FEE', 'Voucher not applicable'), 'Chưa áp dụng được voucher.'))
+      .toBe('Không áp dụng ưu đãi cho phí kiểm tra.');
+    expect(userFacingError(refusal('VOUCHER_NOT_APPLICABLE_INSPECTION_FEE', 'Ưu đãi không áp dụng cho phí kiểm tra.')))
+      .toBe('Không áp dụng ưu đãi cho phí kiểm tra.');
+  });
+  it('leaves other codes and inherited object keys to the usual rules', () => {
+    expect(userFacingError(refusal('toString', 'Voucher not applicable'), 'Chưa áp dụng được voucher.')).toBe('Chưa áp dụng được voucher.');
+    expect(userFacingError(refusal('VOUCHER_NOT_APPLICABLE_INSPECTION_FEE', 'x', 503), 'Lỗi hệ thống.')).toBe('Lỗi hệ thống.');
+  });
+});

@@ -237,3 +237,6 @@ export function contactSupportPath(role: ComplaintRole): string {
 export function mySupportListPath(role: ComplaintRole): string {
   return `${role === 'technician' ? '/tech' : '/app'}/messages?tab=support`;
 }
+
+/** Anchor of the L03 appeal on a cancelled job's summary; the jobs list links to it ("Khiếu nại sau hủy ›"). */
+export const HISTORICAL_APPEAL_ANCHOR = 'khieu-nai-sau-huy';
