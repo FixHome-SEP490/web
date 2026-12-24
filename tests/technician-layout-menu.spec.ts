@@ -161,9 +161,13 @@ describe('TechnicianLayout menus', () => {
     cooperation.getMine.mockResolvedValue({ state: 'EXITED' });
     const wrapper = await mountLayout();
     const state = wrapper.get('[data-testid="availability-exited"]');
-    expect(state.element.tagName).toBe('SPAN');
-    expect(state.attributes('aria-disabled')).toBe('true');
+    // A real disabled control in the switch's place (announced as unavailable), not a live region.
+    expect(state.element.tagName).toBe('BUTTON');
+    expect((state.element as HTMLButtonElement).disabled).toBe(true);
+    expect(state.attributes('role')).toBeUndefined();
     expect(state.text()).toContain('Đã dừng hợp tác');
+    const hint = wrapper.get(`#${state.attributes('aria-describedby')}`);
+    expect(hint.text()).toBe('Không nhận việc mới vì bạn đã dừng hợp tác với FixHome');
     expect(textOf(wrapper, 'Đang nhận việc')).toHaveLength(0);
     expect(wrapper.text()).not.toContain('Nạp tiền');
     expect(wrapper.text()).not.toContain('ngưỡng nhận việc');

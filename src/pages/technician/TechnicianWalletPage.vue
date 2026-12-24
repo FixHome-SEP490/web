@@ -46,6 +46,11 @@ const activeTab = ref<'transactions' | 'withdrawals'>('transactions');
 // action of the technician re-reads them (see handleWithdraw).
 const walletQuery = useCachedQuery(sharedQueries.technicianWallet);
 const wallet = computed(() => walletQuery.data.value ?? null);
+// L06: after stopping cooperation, topping up does not bring jobs back. Only a successful read counts.
+const cooperationQuery = useCachedQuery(sharedQueries.technicianCooperation);
+const cooperationExited = computed(
+  () => cooperationQuery.query.isSuccess.value && cooperationQuery.data.value?.state === 'EXITED',
+);
 const error = computed<string | null>(() =>
   walletQuery.error.value ? userFacingError(walletQuery.error.value, 'Không thể tải thông tin ví. Vui lòng thử lại.') : null,
 );
@@ -497,9 +502,19 @@ const handleWithdraw = async () => {
         </p>
       </div>
 
+      <p
+        v-else-if="cooperationExited"
+        role="status"
+        class="px-4 py-3 rounded-2xl bg-ink-50 border border-ink-200 text-sm text-ink-700 text-pretty"
+        data-testid="wallet-cooperation-exited"
+      >
+        Bạn đã dừng hợp tác với FixHome nên không nhận đơn mới.
+      </p>
+
       <div
         v-else-if="!wallet.eligibleForJobs"
         class="px-4 py-3 rounded-2xl bg-warning-50 border border-warning-200 text-warning-800 flex items-start gap-3"
+        data-testid="wallet-below-threshold"
       >
         <AlertCircle :size="18" class="shrink-0 mt-0.5 text-warning-600" />
         <p class="text-sm text-pretty">

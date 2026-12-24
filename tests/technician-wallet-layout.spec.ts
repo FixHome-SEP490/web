@@ -7,7 +7,8 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
  * plain words with a way to try again.
  */
 
-const { walletApi } = vi.hoisted(() => ({
+const { walletApi, cooperation } = vi.hoisted(() => ({
+  cooperation: { getMine: vi.fn() },
   walletApi: {
     getMyWallet: vi.fn(),
     getMyTransactions: vi.fn(),
@@ -21,6 +22,7 @@ const { walletApi } = vi.hoisted(() => ({
 }));
 
 vi.mock('../src/api/wallet.api', () => ({ walletApi }));
+vi.mock('../src/api/technician-cooperation.api', () => ({ technicianCooperationSelfApi: cooperation }));
 vi.mock('vue-sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 vi.mock('vue-router', () => ({
   useRoute: () => ({ query: {} }),
@@ -72,6 +74,8 @@ describe('Ví kỹ thuật viên: bố cục gọn', () => {
     walletApi.getMyWithdrawals.mockResolvedValue({ data: [], meta: { total: 0, totalPages: 1 } });
     walletApi.getMyBankAccount.mockResolvedValue(null);
     walletApi.listBanks.mockResolvedValue([]);
+    cooperation.getMine.mockReset();
+    cooperation.getMine.mockResolvedValue({ state: 'ACTIVE' });
   });
 
   it('shows a skeleton, not a spinner line, while the wallet loads', async () => {
@@ -118,6 +122,27 @@ describe('Ví kỹ thuật viên: bố cục gọn', () => {
     // The ledger filter chip "Nạp tiền" is a filter, not a top-up action.
     expect(buttonsWith(wrapper, 'Nạp tiền vào ví')).toHaveLength(1);
     expect(buttonsWith(wrapper, 'Nạp tiền ngay')).toHaveLength(0);
+  });
+
+  it('after stopping cooperation, the below-threshold notice no longer asks to top up to take jobs again', async () => {
+    walletApi.getMyWallet.mockResolvedValue({ ...WALLET, balance: 100_000, eligibleForJobs: false, withdrawableBalance: 0 });
+    cooperation.getMine.mockResolvedValue({ state: 'EXITED' });
+    const wrapper = await mountPage();
+
+    expect(wrapper.find('[data-testid="wallet-below-threshold"]').exists()).toBe(false);
+    expect(wrapper.text()).not.toContain('Nạp thêm để nhận việc lại');
+    const exited = wrapper.get('[data-testid="wallet-cooperation-exited"]');
+    expect(exited.attributes('role')).toBe('status');
+    expect(exited.text()).toBe('Bạn đã dừng hợp tác với FixHome nên không nhận đơn mới.');
+  });
+
+  it('a failed cooperation read keeps the below-threshold notice (no guess)', async () => {
+    walletApi.getMyWallet.mockResolvedValue({ ...WALLET, balance: 100_000, eligibleForJobs: false, withdrawableBalance: 0 });
+    cooperation.getMine.mockRejectedValue(new Error('Network Error'));
+    const wrapper = await mountPage();
+
+    expect(wrapper.find('[data-testid="wallet-cooperation-exited"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="wallet-below-threshold"]').text()).toContain('Nạp thêm để nhận việc lại');
   });
 
   it('shows each balance figure once', async () => {

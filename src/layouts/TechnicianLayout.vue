@@ -329,19 +329,21 @@ const tabItems: TabNavItem[] = [
           </div>
 
           <div class="flex items-center gap-2 sm:gap-2.5 shrink-0">
-            <!-- Stopped cooperating: no switch to press, only the state. -->
-            <span
+            <!-- Stopped cooperating: the switch keeps its place but cannot be pressed (announced as unavailable). -->
+            <span v-if="cooperationExited" id="availability-exited-hint" class="sr-only">Không nhận việc mới vì bạn đã dừng hợp tác với FixHome</span>
+            <button
               v-if="cooperationExited"
+              type="button"
+              disabled
               class="h-9 px-3.5 rounded-full border border-ink-200 bg-ink-100 text-ink-600 flex items-center gap-2 text-sm font-medium whitespace-nowrap cursor-not-allowed"
-              role="status"
-              aria-disabled="true"
               title="Bạn đã dừng hợp tác với FixHome"
+              aria-describedby="availability-exited-hint"
               data-testid="availability-exited"
             >
               <span class="w-2 h-2 rounded-full bg-ink-400" aria-hidden="true" />
               <span class="hidden min-[360px]:inline">Đã dừng hợp tác</span>
               <span class="sr-only min-[360px]:hidden">Đã dừng hợp tác</span>
-            </span>
+            </button>
             <button
               v-else
               type="button"
