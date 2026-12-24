@@ -2,7 +2,7 @@ import { nextTick } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 
-const apiClientMock = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
+const apiClientMock = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() }));
 vi.mock('../src/api/client', () => ({ default: apiClientMock }));
 
 const routerMock = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }));
@@ -530,6 +530,8 @@ describe('TechnicianWarrantyActionModal', () => {
     const capacitor = { id: 'part-1', name: 'Tụ khởi động', brandModel: 'Hitachi 35µF', quantity: 1, status: 'installed', serial: 'SN-1', noSerial: false };
     const valve = { id: 'part-2', name: 'Van cấp nước', brandModel: null, quantity: 1, status: 'installed', serial: null, noSerial: true };
     const withParts = (parts: NonNullable<StaffWarrantyClaim['originalPartRecords']>) => withLines(['l1'], { originalPartRecords: parts });
+    // Nothing is ticked for the technician on a job with installed parts, as on the app.
+    const tickLine = (wrapper: Wrapper, index = 0) => wrapper.findAll('[data-testid="covered-lines"] input[type="checkbox"]')[index].setValue(true);
     const checkPart = async (wrapper: Wrapper, id: string, seal: 'intact' | 'broken' | 'missing', serial?: string) => {
       await wrapper.get(`[data-testid="part-${id}-seal-${seal}"]`).setValue();
       if (serial !== undefined) await wrapper.get(`#part-serial-${id}`).setValue(serial);
@@ -540,6 +542,7 @@ describe('TechnicianWarrantyActionModal', () => {
       mediaMock.upload.mockResolvedValue({ url: 'https://cdn.test/seal.jpg' });
       apiClientMock.post.mockRejectedValueOnce({ isAxiosError: true, response: { status: 400, data: { message: 'Yêu cầu bảo hành đã được xử lý.' } } });
       const wrapper = mountPropose(withParts([capacitor]));
+      await tickLine(wrapper);
       await wrapper.get('#finding-reason-l1').setValue(reason);
       await checkPart(wrapper, 'part-1', 'intact', 'SN-1');
       await submit(wrapper);
@@ -591,11 +594,12 @@ describe('TechnicianWarrantyActionModal', () => {
       mediaMock.upload.mockResolvedValueOnce({ url: 'https://cdn.test/seal-1.jpg' }).mockResolvedValueOnce({ url: 'https://cdn.test/seal-2.jpg' });
       apiClientMock.post.mockResolvedValue({ data: { data: claim({ status: 'in_progress' }) } });
       const wrapper = mountPropose(withParts([capacitor, valve]));
-      expect(wrapper.find('[data-testid="warranty-part-app-notice"]').exists()).toBe(false);
+      expect(wrapper.find('[data-testid="warranty-part-pending"]').exists()).toBe(false);
       expect(wrapper.get('[data-testid="warranty-part-checks"]').text()).toContain('Serial gốc: SN-1');
       expect(wrapper.get('[data-testid="part-check-part-2"]').text()).toContain('Không có serial');
       // A part without a serial has nothing to type.
       expect(wrapper.find('#part-serial-part-2').exists()).toBe(false);
+      await tickLine(wrapper);
       await wrapper.get('#finding-reason-l1').setValue(reason);
 
       // Nothing checked yet: each part says what it lacks and nothing can be sent.
@@ -638,6 +642,56 @@ describe('TechnicianWarrantyActionModal', () => {
         ],
       });
       expect(wrapper.emitted('done')).toHaveLength(1);
+      wrapper.unmount();
+    });
+
+    it('names a faulty part on its own: reason and photo required, sent as a part fault without labour lines', async () => {
+      mediaMock.upload.mockResolvedValueOnce({ url: 'https://cdn.test/seal-1.jpg' }).mockResolvedValueOnce({ url: 'https://cdn.test/fault.jpg' });
+      apiClientMock.post.mockResolvedValue({ data: { data: claim({ status: 'in_progress' }) } });
+      const wrapper = mountPropose(withParts([capacitor]));
+      await checkPart(wrapper, 'part-1', 'intact', 'SN-1');
+      expect(hint(wrapper).text()).toContain('hạng mục công hoặc linh kiện bị lỗi');
+      expect(wrapper.find('[data-testid="warranty-part-cost"]').exists()).toBe(false);
+      await wrapper.get('[data-testid="faulty-part-part-1"]').setValue(true);
+      expect(wrapper.get('[data-testid="warranty-part-cost"]').text()).toContain('do bạn chịu, không tính tiền khách');
+      const row = '[data-testid="finding-line-faulty:part-1"]';
+      await wrapper.get(`${row} textarea`).setValue('Tụ bị phồng, mất điện dung');
+      expect(isDisabled(wrapper)).toBe(true);
+      expect(wrapper.get('[data-testid="finding-error-faulty:part-1"]').text()).toContain('1 đến 3 ảnh');
+      await addPhoto(wrapper, row, 'fault.jpg');
+      await submit(wrapper);
+      expect(wrapper.get('[data-testid="confirm-result"]').text()).toContain('lỗi do linh kiện');
+      await confirmSend(wrapper);
+      await flushPromises();
+      expect(apiClientMock.post).toHaveBeenLastCalledWith('/warranty-claims/claim-1/propose', {
+        result: 'covered_part',
+        faultyPartIds: ['part-1'],
+        lineFindings: [{ kind: 'part', id: 'part-1', reason: 'Tụ bị phồng, mất điện dung', evidenceRefs: ['https://cdn.test/fault.jpg'] }],
+        partChecks: [{ declarationId: 'part-1', sealStatus: 'intact', observedSerial: 'SN-1', photoRef: 'https://cdn.test/seal-1.jpg' }],
+      });
+      wrapper.unmount();
+    });
+
+    it('sends labour and part together as a workmanship fault, and shows the refused part on its own row', async () => {
+      mediaMock.upload.mockResolvedValueOnce({ url: 'https://cdn.test/seal-1.jpg' }).mockResolvedValueOnce({ url: 'https://cdn.test/fault.jpg' });
+      apiClientMock.post.mockRejectedValueOnce({ isAxiosError: true, response: { status: 400, data: { message: 'Ảnh của linh kiện thứ 2 chưa hợp lệ, hãy tải ảnh lên trước khi gửi.' } } });
+      const wrapper = mountPropose(withLines(['l1'], { originalPartRecords: [capacitor], handoverCount: 1 }));
+      await checkPart(wrapper, 'part-1', 'intact', 'SN-1');
+      await tickLine(wrapper);
+      await wrapper.get('[data-testid="faulty-part-part-1"]').setValue(true);
+      expect(wrapper.get('[data-testid="warranty-part-cost"]').text()).toContain('theo giá thật có hóa đơn');
+      await wrapper.get('#finding-reason-l1').setValue(reason);
+      await wrapper.get('[data-testid="finding-line-faulty:part-1"] textarea').setValue('Tụ bị phồng, mất điện dung');
+      await addPhoto(wrapper, '[data-testid="finding-line-faulty:part-1"]', 'fault.jpg');
+      await sendWithConfirm(wrapper);
+      const body = apiClientMock.post.mock.calls[0][1];
+      expect(body).toMatchObject({ result: 'covered_workmanship', coveredCoverageIds: ['l1'], faultyPartIds: ['part-1'] });
+      expect(body.lineFindings.map((row: { kind: string; id: string }) => `${row.kind}:${row.id}`)).toEqual(['labor:l1', 'part:part-1']);
+      expect(wrapper.get('[data-testid="finding-error-faulty:part-1"]').attributes('role')).toBe('alert');
+      expect(wrapper.find('[data-testid="finding-error-l1"]').exists()).toBe(false);
+      // "Not covered" carries no faulty part.
+      await wrapper.get('input[name="warranty-result"][value="not_covered"]').setValue();
+      expect(wrapper.find('[data-testid="finding-line-faulty:part-1"]').exists()).toBe(false);
       wrapper.unmount();
     });
 
@@ -723,13 +777,13 @@ describe('TechnicianWarrantyActionModal', () => {
     it('W6: taking the mismatch suggestion and switching back keeps the labour lines the technician unticked', async () => {
       mediaMock.upload.mockResolvedValue({ url: 'https://cdn.test/seal.jpg' });
       const wrapper = mountPropose(withLines(['l1', 'l2'], { originalPartRecords: [capacitor] }));
-      await wrapper.findAll('[data-testid="covered-lines"] input[type="checkbox"]')[1].setValue(false);
+      await tickLine(wrapper);
       await checkPart(wrapper, 'part-1', 'broken', 'SN-1');
       await wrapper.get('[data-testid="warranty-part-apply-suggestion"]').trigger('click');
       expect((wrapper.get('input[name="warranty-result"][value="not_covered"]').element as HTMLInputElement).checked).toBe(true);
       await wrapper.get('input[name="warranty-result"][value="covered_workmanship"]').setValue();
       const ticked = wrapper.findAll('[data-testid="covered-lines"] input[type="checkbox"]').map((box) => (box.element as HTMLInputElement).checked);
-      expect(ticked).toEqual([true, false]);
+      expect(ticked).toEqual([true, false, false]); // two labour lines, then the part
       expect(wrapper.find('[data-testid="finding-line-l2"]').exists()).toBe(false);
       wrapper.unmount();
     });
@@ -760,6 +814,7 @@ describe('TechnicianWarrantyActionModal', () => {
       mediaMock.upload.mockResolvedValue({ url: 'https://cdn.test/seal.jpg' });
       apiClientMock.post.mockRejectedValueOnce({ isAxiosError: true, response: { status: 400, data: { message: 'Cần kiểm tra tem và serial của tất cả linh kiện đã lắp trong đơn gốc.' } } });
       const wrapper = mountPropose(withParts([capacitor]));
+      await tickLine(wrapper);
       await wrapper.get('#finding-reason-l1').setValue(reason);
       await checkPart(wrapper, 'part-1', 'missing', 'SN-1');
       await sendWithConfirm(wrapper);
@@ -773,11 +828,11 @@ describe('TechnicianWarrantyActionModal', () => {
     it('asks for no part check for a replaced part or a job without parts', () => {
       const replaced = mountPropose(withLines(['l1'], { originalPartRecords: [{ id: 'part-1', name: 'Tụ cũ', brandModel: null, quantity: 1, status: 'replaced', serial: null, noSerial: true }] }));
       expect(replaced.find('[data-testid="warranty-part-checks"]').exists()).toBe(false);
-      expect(replaced.find('[data-testid="warranty-part-app-notice"]').exists()).toBe(false);
+      expect(replaced.find('[data-testid="warranty-part-pending"]').exists()).toBe(false);
       replaced.unmount();
       const none = mountPropose(withLines(['l1']));
       expect(none.find('[data-testid="warranty-part-checks"]').exists()).toBe(false);
-      expect(none.find('[data-testid="warranty-part-app-notice"]').exists()).toBe(false);
+      expect(none.find('[data-testid="warranty-part-pending"]').exists()).toBe(false);
       none.unmount();
     });
 
@@ -843,41 +898,39 @@ describe('TechnicianWarrantyActionModal', () => {
       wrapper.unmount();
     });
 
-    it('moves the completion to the app only while a faulty part is still the installed one', async () => {
+    it('asks for the new part first only while a faulty part is still the installed one', async () => {
       const oldPart = { id: 'part-1', name: 'Tụ khởi động', brandModel: null, quantity: 1, status: 'installed', serial: null, noSerial: true };
       const pending = mountComplete(inProgress(['l1'], { faultyPartIds: ['part-1'] }, { originalPartRecords: [oldPart] }));
-      const notice = pending.get('[data-testid="warranty-part-app-notice"]').text();
-      expect(notice).toContain('Báo hoàn tất lượt này cần làm trên app FixHome');
-      expect(notice).toContain('Tụ khởi động');
-      // Nothing that could not be sent is offered: no form, no uploader, no send button.
+      const notice = pending.get('[data-testid="warranty-part-pending"]').text();
+      expect(notice).toContain('Hãy ghi linh kiện mới thay cho: Tụ khởi động');
+      expect(notice).not.toContain('trên app');
+      expect(pending.find('[data-testid="warranty-replace-part-1"]').exists()).toBe(true);
+      // The completion form waits: no notes, no uploader, no send button yet.
       expect(pending.find('[data-testid="completion-lines"]').exists()).toBe(false);
       expect(pending.find('[data-testid="warranty-photos"]').exists()).toBe(false);
-      expect(pending.find('input[type="file"]').exists()).toBe(false);
-      expect(pending.find('textarea').exists()).toBe(false);
-      expect(pending.find('input:not([type="hidden"])').exists()).toBe(false);
       expect(pending.find('[data-testid="warranty-submit"]').exists()).toBe(false);
       await pending.get('[data-testid="warranty-close"]').trigger('click');
       expect(pending.emitted('close')).toHaveLength(1);
       pending.unmount();
 
-      // W2: replaced on the app already. The server lists only installed parts in originalPartRecords, so the faulty part
+      // W2: replaced already (here or on the app). The server lists only installed parts in originalPartRecords, so the faulty part
       // is no longer there, and lists it in replacedPartRecords: completion passes (every faulty part is replaced).
       for (const extra of [
         { originalPartRecords: [], replacedPartRecords: [{ ...oldPart, status: 'replaced' }] },
         { originalPartRecords: [] }, // an older server without the replaced list: no longer installed means swapped
       ] as Partial<StaffWarrantyClaim>[]) {
         const replaced = mountComplete(inProgress(['l1'], { faultyPartIds: ['part-1'] }, extra));
-        expect(replaced.find('[data-testid="warranty-part-app-notice"]').exists()).toBe(false);
+        expect(replaced.find('[data-testid="warranty-part-pending"]').exists()).toBe(false);
         expect(replaced.find('#completion-notes-l1').exists()).toBe(true);
         expect(replaced.find('[data-testid="warranty-submit"]').exists()).toBe(true);
         replaced.unmount();
       }
 
-      // Two faulty parts, one replaced and one still installed: still on the app, naming only the one left.
+      // Two faulty parts, one replaced and one still installed: still waiting, naming only the one left.
       const newPart = { id: 'part-2', name: 'Van xả', brandModel: null, quantity: 1, status: 'installed', serial: null, noSerial: true };
       const half = mountComplete(inProgress(['l1'], { faultyPartIds: ['part-1', 'part-2'] }, { originalPartRecords: [newPart], replacedPartRecords: [{ ...oldPart, status: 'replaced' }] }));
-      expect(half.get('[data-testid="warranty-part-app-notice"]').text()).toContain('Van xả');
-      expect(half.get('[data-testid="warranty-part-app-notice"]').text()).not.toContain('Tụ khởi động');
+      expect(half.get('[data-testid="warranty-part-pending"]').text()).toContain('Van xả');
+      expect(half.get('[data-testid="warranty-part-pending"]').text()).not.toContain('Tụ khởi động');
       half.unmount();
     });
 

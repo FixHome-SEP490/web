@@ -59,7 +59,7 @@ export interface WarrantyVisitView {
   faultyInvoiceItemIds?: string[] | null;
   /** How many of each named line are faulty (line id → count); missing = the whole line. */
   faultyQuantities?: Record<string, number> | null;
-  /** covered_part: how many part records of the original job the technician found faulty (the web has no part records yet). */
+  /** Part records of the original job the technician found faulty; each needs a new part recorded before completion. */
   faultyPartIds?: string[] | null;
   /** Reason and photos the technician gave for each faulty labour line and part; absent on older visits. */
   lineFindings?: { kind: 'labor' | 'part'; id: string; reason: string; evidenceRefs: string[] }[] | null;
@@ -200,7 +200,7 @@ export interface ReplacementPart {
   quantity: number;
 }
 
-/** A faulty labour line at the conclusion: its own reason and 0 to 3 photos (a part needs 1 to 3 and is sent from the app). */
+/** A faulty labour line or part at the conclusion, with its own reason: 0 to 3 photos for labour, 1 to 3 for a part. */
 export interface WarrantyLineFindingPayload { kind: 'labor' | 'part'; id: string; reason: string; evidenceRefs: string[] }
 /** What was redone for one faulty labour line, with 1 to 3 photos taken after. */
 export interface WarrantyLineCompletionPayload { id: string; notes: string; evidenceRefs: string[] }
@@ -218,11 +218,41 @@ export interface ProposeInspectionPayload {
   /** Required whenever the original job has installed parts: the seal and serial of each one, as seen now (any result). */
   partChecks?: WarrantyPartCheckPayload[];
   evidenceRefs?: string[];
-  /** Required for covered_part: the part lines of the original invoice that are faulty. */
+  /** Installed part records of the original job found faulty (required for covered_part); each needs one entry in lineFindings. */
+  faultyPartIds?: string[];
+  /** Older form: part lines of the original invoice that are faulty. */
   faultyInvoiceItemIds?: string[];
   /** How many of each faulty line are faulty (1..quantity bought); omit for the whole line. */
   faultyQuantities?: Record<string, number>;
 }
+
+export type PartReplacementPhotoType = 'part_old' | 'part_new' | 'part_installed' | 'part_receipt';
+type PartPhoto = { id: string; mediaUrl: string };
+/** The record of a new part fitted during a warranty visit; unfinished until it is installed. */
+export interface PartReplacementView {
+  id: string;
+  name: string;
+  brandModel: string | null;
+  status: string;
+  serial: string | null;
+  noSerial: boolean;
+  noOldPart: boolean;
+  noOldPartReason: string | null;
+  oldPartDisposition: 'customer_kept' | 'technician_took' | null;
+  receiptRequired: boolean;
+  receiptAmountVnd: number | null;
+  photos: { partOld: PartPhoto[]; partNew: PartPhoto[]; partInstalled: PartPhoto[]; partReceipt: PartPhoto[] };
+}
+export interface PartReplacementPatch {
+  serial?: string | null;
+  noSerial?: boolean;
+  noOldPart?: boolean;
+  noOldPartReason?: string | null;
+  oldPartDisposition?: 'customer_kept' | 'technician_took' | null;
+  receiptAmountVnd?: number | null;
+}
+const replacementUrl = (claimId: string, recordId?: string) =>
+  `/warranty-claims/${encodeURIComponent(claimId)}/part-replacements${recordId ? `/${encodeURIComponent(recordId)}` : ''}`;
 
 async function post(claimId: string, action: string, body: object): Promise<StaffWarrantyClaim> {
   const res = await apiClient.post<{ data: StaffWarrantyClaim }>(
@@ -372,6 +402,45 @@ export const warrantyClaimsApi = {
     claimId: string,
     payload: { notes?: string; lineCompletions?: WarrantyLineCompletionPayload[]; evidenceRefs?: string[]; lat?: number; lng?: number; accuracyMeters?: number },
   ) => post(claimId, 'complete', payload),
+
+  /** Opens the record of the new part; when one was left unfinished for the same old part, the server returns that one. */
+  async startPartReplacement(
+    claimId: string,
+    payload: { replacesId: string; name: string; brandModel: string | null; referencePriceVnd?: number; warrantyDays?: number },
+  ): Promise<PartReplacementView> {
+    const res = await apiClient.post<{ data: PartReplacementView }>(replacementUrl(claimId), payload);
+    return res.data.data;
+  },
+
+  async savePartReplacement(claimId: string, recordId: string, patch: PartReplacementPatch): Promise<void> {
+    await apiClient.patch(replacementUrl(claimId, recordId), patch);
+  },
+
+  async uploadPartReplacementPhoto(claimId: string, recordId: string, type: PartReplacementPhotoType, file: File): Promise<PartReplacementView> {
+    const form = new FormData();
+    form.append('type', type);
+    form.append('file', file);
+    const res = await apiClient.post<{ data: PartReplacementView }>(
+      `${replacementUrl(claimId, recordId)}/evidence`,
+      form,
+      { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 60_000 },
+    );
+    return res.data.data;
+  },
+
+  async deletePartReplacementPhoto(claimId: string, recordId: string, evidenceId: string): Promise<PartReplacementView> {
+    const res = await apiClient.delete<{ data: PartReplacementView }>(`${replacementUrl(claimId, recordId)}/evidence/${encodeURIComponent(evidenceId)}`);
+    return res.data.data;
+  },
+
+  /** Finishes the record: the new part counts as installed and the old one turns "replaced". */
+  async installPartReplacement(claimId: string, recordId: string, patch: PartReplacementPatch): Promise<void> {
+    await apiClient.post(`${replacementUrl(claimId, recordId)}/install`, patch);
+  },
+
+  async discardPartReplacement(claimId: string, recordId: string): Promise<void> {
+    await apiClient.delete(replacementUrl(claimId, recordId));
+  },
 };
 
 /** The four server views of the manager queue, each with its own order (SM UAT L05). */

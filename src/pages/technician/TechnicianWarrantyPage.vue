@@ -19,6 +19,7 @@ import { formatDateTimeVN } from '../../utils/formatters';
 import { chosenSessionLabel } from '../../utils/warranty-schedule';
 import WarrantyNextStep from '../../components/WarrantyNextStep.vue';
 import {
+  proposeNotice,
   technicianClaimDisplayMeta,
   technicianNextStep,
   warrantyClaimToneClasses,
@@ -105,6 +106,12 @@ function openModal(claim: StaffWarrantyClaim, mode: WarrantyActionMode) {
   modalMode.value = mode;
 }
 
+/** A new part was recorded inside the completion form: the form stays open with the claim as it is now. */
+function onPartReplaced(updated: StaffWarrantyClaim) {
+  replace(updated);
+  if (modalClaim.value?.id === updated.id) modalClaim.value = updated;
+}
+
 function onDone(updated: StaffWarrantyClaim) {
   const mode = modalMode.value;
   replace(updated);
@@ -114,16 +121,9 @@ function onDone(updated: StaffWarrantyClaim) {
     type: 'success',
     text:
       mode === 'propose'
-        ? proposeNotice(updated.status)
+        ? proposeNotice(updated)
         : 'Đã cập nhật yêu cầu bảo hành.',
   };
-}
-
-// BUG DETECTOR 157: a workmanship fault goes straight to re-service, the manager does not review it.
-function proposeNotice(status: string): string {
-  return status === 'in_progress'
-    ? 'Đã ghi nhận lỗi do tay nghề. Bạn tiến hành sửa lại cho khách, yêu cầu này không cần quản lý dịch vụ duyệt.'
-    : 'Đã gửi kết luận. Quản lý dịch vụ sẽ duyệt trước khi thông báo cho khách hàng.';
 }
 
 async function depart(claim: StaffWarrantyClaim) {
@@ -383,6 +383,7 @@ const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible
       :mode="modalMode"
       @close="modalClaim = null; modalMode = null"
       @done="onDone"
+      @changed="onPartReplaced"
     />
   </div>
 </template>

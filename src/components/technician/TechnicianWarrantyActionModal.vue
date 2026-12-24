@@ -3,6 +3,7 @@ import { computed, nextTick, ref, shallowReactive, watch, type Ref } from 'vue';
 import { Camera, X } from 'lucide-vue-next';
 import FhButton from '../FhButton.vue';
 import WarrantyLinePhotos from './WarrantyLinePhotos.vue';
+import WarrantyPartReplacement from './WarrantyPartReplacement.vue';
 import { warrantyClaimsApi, type StaffWarrantyClaim } from '../../api/warranty-claims.api';
 import { getSupportErrorMessage } from '../../pages/console/support-cases.utils';
 import { useEvidencePhotos } from '../../composables/useEvidencePhotos';
@@ -12,6 +13,7 @@ import { upcomingSessions, type BookingSlot } from '../../utils/booking-session'
 import { chosenSessionLabel } from '../../utils/warranty-schedule';
 import { vnKeyAndClockToDate } from '../../utils/vn-time';
 import {
+  inspectionResultLabels,
   selectableInspectionLabels,
   notCoveredReasonLabels,
   type InspectionResult,
@@ -21,7 +23,7 @@ import {
 export type WarrantyActionMode = 'accept' | 'reschedule' | 'propose' | 'complete';
 
 const props = defineProps<{ claim: StaffWarrantyClaim | null; mode: WarrantyActionMode | null }>();
-const emit = defineEmits<{ (e: 'close'): void; (e: 'done', claim: StaffWarrantyClaim): void }>();
+const emit = defineEmits<{ (e: 'close'): void; (e: 'done', claim: StaffWarrantyClaim): void; (e: 'changed', claim: StaffWarrantyClaim): void }>();
 
 const MIN_TEXT = 10;
 const evidence = useEvidencePhotos();
@@ -46,6 +48,8 @@ const findings = ref('');
 // The warranty lines of the order the technician found faulty (the customer named none when filing). Kept as ticked
 // while the conclusion is switched to "not covered" and back, so a line the technician unticked stays unticked.
 const coveredIds = ref<string[]>([]);
+// Installed parts of the original job the technician found faulty, next to the labour lines.
+const faultyIds = ref<string[]>([]);
 const submitting = ref(false);
 const error = ref('');
 
@@ -69,7 +73,7 @@ const LINE_MIN_DONE = 5;
 
 const open = computed(() => !!props.claim && !!props.mode);
 const notCovered = computed(() => result.value === 'not_covered');
-// Warranty covers workmanship only, so only the labor lines can be named as faulty.
+// The labour lines still in warranty. Faulty parts are named from the installed part records instead (installedParts).
 const warrantyLines = computed(() => (props.claim?.order.warrantyLines ?? []).filter((line) => line.eligible && line.kind !== 'part'));
 const useLines = computed(() => warrantyLines.value.length > 0);
 // The server lists the warranty lines of the order; when none is a labour line still in warranty on the day the claim was
@@ -77,7 +81,7 @@ const useLines = computed(() => warrantyLines.value.length > 0);
 // so "covered" is not offered. An older answer without the list keeps the general form.
 const noEligibleLine = computed(() => props.mode === 'propose' && Array.isArray(props.claim?.order.warrantyLines) && !useLines.value);
 const coveredLines = computed(() => coveredIds.value.map((id) => warrantyLines.value.find((line) => line.id === id)).filter((line): line is NonNullable<typeof line> => !!line));
-// A covered conclusion names each faulty labour line with its own reason; the general description is then not asked for.
+// A covered conclusion names each faulty labour line and part with its own reason; the general description is then not asked for.
 const lineMode = computed(() => props.mode === 'propose' && useLines.value && !notCovered.value);
 // Completion: every labour line named faulty at the conclusion records what was redone, with its own photos.
 const doneLines = computed(() => (props.claim?.visit?.lineFindings ?? [])
@@ -85,10 +89,25 @@ const doneLines = computed(() => (props.claim?.visit?.lineFindings ?? [])
   .map((finding) => ({ id: finding.id, name: (props.claim?.order.warrantyLines ?? []).find((line) => line.id === finding.id)?.name ?? 'Hạng mục công' })));
 const completionLineMode = computed(() => props.mode === 'complete' && doneLines.value.length > 0);
 // A job with parts installed needs each part's seal and serial checked at every conclusion (the server refuses one
-// without), the same check the app sends. A faulty part (covered_part) and its replacement stay on the app: the web
-// offers labour and "not covered" only, and never turns a part into a labour line.
+// without), the same check the app sends.
 const installedParts = computed(() => (props.claim?.originalPartRecords ?? []).filter((part) => part.status === 'installed'));
 const partCheckMode = computed(() => props.mode === 'propose' && installedParts.value.length > 0);
+// The parts that can be ticked as faulty, and those ticked: each needs a reason and 1 to 3 photos, as on the app.
+const pickableParts = computed(() => (lineMode.value ? installedParts.value : []));
+const faultyParts = computed(() => faultyIds.value.map((id) => pickableParts.value.find((part) => part.id === id)).filter((part): part is InstalledPart => !!part));
+const faultyKey = (id: string) => `faulty:${id}`;
+// Every faulty row in the order it is sent: the server counts rows in that order when it refuses one.
+const findingRows = computed(() => [
+  ...coveredLines.value.map((line) => ({ key: line.id, kind: 'labor' as const, id: line.id, name: line.name })),
+  ...faultyParts.value.map((part) => ({ key: faultyKey(part.id), kind: 'part' as const, id: part.id, name: part.name })),
+]);
+// Same rule as the app: any labour line means a workmanship fault, only parts means a part fault.
+const sentResult = computed<InspectionResult>(() => (notCovered.value ? 'not_covered'
+  : lineMode.value && !coveredLines.value.length && faultyParts.value.length ? 'covered_part' : 'covered_workmanship'));
+const coveredLabel = computed(() => (installedParts.value.length && useLines.value ? 'Được bảo hành: lỗi do công hoặc linh kiện' : selectableInspectionLabels.covered_workmanship));
+const partCostNote = computed(() => ((props.claim?.handoverCount ?? 0) >= 1
+  ? 'FixHome trả công và linh kiện thay thế cho bạn theo giá thật có hóa đơn; khoản này trừ vào ví thợ đã làm đơn gốc trước, phần thiếu FixHome bù. Linh kiện bị lỗi phải ghi hồ sơ linh kiện mới trước khi báo hoàn tất.'
+  : 'Công thay lại và linh kiện thay thế do bạn chịu, không tính tiền khách. Lỗi do nhà sản xuất thì bạn tự liên hệ nơi bán, FixHome không chịu trách nhiệm. Linh kiện bị lỗi phải ghi hồ sơ linh kiện mới trước khi báo hoàn tất.'));
 const confirmNeeded = computed(() => lineMode.value || completionLineMode.value || partCheckMode.value);
 type SealStatus = 'intact' | 'broken' | 'missing';
 const SEAL_OPTIONS: { value: SealStatus; label: string }[] = [
@@ -115,8 +134,8 @@ function applyMismatchSuggestion() {
   result.value = 'not_covered';
   notCoveredReason.value = 'third_party_repair';
 }
-// Completion waits until every part named faulty at the conclusion is "replaced": the new part is recorded on the app
-// (which turns the old record "replaced"), and the server refuses the completion until then (assertFaultyPartsReplaced).
+// Completion waits until every part named faulty at the conclusion is "replaced": recording the new part turns the old
+// record "replaced", and the server refuses the completion until then (assertFaultyPartsReplaced).
 // The server lists only installed parts in originalPartRecords and the replaced ones in replacedPartRecords; an older
 // answer without that list is read from the installed list alone (a faulty part no longer installed has been swapped).
 const pendingFaultyParts = computed(() => {
@@ -128,7 +147,8 @@ const pendingFaultyParts = computed(() => {
     .filter((id) => (replacedIds ? !replacedIds.has(id) : installed.some((part) => part.id === id)))
     .map((id) => ({ id, name: installed.find((part) => part.id === id)?.name ?? 'Linh kiện lỗi' }));
 });
-const needsApp = computed(() => pendingFaultyParts.value.length > 0);
+const needsReplacement = computed(() => pendingFaultyParts.value.length > 0);
+const replacing = ref(false);
 const uploading = computed(() => evidence.uploading.value
   || Object.values(findingForms).some((form) => form.evidence.uploading.value)
   || Object.values(completionForms).some((form) => form.evidence.uploading.value)
@@ -159,7 +179,7 @@ const submitLabel = computed(
 // The shared photos: the reason of a not-covered conclusion (required), a covered conclusion without lines, and the
 // optional after-repair photos of a completion without field proof. Those are kept next to the per-line photos, as on
 // the app: the server stores them as the visit's after photos and the customer's warranty card shows them.
-const showPhotos = computed(() => !needsApp.value && (
+const showPhotos = computed(() => !needsReplacement.value && (
   (props.mode === 'propose' && (notCovered.value || (!proofRequired.value && !lineMode.value)))
   || (props.mode === 'complete' && !proofRequired.value)
 ));
@@ -180,12 +200,15 @@ watch(open, (isOpen) => {
   result.value = noEligibleLine.value ? 'not_covered' : 'covered_workmanship';
   notCoveredReason.value = 'other_component';
   findings.value = '';
-  coveredIds.value = warrantyLines.value.map((line) => line.id);
+  // With installed parts the fault may be the work or a part, so nothing is ticked for the technician, as on the app.
+  coveredIds.value = installedParts.value.length ? [] : warrantyLines.value.map((line) => line.id);
+  faultyIds.value = [];
+  replacing.value = false;
   error.value = '';
   serverRow.value = null;
   confirming.value = false;
   askingDiscard.value = false;
-  resetForms(findingForms, warrantyLines.value.map((line) => line.id));
+  resetForms(findingForms, [...warrantyLines.value.map((line) => line.id), ...installedParts.value.map((part) => faultyKey(part.id))]);
   resetForms(completionForms, doneLines.value.map((line) => line.id));
   for (const key of Object.keys(partForms)) delete partForms[key];
   for (const part of installedParts.value) partForms[part.id] = { seal: ref(''), serial: ref(''), photo: useEvidencePhotos(1) };
@@ -200,7 +223,7 @@ function focusLater(target: () => HTMLElement | null | undefined) {
 }
 
 function close() {
-  if (submitting.value || uploading.value) return;
+  if (submitting.value || uploading.value || replacing.value) return;
   if (dirty.value) {
     askingDiscard.value = true;
     focusLater(() => keepEditingButton.value?.$el as HTMLElement | undefined);
@@ -230,11 +253,12 @@ async function run(claim: StaffWarrantyClaim, mode: WarrantyActionMode): Promise
   }
   if (mode === 'propose') {
     return warrantyClaimsApi.propose(claim.id, {
-      result: result.value,
+      result: sentResult.value,
       ...(notCovered.value ? { notCoveredReasonCode: notCoveredReason.value } : {}),
-      ...(useLines.value && !notCovered.value ? { coveredCoverageIds: coveredIds.value } : {}),
+      ...(coveredLines.value.length && !notCovered.value ? { coveredCoverageIds: coveredLines.value.map((line) => line.id) } : {}),
+      ...(faultyParts.value.length ? { faultyPartIds: faultyParts.value.map((part) => part.id) } : {}),
       ...(lineMode.value
-        ? { lineFindings: coveredIds.value.map((id) => ({ kind: 'labor' as const, id, reason: findingForms[id].reason.value.trim(), evidenceRefs: findingForms[id].evidence.urls() })) }
+        ? { lineFindings: findingRows.value.map((row) => ({ kind: row.kind, id: row.id, reason: findingForms[row.key].reason.value.trim(), evidenceRefs: findingForms[row.key].evidence.urls() })) }
         : { findings: findings.value.trim() }),
       ...(partCheckMode.value
         ? {
@@ -289,15 +313,17 @@ function validate(mode: WarrantyActionMode | null): Check {
     }
     const partMissing = Object.keys(rows).length > 0;
     if (lineMode.value) {
-      for (const line of coveredLines.value) {
-        if ((findingForms[line.id]?.reason.value.trim().length ?? 0) < LINE_MIN_REASON) rows[line.id] = { text: `Còn thiếu lý do lỗi (ít nhất ${LINE_MIN_REASON} ký tự).`, field: 'reason' };
+      for (const row of findingRows.value) {
+        const form = findingForms[row.key];
+        if ((form?.reason.value.trim().length ?? 0) < LINE_MIN_REASON) rows[row.key] = { text: `Còn thiếu lý do lỗi (ít nhất ${LINE_MIN_REASON} ký tự).`, field: 'reason' };
+        else if (row.kind === 'part' && !form.evidence.photos.value.length) rows[row.key] = { text: 'Còn thiếu ảnh linh kiện lỗi (từ 1 đến 3 ảnh).', field: 'photo' };
       }
     }
     if (proofRequired.value && proofBeforeCount.value < 1) return done('Cần chụp ít nhất 1 ảnh hiện trường bằng camera trước khi gửi kết luận.');
     if (!notCovered.value && noEligibleLine.value) return done('Đơn này không còn hạng mục công nào được bảo hành, hãy chọn "Không được bảo hành".');
     if (partMissing) return done('Hãy chọn tình trạng tem và chụp ảnh tem cho từng linh kiện đã lắp.');
-    if (lineMode.value && !coveredIds.value.length) return done('Chọn ít nhất một hạng mục bảo hành bị lỗi.');
-    if (Object.keys(rows).length) return done('Hãy ghi lý do cho từng hạng mục được đánh dấu lỗi.');
+    if (lineMode.value && !findingRows.value.length) return done(pickableParts.value.length ? 'Chọn ít nhất một hạng mục công hoặc linh kiện bị lỗi.' : 'Chọn ít nhất một hạng mục bảo hành bị lỗi.');
+    if (Object.keys(rows).length) return done(faultyParts.value.length ? 'Hãy ghi lý do cho từng hạng mục được đánh dấu lỗi, linh kiện lỗi cần thêm ảnh.' : 'Hãy ghi lý do cho từng hạng mục được đánh dấu lỗi.');
     if (!lineMode.value && findings.value.trim().length < MIN_TEXT) return done(`Vui lòng mô tả kết quả kiểm tra ít nhất ${MIN_TEXT} ký tự.`);
     if (evidenceRequired.value && !evidence.photos.value.length) return done('Cần ít nhất một ảnh làm bằng chứng khi kết luận không bảo hành.');
   }
@@ -314,7 +340,7 @@ function validate(mode: WarrantyActionMode | null): Check {
   return done('');
 }
 const check = computed(() => validate(props.mode));
-const canSend = computed(() => !check.value.message && !submitting.value && !uploading.value && !needsApp.value);
+const canSend = computed(() => !check.value.message && !submitting.value && !uploading.value && !needsReplacement.value);
 const submitHint = computed(() => (uploading.value ? 'Đang tải ảnh lên, vui lòng chờ xong rồi gửi.' : check.value.message));
 
 // Row messages: the server's refusal of that row first, else what the row still lacks. A field is marked invalid when the
@@ -348,7 +374,7 @@ const summary = computed(() => {
     return [...lines, ...shared];
   }
   const lines = lineMode.value
-    ? coveredLines.value.map((line) => ({ id: line.id, name: line.name, text: findingForms[line.id]?.reason.value.trim() ?? '', photos: findingForms[line.id]?.evidence.photos.value.length ?? 0 }))
+    ? findingRows.value.map((row) => ({ id: row.key, name: row.kind === 'part' ? `Linh kiện lỗi · ${row.name}` : row.name, text: findingForms[row.key]?.reason.value.trim() ?? '', photos: findingForms[row.key]?.evidence.photos.value.length ?? 0 }))
     : [];
   const parts = partCheckMode.value
     ? installedParts.value.map((part) => {
@@ -371,7 +397,7 @@ const summary = computed(() => {
 });
 const resultSummary = computed(() => (notCovered.value
   ? `Không bảo hành · ${notCoveredReasonLabels[notCoveredReason.value]}`
-  : selectableInspectionLabels.covered_workmanship));
+  : inspectionResultLabels[sentResult.value]));
 
 // The confirm step has its own buttons, and ignores the second click of a double click and any click in the first
 // moment after it opens, so the click that opened it can never also send.
@@ -420,9 +446,8 @@ function submit() {
 
 async function send() {
   if (!props.claim || !props.mode || !canSend.value) return;
-  // The server names the row it refused ("hạng mục công thứ 2"); the form keeps the order it was sent in. Only labour
-  // lines are sent per row from the web.
-  const sentOrder = lineMode.value ? [...coveredIds.value] : completionLineMode.value ? doneLines.value.map((line) => line.id) : [];
+  // The server names the row it refused ("hạng mục công thứ 2", "linh kiện thứ 3"); the form keeps the order it was sent in.
+  const sentOrder = lineMode.value ? findingRows.value.map((row) => row.key) : completionLineMode.value ? doneLines.value.map((line) => line.id) : [];
   submitting.value = true;
   error.value = '';
   serverRow.value = null;
@@ -440,7 +465,7 @@ async function send() {
     // second click from closing it.
     confirming.value = false;
     formShownAt = performance.now();
-    const row = /hạng mục công thứ (\d+)/.exec(message);
+    const row = /(?:hạng mục công|linh kiện) thứ (\d+)/.exec(message);
     const rowId = row ? sentOrder[Number(row[1]) - 1] : undefined;
     if (rowId) serverRow.value = { id: rowId, text: message };
   } finally {
@@ -474,14 +499,12 @@ async function send() {
         {{ claim.order.serviceName || 'Bảo hành dịch vụ' }}
       </p>
 
-      <!-- The server refuses the completion until each faulty part has a new part recorded, and that is only done on the app. -->
-      <div v-if="needsApp" role="status" class="rounded-xl border border-warning-200 bg-warning-50 p-3 text-xs text-warning-900 space-y-1" data-testid="warranty-part-app-notice">
-        <p class="font-semibold">Báo hoàn tất lượt này cần làm trên app FixHome</p>
-        <p>
-          Kết luận có linh kiện lỗi chưa được ghi linh kiện mới thay vào: {{ pendingFaultyParts.map((part) => part.name).join(', ') }}.
-          Việc ghi linh kiện thay thế hiện chỉ làm được trên app FixHome, và hệ thống chỉ nhận báo hoàn tất sau bước đó, nên web không gửi được lượt này.
+      <!-- The server refuses the completion until each faulty part has a new part recorded: that step comes first, here. -->
+      <div v-if="needsReplacement" class="space-y-3" data-testid="warranty-part-pending">
+        <p role="status" class="rounded-xl border border-warning-200 bg-warning-50 p-3 text-xs text-warning-900">
+          Hãy ghi linh kiện mới thay cho: {{ pendingFaultyParts.map((part) => part.name).join(', ') }}. Ghi xong mới báo hoàn tất được.
         </p>
-        <p>Hãy mở app FixHome, ghi linh kiện mới thay vào rồi báo hoàn tất ngay trên app.</p>
+        <WarrantyPartReplacement :claim="claim" @changed="emit('changed', $event)" @busy="replacing = $event" />
       </div>
 
       <template v-if="!confirming && (mode === 'accept' || mode === 'reschedule')">
@@ -572,7 +595,6 @@ async function send() {
               :data-testid="`part-check-error-${part.id}`"
             >{{ rowMessage(partKey(part.id))?.text }}</p>
           </div>
-          <p class="text-xs text-ink-500">Nếu lỗi do chính linh kiện, hãy kết luận trên app FixHome để ghi linh kiện thay thế. Web chỉ ghi lỗi công hoặc không bảo hành.</p>
         </section>
         <fieldset class="space-y-1.5" :aria-describedby="noEligibleLine ? 'warranty-no-eligible-line' : undefined">
           <legend class="text-xs font-medium text-ink-700 mb-1">Kết luận đề xuất</legend>
@@ -583,14 +605,14 @@ async function send() {
             :class="[result === value ? 'border-brand-600 bg-brand-50' : '', value === 'covered_workmanship' && noEligibleLine ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer']"
           >
             <input v-model="result" type="radio" name="warranty-result" :value="value" :disabled="value === 'covered_workmanship' && noEligibleLine" />
-            {{ label }}
+            {{ value === 'covered_workmanship' ? coveredLabel : label }}
           </label>
           <p v-if="noEligibleLine" id="warranty-no-eligible-line" class="text-xs text-ink-600" data-testid="warranty-no-eligible-line">
             Đơn gốc không còn hạng mục công nào trong hạn bảo hành vào ngày khách gửi yêu cầu, nên hệ thống không nhận kết luận "được bảo hành". Hãy chọn "Không được bảo hành" với lý do phù hợp, ví dụ "{{ notCoveredReasonLabels.expired }}".
           </p>
         </fieldset>
         <fieldset v-if="useLines && !notCovered" class="space-y-1.5" data-testid="covered-lines">
-          <legend class="text-xs font-medium text-ink-700 mb-1">Hạng mục bảo hành nào bị lỗi?</legend>
+          <legend class="text-xs font-medium text-ink-700 mb-1">{{ pickableParts.length ? 'Công hoặc linh kiện nào bị lỗi?' : 'Hạng mục bảo hành nào bị lỗi?' }}</legend>
           <label
             v-for="line in warrantyLines"
             :key="line.id"
@@ -600,50 +622,62 @@ async function send() {
             <input v-model="coveredIds" type="checkbox" :value="line.id" />
             <span class="min-w-0 flex-1"><span class="mr-1 text-ink-500">Công sửa ·</span>{{ line.name }}</span>
           </label>
+          <template v-if="pickableParts.length">
+            <label
+              v-for="part in pickableParts"
+              :key="part.id"
+              class="flex items-center gap-2 p-2.5 rounded-[var(--radius-sm)] border border-ink-300 text-xs cursor-pointer"
+              :class="faultyIds.includes(part.id) ? 'border-brand-600 bg-brand-50' : ''"
+            >
+              <input v-model="faultyIds" type="checkbox" :value="part.id" :data-testid="`faulty-part-${part.id}`" />
+              <span class="min-w-0 flex-1"><span class="mr-1 text-ink-500">Linh kiện ·</span>{{ part.name }}</span>
+            </label>
+            <p v-if="faultyParts.length" class="text-xs text-ink-600" data-testid="warranty-part-cost">{{ partCostNote }}</p>
+          </template>
         </fieldset>
         <div v-if="lineMode" class="space-y-2" data-testid="finding-lines">
           <div
-            v-for="line in coveredLines"
-            :key="line.id"
+            v-for="row in findingRows"
+            :key="row.key"
             class="rounded-xl border p-3 space-y-2"
-            :class="rowMessage(line.id)?.server ? 'border-danger-300 bg-danger-50/40' : 'border-ink-200'"
-            :data-testid="`finding-line-${line.id}`"
+            :class="rowMessage(row.key)?.server ? 'border-danger-300 bg-danger-50/40' : 'border-ink-200'"
+            :data-testid="`finding-line-${row.key}`"
           >
-            <p class="text-xs font-semibold text-ink-900">{{ line.name }}</p>
+            <p class="text-xs font-semibold text-ink-900"><span v-if="row.kind === 'part'" class="font-normal text-ink-500">Linh kiện · </span>{{ row.name }}</p>
             <div class="space-y-1">
               <div class="flex items-center justify-between">
-                <label :for="`finding-reason-${line.id}`" class="text-xs font-medium text-ink-700">Lý do lỗi<span class="sr-only"> của {{ line.name }}</span> (tối thiểu {{ LINE_MIN_REASON }} ký tự)</label>
-                <span class="text-[11px] font-num" :class="(findingForms[line.id]?.reason.value.trim().length ?? 0) < LINE_MIN_REASON ? 'text-ink-500' : 'text-success-700'">{{ findingForms[line.id]?.reason.value.trim().length ?? 0 }}/{{ LINE_MIN_REASON }}</span>
+                <label :for="`finding-reason-${row.key}`" class="text-xs font-medium text-ink-700">Lý do lỗi<span class="sr-only"> của {{ row.name }}</span> (tối thiểu {{ LINE_MIN_REASON }} ký tự)</label>
+                <span class="text-[11px] font-num" :class="(findingForms[row.key]?.reason.value.trim().length ?? 0) < LINE_MIN_REASON ? 'text-ink-500' : 'text-success-700'">{{ findingForms[row.key]?.reason.value.trim().length ?? 0 }}/{{ LINE_MIN_REASON }}</span>
               </div>
               <textarea
-                v-if="findingForms[line.id]"
-                :id="`finding-reason-${line.id}`"
-                v-model="findingForms[line.id].reason.value"
+                v-if="findingForms[row.key]"
+                :id="`finding-reason-${row.key}`"
+                v-model="findingForms[row.key].reason.value"
                 rows="3"
                 maxlength="2000"
                 placeholder="Vì sao hạng mục này bị lỗi (vị trí, nguyên nhân bạn xác định)"
                 class="w-full p-2.5 bg-white border border-ink-300 rounded-[var(--radius-sm)] text-sm"
-                :aria-invalid="fieldInvalid(line.id, 'reason', !!findingForms[line.id].reason.value.trim())"
-                :aria-describedby="rowMessage(line.id) ? rowMsgId(line.id) : undefined"
+                :aria-invalid="fieldInvalid(row.key, 'reason', !!findingForms[row.key].reason.value.trim())"
+                :aria-describedby="rowMessage(row.key) ? rowMsgId(row.key) : undefined"
               ></textarea>
             </div>
             <WarrantyLinePhotos
-              v-if="findingForms[line.id]"
-              :evidence="findingForms[line.id].evidence"
-              :line-name="line.name"
-              hint="Ảnh bằng chứng (không bắt buộc, tối đa 3 ảnh)"
-              :described-by="rowMessage(line.id) ? rowMsgId(line.id) : undefined"
-              :invalid="fieldInvalid(line.id, 'photo', false)"
+              v-if="findingForms[row.key]"
+              :evidence="findingForms[row.key].evidence"
+              :line-name="row.name"
+              :hint="row.kind === 'part' ? 'Ảnh linh kiện lỗi (bắt buộc, từ 1 đến 3 ảnh)' : 'Ảnh bằng chứng (không bắt buộc, tối đa 3 ảnh)'"
+              :described-by="rowMessage(row.key) ? rowMsgId(row.key) : undefined"
+              :invalid="fieldInvalid(row.key, 'photo', !!findingForms[row.key].reason.value.trim())"
               :disabled="submitting"
             />
             <p
-              v-if="rowMessage(line.id)"
-              :id="rowMsgId(line.id)"
-              :role="rowMessage(line.id)?.server ? 'alert' : undefined"
+              v-if="rowMessage(row.key)"
+              :id="rowMsgId(row.key)"
+              :role="rowMessage(row.key)?.server ? 'alert' : undefined"
               class="text-xs"
-              :class="rowMessage(line.id)?.server ? 'text-danger-700' : 'text-ink-600'"
-              :data-testid="`finding-error-${line.id}`"
-            >{{ rowMessage(line.id)?.text }}</p>
+              :class="rowMessage(row.key)?.server ? 'text-danger-700' : 'text-ink-600'"
+              :data-testid="`finding-error-${row.key}`"
+            >{{ rowMessage(row.key)?.text }}</p>
           </div>
         </div>
         <div v-if="notCovered" class="space-y-1">
@@ -667,10 +701,10 @@ async function send() {
             class="w-full p-2.5 bg-white border border-ink-300 rounded-[var(--radius-sm)] text-sm"
           ></textarea>
         </div>
-        <p class="text-xs text-ink-500">{{ result === 'covered_workmanship' ? 'Lỗi do tay nghề được ghi nhận ngay, bạn sửa lại cho khách mà không cần quản lý dịch vụ duyệt.' : 'Kết luận chỉ là đề xuất. Quản lý dịch vụ sẽ duyệt trước khi thông báo cho khách hàng.' }}</p>
+        <p class="text-xs text-ink-500">{{ faultyParts.length ? 'Yêu cầu còn trong hạn được ghi nhận ngay, bạn sửa và thay linh kiện cho khách mà không cần quản lý dịch vụ duyệt.' : result === 'covered_workmanship' ? 'Lỗi do tay nghề được ghi nhận ngay, bạn sửa lại cho khách mà không cần quản lý dịch vụ duyệt.' : 'Kết luận chỉ là đề xuất. Quản lý dịch vụ sẽ duyệt trước khi thông báo cho khách hàng.' }}</p>
       </template>
 
-      <template v-else-if="!confirming && !needsApp">
+      <template v-else-if="!confirming && !needsReplacement">
         <div v-if="completionLineMode" class="space-y-2" data-testid="completion-lines">
           <div
             v-for="line in doneLines"
@@ -791,7 +825,7 @@ async function send() {
         {{ error || evidence.error.value }}
       </p>
 
-      <p v-if="!confirming && !needsApp && !askingDiscard && submitHint" id="warranty-submit-hint" class="text-xs text-ink-600" data-testid="warranty-submit-hint">
+      <p v-if="!confirming && !needsReplacement && !askingDiscard && submitHint" id="warranty-submit-hint" class="text-xs text-ink-600" data-testid="warranty-submit-hint">
         {{ submitHint }}
       </p>
 
@@ -811,9 +845,9 @@ async function send() {
         <FhButton key="confirm-back" variant="secondary" size="sm" class="flex-1" :disabled="submitting" data-testid="warranty-confirm-back" @click="backFromFooter">Sửa lại</FhButton>
       </div>
       <div v-else key="form-actions" class="flex gap-2 pt-2">
-        <FhButton key="form-close" variant="ghost" size="sm" class="flex-1" :disabled="submitting || uploading" data-testid="warranty-close" @click="closeFromFooter">Đóng</FhButton>
+        <FhButton key="form-close" variant="ghost" size="sm" class="flex-1" :disabled="submitting || uploading || replacing" data-testid="warranty-close" @click="closeFromFooter">Đóng</FhButton>
         <FhButton
-          v-if="!needsApp"
+          v-if="!needsReplacement"
           key="form-submit"
           variant="primary"
           size="sm"
