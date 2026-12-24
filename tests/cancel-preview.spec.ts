@@ -89,16 +89,42 @@ describe('useCancelPreview', () => {
 
   it('locks only on refusals it trusts and reloads on a stale confirm', async () => {
     const blocked = readCancelPreview(rawPreview({ allowed: false, blockedReason: 'MULTIPLE_ACTIVE_ASSIGNMENTS' }))!;
-    const review = readCancelPreview(rawPreview({ allowed: false, blockedReason: 'MANAGER_REVIEW_REQUIRED' }))!;
+    const review = readCancelPreview(rawPreview({ allowed: false, blockedReason: 'MANAGER_REVIEW_REQUIRED', previewToken: 'b'.repeat(64) }))!;
     const fetcher = vi.fn<() => Promise<CancelPreview>>().mockResolvedValueOnce(blocked).mockResolvedValueOnce(review);
     const state = useCancelPreview(fetcher);
     await state.open();
     expect(state.locked.value).toBe(true);
     expect(await state.handleStale({ response: { status: 409, data: { code: 'CANCEL_PREVIEW_STALE' } } })).toBe(true);
     expect(fetcher).toHaveBeenCalledTimes(2);
-    expect(state.stale.value).toBe(true);
+    expect(state.stale.value).toBe('changed');
     expect(state.locked.value).toBe(false);
     expect(await state.handleStale(new Error('other'))).toBe(false);
+  });
+
+  // Review L02-1: the server refuses every confirm carrying a refused preview's token (409 CANCEL_PREVIEW_STALE),
+  // so a refusal the page does not lock must be sent without one, or the dialog loops for ever.
+  it.each(['MANAGER_REVIEW_REQUIRED', 'SOMETHING_NEW'])('gives no token for a refused preview it does not lock (%s)', async (blockedReason) => {
+    const state = useCancelPreview(async () => readCancelPreview(rawPreview({ allowed: false, blockedReason }))!);
+    await state.open();
+    expect(state.state.value).toBe('ready');
+    expect(state.locked.value).toBe(false);
+    expect(state.token.value).toBeUndefined();
+  });
+
+  it('says changed only when the reloaded preview differs, and says so when the reload fails', async () => {
+    const first = readCancelPreview(rawPreview())!;
+    const stale = { response: { status: 409, data: { code: 'CANCEL_PREVIEW_STALE' } } };
+    const fetcher = vi.fn<() => Promise<CancelPreview>>()
+      .mockResolvedValueOnce(first).mockResolvedValueOnce(first)
+      .mockRejectedValueOnce(new Error('offline'));
+    const state = useCancelPreview(fetcher);
+    await state.open();
+    expect(await state.handleStale(stale)).toBe(true);
+    expect(state.stale.value).toBe('unchanged');
+    expect(await state.handleStale(stale)).toBe(true);
+    expect(state.state.value).toBe('failed');
+    expect(state.stale.value).toBe('reload_failed');
+    expect(state.token.value).toBeUndefined();
   });
 });
 
@@ -134,6 +160,14 @@ describe('CancelPreviewSummary', () => {
     }), 'staff');
     expect(staff.find('[data-testid="cancel-preview-boost"]').exists()).toBe(true);
     expect(staff.find('[data-testid="cancel-preview-points"]').exists()).toBe(false);
+  });
+
+  it('keeps the stale notice on screen when the reload failed', () => {
+    const wrapper = mount(CancelPreviewSummary, { props: { preview: null, state: 'failed', stale: 'reload_failed', audience: 'customer' } });
+    expect(wrapper.get('[data-testid="cancel-preview-stale"]').text()).toBe('Thông tin vừa thay đổi, chưa tải lại được. Vui lòng thử lại.');
+    const same = mount(CancelPreviewSummary, { props: { preview: readCancelPreview(rawPreview()), state: 'ready', stale: 'unchanged', audience: 'customer' } });
+    expect(same.get('[data-testid="cancel-preview-stale"]').text()).toBe('Chưa huỷ được. Vui lòng xác nhận lại.');
+    expect(same.text()).not.toContain('vừa thay đổi');
   });
 
   it('shows nothing when the preview failed, a waiting line while loading', () => {

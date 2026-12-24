@@ -639,6 +639,7 @@ describe('Technician Order Receiving & Execution Workspace', () => {
     const single = await cancelFrom();
     const dialog = single.get('[data-testid="cancel-order-dialog"]');
     expect(dialog.get('[data-testid="cancel-preview-points"]').text()).toBe('Trừ 15 điểm uy tín: 90 → 75.');
+    expect(dialog.find('[data-testid="withdraw-points-warning"]').exists()).toBe(false);
     await dialog.get('[data-testid="cancel-order-confirm"]').trigger('click');
     await flushPromises();
     expect(mockPost).toHaveBeenCalledWith('/service-orders/job-test-101/cancel', expect.objectContaining({ previewToken: 'f'.repeat(64) }));
@@ -654,6 +655,39 @@ describe('Technician Order Receiving & Execution Workspace', () => {
     await flushPromises();
     expect(mockPost).toHaveBeenCalledWith('/visit-groups/visit-9/withdraw', { reason: expect.any(String) });
     visit.unmount();
+  });
+
+  it('L02 review: a manager-review refusal keeps the points warning and sends no token', async () => {
+    // Paid order, the technician withdraws before arriving: the server previews allowed=false, MANAGER_REVIEW_REQUIRED,
+    // with no points (a blocked preview). The confirm stays open and the server decides, as before previews.
+    const preview = {
+      scope: 'order', allowed: false, blockedReason: 'MANAGER_REVIEW_REQUIRED', technicianHolds: true, ordersAffected: 1, orders: [],
+      penalty: { penaltyKnown: true, applies: false, subject: null, rule: 'NO_POINTS', configuredPoints: null, pointsBefore: null, delta: null, pointsAfter: null, consequence: null },
+      waivers: [], priorityBoostIfOnBehalf: null, snapshot: null, previewToken: 'e'.repeat(64),
+    };
+    mockGet.mockImplementation(async (path: string) => {
+      if (path === '/service-orders/job-test-101') return { data: { data: activeOrder } };
+      if (path === '/service-orders/job-test-101/cancel-preview') return { data: { data: preview } };
+      if (path === '/service-orders/job-test-101/cash-settlement') return { data: { data: null } };
+      return { data: { data: [] } };
+    });
+    mockPost.mockResolvedValue({ data: { success: true } });
+    const wrapper = mount(TechnicianJobDetailPage, { global: { stubs } });
+    await flushPromises();
+    await openMoreMenu(wrapper);
+    await wrapper.findAll('[role="menuitem"]').find((b) => b.text().includes('Huỷ đơn'))!.trigger('click');
+    await flushPromises();
+    const dialog = wrapper.get('[data-testid="cancel-order-dialog"]');
+    expect(dialog.get('[data-testid="cancel-preview-blocked"]').text()).toBe('Đơn cần quản lý xem xét trước khi huỷ.');
+    expect(dialog.get('[data-testid="withdraw-points-warning"]').text()).toBe('Huỷ đơn sẽ bị trừ điểm uy tín.');
+    const confirm = dialog.get('[data-testid="cancel-order-confirm"]');
+    expect(confirm.attributes('disabled')).toBeUndefined();
+    await confirm.trigger('click');
+    await flushPromises();
+    const body = mockPost.mock.calls.find(([path]) => path === '/service-orders/job-test-101/cancel')?.[1] as Record<string, unknown>;
+    expect(body).toBeDefined();
+    expect(body).not.toHaveProperty('previewToken');
+    wrapper.unmount();
   });
 
   it('shows only the current step until "Xem thêm" lists all five, then folds back', async () => {

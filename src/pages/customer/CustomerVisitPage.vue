@@ -647,7 +647,8 @@ const cancelOpen = ref(false);
 // L02: what cancelling the whole visit would cost, from the server (owner only); a failed preview keeps the old text.
 const visitPreview = useCancelPreview(() => cancelPreviewApi.visit(visitId.value));
 watch(cancelOpen, (open) => { if (open) void visitPreview.open(); else visitPreview.reset(); });
-const visitPreviewShown = computed(() => visitPreview.state.value === 'ready' && !!visitPreview.preview.value);
+// The static points line gives way only to an allowed preview (a refused one carries no points).
+const visitPreviewShown = computed(() => visitPreview.state.value === 'ready' && !!visitPreview.preview.value?.allowed);
 async function confirmCancel() {
   if (busy.value || isDelayUnanswered(delayedOrder.value) || visitPreview.pending.value || visitPreview.locked.value) return;
   busy.value = true;

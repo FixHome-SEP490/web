@@ -1088,7 +1088,8 @@ const completeNoCharge = async () => {
 // L02: what the cancel would cost, from the server; a failed preview keeps the dialog as it was.
 const cancelPreview = useCancelPreview(() => cancelPreviewApi.order(orderId));
 watch(showCancelModal, (open) => { if (open) void cancelPreview.open(); else cancelPreview.reset(); });
-const cancelConsequence = computed(() => (cancelPreview.state.value === 'ready' && cancelPreview.preview.value
+// The points warning gives way only to an allowed preview: a refused one carries no points.
+const cancelConsequence = computed(() => (cancelPreview.state.value === 'ready' && cancelPreview.preview.value?.allowed
   ? 'Huỷ đơn sẽ kết thúc yêu cầu sửa chữa này.'
   : 'Kỹ thuật viên đã nhận đơn này. Huỷ lúc này có thể bị trừ điểm uy tín của bạn.'));
 

@@ -89,6 +89,31 @@ describe('Customer cancel with the server preview (L02)', () => {
     w.unmount();
   });
 
+  it('says the change could not be reloaded when the preview fails after CANCEL_PREVIEW_STALE', async () => {
+    previewOrder.mockResolvedValueOnce(preview('a')).mockRejectedValueOnce(new Error('offline'));
+    cancelOrder.mockRejectedValueOnce({ response: { status: 409, data: { code: 'CANCEL_PREVIEW_STALE' } } });
+    const w = await mountAndOpen();
+    confirmButton().click();
+    await flushPromises();
+    expect(document.body.querySelector('[data-testid="cancel-preview-stale"]')?.textContent?.trim())
+      .toBe('Thông tin vừa thay đổi, chưa tải lại được. Vui lòng thử lại.');
+    expect(dialogText()).toContain('có thể bị trừ điểm uy tín');
+    expect(cancelOrder).toHaveBeenCalledTimes(1);
+    w.unmount();
+  });
+
+  it('keeps the points warning and sends no token for a refusal it does not know', async () => {
+    previewOrder.mockResolvedValue(preview('c', { allowed: false, blockedReason: 'SOMETHING_NEW' }));
+    cancelOrder.mockResolvedValue({});
+    const w = await mountAndOpen();
+    expect(dialogText()).toContain('Hiện chưa huỷ được đơn này.');
+    expect(dialogText()).toContain('có thể bị trừ điểm uy tín');
+    confirmButton().click();
+    await flushPromises();
+    expect(cancelOrder).toHaveBeenCalledWith('o1', 'Khách hàng huỷ đơn', undefined);
+    w.unmount();
+  });
+
   it('keeps the old text and cancels without a token when the preview fails', async () => {
     previewOrder.mockRejectedValue(new Error('offline'));
     cancelOrder.mockResolvedValue({});

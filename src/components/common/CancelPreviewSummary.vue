@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import type { CancelPreview } from '../../api/cancel-preview.api';
-import type { CancelPreviewState } from '../../composables/useCancelPreview';
+import type { CancelPreviewStale, CancelPreviewState } from '../../composables/useCancelPreview';
 
 // L02: what cancelling would do, in the words of the server's rule and consequence. A failed preview shows
 // nothing (the dialog keeps its old text); unknown points never read as 0.
 const props = defineProps<{
   preview: CancelPreview | null;
   state: CancelPreviewState;
-  stale?: boolean;
+  stale?: CancelPreviewStale;
   audience: 'customer' | 'technician' | 'staff';
 }>();
 
@@ -82,9 +82,11 @@ const boostText = computed(() => (props.audience === 'staff' && props.preview?.a
 </script>
 
 <template>
-  <div v-if="state === 'loading' || (state === 'ready' && preview)" class="space-y-2" data-testid="cancel-preview">
+  <div v-if="stale || state === 'loading' || (state === 'ready' && preview)" class="space-y-2" data-testid="cancel-preview">
     <p v-if="stale" class="rounded-lg border border-warning-200 bg-warning-50 px-3 py-2 text-sm text-warning-800" role="alert" data-testid="cancel-preview-stale">
-      Thông tin vừa thay đổi, vui lòng xem lại và xác nhận lần nữa.
+      {{ stale === 'reload_failed' ? 'Thông tin vừa thay đổi, chưa tải lại được. Vui lòng thử lại.'
+        : stale === 'unchanged' ? 'Chưa huỷ được. Vui lòng xác nhận lại.'
+          : 'Thông tin vừa thay đổi, vui lòng xem lại và xác nhận lần nữa.' }}
     </p>
     <p v-if="state === 'loading'" class="text-sm text-ink-500" role="status">Đang kiểm tra hệ quả của việc huỷ...</p>
     <template v-else-if="preview">

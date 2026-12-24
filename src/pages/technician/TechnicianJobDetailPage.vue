@@ -3270,7 +3270,7 @@ const toggleMore = async () => {
           <div class="flex items-start justify-between gap-3">
             <div>
               <h3 id="cancel-order-title" class="text-lg font-bold text-ink-900">Huỷ đơn sửa chữa?</h3>
-              <p v-if="visitGroupId || withdrawPreview.state.value !== 'ready'" class="mt-1 text-sm text-danger-700">Huỷ đơn sẽ bị trừ điểm uy tín.</p>
+              <p v-if="visitGroupId || !withdrawPreview.preview.value?.allowed" class="mt-1 text-sm text-danger-700" data-testid="withdraw-points-warning">Huỷ đơn sẽ bị trừ điểm uy tín.</p>
             </div>
             <button type="button" class="shrink-0 -m-1 p-2 rounded-lg text-ink-400 hover:text-ink-700" aria-label="Đóng" :disabled="withdrawing" @click="showWithdrawModal = false">
               <X :size="18" />

@@ -90,6 +90,17 @@ describe('Customer cancels the whole visit with the server preview (L02)', () =>
     expect(visits.cancel).toHaveBeenLastCalledWith('v1', 'Khách huỷ lượt sửa', 'b'.repeat(64));
   });
 
+  it('keeps the old warning and sends no token for a refusal it does not know', async () => {
+    previewVisit.mockResolvedValue(readCancelPreview({ ...preview('c', 10), allowed: false, blockedReason: 'SOMETHING_NEW' }));
+    visits.cancel.mockResolvedValue(group());
+    const w = await open();
+    expect(w.get('[data-testid="cancel-preview-blocked"]').text()).toBe('Hiện chưa huỷ được đơn này.');
+    expect(w.text()).toContain('theo quy định của FixHome');
+    await w.get('[data-testid="visit-cancel-confirm"]').trigger('click');
+    await flushPromises();
+    expect(visits.cancel).toHaveBeenCalledWith('v1', 'Khách huỷ lượt sửa', undefined);
+  });
+
   it('keeps the old warning and sends no token when the preview fails', async () => {
     previewVisit.mockRejectedValue(new Error('offline'));
     visits.cancel.mockResolvedValue(group());

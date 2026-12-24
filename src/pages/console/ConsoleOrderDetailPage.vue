@@ -41,7 +41,7 @@ import SmPartDeclarationsPanel from '../../components/console/SmPartDeclarations
 import SmFinanceTracePanel from '../../components/console/SmFinanceTracePanel.vue';
 import OrderAssignmentHistoryPanel from '../../components/console/OrderAssignmentHistoryPanel.vue';
 import CancelPreviewSummary from '../../components/common/CancelPreviewSummary.vue';
-import { cancelPreviewApi } from '../../api/cancel-preview.api';
+import { cancelPreviewApi, isCancelPreviewStale } from '../../api/cancel-preview.api';
 import { useCancelPreview } from '../../composables/useCancelPreview';
 import ConsoleMoreMenu from '../../components/console/ConsoleMoreMenu.vue';
 import ConsoleMenuItem from '../../components/console/ConsoleMenuItem.vue';
@@ -506,16 +506,16 @@ async function submitCancel() {
       });
     } catch (reasonError) {
       if (run !== cancelRun) return;
-      // What the preview showed changed: nothing was cancelled; show the new preview and ask again.
-      if (await cancelPreview.handleStale(reasonError)) return;
-      if (run !== cancelRun) return;
       const status = getHttpStatus(reasonError);
       if (status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 409) {
         cancelError.value = userFacingError(reasonError, 'Chưa huỷ được đơn. Vui lòng kiểm tra lại thông tin.');
         return;
       }
+      // What the preview showed changed: nothing was cancelled. A manager's cancel costs nobody points, so this means
+      // the order (status or technician) moved on: close, read the order again and say so, as for any changed order.
+      if (isCancelPreviewStale(reasonError)) refused = ORDER_CHANGED;
       // Same 409, two meanings: the order moved on, or this order may not be cancelled here at all.
-      if (status === 409) {
+      else if (status === 409) {
         const code = (reasonError as { response?: { data?: { code?: unknown } } }).response?.data?.code;
         refused = code === 'ORDER_INVALID_TRANSITION'
           ? 'Không thể huỷ đơn này tại đây. Đơn đang sửa hoặc thuộc lượt nhiều thiết bị cần xử lý ở Yêu cầu hỗ trợ.'

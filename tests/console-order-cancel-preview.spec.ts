@@ -5,7 +5,7 @@ import { useAuthStore } from '../src/stores/auth';
 import { UserRole } from '../src/types/auth.types';
 
 // L02 (preview branch): the Service Manager's cancel shows the server preview, sends its token, and on a
-// stale confirm shows the new preview and asks again. A failed preview keeps the old cancel.
+// stale confirm closes and reads the order again, like any changed order. A failed preview keeps the old cancel.
 const mocks = vi.hoisted(() => ({
   getConsoleOrderContext: vi.fn(),
   cancelOrder: vi.fn(),
@@ -93,20 +93,21 @@ describe('Service Manager cancel with preview (L02)', () => {
     });
   });
 
-  it('re-reads the preview on CANCEL_PREVIEW_STALE, keeps the dialog and asks again', async () => {
-    mocks.previewOrder.mockResolvedValueOnce(preview()).mockResolvedValueOnce(preview({ previewToken: 'c'.repeat(64), priorityBoostIfOnBehalf: false }));
+  it('on CANCEL_PREVIEW_STALE closes, reads the order again and says it changed (no second confirm with an old snapshot)', async () => {
+    mocks.previewOrder.mockResolvedValue(preview());
     mocks.cancelOrder.mockRejectedValueOnce({ response: { status: 409, data: { code: 'CANCEL_PREVIEW_STALE' } } });
     const wrapper = await mountPage();
+    // The technician changed while the dialog was open: the server sees it, the page reads it back.
+    mocks.getConsoleOrderContext.mockResolvedValue({ ...order('accepted'), activeAssignmentId: 'assign-2' });
     await openAndConfirm(wrapper);
-    expect(mocks.previewOrder).toHaveBeenCalledTimes(2);
-    expect(wrapper.find('[data-testid="order-cancel-dialog"]').exists()).toBe(true);
-    expect(wrapper.get('[data-testid="cancel-preview-stale"]').text()).toContain('xác nhận lần nữa');
-    expect(wrapper.find('[data-testid="cancel-preview-boost"]').exists()).toBe(false);
     expect(mocks.cancelOrder).toHaveBeenCalledTimes(1);
+    expect(mocks.getConsoleOrderContext).toHaveBeenCalledTimes(2);
+    expect(wrapper.find('[data-testid="order-cancel-dialog"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="order-cancel-notice"]').text()).toBe('Đơn đã thay đổi, vui lòng kiểm tra lại trước khi huỷ.');
+    // Opening again takes the new technician into the snapshot and a fresh preview.
     mocks.cancelOrder.mockResolvedValue({});
-    await wrapper.get('[data-testid="order-cancel-confirm"]').trigger('click');
-    await flushPromises();
-    expect(mocks.cancelOrder).toHaveBeenLastCalledWith('order-1', 'Khách gọi tổng đài nhờ huỷ đơn', expect.objectContaining({ previewToken: 'c'.repeat(64) }));
+    await openAndConfirm(wrapper);
+    expect(mocks.cancelOrder).toHaveBeenLastCalledWith('order-1', 'Khách gọi tổng đài nhờ huỷ đơn', expect.objectContaining({ expectedAssignmentId: 'assign-2' }));
   });
 
   it('keeps the old cancel, with no token, when the preview fails', async () => {
