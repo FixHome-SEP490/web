@@ -64,7 +64,7 @@ const summaryItems = computed(() => {
     { key: 'available', label: 'Khả dụng', value: known(w.availableBalance), testId: 'tx-wallet-available' },
     { key: 'withdrawable', label: 'Có thể rút', value: known(w.withdrawableBalance), testId: 'tx-wallet-withdrawable' },
     { key: 'minimum', label: 'Ký quỹ tối thiểu', value: known(w.minimumBalance), testId: 'tx-wallet-minimum' },
-    { key: 'pending', label: 'Rút đang chờ duyệt', value: known(w.pendingWithdrawal), testId: 'tx-wallet-pending' },
+    { key: 'pending', label: 'Lệnh rút đang chờ xử lý', value: known(w.pendingWithdrawal), testId: 'tx-wallet-pending' },
     { key: 'processing', label: 'Đang chuyển về ngân hàng', value: known(w.processingWithdrawal), testId: 'tx-wallet-processing' },
     { key: 'reserve', label: 'Khoản bảo đảm đang giữ', value: known(w.securityReserveHeld), testId: 'tx-wallet-reserve' },
   ];
@@ -195,7 +195,7 @@ function txDetails(tx: WalletTransaction) {
               class="min-w-0"
               :data-testid="item.testId"
             >
-              <dt class="truncate text-ink-500">{{ item.label }}</dt>
+              <dt class="leading-snug text-ink-500" data-testid="tx-wallet-label">{{ item.label }}</dt>
               <dd
                 class="mt-0.5 font-semibold"
                 :class="item.value === null ? 'text-ink-500' : 'font-num text-ink-900'"
