@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // Part A: "Rủi ro khi nhận việc" in the customer drawer. Shows the label technicians see, only the reasons that
 // are true now, an override that hides the label for 7/14/30 days and its history. Writes need
-// customer_risk:override; without it the buttons are hidden, and a 403 from the server says so in words.
+// customer_risk:override on a Service Manager account (BE refuses Admin, so Admin never sees the buttons); a 403
+// from the server says so in words.
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import FhConfirmDialog from '../FhConfirmDialog.vue';
 import {
@@ -28,7 +29,7 @@ import {
 const props = defineProps<{ customerId: string }>();
 
 const auth = useAuthStore();
-const canOverride = computed(() => auth.hasPermission('customer_risk:override'));
+const canOverride = computed(() => auth.hasRole('SERVICE_MANAGER') && auth.hasPermission('customer_risk:override'));
 
 type ReadState = 'loading' | 'ready' | 'denied' | 'error';
 const state = ref<ReadState>('loading');
@@ -132,8 +133,14 @@ const dialogConsequence = computed(() =>
 );
 const reasonHintId = 'customer-risk-reason-hint';
 
+// The server expects a uuid.
 function newRequestId(): string {
-  return globalThis.crypto?.randomUUID?.() ?? `risk-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const native = globalThis.crypto?.randomUUID?.();
+  if (native) return native;
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = Math.floor(Math.random() * 16);
+    return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16);
+  });
 }
 
 function openDialog(mode: DialogMode) {
@@ -186,6 +193,8 @@ async function submitDialog() {
       if (historyState.value !== 'idle') void loadHistory();
       return;
     }
+    // A reused id gets a fresh one, so pressing again is a new request.
+    if (failure === 'reused') requestId = newRequestId();
     dialogError.value = customerRiskWriteText(failure);
   } finally {
     saving.value = false;

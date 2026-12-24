@@ -71,6 +71,8 @@ export function customerRiskWriteText(failure: CustomerRiskWriteFailure): string
       return 'Bạn chưa có quyền thay đổi nhãn rủi ro của khách.';
     case 'conflict':
       return 'Nhãn của khách vừa thay đổi. Đã tải lại trạng thái mới, bạn xem lại trước khi làm tiếp.';
+    case 'reused':
+      return 'Yêu cầu này đã được gửi với nội dung khác. Bạn bấm lại để gửi yêu cầu mới.';
     case 'invalid':
       return 'Thông tin chưa hợp lệ. Bạn kiểm tra số ngày và lý do (10–500 ký tự).';
     default:

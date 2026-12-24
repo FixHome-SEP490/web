@@ -15,18 +15,19 @@ vi.mock('../src/api/client', async (importOriginal) => ({
 }));
 
 import { customerRiskApi, customerRiskWriteFailure, mapCustomerRisk, mapCustomerRiskHistory } from '../src/api/customer-risk.api';
-import { customerRiskReasonText } from '../src/utils/customer-risk';
+import { customerRiskHistoryTitle, customerRiskReasonText } from '../src/utils/customer-risk';
 import CustomerRiskSection from '../src/components/console/CustomerRiskSection.vue';
 import SmCustomerDirectoryPage from '../src/pages/console/SmCustomerDirectoryPage.vue';
 
 const scope = () => ({ accessToken: 'token-sm', signal: new AbortController().signal });
 const httpError = (status: number) => Object.assign(new Error(`HTTP ${status}`), { response: { status, data: {} } });
 
-function signIn(permissions: string[]) {
+function signIn(permissions: string[], role: UserRole = UserRole.SERVICE_MANAGER) {
   useAuthStore().setAuth('token-sm', {
-    id: 'sm-a', email: 'sm-a@fixhome.vn', fullName: 'Quản lý', role: UserRole.SERVICE_MANAGER, status: 'active', permissions,
+    id: 'sm-a', email: 'sm-a@fixhome.vn', fullName: 'Quản lý', role, status: 'active', permissions,
   });
 }
+const httpErrorCode = (status: number, code: string) => Object.assign(new Error(`HTTP ${status}`), { response: { status, data: { error: { code } } } });
 
 const riskOn = {
   highRisk: true,
@@ -88,6 +89,18 @@ describe('customer risk API', () => {
     expect(customerRiskWriteFailure(httpError(403))).toBe('forbidden');
     expect(customerRiskWriteFailure(httpError(409))).toBe('conflict');
     expect(customerRiskWriteFailure(httpError(500))).toBe('failed');
+    expect(customerRiskWriteFailure(httpErrorCode(409, 'CUSTOMER_RISK_OVERRIDE_STATE_CHANGED'))).toBe('conflict');
+    expect(customerRiskWriteFailure(httpErrorCode(409, 'CUSTOMER_RISK_REQUEST_REUSED'))).toBe('reused');
+  });
+
+  it('reads the BE history shape: set and revoke, time from at', () => {
+    const rows = mapCustomerRiskHistory({ data: [
+      { action: 'set', at: '2026-12-24T03:00:00Z', byName: 'Quản lý B', reason: 'Khách đã trả đủ phí', until: '2026-12-31T03:00:00Z', days: 7 },
+      { action: 'revoke', at: '2026-12-25T03:00:00Z', byName: 'Quản lý C', reason: 'Khách lại hủy sau khi có thợ', until: null, days: null },
+    ] });
+    expect(rows.map((r) => r.action)).toEqual(['override', 'clear']);
+    expect(rows.map((r) => customerRiskHistoryTitle(r))).toEqual(['Tạm bỏ nhãn 7 ngày', 'Khôi phục nhãn']);
+    expect(rows[1]!.at).toBe('2026-12-25T03:00:00Z');
   });
 
   it('says each reason in words', () => {
@@ -121,6 +134,48 @@ describe('"Rủi ro khi nhận việc" in the customer drawer', () => {
     await flushPromises();
     expect(wrapper.get('[data-testid="customer-risk-none"]').text()).toBe('Không có cảnh báo');
     expect(wrapper.get('[data-testid="customer-risk-badge"]').text()).toBe('Không có nhãn');
+    wrapper.unmount();
+  });
+
+  it('Admin never sees the buttons, even with the permission (BE refuses Admin)', async () => {
+    signIn(['customer_risk:read', 'customer_risk:override'], UserRole.ADMIN);
+    apiClientMock.get.mockResolvedValue({ data: { data: riskOverridden } });
+    const wrapper = mountSection();
+    await flushPromises();
+    expect(wrapper.find('[data-testid="customer-risk-override-line"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="customer-risk-restore-open"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="customer-risk-override-open"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it.each([404, 503])('a %s on read says "Chưa tải được", never "Không có cảnh báo"', async (status) => {
+    signIn(['customer_risk:read']);
+    apiClientMock.get.mockRejectedValue(httpError(status));
+    const wrapper = mountSection();
+    await flushPromises();
+    expect(wrapper.get('[data-testid="customer-risk-error"]').text()).toContain('Chưa tải được');
+    expect(wrapper.find('[data-testid="customer-risk-none"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="customer-risk-badge"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it('409 CUSTOMER_RISK_REQUEST_REUSED stays in the dialog and sends a new requestId next time', async () => {
+    signIn(['customer_risk:read', 'customer_risk:override']);
+    apiClientMock.get.mockResolvedValue({ data: { data: riskOn } });
+    apiClientMock.post.mockRejectedValueOnce(httpErrorCode(409, 'CUSTOMER_RISK_REQUEST_REUSED')).mockResolvedValueOnce({ data: {} });
+    const wrapper = mountSection();
+    await flushPromises();
+    await wrapper.get('[data-testid="customer-risk-override-open"]').trigger('click');
+    await wrapper.get('[data-testid="customer-risk-dialog-reason"]').setValue('Khách đã trả đủ phí kiểm tra qua quầy');
+    const confirm = () => wrapper.findAll('button').find((b) => b.text() === 'Tạm bỏ nhãn')!;
+    await confirm().trigger('click');
+    await flushPromises();
+    expect(wrapper.get('[data-testid="customer-risk-dialog-error"]').text()).toContain('bấm lại');
+    await confirm().trigger('click');
+    await flushPromises();
+    const [first, second] = apiClientMock.post.mock.calls.map((call) => call[1].requestId);
+    expect(first).toMatch(/^[0-9a-f-]{36}$/);
+    expect(second).not.toBe(first);
     wrapper.unmount();
   });
 
@@ -213,7 +268,11 @@ describe('customer look-up', () => {
     apiClientMock.get.mockImplementation((url: string) => {
       if (url.endsWith('/risk')) return Promise.resolve({ data: { data: riskOn } });
       if (url.includes('/customers/')) return Promise.resolve({ data: { data: customerDetail } });
-      return Promise.resolve({ data: { data: [{ ...customerRow, highRisk: true }, { ...customerRow, id: 'c2', code: 'KH-002' }], meta: { total: 2 } } });
+      return Promise.resolve({ data: { data: [
+        { ...customerRow, highRisk: true },
+        { ...customerRow, id: 'c2', code: 'KH-002', highRisk: false },
+        { ...customerRow, id: 'c3', code: 'KH-003', highRisk: null },
+      ], meta: { total: 3 } } });
     });
     const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/console/directory/customers', component: SmCustomerDirectoryPage }] });
     await router.push(path);
@@ -226,6 +285,8 @@ describe('customer look-up', () => {
     const { wrapper } = await mountDirectory('/console/directory/customers', ['user:read_all']);
     expect(wrapper.get('[data-testid="customer-row-c1"]').find('[data-testid="customer-row-high-risk"]').text()).toContain('Rủi ro cao');
     expect(wrapper.get('[data-testid="customer-row-c2"]').find('[data-testid="customer-row-high-risk"]').exists()).toBe(false);
+    // null = the reader lacks customer_risk:read: no chip either.
+    expect(wrapper.get('[data-testid="customer-row-c3"]').find('[data-testid="customer-row-high-risk"]').exists()).toBe(false);
     wrapper.unmount();
   });
 

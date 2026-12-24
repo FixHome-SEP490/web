@@ -3,6 +3,7 @@
 // `highRisk` is the value after any override; reasons are still returned while an override runs.
 // Responses pass through a bounded whitelist: unknown reason codes are dropped, never shown raw.
 import apiClient, { getHttpStatus, staffKycRequestConfig } from './client';
+import { apiErrorCode } from '../utils/api-error-code';
 
 export type CustomerRiskReasonCode =
   | 'INSPECTION_FEE_OVERDUE'
@@ -61,12 +62,14 @@ export interface CustomerRiskReadOptions {
 }
 
 /** How a refused write is said: 403 no permission, 409 the label changed meanwhile, anything else generic. */
-export type CustomerRiskWriteFailure = 'forbidden' | 'conflict' | 'invalid' | 'failed';
+export type CustomerRiskWriteFailure = 'forbidden' | 'conflict' | 'reused' | 'invalid' | 'failed';
 
 export function customerRiskWriteFailure(reason: unknown): CustomerRiskWriteFailure {
   const status = getHttpStatus(reason);
   if (status === 403) return 'forbidden';
-  if (status === 409) return 'conflict';
+  // 409 CUSTOMER_RISK_REQUEST_REUSED: this requestId already went with another body; any other 409
+  // (CUSTOMER_RISK_OVERRIDE_STATE_CHANGED) means the label changed meanwhile.
+  if (status === 409) return apiErrorCode(reason) === 'CUSTOMER_RISK_REQUEST_REUSED' ? 'reused' : 'conflict';
   if (status === 400 || status === 422) return 'invalid';
   return 'failed';
 }
@@ -129,8 +132,9 @@ export function mapCustomerRisk(payload: unknown): CustomerRisk {
 
 function historyAction(value: unknown): CustomerRiskHistoryAction {
   const raw = typeof value === 'string' ? value.trim().toUpperCase() : '';
-  if (raw === 'OVERRIDE' || raw === 'OVERRIDE_SET' || raw === 'OVERRIDDEN') return 'override';
-  if (raw === 'CLEAR' || raw === 'OVERRIDE_CLEARED' || raw === 'RESTORE' || raw === 'RESTORED') return 'clear';
+  // BE (1510c6e) answers 'set' and 'revoke'; the other spellings are kept for safety.
+  if (raw === 'SET' || raw === 'OVERRIDE' || raw === 'OVERRIDE_SET' || raw === 'OVERRIDDEN') return 'override';
+  if (raw === 'REVOKE' || raw === 'REVOKED' || raw === 'CLEAR' || raw === 'OVERRIDE_CLEARED' || raw === 'RESTORE' || raw === 'RESTORED') return 'clear';
   if (raw === 'EXPIRED' || raw === 'OVERRIDE_EXPIRED') return 'expired';
   return 'other';
 }
