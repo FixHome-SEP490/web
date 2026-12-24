@@ -405,6 +405,13 @@ async function sendReturn() {
   returnError.value = '';
   notice.value = null;
   const basis = returnBasis(mine.value);
+  // L06b guard: what the technician sees is what the server must still hold.
+  const shown = mine.value;
+  const guard = {
+    episodeId: shown.currentReceipt?.episodeId || undefined,
+    expectedVersion: shown.returnRequest ? shown.returnRequest.version : undefined,
+    returnRequestId: shown.returnRequest?.id || undefined,
+  };
   try {
     // Compare with a fresh read before sending: a decision made while typing must not be overwritten.
     const fresh = await readMine();
@@ -420,8 +427,7 @@ async function sendReturn() {
     if (!fresh.canRequestReturn) return;
     const fingerprint = JSON.stringify([basis, returnTrimmed.value]);
     if (returnPending?.fingerprint !== fingerprint) returnPending = { fingerprint, requestId: newCooperationRequestId() };
-    // Only reason and requestId: the server rejects any other field today.
-    await api.requestReturn({ reason: returnTrimmed.value, requestId: returnPending.requestId });
+    await api.requestReturn({ reason: returnTrimmed.value, requestId: returnPending.requestId, ...guard });
     returnSent();
     await refreshAfterCommand();
   } catch (error) {

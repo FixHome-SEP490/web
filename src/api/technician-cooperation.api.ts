@@ -477,10 +477,12 @@ export interface ReturnRequestInput {
   reason: string;
   /** UUID v4, one per press; a retry of the same press reuses it. */
   requestId: string;
-  /** Planned on the server, not accepted yet: sent only when set. */
-  expectedVersion?: number;
-  /** Planned on the server, not accepted yet: sent only when set. */
+  /** L06b guard: the exit shown (currentReceipt.episodeId). Left out when unknown, never sent as null. */
   episodeId?: string;
+  /** L06b guard: the version of the return request shown. Left out on a first request. */
+  expectedVersion?: number;
+  /** L06b guard: the id of the return request shown (versions restart at 0 per request). Left out on a first request. */
+  returnRequestId?: string;
 }
 
 const SELF_BASE = '/technicians/me/cooperation';
@@ -676,9 +678,11 @@ export const technicianCooperationSelfApi = {
   /** Ask to come back; answering NEEDS_INFO sends again. The same requestId returns the same request (replayed). */
   async requestReturn(input: ReturnRequestInput): Promise<{ request: ReturnRequestView; replayed: boolean }> {
     const body: Record<string, unknown> = { reason: input.reason.trim(), requestId: input.requestId };
-    // expectedVersion and episodeId are planned on the server; today it rejects unknown fields, so send them only when set.
-    if (input.expectedVersion !== undefined) body.expectedVersion = input.expectedVersion;
-    if (input.episodeId !== undefined) body.episodeId = input.episodeId;
+    // L06b guard (backend 4eeb595/84e9499): a mismatch is refused with 409 COOPERATION_VERSION_CHANGED and nothing is
+    // written. A missing value leaves its key out: the server never gets null.
+    if (typeof input.episodeId === 'string' && input.episodeId) body.episodeId = input.episodeId;
+    if (Number.isInteger(input.expectedVersion) && (input.expectedVersion as number) >= 0) body.expectedVersion = input.expectedVersion;
+    if (typeof input.returnRequestId === 'string' && input.returnRequestId) body.returnRequestId = input.returnRequestId;
     const response = await apiClient.post<unknown>(`${SELF_BASE}/return-requests`, body);
     const request = readReturnView(entity(response.data)) ?? invalid('Backend returned an invalid return request.');
     return { request, replayed: replayedOf(response.data) };

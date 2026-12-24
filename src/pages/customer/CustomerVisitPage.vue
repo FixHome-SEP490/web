@@ -47,6 +47,9 @@ import type { FundedReservation, FundedTerminalReceipt } from '../../api/funded-
 import type { VoucherCheckoutPreview } from '../../api/vouchers.api';
 import { ordersApi, type ServiceOrderItem } from '../../api/orders.api';
 import { useVisitOrderDetails, type VisitOrderDetails as OrderDetails } from '../../composables/useVisitOrderDetails';
+import { useCancelPreview } from '../../composables/useCancelPreview';
+import { cancelPreviewApi } from '../../api/cancel-preview.api';
+import CancelPreviewSummary from '../../components/common/CancelPreviewSummary.vue';
 import { VISIT_DEVICE_LIMIT, visitGroupsApi, type Visit, type VisitCheckout, type VisitDeviceState } from '../../api/visit-groups.api';
 import { cashIntentsApi, type CashIntentCapability } from '../../api/cash-intents.api';
 import { customerWalletApi } from '../../api/customer-wallet.api';
@@ -641,18 +644,25 @@ async function saveReschedule() {
 
 // ── Cancel the whole visit ──
 const cancelOpen = ref(false);
+// L02: what cancelling the whole visit would cost, from the server (owner only); a failed preview keeps the old text.
+const visitPreview = useCancelPreview(() => cancelPreviewApi.visit(visitId.value));
+watch(cancelOpen, (open) => { if (open) void visitPreview.open(); else visitPreview.reset(); });
+// The static points line gives way only to an allowed preview (a refused one carries no points).
+const visitPreviewShown = computed(() => visitPreview.state.value === 'ready' && !!visitPreview.preview.value?.allowed);
 async function confirmCancel() {
-  if (busy.value || isDelayUnanswered(delayedOrder.value)) return;
+  if (busy.value || isDelayUnanswered(delayedOrder.value) || visitPreview.pending.value || visitPreview.locked.value) return;
   busy.value = true;
   const groupId = visitId.value;
   try {
-    await visitGroupsApi.cancel(groupId, 'Khách huỷ lượt sửa');
+    await visitGroupsApi.cancel(groupId, 'Khách huỷ lượt sửa', visitPreview.token.value);
     if (disposed || groupId !== visitId.value) return;
     cancelOpen.value = false;
     toast.success('Đã huỷ lượt sửa.');
     await load();
   } catch (err) {
     if (disposed || groupId !== visitId.value) return;
+    // The preview changed since it was shown: the new one is on screen, confirm again.
+    if (await visitPreview.handleStale(err)) return;
     message.value = { type: 'error', text: userFacingError(err, 'Chưa huỷ được lượt sửa.') };
   } finally {
     busy.value = false;
@@ -1756,21 +1766,28 @@ async function answerCash(agreed: boolean) {
             </div>
             <ul class="list-disc list-inside space-y-1.5 text-xs sm:text-sm pl-1 opacity-90 leading-relaxed">
               <li>Mọi thiết bị trong lượt sửa đều sẽ bị hủy cùng lúc.</li>
-              <li v-if="held">
+              <li v-if="held && !visitPreviewShown">
                 <strong>Trừ điểm uy tín:</strong> Kỹ thuật viên đã nhận lịch cho lượt này. Việc hủy từ phía bạn sẽ bị trừ điểm uy tín tài khoản theo quy định của FixHome.
               </li>
-              <li v-else>
+              <li v-else-if="!held">
                 Hệ thống sẽ dừng tìm kiếm kỹ thuật viên cho cả {{ visit?.items.length }} thiết bị trong lượt.
               </li>
               <li>Dữ liệu lượt sửa không bị xóa cứng, bạn có thể xem lại trong lịch sử đơn.</li>
             </ul>
           </div>
 
+          <CancelPreviewSummary
+            :preview="visitPreview.preview.value"
+            :state="visitPreview.state.value"
+            :stale="visitPreview.stale.value"
+            audience="customer"
+          />
+
           <div class="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-3 pt-2">
             <FhButton variant="secondary" size="md" :disabled="busy" @click="cancelOpen = false">
               Giữ lượt sửa
             </FhButton>
-            <FhButton variant="danger" size="md" :loading="busy" data-testid="visit-cancel-confirm" @click="confirmCancel">
+            <FhButton variant="danger" size="md" :loading="busy" :disabled="busy || visitPreview.pending.value || visitPreview.locked.value" data-testid="visit-cancel-confirm" @click="confirmCancel">
               <Trash2 v-if="!busy" :size="17" class="mr-1.5" aria-hidden="true" />
               Xác nhận hủy
             </FhButton>

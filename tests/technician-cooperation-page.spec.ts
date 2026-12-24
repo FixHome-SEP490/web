@@ -436,7 +436,7 @@ describe('asking to come back', () => {
     expect(byTest(wrapper, 'cooperation-return-closed').exists()).toBe(true);
   });
 
-  it('NEEDS_INFO fills in the old reason under "Cập nhật lý do (gửi lại toàn bộ nội dung)" and sends only reason and requestId', async () => {
+  it('NEEDS_INFO fills in the old reason under "Cập nhật lý do (gửi lại toàn bộ nội dung)" and sends the L06b guard of what is shown', async () => {
     const mine = exited({ returnRequest: request(), hasOpenReturnRequest: true });
     api.getMine.mockResolvedValueOnce(mine).mockResolvedValueOnce(mine)
       .mockResolvedValue(exited({ returnRequest: request({ status: 'REQUESTED', version: 2 }), canRequestReturn: false }));
@@ -448,9 +448,9 @@ describe('asking to come back', () => {
     expect((box.element as HTMLTextAreaElement).value).toBe('Tôi muốn quay lại làm việc từ tháng sau.');
     await box.setValue('  Tôi muốn quay lại. Rảnh thứ 2 đến thứ 6.  ');
     await click(wrapper, 'cooperation-return-send');
-    expect(api.requestReturn).toHaveBeenCalledWith({ reason: 'Tôi muốn quay lại. Rảnh thứ 2 đến thứ 6.', requestId: 'req-1' });
-    // Never episodeId, expectedVersion or returnRequestId: the server rejects unknown fields today.
-    expect(Object.keys(api.requestReturn.mock.calls[0][0])).toEqual(['reason', 'requestId']);
+    // L06b guard: the exit, the request and its version that were on screen.
+    expect(api.requestReturn).toHaveBeenCalledWith({ reason: 'Tôi muốn quay lại. Rảnh thứ 2 đến thứ 6.', requestId: 'req-1',
+      episodeId: EP, expectedVersion: 1, returnRequestId: RR });
     expect(byTest(wrapper, 'cooperation-return-waiting').exists()).toBe(true);
     expect(byTest(wrapper, 'cooperation-notice').text()).toContain('Đã gửi yêu cầu quay lại.');
   });
@@ -505,6 +505,10 @@ describe('asking to come back', () => {
     expect(api.requestReturn).toHaveBeenCalledTimes(2);
     await click(wrapper, 'cooperation-return-resend');
     const [first, second, third] = api.requestReturn.mock.calls.map((call) => call[0].requestId);
+    // A first request: the guard carries only the exit, no request id or version.
+    expect(api.requestReturn.mock.calls[0][0]).toMatchObject({ episodeId: EP });
+    expect(api.requestReturn.mock.calls[0][0].expectedVersion).toBeUndefined();
+    expect(api.requestReturn.mock.calls[0][0].returnRequestId).toBeUndefined();
     expect(second).not.toBe(first);
     expect(third).toBe(second);
   });

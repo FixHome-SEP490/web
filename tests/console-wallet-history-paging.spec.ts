@@ -65,6 +65,23 @@ describe('L08-1 · SM wallet history paging', () => {
     expect(w.get('[data-testid="tx-total"]').text()).toContain('57');
   });
 
+  it('a failed first read offers "Thử lại", which reads page 1 again (coordinator 24/12)', async () => {
+    walletApi.getWalletTransactions
+      .mockRejectedValueOnce(new Error('network'))
+      .mockResolvedValueOnce({ data: pageOf('p1', 3), meta: { page: 1, limit: 20, total: 3, totalPages: 1 } });
+    const w = mount(ConsoleWalletsPage, { global: { stubs } });
+    await flushPromises();
+    await openHistory(w);
+    const error = w.get('[role="dialog"] [data-testid="console-load-error"]');
+    expect(error.attributes('role')).toBe('alert');
+    await error.findAll('button').find((b) => b.text() === 'Thử lại')!.trigger('click');
+    await flushPromises();
+    expect(walletApi.getWalletTransactions).toHaveBeenCalledTimes(2);
+    expect(walletApi.getWalletTransactions).toHaveBeenLastCalledWith('t-1', { page: 1, limit: 20 });
+    expect(w.find('[role="dialog"] [data-testid="console-load-error"]').exists()).toBe(false);
+    expect(rows(w)).toHaveLength(3);
+  });
+
   it('keeps the pager still while a page loads and drops a late page after reopening', async () => {
     const pending: Array<{ page: number; resolve: (value: unknown) => void }> = [];
     walletApi.getWalletTransactions.mockImplementation((_id: string, q: { page: number }) =>

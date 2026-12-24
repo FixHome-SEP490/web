@@ -242,13 +242,19 @@ describe('technicianCooperationSelfApi.requestReturn', () => {
       publicNote: null, createdAt: '2026-12-22T01:00:00.000Z', decidedAt: null, version: 2 } });
   });
 
-  it('adds expectedVersion and episodeId only when the caller sets them', async () => {
+  it('adds the L06b guard (episodeId, expectedVersion, returnRequestId) only when set, never as null', async () => {
     apiClientMock.post.mockResolvedValue(envelope(returnRequest({ status: 'REQUESTED' }), { replayed: true }));
-    await api.requestReturn({ reason: 'Tôi muốn quay lại làm việc.', requestId: REQ, expectedVersion: undefined, episodeId: undefined });
+    await api.requestReturn({ reason: 'Tôi muốn quay lại làm việc.', requestId: REQ, expectedVersion: undefined, episodeId: undefined, returnRequestId: undefined });
     expect(Object.keys(apiClientMock.post.mock.calls[0][1])).toEqual(['reason', 'requestId']);
-    const replay = await api.requestReturn({ reason: 'Tôi muốn quay lại làm việc.', requestId: REQ, expectedVersion: 0, episodeId: EP });
-    expect(apiClientMock.post.mock.calls[1][1]).toEqual({ reason: 'Tôi muốn quay lại làm việc.', requestId: REQ, expectedVersion: 0, episodeId: EP });
+    // A first request: only the exit is known.
+    await api.requestReturn({ reason: 'Tôi muốn quay lại làm việc.', requestId: REQ, episodeId: EP });
+    expect(apiClientMock.post.mock.calls[1][1]).toEqual({ reason: 'Tôi muốn quay lại làm việc.', requestId: REQ, episodeId: EP });
+    const replay = await api.requestReturn({ reason: 'Tôi muốn quay lại làm việc.', requestId: REQ, expectedVersion: 0, episodeId: EP, returnRequestId: RR });
+    expect(apiClientMock.post.mock.calls[2][1]).toEqual({ reason: 'Tôi muốn quay lại làm việc.', requestId: REQ, episodeId: EP, expectedVersion: 0, returnRequestId: RR });
     expect(replay.replayed).toBe(true);
+    // Bad values are left out, not sent.
+    await api.requestReturn({ reason: 'Tôi muốn quay lại làm việc.', requestId: REQ, expectedVersion: -1, episodeId: '', returnRequestId: '' });
+    expect(Object.keys(apiClientMock.post.mock.calls[3][1])).toEqual(['reason', 'requestId']);
   });
 
   it('throws on a request the server sent without a known status', async () => {
