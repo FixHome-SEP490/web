@@ -22,7 +22,7 @@ export function useVisitOrderDetails(visitId: () => string, refresh: () => Promi
   const deciding = ref(false);
   const feedback = ref<{ orderId: string; error: boolean; text: string } | null>(null);
   /** A device's quotation refusal waiting for the customer's answer in the dialog. */
-  const rejectPrompt = ref<{ orderId: string; amountVnd: number | null; acknowledged: boolean } | null>(null);
+  const rejectPrompt = ref<{ orderId: string; amountVnd: number | null; acknowledged: boolean; reason?: string } | null>(null);
   let revision = 0;
 
   function invalidate() {
@@ -88,7 +88,7 @@ export function useVisitOrderDetails(visitId: () => string, refresh: () => Promi
       // As on mobile: the fee this device's booking agreed to is read first, so the acknowledgement shows at once.
       // A failed read leaves it to the server's 422, as before.
       const amount = await agreedFeeOfBooking(bundle.order.bookingId);
-      if (amount && rejectPrompt.value === prompt && !deciding.value) rejectPrompt.value = { orderId, amountVnd: amount, acknowledged: false };
+      if (amount && rejectPrompt.value === prompt && !deciding.value) rejectPrompt.value = { ...prompt, amountVnd: amount, acknowledged: false };
       return;
     }
     await send(orderId, action, cost ?? null);
@@ -103,7 +103,7 @@ export function useVisitOrderDetails(visitId: () => string, refresh: () => Promi
       rejectPrompt.value = null;
       return;
     }
-    await send(prompt.orderId, 'REJECT', null, prompt.amountVnd ? prompt.acknowledged : false);
+    await send(prompt.orderId, 'REJECT', null, prompt.amountVnd ? prompt.acknowledged : false, prompt.reason?.trim());
   }
 
   function cancelReject() {
@@ -119,7 +119,7 @@ export function useVisitOrderDetails(visitId: () => string, refresh: () => Promi
     }
   }
 
-  async function send(orderId: string, action: 'APPROVE' | 'REJECT', cost: AdditionalCostRecord | null, inspectionFeeAcknowledged = false) {
+  async function send(orderId: string, action: 'APPROVE' | 'REJECT', cost: AdditionalCostRecord | null, inspectionFeeAcknowledged = false, reason = '') {
     const bundle = details.value[orderId]!;
     deciding.value = true;
     const groupId = visitId();
@@ -128,7 +128,7 @@ export function useVisitOrderDetails(visitId: () => string, refresh: () => Promi
       if (cost) await ordersApi.decideAdditionalCost(cost.id, action);
       else if (action === 'APPROVE') await ordersApi.approveQuotation(bundle.order.quotation!.id);
       else await ordersApi.rejectQuotation(bundle.order.quotation!.id, 'Khách từ chối báo giá',
-        inspectionFeeAcknowledged ? { inspectionFeeAcknowledged: true } : {});
+        { ...(inspectionFeeAcknowledged ? { inspectionFeeAcknowledged: true } : {}), ...(reason ? { reason } : {}) });
       if (!cost && action === 'REJECT') rejectPrompt.value = null;
       fresh.value = false;
       if (groupId === visitId()) feedback.value = { orderId, error: false, text: action === 'APPROVE' ? 'Đã duyệt báo giá của máy này.' : 'Đã từ chối báo giá của máy này.' };
@@ -141,7 +141,7 @@ export function useVisitOrderDetails(visitId: () => string, refresh: () => Promi
         : null;
       if (ackAmount && groupId === visitId()) {
         // The booking agreed to the inspection fee: the dialog stays open with the acknowledgement.
-        rejectPrompt.value = { orderId, amountVnd: ackAmount, acknowledged: false };
+        rejectPrompt.value = { orderId, amountVnd: ackAmount, acknowledged: false, ...(reason ? { reason } : {}) };
       } else {
         if (!cost && action === 'REJECT') rejectPrompt.value = null;
         if (groupId === visitId()) feedback.value = { orderId, error: true, text: userFacingError(error, 'Chưa gửi được lựa chọn. Vui lòng kiểm tra lại rồi thử lại.') };

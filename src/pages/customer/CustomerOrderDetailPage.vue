@@ -45,7 +45,13 @@ import type { VoucherCheckoutPreview } from '../../api/vouchers.api';
 import { userFacingError } from '../../utils/user-facing-error';
 import { pendingPaymentCashNotice } from '../../utils/pending-payment-cash-notice';
 import { recoverVoucherHold } from '../../utils/voucher-hold-recovery';
-import { canDecideOfficialQuotation } from '../../utils/quotation-decision';
+import { canDecideOfficialQuotation, canReportQuotation, isQuotationUnderReview, rejectGuaranteeText } from '../../utils/quotation-decision';
+import { invoiceGuaranteeLines } from '../../utils/guarantee';
+import { apiErrorCode } from '../../utils/api-error-code';
+import GuaranteeStatusCard from '../../components/customer/GuaranteeStatusCard.vue';
+import GuaranteeInvoiceLines from '../../components/customer/GuaranteeInvoiceLines.vue';
+import QuoteDisputeNotice from '../../components/common/QuoteDisputeNotice.vue';
+import QuoteReportDialog from '../../components/common/QuoteReportDialog.vue';
 import { extraCostPriceLabel, extraCostScopeText, legacyPartSourceLabel } from '../../utils/extra-cost-label';
 import { reviewsApi, type Review } from '../../api/reviews.api';
 import { useChatStore } from '../../stores/chat.store';
@@ -290,14 +296,18 @@ const filteredEvidences = computed(() => {
 /** An unpaid or paid INSPECTION invoice of a cancelled order (quote refused); its own card, never the repair bill. */
 const inspectionInvoice = computed(() => cancelledInspectionInvoice(order.value?.status, invoice.value));
 const billing = computed(() => orderBilling(order.value, inspectionInvoice.value ? null : invoice.value, additionalCosts.value));
+/** The guarantee's part of the bill and what is left, from the server. */
+const invoiceGuarantee = computed(() => (inspectionInvoice.value ? null : invoiceGuaranteeLines(invoice.value)));
 /** What the payment dialog collects: the server total of the inspection invoice, else the repair bill. */
-const payableTotal = computed(() => inspectionInvoice.value ? inspectionInvoice.value.grandTotal : billing.value.total);
+const payableTotal = computed(() => inspectionInvoice.value ? inspectionInvoice.value.grandTotal : invoiceGuarantee.value?.due ?? billing.value.total);
+/** The guarantee paid the whole bill: there is nothing for the customer to do. */
+const guaranteeCoversAll = computed(() => invoiceGuarantee.value?.due === 0);
 const laborItems = computed(() => billing.value.items.filter(item => item.type.toUpperCase() === 'LABOR'));
 const partsItems = computed(() => billing.value.items.filter(item => item.type.toUpperCase() !== 'LABOR'));
 const shownLaborTotal = computed(() => billing.value.labor);
 const shownPartsTotal = computed(() => billing.value.parts);
 const oldFinanceReview = computed(() => workStopped.value || !!order.value?.failedWorkFinance);
-const paymentOptions = computed(() => paymentChannels(payableTotal.value, voucherReconciliationRequired.value || oldFinanceReview.value || (!inspectionInvoice.value && billing.value.mismatch) || !financialReadReady.value || !invoice.value?.id || isPaid.value || !!inspectionInvoice.value?.paid));
+const paymentOptions = computed(() => paymentChannels(payableTotal.value, voucherReconciliationRequired.value || oldFinanceReview.value || (!inspectionInvoice.value && billing.value.mismatch) || !financialReadReady.value || !invoice.value?.id || isPaid.value || guaranteeCoversAll.value || !!inspectionInvoice.value?.paid));
 /** The fee invoice failed to load for an order closed by a refused quote: say so instead of showing nothing. */
 const inspectionInvoiceUnknown = computed(() => order.value?.status === 'CANCELLED' && !financialReadReady.value
   && String(order.value?.quotation?.status ?? '').toLowerCase() === 'rejected');
@@ -310,6 +320,7 @@ const closeLightbox = () => {
   lightboxEvidence.value = null;
 };
 
+const quoteUnderReview = computed(() => isQuotationUnderReview(order.value?.quotation) && String(order.value?.quotation?.status).toLowerCase() === 'sent');
 const canDecideQuotation = computed(() => !oldFinanceReview.value && canDecideOfficialQuotation(order.value));
 
 // Additional Cost (Chi phí phát sinh)
@@ -691,12 +702,22 @@ async function checkQuotationApproval() {
 const rejectQuoteOpen = ref(false);
 const rejectInspectionAmount = ref<number | null>(null);
 const rejectInspectionAck = ref(false);
+const rejectReason = ref('');
+const quoteReportOpen = ref(false);
+/** The case is recorded: the order is read again, which blocks the decision buttons. */
+async function onQuoteReported() {
+  quoteReportOpen.value = false;
+  toast.success('Đã gửi yêu cầu xem xét báo giá.');
+  await loadOrder(true);
+}
 const rejectQuoteConsequence = computed(() => 'Đơn sẽ được hủy, thiết bị không được sửa.'
+  + rejectGuaranteeText(order.value?.guarantee, order.value?.quotation)
   + (rejectInspectionAmount.value ? ` Phí kiểm tra ${formatCurrencyVND(rejectInspectionAmount.value)} sẽ được thanh toán qua hóa đơn FixHome.` : ''));
 
 const handleRejectQuotation = () => {
   if (actionLoading.value || quotationCheckId.value) return;
   rejectInspectionAck.value = false;
+  rejectReason.value = '';
   // The fee this booking agreed to, when the booking payload carries its frozen terms.
   const terms = (bookingDetails.value as { inspectionFeeTerms?: { enabled?: unknown; amountVnd?: unknown } } | null)?.inspectionFeeTerms;
   // No terms on this booking: no acknowledgement unless the server asks for it (422).
@@ -720,7 +741,8 @@ const confirmRejectQuotation = async () => {
     if (!canDecideQuotation.value) throw new Error('Báo giá không còn chờ duyệt. Hãy tải lại đơn hàng.');
     if (!order.value?.quotation?.id) throw new Error('Không có báo giá để từ chối.');
     await ordersApi.rejectQuotation(order.value.quotation.id, 'Khách từ chối báo giá',
-      rejectInspectionAmount.value ? { inspectionFeeAcknowledged: rejectInspectionAck.value } : {});
+      { ...(rejectInspectionAmount.value ? { inspectionFeeAcknowledged: rejectInspectionAck.value } : {}),
+        ...(rejectReason.value.trim() ? { reason: rejectReason.value.trim() } : {}) });
     rejectQuoteOpen.value = false;
     await loadOrder();
     toast.success('Đã từ chối báo giá của kỹ thuật viên.');
@@ -733,6 +755,7 @@ const confirmRejectQuotation = async () => {
       return;
     }
     rejectQuoteOpen.value = false;
+    if (apiErrorCode(err) === 'QUOTATION_UNDER_REVIEW') void loadOrder(true);
     actionMessage.value = { type: 'error', text: userFacingError(err, 'Chưa từ chối được báo giá. Vui lòng thử lại.') };
   } finally {
     actionLoading.value = false;
@@ -1587,6 +1610,8 @@ const parsedReview = computed(() => {
         </OrderComplaintPanel>
       </div>
 
+      <GuaranteeStatusCard v-if="order.guarantee" :guarantee="order.guarantee" class="order-1 lg:col-start-1" />
+
       <!-- 2. What needs the customer now -->
       <!-- Step 2: customer inspects after-repair evidence and confirms acceptance before payment. -->
       <section
@@ -1629,15 +1654,15 @@ const parsedReview = computed(() => {
             <span>Kỹ thuật viên đã hoàn thành, mời bạn thanh toán</span>
           </h2>
           <p class="text-sm text-ink-600 text-pretty">
-            {{ billing.mismatch ? 'Thông tin hóa đơn cần được FixHome đối chiếu trước khi thanh toán.' : billing.total === 0 ? 'Hóa đơn không phát sinh phí. Vui lòng xác nhận hoàn tất.' : billing.total !== null && billing.total < 5000 ? 'Trả bằng ví hoặc tiền mặt cho kỹ thuật viên.' : 'Trả qua ví, VNPay hoặc tiền mặt cho kỹ thuật viên.' }}
+            {{ billing.mismatch ? 'Thông tin hóa đơn cần được FixHome đối chiếu trước khi thanh toán.' : guaranteeCoversAll ? 'Khoản đảm bảo đã đủ trả hóa đơn, bạn không cần trả thêm.' : billing.total === 0 ? 'Hóa đơn không phát sinh phí. Vui lòng xác nhận hoàn tất.' : billing.total !== null && billing.total < 5000 ? 'Trả bằng ví hoặc tiền mặt cho kỹ thuật viên.' : 'Trả qua ví, VNPay hoặc tiền mặt cho kỹ thuật viên.' }}
           </p>
         </div>
         <div class="flex items-center gap-4 shrink-0">
-          <span class="whitespace-nowrap"><FhMoney v-if="(billing.total) !== null" :amount="billing.total" emphasis /><span v-else>Chưa xác định</span></span>
+          <span class="whitespace-nowrap"><FhMoney v-if="payableTotal !== null" :amount="payableTotal" emphasis /><span v-else>Chưa xác định</span></span>
           <FhButton v-if="visitGroupId" variant="primary" size="md" data-testid="pay-with-visit" @click="router.push(`/app/visits/${visitGroupId}`)">
             Thanh toán cả lượt
           </FhButton>
-          <FhButton v-else-if="invoice?.id" variant="primary" size="md" :disabled="voucherContextChanged || actionLoading || (!voucherAttemptPending && paymentBlocked)" @click="handlePay">
+          <FhButton v-else-if="invoice?.id && !guaranteeCoversAll" variant="primary" size="md" :disabled="voucherContextChanged || actionLoading || (!voucherAttemptPending && paymentBlocked)" @click="handlePay">
             Thanh toán ngay
           </FhButton>
         </div>
@@ -2001,7 +2026,7 @@ const parsedReview = computed(() => {
             />
           </div>
           <div class="relative z-10 flex flex-wrap items-center gap-2 min-w-0">
-            <h2 class="text-base sm:text-lg font-semibold text-ink-900">{{ oldFinanceReview ? 'Báo giá cũ chỉ để xem lịch sử' : canDecideQuotation ? 'Báo giá chờ bạn duyệt' : billing.final ? 'Hóa đơn cuối cùng' : 'Tạm tính theo báo giá đã duyệt' }}</h2>
+            <h2 class="text-base sm:text-lg font-semibold text-ink-900">{{ oldFinanceReview ? 'Báo giá cũ chỉ để xem lịch sử' : canDecideQuotation ? 'Báo giá chờ bạn duyệt' : quoteUnderReview ? 'Báo giá đang được xem xét' : billing.final ? 'Hóa đơn cuối cùng' : 'Tạm tính theo báo giá đã duyệt' }}</h2>
             <span
               v-if="!oldFinanceReview && order.status !== 'CANCELLED' && !notQuotedYet"
               class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold whitespace-nowrap"
@@ -2140,11 +2165,15 @@ const parsedReview = computed(() => {
                     <span class="whitespace-nowrap"><FhMoney :amount="invoiceVoucher.due" emphasis /></span>
                   </div>
                 </template>
+                <GuaranteeInvoiceLines v-if="invoiceGuarantee" :invoice="invoice" :paid="isPaid" />
               </template>
             </div>
           </div>
         </div>
 
+        <div v-if="order.quotation?.dispute" class="border-t border-ink-100 p-4 sm:p-5">
+          <QuoteDisputeNotice :dispute="order.quotation.dispute" />
+        </div>
         <!-- Actions & feedback exposed outside accordion so quotation decision is always visible -->
         <div
           v-if="canDecideQuotation || quotationFeedback || quotationPending || quotationCheckId"
@@ -2155,7 +2184,10 @@ const parsedReview = computed(() => {
               <p class="text-sm font-semibold text-brand-900">Xác nhận báo giá dịch vụ</p>
               <p class="text-xs text-brand-700">Vui lòng kiểm tra chi tiết các khoản phí trước khi xác nhận.</p>
             </div>
-            <div class="flex items-center gap-2 shrink-0 self-end sm:self-auto">
+            <div class="flex flex-wrap items-center justify-end gap-2 self-end sm:self-auto">
+              <FhButton v-if="canReportQuotation(order.quotation)" variant="ghost" size="md" :disabled="actionLoading || !!quotationCheckId" data-testid="quotation-report" @click="quoteReportOpen = true">
+                Báo giá không hợp lý
+              </FhButton>
               <FhButton variant="secondary" size="md" :disabled="actionLoading || !!quotationCheckId" @click="handleRejectQuotation">
                 Từ chối báo giá
               </FhButton>
@@ -2272,7 +2304,19 @@ const parsedReview = computed(() => {
         <input v-model="rejectInspectionAck" type="checkbox" :disabled="actionLoading" class="mt-1 h-4 w-4 shrink-0 accent-brand-600 focus-visible:ring-2 focus-visible:ring-brand-600" data-testid="reject-inspection-ack" />
         <span class="text-ink-800">Tôi đồng ý thanh toán phí kiểm tra</span>
       </label>
+      <label v-if="order?.quotation?.dispute !== undefined" class="block space-y-1.5 text-sm">
+        <span class="font-medium text-ink-700">Lý do (không bắt buộc)</span>
+        <textarea v-model="rejectReason" rows="2" maxlength="300" :disabled="actionLoading" class="w-full rounded-xl border border-ink-300 p-3 text-sm focus:border-brand-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500" data-testid="quote-reject-reason" />
+      </label>
     </FhConfirmDialog>
+    <QuoteReportDialog
+      v-if="order?.quotation?.id"
+      :open="quoteReportOpen"
+      :quotation-id="order.quotation.id"
+      :items="order.quotation.items"
+      @close="quoteReportOpen = false"
+      @reported="onQuoteReported"
+    />
 
     <!-- Confirm Cancel Modal -->
     <FhConfirmDialog

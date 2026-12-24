@@ -84,6 +84,14 @@ const inspectionFeeText = computed(() => {
     ? `Hủy lịch không mất phí kiểm tra. Phí ${formatCurrencyVND(fee.agreedAmountVnd)} chỉ áp dụng khi bạn từ chối báo giá sau khi kỹ thuật viên đã kiểm tra.`
     : '';
 });
+const guaranteeText = computed(() => {
+  const g = props.audience !== 'technician' && props.preview?.allowed ? props.preview.guarantee : undefined;
+  if (!g) return '';
+  const amount = formatCurrencyVND(g.amountVnd);
+  return g.outcome === 'RELEASE'
+    ? `Khoản đảm bảo ${amount} được trả đủ về ví${props.audience === 'staff' ? ' khách' : ''}.`
+    : `Khoản đảm bảo ${amount} được chuyển Quản lý dịch vụ xem xét, chưa tự động bị thu.`;
+});
 const boostText = computed(() => (props.audience === 'staff' && props.preview?.allowed && props.preview.priorityBoostIfOnBehalf === true
   ? 'Thợ đã check-in: nếu huỷ theo yêu cầu của khách, thợ được xét Priority Boost.'
   : ''));
@@ -114,6 +122,7 @@ const boostText = computed(() => (props.audience === 'staff' && props.preview?.a
         </template>
         <p v-if="waiverText" class="text-xs text-ink-600" data-testid="cancel-preview-waiver">{{ waiverText }}</p>
         <p v-if="boostText" class="text-xs text-ink-600" data-testid="cancel-preview-boost">{{ boostText }}</p>
+        <p v-if="guaranteeText" class="text-ink-700" data-testid="cancel-preview-guarantee">{{ guaranteeText }}</p>
         <p v-if="inspectionFeeText" class="text-xs text-ink-600" data-testid="cancel-preview-inspection-fee">{{ inspectionFeeText }}</p>
       </div>
     </template>

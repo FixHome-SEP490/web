@@ -1154,6 +1154,19 @@ describe('customer visit page', () => {
     expect(visitApi.confirmCash).toHaveBeenCalledWith('v1', true, undefined);
   });
 
+  it('takes the visit guarantee off what is left to pay, as the server says', async () => {
+    visitApi.get.mockResolvedValue({ ...visit, guarantee: { id: 'g1', status: 'APPLIED', amountVnd: 50000, appliedVnd: 50000, releasedVnd: 0, retainedVnd: 0 } });
+    visitApi.checkout.mockResolvedValue(checkout({ guaranteeAppliedVnd: 50000, amountDueVnd: 200000 }));
+    let w = await mountPage();
+    expect(w.get('[data-testid="guarantee-card"]').text()).toContain('vào hóa đơn');
+    expect(w.get('[data-testid="guarantee-invoice-due"]').text()).toBe('200000');
+    w.unmount();
+    visitApi.checkout.mockResolvedValue(checkout({ total: 50000, guaranteeAppliedVnd: 50000, amountDueVnd: 0 }));
+    w = await mountPage();
+    expect(w.find('[data-testid="visit-zero-due"]').exists()).toBe(true);
+    w.unmount();
+  });
+
   it('shows zero due separately from paid and offers no payment action', async () => {
     visitApi.checkout.mockResolvedValue(checkout({ total: 0, ready: true, paid: false }));
     const w = await mountPage();

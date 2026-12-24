@@ -49,6 +49,10 @@ import { ordersApi, type ServiceOrderItem } from '../../api/orders.api';
 import { useVisitOrderDetails, type VisitOrderDetails as OrderDetails } from '../../composables/useVisitOrderDetails';
 import { useCancelPreview } from '../../composables/useCancelPreview';
 import { cancelPreviewApi } from '../../api/cancel-preview.api';
+import GuaranteeStatusCard from '../../components/customer/GuaranteeStatusCard.vue';
+import GuaranteeInvoiceLines from '../../components/customer/GuaranteeInvoiceLines.vue';
+import { invoiceGuaranteeLines } from '../../utils/guarantee';
+import { rejectGuaranteeText } from '../../utils/quotation-decision';
 import CancelPreviewSummary from '../../components/common/CancelPreviewSummary.vue';
 import { VISIT_DEVICE_LIMIT, visitGroupsApi, type Visit, type VisitCheckout, type VisitDeviceState } from '../../api/visit-groups.api';
 import { cashIntentsApi, type CashIntentCapability } from '../../api/cash-intents.api';
@@ -92,6 +96,7 @@ const hasCompletedInitialRead = ref(false);
 const child = useVisitOrderDetails(() => visitId.value, load, isStoppedOrder);
 const { details: orderDetails, fresh: childDetailsFresh, deciding: childDeciding, feedback: childFeedback, rejectPrompt: childRejectPrompt } = child;
 const childRejectConsequence = computed(() => 'Thiết bị này sẽ không được sửa.'
+  + rejectGuaranteeText(visit.value?.guarantee, childRejectPrompt.value ? orderDetails.value[childRejectPrompt.value.orderId]?.order.quotation : null)
   + (childRejectPrompt.value?.amountVnd
     ? ` Phí kiểm tra tối đa ${formatCurrencyVND(childRejectPrompt.value.amountVnd)} cho cả lượt, chỉ áp dụng khi không thiết bị nào được sửa và không có thiết bị bị gián đoạn, thanh toán qua hóa đơn FixHome.`
     : ''));
@@ -724,7 +729,7 @@ const activeFundedVoucher = computed(() => savedFundedVoucher.value ?? (!savedVo
   ? fundedVoucher.value : null));
 const walletBalance = ref<number | null>(null);
 const walletError = ref(false);
-const voucherDue = computed(() => activeFundedVoucher.value?.preview.customerDueVnd ?? checkout.value?.total ?? 0);
+const voucherDue = computed(() => activeFundedVoucher.value?.preview.customerDueVnd ?? invoiceGuaranteeLines(checkout.value)?.due ?? checkout.value?.total ?? 0);
 const walletCovers = computed(() => walletBalance.value !== null && checkout.value !== null && walletBalance.value >= voucherDue.value);
 const vnpayAllowed = computed(() => voucherDue.value >= 5000);
 const payMethods = computed<PayMethod[]>(() => (['wallet', 'vnpay', 'cash'] as PayMethod[]).filter((method) =>
@@ -751,7 +756,7 @@ const checkoutState = computed<CheckoutState>(() => {
   if (voucherReconciliationRequired.value) return 'waiting';
   if (!current || current.waiting > 0 || !current.ready) return 'waiting';
   if (current.pendingCash) return 'pending_cash';
-  if (current.total <= 0) return 'zero_due';
+  if (current.total <= 0 || invoiceGuaranteeLines(current)?.due === 0) return 'zero_due';
   if (payMethod.value === 'wallet' && walletBalance.value !== null && !walletCovers.value) return 'wallet_short';
   if (payMethod.value === 'vnpay' && vnpayAllowed.value) return 'vnpay';
   return 'ready';
@@ -1278,6 +1283,7 @@ async function answerCash(agreed: boolean) {
           </div>
         </div>
       </header>
+      <GuaranteeStatusCard v-if="visit.guarantee" :guarantee="visit.guarantee" />
 
       <div class="grid gap-5 lg:grid-cols-[minmax(0,1.4fr)_minmax(20rem,1fr)] lg:items-start">
         <!-- Left column: Priority quote + Device Selector + Selected Device Details -->
@@ -1561,6 +1567,7 @@ async function answerCash(agreed: boolean) {
                 <dd><FhMoney v-if="invoiceSummary.unpaid !== null" :amount="invoiceSummary.unpaid" data-testid="visit-invoice-unpaid" /><span v-else class="font-num font-medium text-ink-800">0 ₫</span></dd>
               </div>
             </dl>
+            <GuaranteeInvoiceLines :invoice="checkout" :paid="checkout?.paid" />
             <p v-if="invoiceSummary.pending" class="flex items-center gap-1.5 text-xs text-ink-500">
               <Info :size="14" class="text-ink-400 shrink-0" aria-hidden="true" />
               <span>Còn {{ invoiceSummary.pending }} máy chưa xác định. Chưa phải tổng cả {{ invoiceSummary.rows.length }} máy.</span>
@@ -1702,7 +1709,7 @@ async function answerCash(agreed: boolean) {
                   <section v-else class="space-y-2 rounded-xl border border-ink-200 bg-ink-50 p-4" role="status" aria-live="polite" aria-labelledby="visit-cash-instructions-title" tabindex="-1" data-testid="visit-cash-instructions">
                     <h3 id="visit-cash-instructions-title" class="font-semibold text-ink-900">Hướng dẫn trả tiền mặt</h3>
                     <p v-if="activeFundedVoucher">Số tiền khách dự kiến trả theo máy chủ: <strong class="font-num"><FhMoney :amount="activeFundedVoucher.preview.customerDueVnd" /></strong></p>
-                    <p v-else>Số tiền của cả lượt: <strong class="font-num"><FhMoney :amount="checkout.total" /></strong></p>
+                    <p v-else>Số tiền của cả lượt: <strong class="font-num"><FhMoney :amount="voucherDue" /></strong></p>
                     <p>Nút này chỉ mở hướng dẫn. Chưa ghi nhận đã thanh toán và chưa gửi xác nhận tiền mặt lên hệ thống.</p>
                     <p>Đưa số tiền trên trực tiếp cho kỹ thuật viên. Kỹ thuật viên khai báo số tiền đã nhận; sau đó bạn xác nhận đúng số tiền hoặc báo chưa đúng.</p>
                     <FhButton variant="ghost" size="md" data-testid="visit-cash-instructions-close" @click="cashInstructionsOpen = false">Đóng hướng dẫn</FhButton>
@@ -1811,6 +1818,10 @@ async function answerCash(agreed: boolean) {
       <label v-if="childRejectPrompt?.amountVnd" class="flex min-h-11 cursor-pointer items-start gap-3 text-sm">
         <input v-model="childRejectPrompt.acknowledged" type="checkbox" :disabled="childDeciding" class="mt-1 h-4 w-4 shrink-0 accent-brand-600 focus-visible:ring-2 focus-visible:ring-brand-600" data-testid="visit-reject-inspection-ack" />
         <span class="text-ink-800">Tôi đồng ý thanh toán phí kiểm tra</span>
+      </label>
+      <label v-if="childRejectPrompt && orderDetails[childRejectPrompt.orderId]?.order.quotation?.dispute !== undefined" class="block space-y-1.5 text-sm">
+        <span class="font-medium text-ink-700">Lý do (không bắt buộc)</span>
+        <textarea v-model="childRejectPrompt.reason" rows="2" maxlength="300" :disabled="childDeciding" class="w-full rounded-xl border border-ink-300 p-3 text-sm focus:border-brand-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500" data-testid="quote-reject-reason" />
       </label>
     </FhConfirmDialog>
   </div>

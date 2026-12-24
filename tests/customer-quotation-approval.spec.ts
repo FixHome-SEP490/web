@@ -393,4 +393,58 @@ describe.each(['solo', 'visit'] as const)('%s quotation approval', kind => {
     expect(states.o1.quotation.status).toBe('sent');
     expect(states.o3.quotation.status).toBe('sent');
   });
+
+  // PO 24/12/2026: a quotation can be reported; while a manager looks at it nobody approves or refuses it.
+  it('reports an unreasonable quote and blocks the decision until the conclusion', async () => {
+    const quotation = states[targetId].quotation as Record<string, unknown>;
+    quotation.dispute = null;
+    (quotation.items as Record<string, unknown>[])[0].id = 'line-1';
+    const w = await open();
+    await w.get(kind === 'visit' ? '[data-testid="visit-quote-report"]' : '[data-testid="quotation-report"]').trigger('click');
+    await flushPromises();
+    const body = document.body;
+    const reason = body.querySelector<HTMLTextAreaElement>('[data-testid="quote-report-reason"]')!;
+    const send = () => body.querySelector<HTMLButtonElement>('[data-testid="quote-report-send"]')!;
+    expect(send().disabled).toBe(true);
+    reason.value = 'Giá cao hơn nơi khác';
+    reason.dispatchEvent(new Event('input'));
+    body.querySelector<HTMLInputElement>('[data-testid="quote-report-item"]')!.click();
+    await flushPromises();
+    http.post.mockImplementation(async () => {
+      quotation.dispute = { supportCaseId: 's1', caseCode: '#ABCD1234', status: 'OPEN', conclusionText: null, decidedAt: null };
+      return envelope({ supportCaseId: 's1', caseCode: '#ABCD1234', quotation });
+    });
+    body.querySelector<HTMLFormElement>('[data-testid="quote-report-dialog"]')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    body.querySelector<HTMLFormElement>('[data-testid="quote-report-dialog"]')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    await flushPromises();
+    expect(http.post.mock.calls).toEqual([[`/quotations/q-${targetId}/report`, { requestId: expect.any(String), reason: 'Giá cao hơn nơi khác', itemIds: ['line-1'] }]]);
+    const notice = w.get('[data-testid="quote-dispute"]').text();
+    expect(notice).toContain('SM đang xem xét');
+    expect(notice).toContain('#ABCD1234');
+    expect(w.find('[data-testid="quotation-approve"], [data-testid="visit-quote-approve"]').exists()).toBe(false);
+    expect(w.text()).not.toContain('Từ chối báo giá');
+  });
+
+  it('shows the conclusion, then the customer decides again with an optional reason', async () => {
+    const target = states[targetId] as Record<string, unknown> & { quotation: Record<string, unknown> };
+    target.quotation.dispute = { supportCaseId: 's1', caseCode: '#A', status: 'REASONABLE', conclusionText: 'Đúng bảng giá', decidedAt: null };
+    const w = await open();
+    expect(w.get('[data-testid="quote-dispute"]').text()).toContain('Đúng bảng giá');
+    await w.findAll('button').find(b => b.text() === 'Từ chối báo giá')!.trigger('click');
+    await flushPromises();
+    const reason = document.body.querySelector<HTMLTextAreaElement>('[data-testid="quote-reject-reason"]')!;
+    reason.value = 'Tôi đổi ý';
+    reason.dispatchEvent(new Event('input'));
+    dialogButton('Từ chối báo giá')!.click();
+    await flushPromises();
+    expect(http.post.mock.calls[0]).toEqual([`/quotations/q-${targetId}/decision`, { action: 'REJECT', reason: 'Tôi đổi ý' }]);
+  });
+
+  it('an older backend shows neither the report button nor the reason box', async () => {
+    const w = await open();
+    expect(w.text()).not.toContain('Báo giá không hợp lý');
+    await w.findAll('button').find(b => b.text() === 'Từ chối báo giá')!.trigger('click');
+    await flushPromises();
+    expect(document.body.querySelector('[data-testid="quote-reject-reason"]')).toBeNull();
+  });
 });
