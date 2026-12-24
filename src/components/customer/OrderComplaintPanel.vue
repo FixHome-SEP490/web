@@ -147,6 +147,12 @@ const followUpOptions = computed(() => (props.bookingId && !props.orderId
 const intakeBlocked = computed(() => !!receiptCaseId.value && pinnedReadFailed.value);
 const canMarkUrgent = computed(() => ACTIVE_ORDER_STATUSES.includes(props.orderStatus.toUpperCase()));
 const isOpenCase = (item: MySupportCase) => item.status === 'open' || item.status === 'in_review';
+/**
+ * L03: a technician's appeal of the cancellation is listed with the order's other cases (also on a cancelled order) and
+ * always reads "Khiếu nại sau hủy" (E7: never the title the service manager sees).
+ */
+const isAppeal = (item: MySupportCase) => item.scope === 'HISTORICAL_APPEAL';
+const caseTitle = (item: MySupportCase) => (isAppeal(item) ? 'Khiếu nại sau hủy' : complaintTypeLabel(item.caseType, props.role));
 /** B2: who the case waits for, in the party's words. The manager behind it is always "FixHome". */
 function progressLabel(item: MySupportCase): string {
   if (item.nextStep === 'CONFIRM_PROPOSAL') return 'Cần bạn xác nhận phương án đặt lại';
@@ -572,7 +578,7 @@ watch(viewKey, () => {
           data-testid="support-case-item"
         >
           <div class="flex flex-wrap items-center gap-2">
-            <span class="font-semibold text-ink-900">{{ complaintTypeLabel(item.caseType, role) }}</span>
+            <span class="font-semibold text-ink-900" :data-testid="isAppeal(item) ? 'support-case-appeal' : undefined">{{ caseTitle(item) }}</span>
             <FhStatusPill :status="item.status" :label="supportCaseStatusLabels[item.status]" />
             <span v-if="item.isUrgent && isOpenCase(item)" class="text-xs font-semibold text-danger-700">
               Cần hỗ trợ ngay
@@ -645,7 +651,7 @@ watch(viewKey, () => {
           <li v-for="item in otherCases" :key="item.id" class="flex flex-wrap items-center justify-between gap-2 p-3" data-testid="support-case-item" data-compact="true">
             <div class="min-w-0 space-y-0.5">
               <p class="flex flex-wrap items-center gap-2">
-                <span class="font-medium text-ink-900">{{ complaintTypeLabel(item.caseType, role) }}</span>
+                <span class="font-medium text-ink-900" :data-testid="isAppeal(item) ? 'support-case-appeal' : undefined">{{ caseTitle(item) }}</span>
                 <FhStatusPill :status="item.status" :label="supportCaseStatusLabels[item.status]" />
               </p>
               <p class="text-xs text-ink-700" data-testid="support-case-progress">{{ progressLabel(item) }}</p>

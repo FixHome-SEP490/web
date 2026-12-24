@@ -5,7 +5,7 @@ import { createMemoryHistory, createRouter, type Router } from 'vue-router';
 import { defineComponent, h } from 'vue';
 
 // N01 "Liên hệ hỗ trợ" form and L03 appeal (Backend 123187d), driven through the support tab and the cancelled job card.
-const cases = vi.hoisted(() => ({ listMine: vi.fn(), getMine: vi.fn(), createGeneral: vi.fn(), createHistoricalAppeal: vi.fn() }));
+const cases = vi.hoisted(() => ({ listMine: vi.fn(), listMineThreads: vi.fn(), getMine: vi.fn(), createGeneral: vi.fn(), createHistoricalAppeal: vi.fn() }));
 const chat = vi.hoisted(() => ({
   channels: vi.fn(), messages: vi.fn(), send: vi.fn(), markRead: vi.fn(),
   mineChannel: vi.fn(), mineMessages: vi.fn(), mineSend: vi.fn(), mineMarkRead: vi.fn(),
@@ -13,6 +13,12 @@ const chat = vi.hoisted(() => ({
 vi.mock('../src/api/support-cases.api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/api/support-cases.api')>();
   return { ...actual, supportCasesApi: cases };
+});
+// D2: the customer's case detail also reads its booking drafts; these cases have none.
+const drafts = vi.hoisted(() => ({ listMine: vi.fn(async () => []), getMine: vi.fn() }));
+vi.mock('../src/api/assisted-booking-drafts.api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/api/assisted-booking-drafts.api')>();
+  return { ...actual, assistedBookingDraftsApi: drafts };
 });
 vi.mock('../src/api/support-chat.api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/api/support-chat.api')>();
@@ -42,7 +48,14 @@ function general(extra: Partial<MySupportCase> = {}): MySupportCase {
     createdAt: '2026-12-24T03:30:00.000Z', updatedAt: '2026-12-24T03:42:00.000Z', ...extra,
   };
 }
-const page = (data: MySupportCase[]) => ({ data, meta: { page: 1, limit: 20, total: data.length, totalPages: 1 } });
+/** "Tất cả" of the tab reads GET mine/threads (N01 + L03): the same cases as thread rows. */
+const threads = (data: MySupportCase[]) => ({
+  data: data.map((item) => ({
+    caseId: item.id, caseType: item.caseType, scope: item.scope ?? 'ORDER', category: item.category ?? null, caseStatus: item.status,
+    serviceOrderId: item.serviceOrderId, orderCode: null, bookingId: item.bookingId, lastMessage: null, unreadCount: 0, activityAt: item.updatedAt,
+  })),
+  meta: { page: 1, limit: 20, total: data.length, totalPages: 1, unreadThreads: 0 },
+});
 const apiError = (status: number, code?: string) => Object.assign(new Error(`HTTP ${status}`), { response: { status, data: code ? { error: { code } } : {} } });
 const channelState = () => ({
   caseId: CASE, channel: 'customer', canSend: true, readOnlyReason: null, counterpart: null, unreadCount: 0,
@@ -81,7 +94,7 @@ describe('N01 Liên hệ hỗ trợ form', () => {
     Object.values(chat).forEach((fn) => fn.mockReset());
     resetSupportChatSession();
     pendingMySupportNotice.value = null;
-    cases.listMine.mockResolvedValue(page([]));
+    cases.listMineThreads.mockResolvedValue(threads([]));
     chat.mineChannel.mockResolvedValue(channelState());
     chat.mineMessages.mockResolvedValue({ data: [], nextBefore: null });
   });
@@ -129,8 +142,9 @@ describe('N01 Liên hệ hỗ trợ form', () => {
     expect(wrapper.get('[data-testid="my-support-notice"]').text()).toContain('Đã gửi yêu cầu #7D0C1D0E');
     expect(wrapper.get('[data-testid="my-support-detail"] h2').text()).toBe('Hỗ trợ chung · Tài khoản / đăng nhập');
     expect(wrapper.find('[data-testid="my-support-order-link"]').exists()).toBe(false);
-    expect(cases.listMine).toHaveBeenLastCalledWith({ page: 1, limit: 20 });
-    expect(cases.listMine.mock.calls.length).toBeGreaterThan(1);
+    // Behaviour changed (N01 + L03): the list of "Tất cả" is read again from mine/threads.
+    expect(cases.listMineThreads).toHaveBeenLastCalledWith({ page: 1, limit: 20 });
+    expect(cases.listMineThreads.mock.calls.length).toBeGreaterThan(1);
     wrapper.unmount();
   });
 
@@ -211,7 +225,7 @@ describe('N01 Liên hệ hỗ trợ form', () => {
 
   it('closed general case: "Đã đóng", and "Mở yêu cầu mới" opens the form with the same topic', async () => {
     const closed = general({ status: 'rejected', resolutionReason: 'Đã hướng dẫn qua tin nhắn' });
-    cases.listMine.mockResolvedValue(page([closed]));
+    cases.listMineThreads.mockResolvedValue(threads([closed]));
     cases.getMine.mockResolvedValue(closed);
     const wrapper = await mountPanel({ tab: 'support', caseId: CASE });
     expect(wrapper.get('[data-testid="my-support-row"]').text()).toContain('Đã đóng');
@@ -225,7 +239,7 @@ describe('N01 Liên hệ hỗ trợ form', () => {
 
   it('appeal: "Khiếu nại sau hủy", no order link, closed without a new request', async () => {
     const appeal = general({ scope: 'HISTORICAL_APPEAL', category: null, caseType: 'cancellation_review', serviceOrderId: ORDER, status: 'resolved' });
-    cases.listMine.mockResolvedValue(page([appeal]));
+    cases.listMineThreads.mockResolvedValue(threads([appeal]));
     cases.getMine.mockResolvedValue(appeal);
     const wrapper = await mountPanel({ tab: 'support', caseId: CASE }, 'technician');
     const detail = wrapper.get('[data-testid="my-support-detail"]');

@@ -1,7 +1,8 @@
 <script setup lang="ts">
-// D3 (Backend 56203c5): two-person wallet refund on a warranty dispute. The case owner proposes (no money moves);
-// another manager approves, which refunds and closes the case, or rejects. Approve, reject and withdraw follow only
-// the capabilities the server returns for this account; nothing here infers them from the status or the people.
+// D3 (Backend 56203c5, 4f747c7): two-person wallet refund on a warranty dispute. The case owner proposes (no money
+// moves); another manager approves, which refunds and closes the case, or rejects. Approve, reject and withdraw follow
+// only the capabilities the case list returns for this account; nothing here infers them from the status or the people.
+// The form reads the invoice figures first (GET …/refund-proposals/context): voucher or not, and what is still refundable.
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue';
 import FhButton from '../FhButton.vue';
 import FhConfirmDialog from '../FhConfirmDialog.vue';
@@ -17,8 +18,8 @@ import {
   refundProposalsApi,
   type RefundLiableParty,
   type RefundProposal,
+  type RefundContext,
   type RefundPanelState,
-  type RefundProposalCapabilities,
 } from '../../api/refund-proposals.api';
 import { useSupportCommand } from '../../composables/useSupportCommand';
 import { formatCurrencyVND } from '../../utils/formatters';
@@ -36,8 +37,6 @@ const props = defineProps<{
   currentUserId: string | null;
   /** SM owner with refund:propose who may write on this case now; the server decides again. */
   canPropose: boolean;
-  /** The account holds refund:approve: the approver queue carries its capabilities for this case. */
-  approver: boolean;
   ownerName?: string | null;
   disabled?: boolean;
   /** Opened from the approver queue (#case-refund): bring the block into view once it is read. */
@@ -48,8 +47,9 @@ const emit = defineEmits<{ state: [state: RefundPanelState]; refresh: [message: 
 const section = useTemplateRef<HTMLElement>('section');
 const command = useSupportCommand();
 const proposals = ref<RefundProposal[]>([]);
-/** Capabilities the approver queue returned for proposals of this case (the case list never grants a decision). */
-const queueCaps = ref<Record<string, RefundProposalCapabilities>>({});
+/** The invoice figures for the form; null until read, or when the read failed (the form then stays locked). */
+const context = ref<RefundContext | null>(null);
+const contextFailed = ref(false);
 const loadState = ref<'loading' | 'ok' | 'error' | 'forbidden'>('loading');
 const actionError = ref('');
 const actionNotice = ref('');
@@ -76,21 +76,27 @@ const history = computed(() => proposals.value.filter((row) => row !== live.valu
 const executed = computed(() => proposals.value.some((row) => row.status === 'EXECUTED'));
 const open = computed(() => props.supportCase.status === 'open' || props.supportCase.status === 'in_review');
 const canProposeNow = computed(() => props.canPropose && open.value && loadState.value === 'ok' && !live.value && !executed.value);
-/** Funded is known only from an earlier proposal of the same invoice; otherwise the gross field stays optional. */
-const funded = computed<boolean | null>(() => proposals.value.find((row) => row.funded !== null)?.funded ?? null);
-const invoiceTotal = computed(() => props.supportCase.invoice?.grandTotal ?? props.supportCase.serviceOrder?.grandTotal ?? null);
+/** Voucher-funded invoice, from the context read: then the gross amount is required and the amount may be 0. */
+const funded = computed<boolean | null>(() => context.value?.hasVoucher ?? null);
+const invoiceTotal = computed(() => context.value?.invoiceGrandTotalVnd
+  ?? props.supportCase.invoice?.grandTotal ?? props.supportCase.serviceOrder?.grandTotal ?? null);
+const remaining = computed(() => (context.value && !context.value.hasVoucher ? context.value.remainingRefundableVnd : null));
+const maxGross = computed(() => (context.value?.hasVoucher ? context.value.grossRefund?.maxGrossRefundVnd ?? null : null));
+/** Why the form cannot be sent now, from the context; empty when it can. */
+const formBlock = computed(() => {
+  if (contextFailed.value) return 'Chưa đọc được hoá đơn của hồ sơ. Bấm Thử lại.';
+  if (!context.value) return 'Đang đọc hoá đơn của hồ sơ…';
+  if (!context.value.invoiceId) return 'Hồ sơ chưa có hoá đơn nên chưa đề xuất hoàn tiền được.';
+  if (!context.value.invoicePaid) return 'Hoá đơn chưa thanh toán nên chưa đề xuất hoàn tiền được.';
+  if (!context.value.hasVoucher && remaining.value === 0) return 'Hoá đơn không còn phần nào hoàn được (đã hoàn hoặc đang có đề xuất khác chờ).';
+  if (context.value.hasVoucher && maxGross.value === 0) return 'Phần trước voucher của hoá đơn đã hoàn hết.';
+  return '';
+});
 
-function caps(row: RefundProposal): RefundProposalCapabilities {
-  const extra = queueCaps.value[row.id];
-  return {
-    canWithdraw: row.capabilities.canWithdraw || !!extra?.canWithdraw,
-    canApprove: row.capabilities.canApprove || !!extra?.canApprove,
-    canReject: row.capabilities.canReject || !!extra?.canReject,
-  };
-}
-const liveCaps = computed(() => (live.value ? caps(live.value) : { canWithdraw: false, canApprove: false, canReject: false }));
+const liveCaps = computed(() => live.value?.capabilities ?? { canWithdraw: false, canApprove: false, canReject: false });
 
 function proposerLabel(row: RefundProposal): string {
+  if (row.proposedByName) return row.proposedByName;
   if (!row.proposedBy) return 'Chưa rõ';
   if (props.currentUserId && row.proposedBy === props.currentUserId) return 'Bạn';
   if (props.ownerName && row.proposedBy === props.supportCase.assignedManagerId) return props.ownerName;
@@ -102,25 +108,11 @@ function emitState() {
   emit('state', { known: loadState.value === 'ok', live: !!live.value, any: proposals.value.length > 0 });
 }
 
-/** The approver's capabilities for this case's live proposal, read from the queue (oldest first, up to 20 pages). */
-async function loadQueueCaps(target: RefundProposal | null, current: () => boolean): Promise<void> {
-  const found: Record<string, RefundProposalCapabilities> = {};
-  if (props.approver && target && target.proposedBy !== props.currentUserId) {
-    try {
-      for (let page = 1; page <= 20; page += 1) {
-        const result = await refundProposalsApi.queue({ page, limit: 50 });
-        const hit = result.items.find((row) => row.id === target.id);
-        if (hit) {
-          found[hit.id] = hit.capabilities;
-          break;
-        }
-        if (!result.items.length || result.total === null || page * result.limit >= result.total) break;
-      }
-    } catch {
-      // Without the queue's answer no decision button is shown; the case list still reads.
-    }
-  }
-  if (current()) queueCaps.value = found;
+/** Who decided a closed proposal, by name when the server sent it. */
+function deciderLabel(row: RefundProposal): string {
+  if (row.decidedByName) return row.decidedByName;
+  if (props.currentUserId && row.decidedBy === props.currentUserId) return 'Bạn';
+  return '';
 }
 
 async function load(): Promise<void> {
@@ -134,16 +126,20 @@ async function load(): Promise<void> {
   }
   if (loadState.value !== 'ok') loadState.value = 'loading';
   try {
-    const rows = await refundProposalsApi.listForCase(props.supportCase.id);
-    if (!current()) return;
-    await loadQueueCaps(rows.find((row) => isLivePendingRefund(row)) ?? null, current);
+    const [rows, ctx] = await Promise.all([
+      refundProposalsApi.listForCase(props.supportCase.id),
+      // The figures only feed the summary and the form: a failed read locks the form, the list still shows.
+      refundProposalsApi.context(props.supportCase.id).catch(() => null),
+    ]);
     if (!current()) return;
     proposals.value = rows;
+    context.value = ctx;
+    contextFailed.value = ctx === null;
     loadState.value = 'ok';
   } catch (failure) {
     if (!current()) return;
     proposals.value = [];
-    queueCaps.value = {};
+    context.value = null;
     loadState.value = getHttpStatus(failure) === 403 ? 'forbidden' : 'error';
   }
   emitState();
@@ -156,7 +152,7 @@ async function load(): Promise<void> {
   }
 }
 
-watch(() => [props.supportCase.id, props.supportCase.workflowVersion, props.supportCase.status, props.approver] as const,
+watch(() => [props.supportCase.id, props.supportCase.workflowVersion, props.supportCase.status] as const,
   (next, prev) => {
     if (!prev || next[0] !== prev[0]) {
       command.reset();
@@ -166,7 +162,8 @@ watch(() => [props.supportCase.id, props.supportCase.workflowVersion, props.supp
       retryKey.value = null;
       loadState.value = 'loading';
       proposals.value = [];
-      queueCaps.value = {};
+      context.value = null;
+      contextFailed.value = false;
     }
     void load();
   }, { immediate: true });
@@ -238,6 +235,10 @@ async function send(key: string, fingerprint: string, action: (commandId: string
 
 function propose() {
   if (!canProposeNow.value) return;
+  if (formBlock.value) {
+    actionError.value = formBlock.value;
+    return;
+  }
   const version = props.supportCase.workflowVersion;
   const rawAmount = String(amountText.value ?? '').trim();
   const rawGross = funded.value === false ? '' : String(grossText.value ?? '').trim();
@@ -261,12 +262,17 @@ function propose() {
     actionError.value = 'Tổng hoàn (trước voucher) phải là số nguyên dương.';
     return;
   }
+  if (gross !== undefined && maxGross.value !== null && gross > maxGross.value) {
+    actionError.value = `Tổng hoàn (trước voucher) không vượt ${formatCurrencyVND(maxGross.value)}.`;
+    return;
+  }
   if (gross === undefined && amount === 0) {
     actionError.value = 'Nhập số tiền khách nhận lớn hơn 0.';
     return;
   }
-  if (gross === undefined && invoiceTotal.value !== null && amount > invoiceTotal.value) {
-    actionError.value = `Số tiền không vượt ${formatCurrencyVND(invoiceTotal.value)}.`;
+  const cap = gross === undefined ? remaining.value ?? invoiceTotal.value : null;
+  if (cap !== null && amount > cap) {
+    actionError.value = `Số tiền không vượt ${formatCurrencyVND(cap)}.`;
     return;
   }
   if (!liableParty.value) {
@@ -342,7 +348,13 @@ const approveTitle = computed(() => `Hoàn ${money(live.value?.amountVnd ?? null
 
     <template v-else>
       <p class="text-sm text-ink-700" data-testid="refund-summary">
-        <template v-if="live && live.invoiceGrandTotalVnd !== null">
+        <template v-if="context && context.invoiceGrandTotalVnd !== null">
+          Hoá đơn {{ money(context.invoiceGrandTotalVnd) }} · Đã hoàn {{ money(context.refundedBeforeVnd) }} ·
+          <template v-if="context.hasVoucher">Còn hoàn được (trước voucher) {{ money(maxGross) }}</template>
+          <template v-else>Còn hoàn được {{ money(context.remainingRefundableVnd) }}</template>
+          <template v-if="context.pendingProposedVnd"> · Đang chờ duyệt {{ money(context.pendingProposedVnd) }}</template>
+        </template>
+        <template v-else-if="live && live.invoiceGrandTotalVnd !== null">
           Hoá đơn {{ money(live.invoiceGrandTotalVnd) }} · Đã hoàn {{ money(live.refundedBeforeVnd) }} · Còn hoàn được {{ money(live.remainingRefundableVnd) }}
         </template>
         <template v-else-if="invoiceTotal !== null">Hoá đơn {{ money(invoiceTotal) }}</template>
@@ -388,7 +400,11 @@ const approveTitle = computed(() => `Hoàn ${money(live.value?.amountVnd ?? null
       <p v-else-if="!proposals.length && !canProposeNow" class="text-sm text-ink-600" data-testid="refund-empty">Chưa có đề xuất hoàn tiền.</p>
 
       <div v-if="canProposeNow">
-        <FhButton v-if="!showForm" class="w-full sm:w-auto" :disabled="locked" data-testid="refund-propose-open" @click="showForm = true">
+        <p v-if="formBlock && !(!context && !contextFailed)" class="mb-2 text-sm text-ink-700" role="status" data-testid="refund-form-block">
+          {{ formBlock }}
+          <FhButton v-if="contextFailed" size="sm" variant="secondary" class="ml-2" :disabled="busy" data-testid="refund-context-retry" @click="load()">Thử lại</FhButton>
+        </p>
+        <FhButton v-if="!showForm" class="w-full sm:w-auto" :disabled="locked || !!formBlock" data-testid="refund-propose-open" @click="showForm = true">
           Đề xuất hoàn tiền
         </FhButton>
         <form v-else class="space-y-3" data-testid="refund-propose-form" novalidate @submit.prevent="propose">
@@ -397,13 +413,16 @@ const approveTitle = computed(() => `Hoàn ${money(live.value?.amountVnd ?? null
               <input v-model="amountText" type="number" min="0" step="1" inputmode="numeric" :class="consoleField" class="h-10 font-num"
                 :disabled="locked" aria-describedby="refund-amount-hint" data-testid="refund-amount">
               <span id="refund-amount-hint" class="text-xs font-normal text-ink-600">
-                <template v-if="invoiceTotal !== null">Không vượt {{ money(invoiceTotal) }}. </template>Hệ thống kiểm lại phần đã hoàn.
+                <template v-if="funded">Hoá đơn có voucher: được phép bằng 0. </template>
+                <template v-else-if="remaining !== null">Không vượt {{ money(remaining) }}. </template>Hệ thống kiểm lại phần đã hoàn.
               </span>
             </label>
-            <label v-if="funded !== false" :class="consoleLabel">Tổng hoàn trước voucher (₫{{ funded === true ? '' : ', chỉ khi hoá đơn có voucher' }})
-              <input v-model="grossText" type="number" min="1" step="1" inputmode="numeric" :class="consoleField" class="h-10 font-num"
-                :disabled="locked" data-testid="refund-gross">
-              <span class="text-xs font-normal text-ink-600">Hoá đơn có voucher: khách nhận được phép bằng 0.</span>
+            <label v-if="funded" :class="consoleLabel">Tổng hoàn (trước voucher, ₫, bắt buộc)
+              <input v-model="grossText" type="number" min="1" :max="maxGross ?? undefined" step="1" inputmode="numeric" :class="consoleField" class="h-10 font-num"
+                :disabled="locked" required aria-describedby="refund-gross-hint" data-testid="refund-gross">
+              <span id="refund-gross-hint" class="text-xs font-normal text-ink-600">
+                <template v-if="maxGross !== null">Từ 1 đến {{ money(maxGross) }}.</template><template v-else>Hệ thống kiểm lại giới hạn.</template>
+              </span>
             </label>
             <label :class="consoleLabel">Bên chịu
               <select v-model="liableParty" :class="consoleField" class="h-10" :disabled="locked" data-testid="refund-liable">
@@ -415,7 +434,7 @@ const approveTitle = computed(() => `Hoàn ${money(live.value?.amountVnd ?? null
             <textarea v-model="reason" :class="consoleTextarea" rows="3" maxlength="2000" :disabled="locked" data-testid="refund-reason" />
           </label>
           <div class="flex flex-col gap-2 sm:flex-row">
-            <FhButton type="submit" class="w-full sm:w-auto" :loading="busy" :disabled="locked" data-testid="refund-propose">
+            <FhButton type="submit" class="w-full sm:w-auto" :loading="busy" :disabled="locked || !!formBlock" data-testid="refund-propose">
               {{ retryKey === 'propose' ? 'Gửi lại' : 'Gửi đề xuất' }}
             </FhButton>
             <FhButton variant="ghost" class="w-full sm:w-auto" :disabled="busy" @click="resetForms">Huỷ</FhButton>
@@ -432,6 +451,7 @@ const approveTitle = computed(() => `Hoàn ${money(live.value?.amountVnd ?? null
               <span class="font-num font-medium text-ink-900">{{ money(row.amountVnd) }}</span>
               <span>· {{ proposerLabel(row) }}, {{ formatSupportDate(row.decidedAt ?? row.proposedAt) }}</span>
             </p>
+            <p v-if="row.decidedAt && deciderLabel(row)" data-testid="refund-decided-by">Người quyết định: {{ deciderLabel(row) }}</p>
             <p v-if="row.status === 'REJECTED' && row.decisionNote" class="[overflow-wrap:anywhere]">Ghi chú: {{ row.decisionNote }}</p>
             <p v-if="row.status === 'FAILED'" class="font-num">Mã lỗi: {{ row.failureCode ?? 'Chưa rõ' }}</p>
           </li>

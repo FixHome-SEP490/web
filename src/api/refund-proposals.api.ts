@@ -29,15 +29,34 @@ export interface RefundProposal {
   refundedBeforeVnd: number | null;
   remainingRefundableVnd: number | null;
   proposedBy: string | null;
+  /** BE 4f747c7: display name only (no phone or email); null when the server did not send it. */
+  proposedByName: string | null;
   proposedAt: string | null;
   expiresAt: string | null;
   decidedBy: string | null;
+  decidedByName: string | null;
   decidedAt: string | null;
   decisionNote: string | null;
   failureCode: string | null;
   customerWalletTransactionId: string | null;
   /** Only what the server says this account may do; a missing flag is false. */
   capabilities: RefundProposalCapabilities;
+}
+
+/**
+ * BE 4f747c7 `GET /support/cases/:id/refund-proposals/context`: what the propose form needs before any proposal. Read
+ * only; the propose command checks everything again. No invoice: `invoiceId` null and every amount null.
+ */
+export interface RefundContext {
+  invoiceId: string | null;
+  invoicePaid: boolean;
+  hasVoucher: boolean;
+  invoiceGrandTotalVnd: number | null;
+  refundedBeforeVnd: number | null;
+  pendingProposedVnd: number | null;
+  /** Null with a voucher (the gross limit applies instead). */
+  remainingRefundableVnd: number | null;
+  grossRefund: { originalGrossVnd: number | null; refundedGrossVnd: number | null; maxGrossRefundVnd: number | null } | null;
 }
 
 /** What the case page needs from its refund block: whether the list was read, a live proposal, any proposal at all. */
@@ -120,9 +139,11 @@ export function normalizeRefundProposal(raw: unknown): RefundProposal {
     refundedBeforeVnd: money(raw.refundedBeforeVnd),
     remainingRefundableVnd: money(raw.remainingRefundableVnd),
     proposedBy: str(raw.proposedBy),
+    proposedByName: str(raw.proposedByName),
     proposedAt: date(raw.proposedAt),
     expiresAt: date(raw.expiresAt),
     decidedBy: str(raw.decidedBy),
+    decidedByName: str(raw.decidedByName),
     decidedAt: date(raw.decidedAt),
     decisionNote: str(raw.decisionNote),
     failureCode: str(raw.failureCode),
@@ -200,6 +221,28 @@ export const refundProposalsApi = {
     const { data } = unwrap(response.data, 'Backend returned an invalid refund proposal list.');
     if (!Array.isArray(data)) return invalid('Backend returned an invalid refund proposal list.');
     return data.map(normalizeRefundProposal);
+  },
+
+  /** The propose form's invoice figures (voucher or not, what is still refundable). */
+  async context(caseId: string): Promise<RefundContext> {
+    const response = await apiClient.get<unknown>(`${casePath(caseId)}/context`);
+    const { data } = unwrap(response.data, 'Backend returned an invalid refund context.');
+    if (!isRecord(data)) return invalid('Backend returned an invalid refund context.');
+    const gross = isRecord(data.grossRefund) ? data.grossRefund : null;
+    return {
+      invoiceId: str(data.invoiceId),
+      invoicePaid: data.invoicePaid === true,
+      hasVoucher: data.hasVoucher === true,
+      invoiceGrandTotalVnd: money(data.invoiceGrandTotalVnd),
+      refundedBeforeVnd: money(data.refundedBeforeVnd),
+      pendingProposedVnd: money(data.pendingProposedVnd),
+      remainingRefundableVnd: money(data.remainingRefundableVnd),
+      grossRefund: gross ? {
+        originalGrossVnd: money(gross.originalGrossVnd),
+        refundedGrossVnd: money(gross.refundedGrossVnd),
+        maxGrossRefundVnd: money(gross.maxGrossRefundVnd),
+      } : null,
+    };
   },
 
   /** The approver's queue: pending and still in time, oldest first. */

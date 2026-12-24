@@ -1,0 +1,77 @@
+// D2: wording shared by the service manager's "Soạn lịch hộ khách" block and the customer's card.
+import type { AssistedAvailability, AssistedDraft, AssistedDraftStatus, AssistedQuoteLine } from '../api/assisted-booking-drafts.api';
+import type { BookingSlot } from './booking-session';
+import { formatCurrencyVND } from './formatters';
+
+export const SLOT_NAMES: Record<BookingSlot, string> = { morning: 'Sáng', afternoon: 'Chiều', evening: 'Tối' };
+export const SLOT_HOURS: Record<BookingSlot, string> = { morning: '08:00–12:00', afternoon: '13:00–18:00', evening: '18:00–23:00' };
+
+/** "Sáng 26/12" from a Vietnam day key and a session. */
+export function draftScheduleLabel(draft: Pick<AssistedDraft, 'date' | 'slot'>): string {
+  const day = draft.date && /^\d{4}-\d{2}-\d{2}$/.test(draft.date) ? `${draft.date.slice(8, 10)}/${draft.date.slice(5, 7)}` : '';
+  const slot = draft.slot ? SLOT_NAMES[draft.slot] : '';
+  return [slot, day].filter(Boolean).join(' ') || 'Chưa rõ buổi';
+}
+
+/** "Vệ sinh máy lạnh · 1 × 250.000 ₫" or, without a firm price, the on-site quote line. */
+export function quoteLineText(line: AssistedQuoteLine): string {
+  const price = line.unitPriceVnd !== null ? `${line.quantity} × ${formatCurrencyVND(line.unitPriceVnd)}` : `${line.quantity} · thợ kiểm tra và báo giá tại nhà`;
+  return `${line.serviceName} · ${price}`;
+}
+
+export const SM_DRAFT_STATUS_LABELS: Record<AssistedDraftStatus, string> = {
+  PENDING: 'Chờ khách xác nhận',
+  ACCEPTED: 'Khách đã xác nhận',
+  DECLINED: 'Khách từ chối',
+  WITHDRAWN: 'Đã rút',
+  EXPIRED: 'Hết hạn',
+  INVALIDATED: 'Không còn hiệu lực',
+};
+
+export const CUSTOMER_DRAFT_STATUS_LABELS: Record<AssistedDraftStatus, string> = {
+  PENDING: 'Chờ bạn xác nhận',
+  ACCEPTED: 'Đã đặt lịch',
+  DECLINED: 'Bạn đã từ chối',
+  WITHDRAWN: 'FixHome đã rút',
+  EXPIRED: 'Hết hạn',
+  INVALIDATED: 'Không còn hiệu lực',
+};
+
+/** FhStatusPill status giving the tone. */
+export const DRAFT_PILL_STATUS: Record<AssistedDraftStatus, string> = {
+  PENDING: 'PENDING',
+  ACCEPTED: 'RESOLVED',
+  DECLINED: 'CANCELLED',
+  WITHDRAWN: 'CANCELLED',
+  EXPIRED: 'CANCELLED',
+  INVALIDATED: 'CANCELLED',
+};
+
+export function invalidatedReasonLabel(reason: string | null): string {
+  switch (reason) {
+    case 'CASE_CLOSED': return 'Hồ sơ đã đóng';
+    case 'CASE_REASSIGNED': return 'Đổi người phụ trách';
+    case 'PROPOSER_REVOKED': return 'Người soạn không còn quyền';
+    case 'CUSTOMER_CHANGED': return 'Hồ sơ đổi khách hàng';
+    default: return 'Hồ sơ đã thay đổi';
+  }
+}
+
+/** Why the request cannot go ahead now, in plain words; empty when every check passes. */
+export function availabilityProblems(availability: AssistedAvailability, audience: 'manager' | 'customer'): string[] {
+  const problems: string[] = [];
+  const customer = audience === 'manager' ? 'Khách' : 'Tài khoản của bạn';
+  if (!availability.slotValid) problems.push('Buổi hẹn này không còn đặt được. Chọn buổi khác.');
+  if (availability.areaPaused) problems.push('Khu vực của địa chỉ này đang tạm dừng nhận đơn mới.');
+  if (!availability.pendingVisitQuotaOk) problems.push(`${customer} đã có đủ 2 lịch đang chờ thợ.`);
+  if (availability.customerSuspended) problems.push(`${customer} đang tạm bị khoá đặt lịch.`);
+  return problems;
+}
+
+/** Address shown on the customer's card: the label and the start of the text (the full text stays in the manager's block). */
+export function shortAddress(address: { label: string | null; text: string | null } | null): string {
+  if (!address) return 'Địa chỉ đã lưu';
+  const text = address.text ?? '';
+  const start = text.length > 24 ? `${text.slice(0, 24).trimEnd()}…` : text;
+  return [address.label, start].filter(Boolean).join(' – ') || 'Địa chỉ đã lưu';
+}

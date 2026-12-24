@@ -323,6 +323,8 @@ export function customerNotificationPath(item: NotificationItem): string | null 
 /** Resolves notification targets that need their server-owned parent reference. */
 export async function resolveCustomerNotificationPath(item: NotificationItem): Promise<string | null> {
   if ((item.referenceType || '').toUpperCase() !== 'SUPPORT_CASE' || !item.referenceId) return customerNotificationPath(item);
+  // D2: a booking draft FixHome prepared is answered on the case in the "Hỗ trợ FixHome" tab, whatever the case is about.
+  if (isAssistedDraftNotification(item)) return mySupportTabPath('/app', item.referenceId);
   try {
     const found = await supportCasesApi.getMine(item.referenceId);
     if (found.id !== item.referenceId) return null;
@@ -334,6 +336,22 @@ export async function resolveCustomerNotificationPath(item: NotificationItem): P
   } catch {
     return null;
   }
+}
+
+/** D2: ASSISTED_BOOKING_DRAFT_* notices (proposed, revised, withdrawn to the customer; accepted, declined to the manager). */
+export function isAssistedDraftNotification(item: Pick<NotificationItem, 'type'>): boolean {
+  return (item.type || '').toUpperCase().startsWith('ASSISTED_BOOKING_DRAFT_');
+}
+
+/**
+ * Where a service manager or admin lands from a support-case notice: the case page, at the "Soạn lịch hộ khách" block
+ * for the customer's answer to a booking draft (D2).
+ */
+export function staffSupportNotificationPath(item: Pick<NotificationItem, 'type' | 'referenceId'>): string {
+  if (!item.referenceId) return '/console/support';
+  const path = `/console/support/${encodeURIComponent(item.referenceId)}`;
+  const type = (item.type || '').toUpperCase();
+  return type === 'ASSISTED_BOOKING_DRAFT_ACCEPTED' || type === 'ASSISTED_BOOKING_DRAFT_DECLINED' ? `${path}#case-draft` : path;
 }
 
 /** N01: one case in the "Hỗ trợ FixHome" tab of the Messages page. */

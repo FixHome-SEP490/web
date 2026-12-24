@@ -104,6 +104,10 @@ export interface SupportCaseSummary {
   amount?: number | null;
   voucherGrossRefundVnd?: number | null;
   contactSource?: SupportCaseContactSource | null;
+  /** N01/L03 on staff reads: GENERAL, HISTORICAL_APPEAL or ORDER; missing on an older server. */
+  scope?: SupportCaseScope;
+  /** N01: topic of a general case; null otherwise. */
+  category?: SupportGeneralCategory | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -169,6 +173,30 @@ export interface CreateHistoricalAppealPayload {
   requestId: string;
   serviceOrderId: string;
   reason: string;
+}
+
+/**
+ * N01 `GET /support/cases/mine/threads`: one of my cases on my own side, with its newest message and the number of
+ * FixHome messages after my read cursor. Newest activity first. The server filters by scope only, never by status.
+ */
+export interface MySupportThread {
+  caseId: string;
+  caseType: SupportCaseType;
+  scope: SupportCaseScope;
+  category: SupportGeneralCategory | null;
+  caseStatus: SupportCaseStatus;
+  serviceOrderId: string | null;
+  orderCode: string | null;
+  bookingId: string | null;
+  lastMessage: { id: string; preview: string; createdAt: string; mine: boolean; fromFixHome: boolean } | null;
+  unreadCount: number;
+  activityAt: string;
+}
+
+export interface MySupportThreadQuery {
+  page?: number;
+  limit?: number;
+  scope?: SupportCaseScope;
 }
 
 export interface ScopedCaseResult {
@@ -756,6 +784,7 @@ function normalizeSummary(payload: unknown): SupportCaseSummary {
     voucherGrossRefundVnd: optionalNumber(payload, 'voucherGrossRefundVnd', 'Invalid voucher refund source.'),
     contactSource: optionalEnum(payload, 'contactSource', SUPPORT_CASE_CONTACT_SOURCES, 'Backend returned an unsupported support case contact source.'),
     serviceOrderCode: typeof payload.serviceOrderCode === 'string' && payload.serviceOrderCode.trim() ? payload.serviceOrderCode.trim() : null,
+    ...readScope(payload),
     createdAt: requiredString(payload.createdAt, 'Backend returned an invalid support case response.'),
     updatedAt: requiredString(payload.updatedAt, 'Backend returned an invalid support case response.'),
   };
@@ -863,6 +892,45 @@ function readScope(payload: unknown): Pick<MySupportCase, 'scope' | 'category'> 
   const category = (SUPPORT_GENERAL_CATEGORIES as readonly unknown[]).includes(payload.category)
     ? payload.category as SupportGeneralCategory : null;
   return scope ? { scope, category: scope === 'GENERAL' ? category : null } : {};
+}
+
+function normalizeThread(payload: unknown): MySupportThread {
+  const message = 'Backend returned an invalid support thread row.';
+  if (!isRecord(payload)) invalid(message);
+  const caseId = requiredString(payload.caseId, message);
+  if (!(CASE_TYPES as readonly unknown[]).includes(payload.caseType)) invalid(message);
+  if (!(CASE_STATUSES as readonly unknown[]).includes(payload.caseStatus)) invalid(message);
+  if (!(SUPPORT_CASE_SCOPES as readonly unknown[]).includes(payload.scope)) invalid(message);
+  const scope = payload.scope as SupportCaseScope;
+  const context = isRecord(payload.context) ? payload.context : {};
+  const unread = payload.unreadCount;
+  if (typeof unread !== 'number' || !Number.isSafeInteger(unread) || unread < 0) invalid(message);
+  const last = payload.lastMessage;
+  let lastMessage: MySupportThread['lastMessage'] = null;
+  if (isRecord(last)) {
+    lastMessage = {
+      id: requiredString(last.id, message),
+      preview: typeof last.preview === 'string' ? last.preview : '',
+      createdAt: requiredString(last.createdAt, message),
+      mine: last.mine === true,
+      fromFixHome: last.senderRole === 'manager',
+    };
+  } else if (last !== null && last !== undefined) invalid(message);
+  const category = (SUPPORT_GENERAL_CATEGORIES as readonly unknown[]).includes(payload.category)
+    ? payload.category as SupportGeneralCategory : null;
+  return {
+    caseId,
+    caseType: payload.caseType as SupportCaseType,
+    scope,
+    category: scope === 'GENERAL' ? category : null,
+    caseStatus: payload.caseStatus as SupportCaseStatus,
+    serviceOrderId: optionalString(context, 'serviceOrderId', message) ?? null,
+    orderCode: optionalString(context, 'orderCode', message) ?? null,
+    bookingId: optionalString(context, 'bookingId', message) ?? null,
+    lastMessage,
+    unreadCount: unread,
+    activityAt: requiredString(payload.activityAt, message),
+  };
 }
 
 function scopedResult(payload: unknown, scope: SupportCaseScope, message: string): ScopedCaseResult {
@@ -1590,6 +1658,25 @@ export const supportCasesApi = {
       requestId: payload.requestId, serviceOrderId: assertId(payload.serviceOrderId), reason,
     });
     return scopedResult(response.data, 'HISTORICAL_APPEAL', 'Backend returned an invalid historical appeal response.');
+  },
+
+  /**
+   * N01 `GET /support/cases/mine/threads` (no-store): my cases with the newest message and the unread count of each,
+   * newest activity first, server paging (limit at most 50).
+   */
+  async listMineThreads(query: MySupportThreadQuery = {}): Promise<{ data: MySupportThread[]; meta: PaginationMeta & { unreadThreads: number } }> {
+    const params: Record<string, unknown> = {};
+    if (query.page !== undefined) params.page = query.page;
+    if (query.limit !== undefined) params.limit = Math.min(query.limit, 50);
+    if (query.scope) params.scope = query.scope;
+    const response = await apiClient.get<unknown>('/support/cases/mine/threads', { params });
+    const envelope = unwrapEnvelope(response.data, 'Backend returned an invalid support thread list response.');
+    if (!Array.isArray(envelope.data) || !isRecord(envelope.meta)) invalid('Backend returned an invalid support thread list response.');
+    const unread = envelope.meta.unreadThreads;
+    if (typeof unread !== 'number' || !Number.isSafeInteger(unread) || unread < 0) {
+      invalid('Backend returned an invalid support thread list response.');
+    }
+    return { data: envelope.data.map(normalizeThread), meta: { ...normalizePagination(envelope.meta), unreadThreads: unread } };
   },
 
   /**

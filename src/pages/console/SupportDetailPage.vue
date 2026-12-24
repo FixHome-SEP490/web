@@ -29,6 +29,7 @@ import SupportEvidenceGallery from '../../components/support/SupportEvidenceGall
 import TechnicianReplacementPanel from '../../components/console/TechnicianReplacementPanel.vue';
 import RebookProposalPanel from '../../components/console/RebookProposalPanel.vue';
 import RefundProposalPanel from '../../components/console/RefundProposalPanel.vue';
+import AssistedBookingDraftPanel from '../../components/console/AssistedBookingDraftPanel.vue';
 import type { RefundPanelState } from '../../api/refund-proposals.api';
 import ContactAttemptsPanel from '../../components/console/ContactAttemptsPanel.vue';
 import SafetyPausePanel from '../../components/console/SafetyPausePanel.vue';
@@ -165,8 +166,19 @@ const refundLocksResolve = computed(() => refundEligible.value && refundState.va
 const REFUND_PENDING_HINT = 'Đang có đề xuất hoàn tiền chờ duyệt. Rút đề xuất hoặc chờ người duyệt trước khi kết luận.';
 const canProposeRefund = computed(() => canManage.value && writeReady.value && auth.userRole === 'SERVICE_MANAGER'
   && auth.hasPermission('refund:propose') && !!auth.user?.id && supportCase.value?.assignedManagerId === auth.user.id);
-const refundApprover = computed(() => auth.userRole === 'SERVICE_MANAGER' && auth.hasPermission('refund:approve'));
 watch(caseId, () => { refundState.value = { known: false, live: false, any: false }; });
+
+/**
+ * D2: "Soạn lịch hộ khách" on a booking_help case: an SM with booking:draft_assist who is in charge, the case open or in
+ * review with a customer, never an appeal. The server checks all of it again on every read and command.
+ */
+const canAssistDraft = computed(() => {
+  const row = supportCase.value;
+  return !!row && auth.userRole === 'SERVICE_MANAGER' && auth.hasPermission('booking:draft_assist')
+    && !!auth.user?.id && row.assignedManagerId === auth.user.id
+    && (row.status === 'open' || row.status === 'in_review') && !!row.customerId
+    && row.scope !== 'HISTORICAL_APPEAL' && row.category === 'booking_help';
+});
 
 let workbenchRequest = 0;
 // quiet keeps the current advice visible while the same case is re-read; a failure still fails closed.
@@ -1185,12 +1197,20 @@ watch([caseId, principal], ([id]) => {
         :support-case="supportCase"
         :current-user-id="auth.user?.id ?? null"
         :can-propose="canProposeRefund"
-        :approver="refundApprover"
         :owner-name="auth.hasPermission('user:read_all') ? workbench?.ownerName ?? null : null"
         :focus-on-load="route.hash === '#case-refund'"
         :disabled="resolutionNeedsReload || workbenchPending || actionBusy || responsibilitySubmitting || submitting || showConfirm || !!resolutionRetry"
         @state="refundState = $event"
         @refresh="onRefundRefresh"
+      />
+
+      <AssistedBookingDraftPanel
+        v-if="canAssistDraft"
+        :key="supportCase.id"
+        :support-case="supportCase"
+        :current-user-id="auth.user?.id ?? null"
+        :focus-on-load="route.hash === '#case-draft'"
+        :disabled="resolutionNeedsReload || actionBusy || submitting || showConfirm"
       />
 
       <form v-if="canEscalateIncident" id="case-escalate" tabindex="-1" class="scroll-mt-24 space-y-3 rounded-2xl border border-ink-100 bg-white p-4 shadow-xs sm:p-6"

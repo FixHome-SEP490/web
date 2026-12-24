@@ -1,13 +1,17 @@
 // N01 "Hỗ trợ FixHome" tab: wording and query helpers for the customer's or technician's own support cases.
 import { ref } from 'vue';
-import type { MySupportCase, SupportCaseScope, SupportCaseStatus, SupportGeneralCategory } from '../api/support-cases.api';
+import type { MySupportCase, MySupportThread, SupportCaseScope, SupportCaseStatus, SupportGeneralCategory } from '../api/support-cases.api';
 import { getHttpStatus } from '../api/client';
 import { complaintTypeLabel, type ComplaintRole } from './order-complaint';
 import { orderSupportPath, readSupportCaseIdQuery } from './support-link';
 
 export const MY_SUPPORT_PAGE_SIZE = 20;
 
-/** Filter chips: one server `status` each (no client-side merge, which would break totals and paging). */
+/**
+ * Filter chips: one server `status` each (no client-side merge, which would break totals and paging). "Tất cả" reads
+ * `mine/threads` (unread count per row, newest activity first); threads has no status filter, so a status chip reads
+ * `mine?status=` instead, whose rows carry no unread count.
+ */
 export const MY_SUPPORT_FILTERS: readonly { value: SupportCaseStatus | null; label: string }[] = [
   { value: null, label: 'Tất cả' },
   { value: 'open', label: 'Đã tiếp nhận' },
@@ -85,7 +89,10 @@ export function shortRef(id: string | null | undefined): string {
 }
 
 /** Line 1 of a row and the detail title: what the case is about. */
-export function mySupportContextLabel(item: MySupportCase, role: ComplaintRole): string {
+export function mySupportContextLabel(
+  item: Pick<MySupportCase, 'caseType' | 'serviceOrderId' | 'bookingId' | 'scope' | 'category'>,
+  role: ComplaintRole,
+): string {
   // E7: an appeal never shows the title or order code the service manager sees.
   if (isHistoricalAppeal(item)) return 'Khiếu nại sau hủy';
   if (isGeneralCase(item)) return item.category ? `Hỗ trợ chung · ${GENERAL_CATEGORY_LABELS[item.category]}` : 'Hỗ trợ chung';
@@ -93,6 +100,41 @@ export function mySupportContextLabel(item: MySupportCase, role: ComplaintRole):
   if (item.serviceOrderId) return `Đơn ${shortRef(item.serviceOrderId)} · ${type}`;
   if (item.bookingId) return `Lịch hẹn ${shortRef(item.bookingId)} · ${type}`;
   return type;
+}
+
+/** One row of the tab's list, from either source (threads for "Tất cả", the case list for a status chip). */
+export interface MySupportListRow {
+  id: string;
+  caseType: MySupportCase['caseType'];
+  scope?: SupportCaseScope;
+  category?: SupportGeneralCategory | null;
+  serviceOrderId: string | null;
+  bookingId: string | null;
+  status: SupportCaseStatus;
+  /** Line 2: the newest message (threads) or the request text (case list). */
+  summary: string;
+  /** When the row last changed: newest activity (threads) or `updatedAt` (case list). */
+  time: string;
+  /** FixHome messages I have not read; null when the source does not say (a status chip). */
+  unreadCount: number | null;
+}
+
+export function mySupportRowFromThread(thread: MySupportThread): MySupportListRow {
+  const last = thread.lastMessage;
+  const summary = !last ? 'Chưa có tin nhắn' : last.mine ? `Bạn: ${last.preview}` : last.fromFixHome ? `FixHome: ${last.preview}` : last.preview;
+  return {
+    id: thread.caseId, caseType: thread.caseType, scope: thread.scope, category: thread.category,
+    serviceOrderId: thread.serviceOrderId, bookingId: thread.bookingId, status: thread.caseStatus,
+    summary, time: thread.activityAt, unreadCount: thread.unreadCount,
+  };
+}
+
+export function mySupportRowFromCase(item: MySupportCase): MySupportListRow {
+  return {
+    id: item.id, caseType: item.caseType, scope: item.scope, category: item.category,
+    serviceOrderId: item.serviceOrderId, bookingId: item.bookingId, status: item.status,
+    summary: item.reason, time: item.updatedAt, unreadCount: null,
+  };
 }
 
 /** The order page's "Hỗ trợ đơn này" card at this case, or null when this reader has no page for it. */
