@@ -57,6 +57,9 @@ import CustomerCancelledRebookAction from '../../components/customer/CustomerCan
 import WarrantyClaimLink from '../../components/customer/WarrantyClaimLink.vue';
 import WarrantyClaimModal, { type ClaimableCoverage } from '../../components/customer/WarrantyClaimModal.vue';
 import CustomerDelayNoticeCard from '../../components/customer/CustomerDelayNoticeCard.vue';
+import CancelPreviewSummary from '../../components/common/CancelPreviewSummary.vue';
+import { cancelPreviewApi } from '../../api/cancel-preview.api';
+import { useCancelPreview } from '../../composables/useCancelPreview';
 import LiveArrivalCard from '../../components/customer/LiveArrivalCard.vue';
 import ArrivalCheckInMap from '../../components/customer/ArrivalCheckInMap.vue';
 import TravelRouteSection from '../../components/common/TravelRouteSection.vue';
@@ -1082,11 +1085,19 @@ const completeNoCharge = async () => {
   }
 };
 
+// L02: what the cancel would cost, from the server; a failed preview keeps the dialog as it was.
+const cancelPreview = useCancelPreview(() => cancelPreviewApi.order(orderId));
+watch(showCancelModal, (open) => { if (open) void cancelPreview.open(); else cancelPreview.reset(); });
+const cancelConsequence = computed(() => (cancelPreview.state.value === 'ready' && cancelPreview.preview.value
+  ? 'Huỷ đơn sẽ kết thúc yêu cầu sửa chữa này.'
+  : 'Kỹ thuật viên đã nhận đơn này. Huỷ lúc này có thể bị trừ điểm uy tín của bạn.'));
+
 const confirmCancel = async () => {
-  if (!canCancel.value || actionLoading.value) return;
+  if (!canCancel.value || actionLoading.value || cancelPreview.pending.value || cancelPreview.locked.value) return;
   try {
     actionLoading.value = true;
-    await ordersApi.cancelOrder(orderId, 'Khách hàng huỷ đơn');
+    const previewToken = cancelPreview.token.value;
+    await ordersApi.cancelOrder(orderId, 'Khách hàng huỷ đơn', previewToken ? { previewToken } : undefined);
     if (order.value) {
       order.value.status = 'CANCELLED';
     }
@@ -1094,6 +1105,8 @@ const confirmCancel = async () => {
     showCancelModal.value = false;
     toast.success('Đã gửi yêu cầu huỷ đơn thành công.');
   } catch (err) {
+    // The preview changed since it was shown: show the new one and ask again, nothing was cancelled.
+    if (await cancelPreview.handleStale(err)) return;
     actionMessage.value = { type: 'error', text: userFacingError(err, 'Chưa huỷ được đơn. Vui lòng thử lại.') };
   } finally {
     actionLoading.value = false;
@@ -2264,13 +2277,21 @@ const parsedReview = computed(() => {
     <FhConfirmDialog
       :open="showCancelModal"
       title="Huỷ đơn sửa chữa?"
-      consequence="Kỹ thuật viên đã nhận đơn này. Huỷ lúc này có thể bị trừ điểm uy tín của bạn."
+      :consequence="cancelConsequence"
       confirm-text="Huỷ đơn sửa chữa"
       cancel-text="Giữ lại đơn"
       :loading="actionLoading"
+      :confirm-disabled="cancelPreview.pending.value || cancelPreview.locked.value"
       @confirm="confirmCancel"
       @cancel="showCancelModal = false"
-    />
+    >
+      <CancelPreviewSummary
+        :preview="cancelPreview.preview.value"
+        :state="cancelPreview.state.value"
+        :stale="cancelPreview.stale.value"
+        audience="customer"
+      />
+    </FhConfirmDialog>
 
     <!-- Review Modal Component -->
     <ReviewTechnicianModal

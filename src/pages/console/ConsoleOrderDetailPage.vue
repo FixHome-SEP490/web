@@ -40,6 +40,9 @@ import StoppedWorkFinancePanel from '../../components/console/StoppedWorkFinance
 import SmPartDeclarationsPanel from '../../components/console/SmPartDeclarationsPanel.vue';
 import SmFinanceTracePanel from '../../components/console/SmFinanceTracePanel.vue';
 import OrderAssignmentHistoryPanel from '../../components/console/OrderAssignmentHistoryPanel.vue';
+import CancelPreviewSummary from '../../components/common/CancelPreviewSummary.vue';
+import { cancelPreviewApi } from '../../api/cancel-preview.api';
+import { useCancelPreview } from '../../composables/useCancelPreview';
 import ConsoleMoreMenu from '../../components/console/ConsoleMoreMenu.vue';
 import ConsoleMenuItem from '../../components/console/ConsoleMenuItem.vue';
 import { orderStatusLabel, paymentStatusLabel, roleLabel } from '../../components/console/console-labels';
@@ -409,6 +412,9 @@ let cancelSnapshot: CancelSnapshot | null = null;
 let cancelOpener: HTMLElement | null = null;
 let cancelRun = 0;
 const ORDER_CHANGED = 'Đơn đã thay đổi, vui lòng kiểm tra lại trước khi huỷ.';
+// L02: the server's preview of this cancel (holder, Boost if on behalf); a failed preview keeps the dialog as it was.
+let cancelPreviewOrderId = '';
+const cancelPreview = useCancelPreview(() => cancelPreviewApi.order(cancelPreviewOrderId));
 
 function matchesCancelSnapshot(snapshot: CancelSnapshot): boolean {
   return canCancel.value && order.value?.id === snapshot.orderId && order.value.status === snapshot.status
@@ -428,12 +434,15 @@ function openCancel() {
   cancelNotice.value = '';
   cancelOpener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   cancelOpen.value = true;
+  cancelPreviewOrderId = current.id;
+  void cancelPreview.open();
   void nextTick(() => cancelReasonInput.value?.focus());
 }
 
 function closeCancel() {
   cancelOpen.value = false;
   cancelSnapshot = null;
+  cancelPreview.reset();
   cancelOpener?.focus();
   cancelOpener = null;
 }
@@ -470,7 +479,7 @@ watch([() => order.value?.status, () => order.value?.activeAssignmentId, canCanc
 
 async function submitCancel() {
   const snapshot = cancelSnapshot;
-  if (cancelBusy.value || !snapshot) return;
+  if (cancelBusy.value || !snapshot || cancelPreview.pending.value || cancelPreview.locked.value) return;
   if (!matchesCancelSnapshot(snapshot)) {
     closeCancel();
     cancelNotice.value = ORDER_CHANGED;
@@ -488,12 +497,17 @@ async function submitCancel() {
   try {
     let refused = '';
     try {
+      const previewToken = cancelPreview.token.value;
       await ordersApi.cancelOrder(snapshot.orderId, reason, {
         onBehalfOfCustomer: cancelForCustomer.value,
         expectedAssignmentId: snapshot.assignmentId,
         expectedStatus: snapshot.status,
+        ...(previewToken ? { previewToken } : {}),
       });
     } catch (reasonError) {
+      if (run !== cancelRun) return;
+      // What the preview showed changed: nothing was cancelled; show the new preview and ask again.
+      if (await cancelPreview.handleStale(reasonError)) return;
       if (run !== cancelRun) return;
       const status = getHttpStatus(reasonError);
       if (status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 409) {
@@ -1124,6 +1138,12 @@ function scrollToAudit() {
             <p v-if="delayNoticeText" data-testid="order-cancel-delay-warning" class="rounded-lg border border-warning-200 bg-warning-50 px-3 py-2 text-sm text-warning-800">
               {{ delayNoticeText }} Hãy liên hệ khách trước khi huỷ.
             </p>
+            <CancelPreviewSummary
+              :preview="cancelPreview.preview.value"
+              :state="cancelPreview.state.value"
+              :stale="cancelPreview.stale.value"
+              audience="staff"
+            />
             <label class="flex flex-col gap-1.5 text-sm font-medium text-ink-700">Lý do huỷ (10–2.000 ký tự)
               <textarea ref="cancelReasonInput" v-model="cancelReason" :disabled="cancelBusy" rows="3" maxlength="2000" :class="consoleTextarea" data-testid="order-cancel-reason" />
             </label>
@@ -1144,7 +1164,7 @@ function scrollToAudit() {
             </Transition>
             <div class="flex justify-end gap-2 border-t border-ink-100 pt-3">
               <FhButton variant="ghost" size="md" :disabled="cancelBusy" @click="closeCancel">Quay lại</FhButton>
-              <FhButton variant="danger" size="md" :loading="cancelBusy" :disabled="cancelBusy" data-testid="order-cancel-confirm" @click="submitCancel">Huỷ đơn</FhButton>
+              <FhButton variant="danger" size="md" :loading="cancelBusy" :disabled="cancelBusy || cancelPreview.pending.value || cancelPreview.locked.value" data-testid="order-cancel-confirm" @click="submitCancel">Huỷ đơn</FhButton>
             </div>
           </section>
         </div>
