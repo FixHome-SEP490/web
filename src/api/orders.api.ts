@@ -177,6 +177,8 @@ export interface TravelStats { trips: number; distanceMeters: number; durationSe
 /** Where the technician stood at the valid check-in; `distanceMeters` is the server's measure to the address, null when it had none. */
 export interface ArrivalCheckIn { lat: number; lng: number; accuracyMeters: number | null; distanceMeters: number | null; checkedInAt: string | null }
 export interface ServiceOrderItem {
+  /** Only true shows the technician's high-risk label; anything else hides it (user-approved 24/12/2026). */
+  customerHighRisk?: boolean;
   /** Only on the reported order, also inside a visit; null when an earlier technician sent it. */
   delayNotice?: DelayNoticeView | null;
   workStopped?: boolean;
@@ -695,7 +697,9 @@ export function readArrivalCheckIn(value: unknown): ArrivalCheckIn | null {
 }
 
 function normalizeOrder(order: ServiceOrderItem): ServiceOrderItem {
-  return { ...order, status: order.status.toUpperCase() as CanonicalOrderStatus,
+  const { customerHighRisk, ...rest } = order;
+  return { ...rest, ...(customerHighRisk === true ? { customerHighRisk: true } : {}),
+    status: order.status.toUpperCase() as CanonicalOrderStatus,
     ...(order.failedWorkFinance !== undefined ? { failedWorkFinance: readFailedWorkFinance(order.failedWorkFinance) } : {}),
     paymentStatus: order.paymentStatus.toUpperCase() as ServiceOrderItem['paymentStatus'],
     laborTotal: Number(order.laborTotal), partsTotal: Number(order.partsTotal), grandTotal: Number(order.grandTotal),

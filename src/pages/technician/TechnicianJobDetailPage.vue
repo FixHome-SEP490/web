@@ -4,6 +4,7 @@ import OrderWarrantyLinks from '../../components/common/OrderWarrantyLinks.vue';
 import { getServiceArtworkUrl } from '../../utils/service-presentation';
 import TechnicianPrivateNote from '../../components/technician/TechnicianPrivateNote.vue';
 import InspectionFeeCollectCard from '../../components/technician/InspectionFeeCollectCard.vue';
+import CustomerHighRiskBadge from '../../components/technician/CustomerHighRiskBadge.vue';
 import { cancelledInspectionInvoice, readVisitInspectionFee } from '../../utils/inspection-fee';
 import { canDepartNow, sessionLabel } from '../../utils/booking-session';
 import TechnicianJobStepper from '../../components/technician/TechnicianJobStepper.vue';
@@ -2394,6 +2395,7 @@ const toggleMore = async () => {
                   <span aria-hidden="true">·</span>
                   <span>{{ sessionLabel({ bookingMode: job.bookingMode, slot: job.slot, start: job.scheduledAt }) }}</span>
                 </p>
+                <CustomerHighRiskBadge v-if="job.customerHighRisk === true" stage="assigned" class="mt-2.5" />
               </div>
             </div>
             <div class="flex flex-wrap items-center gap-2 shrink-0">

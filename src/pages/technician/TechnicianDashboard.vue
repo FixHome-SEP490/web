@@ -31,6 +31,7 @@ import type { ServiceOrderItem } from '../../api/orders.api';
 import { technicianEarningsApi, type EarningsSummary } from '../../api/technician-earnings.api';
 import { periodContaining } from '../../utils/earnings-period';
 import { hasRating, ratingLabel } from '../../utils/formatters';
+import CustomerHighRiskBadge from '../../components/technician/CustomerHighRiskBadge.vue';
 import { bookingsApi, type InvitationItem } from '../../api/bookings.api';
 import { sessionLabel } from '../../utils/booking-session';
 import TechnicianJobStepper from '../../components/technician/TechnicianJobStepper.vue';
@@ -286,6 +287,7 @@ const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible
               +{{ invitations.length - 1 }} lời mời khác
             </span>
           </div>
+          <CustomerHighRiskBadge v-if="topInvitation.customerHighRisk === true" stage="invite" />
 
           <div>
             <h2 class="text-lg sm:text-xl font-bold text-ink-900 tracking-tight text-balance">

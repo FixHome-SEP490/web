@@ -11,6 +11,7 @@ import {
   FhSkeleton,
 } from '../../components';
 import AiSummaryDialog from '../../components/technician/AiSummaryDialog.vue';
+import CustomerHighRiskBadge from '../../components/technician/CustomerHighRiskBadge.vue';
 import PhoneVerifyNotice from '../../components/account/PhoneVerifyNotice.vue';
 import { isPhoneNotVerified } from '../../utils/phone-verification';
 import { bookingsApi, type InvitationItem } from '../../api/bookings.api';
@@ -241,6 +242,7 @@ const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible
               <span class="font-semibold text-brand-700 whitespace-nowrap">Ưu tiên số {{ inv.priorityOrder }}</span>
               <FhCountdown :expires-at="inv.expiresAt" />
             </span>
+            <CustomerHighRiskBadge v-if="inv.customerHighRisk === true" stage="invite" />
             <span class="block font-semibold text-lg text-ink-900 text-balance">
               {{ inv.visitDevices ? `Lượt sửa ${inv.visitDevices.length} thiết bị` : inv.booking?.serviceName }}
             </span>
@@ -317,6 +319,8 @@ const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible
             Số lượng: {{ detailInvitation.booking.quantity }}
           </span>
         </div>
+
+        <CustomerHighRiskBadge v-if="detailInvitation.customerHighRisk === true" stage="invite" />
 
         <div class="space-y-1.5 text-sm">
           <p class="text-ink-700 flex items-start gap-1.5">

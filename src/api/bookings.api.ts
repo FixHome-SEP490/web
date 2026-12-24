@@ -214,6 +214,8 @@ export interface InvitationItem {
   status: 'PENDING' | 'ACCEPTED' | 'DECLINED' | 'EXPIRED';
   invitedAt: string;
   expiresAt: string;
+  /** Set only when the server flags the customer (user-approved 24/12/2026); absent means no label. */
+  customerHighRisk?: true;
 }
 
 type BackendBookingPreview = NonNullable<BackendInvitationPreview['booking']>;
@@ -225,6 +227,7 @@ interface BackendInvitationPreview {
   status: string;
   invitedAt: string;
   expiresAt: string;
+  customerHighRisk?: unknown;
   visitDevices?: Array<{ sequence: number; deviceLabel: string | null; booking: BackendBookingPreview }>;
   booking?: {
     id: string;
@@ -288,6 +291,7 @@ function normalizeInvitationPreview(invitation: BackendInvitationPreview): Invit
     status: invitation.status.toUpperCase() as InvitationItem['status'],
     invitedAt: invitation.invitedAt,
     expiresAt: invitation.expiresAt,
+    ...(invitation.customerHighRisk === true ? { customerHighRisk: true as const } : {}),
     ...(devices.length > 1 ? { visitDevices: devices.map((device) => ({ sequence: device.sequence, deviceLabel: device.deviceLabel ?? null, booking: normalizeBookingPreview(device.booking) })) } : {}),
     booking: normalizeBookingPreview(booking),
   };
