@@ -44,6 +44,9 @@ import DirectorySection from '../../components/console/DirectorySection.vue';
 import DirectoryContextLine from '../../components/console/DirectoryContextLine.vue';
 import { useDialogFocus } from '../../composables/useDialogFocus';
 import ConsoleTabs from '../../components/console/ConsoleTabs.vue';
+import QuoteRefusalsReport from '../../components/console/QuoteRefusalsReport.vue';
+import type { QuoteRefusalDays, QuoteRefusalRow } from '../../api/quote-refusals.api';
+import { drawerQuoteLine, quoteStats30dLine } from '../../utils/quote-refusals';
 import TechnicianCooperationTab from '../../components/console/TechnicianCooperationTab.vue';
 import { userFacingError } from '../../utils/user-facing-error';
 import { vnDateString, vnDateTimeString, vnDayKey, weekdayOfKey } from '../../utils/vn-time';
@@ -122,12 +125,25 @@ const page = useQueryPage();
 const pageSize = 20;
 // V3 C05: "Nghỉ & quay lại" only for an account that may read it; the tab says "Chưa khả dụng" when the server has no API.
 const canReadCooperation = computed(() => auth.hasPermission('technician_cooperation:read'));
-const tab = useQueryChoice<'list' | 'cooperation'>('tab', ['list', 'cooperation'], 'list');
+// Part B: "Báo giá bị từ chối" only with quote_report:read (SM and Admin by default); without it the tab is hidden.
+const canReadQuoteReport = computed(() => auth.hasPermission('quote_report:read'));
+const tab = useQueryChoice<'list' | 'cooperation' | 'refusals'>('tab', ['list', 'cooperation', 'refusals'], 'list');
 const showCooperation = computed(() => canReadCooperation.value && tab.value === 'cooperation');
-const directoryTabs = [
+const showRefusals = computed(() => canReadQuoteReport.value && tab.value === 'refusals');
+const directoryTabs = computed(() => [
   { key: 'list' as const, label: 'Danh sách KTV', testId: 'directory-tab-list' },
-  { key: 'cooperation' as const, label: 'Nghỉ & quay lại', testId: 'directory-tab-cooperation' },
-];
+  ...(canReadCooperation.value ? [{ key: 'cooperation' as const, label: 'Nghỉ & quay lại', testId: 'directory-tab-cooperation' }] : []),
+  ...(canReadQuoteReport.value ? [{ key: 'refusals' as const, label: 'Báo giá bị từ chối', testId: 'directory-tab-refusals' }] : []),
+]);
+// Part B: the report line shown in the drawer when it was opened from the report.
+const drawerQuote = ref('');
+// Opened from the report: the report's own period. Otherwise the profile's 30-day figure (hidden when null).
+const drawerQuoteText = computed(() => {
+  if (drawerQuote.value) return drawerQuote.value;
+  const stats = detail.value?.quoteStats30d;
+  return canReadQuoteReport.value && stats ? quoteStats30dLine(stats) : '';
+});
+const reportOpenError = ref('');
 const rows = ref<TechnicianDirectoryRow[]>([]);
 const total = ref(0);
 const state = ref<LoadState>('idle');
@@ -336,7 +352,7 @@ async function loadSchedule(
   }
 }
 
-async function openDetail(row: TechnicianDirectoryRow) {
+async function openDetail(row: TechnicianDirectoryRow, prefetched: TechnicianDirectoryDetail | null = null, quoteLine = '') {
   const accessToken = auth.token ?? '';
   if (!canRead.value || !accessToken) return;
   const run = ++detailGeneration;
@@ -349,6 +365,7 @@ async function openDetail(row: TechnicianDirectoryRow) {
   const signature = principal.value;
   drawerOpen.value = true;
   selected.value = row;
+  drawerQuote.value = quoteLine;
   detail.value = null;
   detailError.value = '';
   detailLoading.value = true;
@@ -359,7 +376,7 @@ async function openDetail(row: TechnicianDirectoryRow) {
   scheduleFrom.value = vnDayKey();
   scheduleDays.value = 7;
   try {
-    const fresh = await smDirectoryApi.getTechnician(row.id, {
+    const fresh = prefetched ?? await smDirectoryApi.getTechnician(row.id, {
       accessToken,
       signal: controller.signal,
     });
@@ -381,6 +398,24 @@ async function openDetail(row: TechnicianDirectoryRow) {
   }
 }
 
+/** Part B: a report row carries only the id, so the profile is read first and then opened as a directory row. */
+let reportOpenRun = 0;
+async function openFromReport(reportRow: QuoteRefusalRow, days: QuoteRefusalDays) {
+  const accessToken = auth.token ?? '';
+  if (!canRead.value || !accessToken) return;
+  const current = ++reportOpenRun;
+  const signature = principal.value;
+  reportOpenError.value = '';
+  try {
+    const fresh = await smDirectoryApi.getTechnician(reportRow.technicianId, { accessToken, signal: new AbortController().signal });
+    if (current !== reportOpenRun || signature !== principal.value) return;
+    await openDetail(fresh, fresh, drawerQuoteLine(reportRow, days));
+  } catch {
+    if (current !== reportOpenRun) return;
+    reportOpenError.value = 'Chưa mở được hồ sơ thợ. Bạn thử lại sau ít phút.';
+  }
+}
+
 function closeDrawer() {
   detailGeneration += 1;
   detailController?.abort();
@@ -390,6 +425,7 @@ function closeDrawer() {
   scheduleController = null;
   drawerOpen.value = false;
   selected.value = null;
+  drawerQuote.value = '';
   detail.value = null;
   detailLoading.value = false;
   detailError.value = '';
@@ -489,12 +525,16 @@ onBeforeUnmount(() => {
     <ConsolePageHeader
       class="animate-slide-up"
       title="Tra cứu thợ"
-      :count="state === 'ready' && !showCooperation ? total : null"
+      :count="state === 'ready' && !showCooperation && !showRefusals ? total : null"
       subtitle="Chỉ đọc: liên hệ đã được máy chủ che, không có CCCD, địa chỉ, ví hay tổng tiền."
     />
 
-    <ConsoleTabs v-if="canReadCooperation" v-model="tab" :tabs="directoryTabs" aria-label="Danh bạ kỹ thuật viên" />
+    <ConsoleTabs v-if="directoryTabs.length > 1" v-model="tab" :tabs="directoryTabs" aria-label="Danh bạ kỹ thuật viên" />
     <TechnicianCooperationTab v-if="showCooperation" />
+    <template v-else-if="showRefusals">
+      <p v-if="reportOpenError" class="text-xs text-danger-700" role="alert" data-testid="quote-refusals-open-error">{{ reportOpenError }}</p>
+      <QuoteRefusalsReport :can-export="auth.hasRole('ADMIN')" @open="openFromReport" />
+    </template>
     <template v-else>
       <div class="animate-slide-up-delay-1 flex flex-wrap items-center gap-2.5 rounded-[var(--radius-md)] border border-ink-200/90 bg-white p-3 shadow-(--shadow-e1)">
         <ConsoleSearch v-model="search" :maxlength="100" placeholder="Tên (không dấu cũng được), số điện thoại hoặc mã" label="Tìm thợ" />
@@ -611,6 +651,7 @@ onBeforeUnmount(() => {
                 <p v-if="contact" class="mt-1 text-xs text-ink-600" data-testid="technician-drawer-contact">
                   Liên hệ: <span class="font-num">{{ contact.phone }}</span> · <span class="break-all">{{ contact.email }}</span>
                 </p>
+                <p v-if="drawerQuoteText" class="mt-1 text-xs text-ink-700" data-testid="technician-drawer-quote-line">{{ drawerQuoteText }}</p>
               </div>
               <button type="button" class="cursor-pointer rounded-lg p-1.5 text-ink-400 transition-colors hover:bg-ink-100 hover:text-ink-900" aria-label="Đóng" @click="closeDrawer">
                 <X :size="18" aria-hidden="true" />

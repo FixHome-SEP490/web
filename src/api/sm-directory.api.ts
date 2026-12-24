@@ -162,7 +162,15 @@ export interface TechnicianDirectoryRow {
   createdAt: string;
 }
 
+/** Part B (BE 8403177): quotations in the last 30 days; absent when the server sent null or nothing usable. */
+export interface TechnicianQuoteStats {
+  quotations: number;
+  refused: number;
+  refusalRate: number | null;
+}
+
 export interface TechnicianDirectoryDetail extends TechnicianDirectoryRow {
+  quoteStats30d?: TechnicianQuoteStats;
   yearsExperience: number | null;
   serviceRadiusKm: number | null;
   priorityBoostUntil: string | null;
@@ -529,7 +537,21 @@ function mapTechnicianDetail(value: unknown): TechnicianDirectoryDetail {
     warrantyClaims: Array.isArray(detail.warrantyClaims) ? detail.warrantyClaims.map(mapWarrantyRef) : null,
     reputationEvents: Array.isArray(detail.reputationEvents) ? detail.reputationEvents.map(mapReputationEvent) : null,
     availableSections: sections(detail.availableSections),
+    ...quoteStatsField(detail.quoteStats30d),
   };
+}
+
+function quoteStatsField(value: unknown): { quoteStats30d?: TechnicianQuoteStats } {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  const stats = value as Record<string, unknown>;
+  const whole = (n: unknown) => (typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 ? n : null);
+  const quotations = whole(stats.quotations);
+  const refused = whole(stats.refused);
+  if (quotations === null || refused === null) return {};
+  const rate = typeof stats.refusalRate === 'number' && Number.isFinite(stats.refusalRate) && stats.refusalRate >= 0 && stats.refusalRate <= 1
+    ? stats.refusalRate
+    : null;
+  return { quoteStats30d: { quotations, refused, refusalRate: rate } };
 }
 
 function mapCustomerRow(value: unknown): CustomerDirectoryRow {
