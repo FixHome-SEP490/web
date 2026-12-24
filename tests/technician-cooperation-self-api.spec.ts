@@ -11,6 +11,7 @@ vi.mock('../src/api/client', async (importOriginal) => ({
 import {
   CooperationContractError,
   cooperationErrorCode,
+  cooperationErrorMessage,
   newCooperationRequestId,
   technicianCooperationSelfApi as api,
 } from '../src/api/technician-cooperation.api';
@@ -161,6 +162,18 @@ describe('technicianCooperationSelfApi.preview', () => {
     }
   });
 
+  it('reads reserve.sharedHold strictly (Backend 47734de): a known id and amount, else null', async () => {
+    apiClientMock.post.mockResolvedValueOnce(envelope(preview({ status: 'QUOTED', amountVnd: 300000, live: false, sufficient: true, sandbox: true,
+      sharedHold: { id: HOLD, amountVnd: 250000 } })));
+    expect((await api.preview({ reasonCode: 'TEMPORARY_BREAK' })).reserve.sharedHold).toEqual({ id: HOLD, amountVnd: 250000 });
+    const broken: unknown[] = [undefined, null, 'x', { id: 'nope', amountVnd: 1 }, { id: HOLD }, { id: HOLD, amountVnd: '250000' },
+      { id: HOLD, amountVnd: -1 }, { id: HOLD, amountVnd: 1.5 }, [HOLD, 1]];
+    for (const sharedHold of broken) {
+      apiClientMock.post.mockResolvedValueOnce(envelope(preview({ status: 'QUOTED', amountVnd: 300000, live: false, sufficient: true, sharedHold })));
+      expect((await api.preview({ reasonCode: 'TEMPORARY_BREAK' })).reserve.sharedHold).toBeNull();
+    }
+  });
+
   it('partial obligations are null and incomplete terms none; a preview without id or reserve throws', async () => {
     apiClientMock.post.mockResolvedValueOnce(envelope(preview({ status: 'NOT_APPLIED', amountVnd: 0, live: false, sufficient: null, sandbox: false },
       { obligations: { activeOrders: 1 }, terms: { ...terms, confirmStatement: null } })));
@@ -252,6 +265,14 @@ describe('errors and request ids', () => {
       expect(cooperationErrorCode(error)).toBe(code);
     }
     expect(cooperationErrorCode(new Error('Network Error'))).toBeNull();
+  });
+
+  it('reads the server sentence of an error, or null', () => {
+    const error = (message: unknown) => ({ response: { status: 409, data: { error: { code: 'COOPERATION_PREVIEW_STALE', message } } } });
+    expect(cooperationErrorMessage(error('  Bản xem trước đã hết hạn.  '))).toBe('Bản xem trước đã hết hạn.');
+    expect(cooperationErrorMessage(error('   '))).toBeNull();
+    expect(cooperationErrorMessage(error(42))).toBeNull();
+    expect(cooperationErrorMessage(new Error('Network Error'))).toBeNull();
   });
 
   it('makes a fresh UUID v4 per call', () => {
