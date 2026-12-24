@@ -87,18 +87,24 @@ describe('useCancelPreview', () => {
     expect(state.locked.value).toBe(false);
   });
 
-  it('locks only on refusals it trusts and reloads on a stale confirm', async () => {
+  it('locks on refusals it trusts, reloads on a stale confirm and then locks any refusal (no resend loop)', async () => {
     const blocked = readCancelPreview(rawPreview({ allowed: false, blockedReason: 'MULTIPLE_ACTIVE_ASSIGNMENTS' }))!;
     const review = readCancelPreview(rawPreview({ allowed: false, blockedReason: 'MANAGER_REVIEW_REQUIRED', previewToken: 'b'.repeat(64) }))!;
-    const fetcher = vi.fn<() => Promise<CancelPreview>>().mockResolvedValueOnce(blocked).mockResolvedValueOnce(review);
+    const fetcher = vi.fn<() => Promise<CancelPreview>>().mockResolvedValueOnce(blocked).mockResolvedValueOnce(review).mockResolvedValueOnce(review);
     const state = useCancelPreview(fetcher);
     await state.open();
     expect(state.locked.value).toBe(true);
     expect(await state.handleStale({ response: { status: 409, data: { code: 'CANCEL_PREVIEW_STALE' } } })).toBe(true);
     expect(fetcher).toHaveBeenCalledTimes(2);
     expect(state.stale.value).toBe('changed');
-    expect(state.locked.value).toBe(false);
+    // Coordinator 24/12: after a stale confirm a refused preview shows its reason and locks the confirm.
+    expect(state.locked.value).toBe(true);
+    expect(state.token.value).toBeUndefined();
     expect(await state.handleStale(new Error('other'))).toBe(false);
+    // A fresh opening of the dialog drops the stale notice: an untrusted refusal goes back to the server's say.
+    await state.open();
+    expect(state.stale.value).toBeNull();
+    expect(state.locked.value).toBe(false);
   });
 
   // Review L02-1: the server refuses every confirm carrying a refused preview's token (409 CANCEL_PREVIEW_STALE),

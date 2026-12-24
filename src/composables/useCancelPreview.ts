@@ -58,8 +58,10 @@ export function useCancelPreview(fetchPreview: () => Promise<CancelPreview>) {
   const token = computed(() => (state.value === 'ready' && preview.value?.allowed ? preview.value.previewToken : undefined));
   /** Confirm waits for the preview; a failed one does not lock it. */
   const pending = computed(() => state.value === 'loading');
+  // After a stale confirm a refused preview always locks: the user saw a new reason, and the page never sends again
+  // on its own (coordinator, L02 B, 24/12/2026). Before that only the refusals it trusts lock.
   const locked = computed(() => state.value === 'ready' && !!preview.value && !preview.value.allowed
-    && LOCKING.has(String(preview.value.blockedReason ?? '')));
+    && (stale.value !== null || LOCKING.has(String(preview.value.blockedReason ?? ''))));
 
   /**
    * True when the error was a stale preview: the preview is read again and the dialog stays open. The notice says
