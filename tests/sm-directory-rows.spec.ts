@@ -123,10 +123,11 @@ describe('L07 directory row text', () => {
   });
 
   it('tells a phone number or email apart from a name or code', () => {
-    for (const value of ['0901234567', '+84 901 234 567', '090.123', 'a@b.vn', ' khach@gmail.com ']) {
+    for (const value of ['0901234567', '+84 901 234 567', '090.123', 'a@b.vn', ' khach@gmail.com ',
+      'Nguyen 0901234567', 'sđt 090.123.4567', 'Lan (090) 123-4567', 'KTV-1A2B3C4D 0901234567']) {
       expect(looksLikeContactSearch(value)).toBe(true);
     }
-    for (const value of ['', 'Lan', 'Nguyễn Văn A', 'KTV-1A2B3C4D', 'KH-00000001', '09']) {
+    for (const value of ['', 'Lan', 'Nguyễn Văn A', 'KTV-1A2B3C4D', 'KH-00000001', 'kh-00000001', '09', 'Lan 0901', 'KH-00000001 Lan']) {
       expect(looksLikeContactSearch(value)).toBe(false);
     }
   });
@@ -257,6 +258,34 @@ describe('L07 directory search and the address bar', () => {
     await wrapper.get('input[type="search"]').setValue('0901234567');
     await flushPromises();
     expect(router.currentRoute.value.query.q).toBeUndefined();
+    wrapper.unmount();
+  });
+
+  it('keeps a name typed next to a phone number out of ?q=', async () => {
+    listCustomers.mockResolvedValue(pageOf([customerRow]));
+    const router = await mountWithRouter('/console/directory/customers');
+    const wrapper = mount(SmCustomerDirectoryPage, { global: { plugins: [router], stubs: { Teleport: true } } });
+    await flushPromises();
+    await wrapper.get('input[type="search"]').setValue('Nguyen 0901234567');
+    await flushPromises();
+    expect(listCustomers.mock.calls.at(-1)?.[0]).toMatchObject({ search: 'Nguyen 0901234567' });
+    expect(router.currentRoute.value.query.q).toBeUndefined();
+    wrapper.unmount();
+  });
+
+  it('follows the address when it brings a name back after a phone search (Back or a link)', async () => {
+    listTechnicians.mockResolvedValue(pageOf([techRow]));
+    const router = await mountWithRouter('/console/directory/technicians');
+    const wrapper = mount(SmTechnicianDirectoryPage, { global: { plugins: [router], stubs: { Teleport: true } } });
+    await flushPromises();
+    await wrapper.get('input[type="search"]').setValue('0901234567');
+    await flushPromises();
+    expect(router.currentRoute.value.query.q).toBeUndefined();
+
+    await router.push('/console/directory/technicians?q=An');
+    await flushPromises();
+    expect((wrapper.get('input[type="search"]').element as HTMLInputElement).value).toBe('An');
+    expect(listTechnicians.mock.calls.at(-1)?.[0]).toMatchObject({ search: 'An' });
     wrapper.unmount();
   });
 

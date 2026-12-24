@@ -1,15 +1,21 @@
 import { computed, ref, watch, type WritableComputedRef } from 'vue';
 import { SEARCH_MAX_LENGTH, useQueryState } from './useQueryState';
 
+// Directory codes (KTV-1A2B3C4D, KH-00000001…): a prefix and 8 hex characters, which may all be digits.
+const DIRECTORY_CODE = /\b[A-Z]{2,3}-[0-9A-F]{8}\b/gi;
+
 /**
- * Text that reads as a phone number or an email address. Names and the
- * directory codes (KTV-…, KH-…) contain letters and no "@", so they do not match.
+ * Text that holds a phone number or an email address. A name, a directory code
+ * (KTV-…, KH-…) or a short number does not match; a name typed next to a phone
+ * number ("Lan 0912345678") does, so the number never reaches the address.
  */
 export function looksLikeContactSearch(value: string | null | undefined): boolean {
   const text = (value ?? '').trim();
   if (text === '') return false;
   if (text.includes('@')) return true;
-  return /^[+\d\s().-]+$/.test(text) && (text.match(/\d/g)?.length ?? 0) >= 3;
+  if (/^[+\d\s().-]+$/.test(text) && (text.match(/\d/g)?.length ?? 0) >= 3) return true;
+  // A run of 7+ digits, spaces, dots, dashes and brackets aside, is a phone number wherever it sits.
+  return /\d{7,}/.test(text.replace(DIRECTORY_CODE, ' ').replace(/[\s().-]/g, ''));
 }
 
 /**
@@ -29,6 +35,12 @@ export function useDirectorySearch(key = 'q'): WritableComputedRef<string> {
     if (looksLikeContactSearch(value)) addressText.value = '';
   }, { immediate: true });
   const contactText = ref('');
+  // Back/Forward or a link bringing a name or code into ?q= replaces a phone/email
+  // search held in memory, so the box and the list follow the address. (The setter
+  // clears contactText itself, so only an address change reaches this.)
+  watch(addressText, (value) => {
+    if (value.trim() && !looksLikeContactSearch(value)) contactText.value = '';
+  });
   return computed({
     get: () => contactText.value || (looksLikeContactSearch(addressText.value) ? '' : addressText.value),
     set: (value: string) => {
