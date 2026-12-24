@@ -654,7 +654,43 @@ function sizeOf(pageSize: number | undefined): number {
   return Math.min(100, Math.max(1, parsed));
 }
 
+/** L07(c): units per bucket for the same filters as the queue; `null` for a bucket the server did not count. */
+export interface MatchingQueueCounts {
+  asOf: string | null;
+  counts: Record<MatchingQueueBucket, number | null>;
+}
+
+export type MatchingQueueCountsQuery = Omit<MatchingQueueQuery, 'bucket' | 'sort' | 'page' | 'pageSize'>;
+
+function mapQueueCounts(value: unknown): MatchingQueueCounts {
+  const body = record(value, 'Backend returned invalid matching queue counts.');
+  const counts = record(body.counts, 'Backend returned matching queue counts without counts.');
+  return {
+    asOf: optionalString(body.asOf),
+    counts: Object.fromEntries(MATCHING_QUEUE_BUCKETS.map((key) => {
+      const n = optionalNumber(counts[key]);
+      return [key, n !== null && Number.isSafeInteger(n) && n >= 0 ? n : null];
+    })) as Record<MatchingQueueBucket, number | null>,
+  };
+}
+
 export const smMatchingApi = {
+  /** L07(c): never sends bucket, sort or paging (the server answers 400 to those). */
+  async queueCounts(query: MatchingQueueCountsQuery, options: SmMatchingReadOptions): Promise<MatchingQueueCounts> {
+    const params: Record<string, string | boolean> = {};
+    const search = query.search?.trim().slice(0, 100);
+    if (search) params.search = search;
+    if (query.status && MATCHING_BOOKING_STATUSES.includes(query.status)) params.status = query.status;
+    if (query.bookingMode && MATCHING_BOOKING_MODES.includes(query.bookingMode)) params.bookingMode = query.bookingMode;
+    if (query.unitType && MATCHING_UNIT_TYPES.includes(query.unitType)) params.unitType = query.unitType;
+    if (query.overdue === true) params.overdue = true;
+    const response = await apiClient.get<unknown>(
+      '/service-manager/matching/queue/counts',
+      staffKycRequestConfig(options, { params }),
+    );
+    return mapQueueCounts(entityBody(response.data));
+  },
+
   async listQueue(
     query: MatchingQueueQuery = {},
     options: SmMatchingReadOptions,
