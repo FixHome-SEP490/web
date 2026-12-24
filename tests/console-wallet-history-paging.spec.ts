@@ -7,7 +7,7 @@ import { createPinia, setActivePinia } from 'pinia';
 const { walletApi } = vi.hoisted(() => ({
   walletApi: {
     listWallets: vi.fn(), listWithdrawals: vi.fn(), getPayoutOverview: vi.fn(), getWalletConfig: vi.fn(),
-    getWalletTransactions: vi.fn(), getWalletDetail: vi.fn(),
+    getWalletTransactions: vi.fn(), getWalletDetail: vi.fn(), getWalletTransactionSummary: vi.fn(),
   },
 }));
 vi.mock('../src/api/wallet.api', () => ({ walletApi }));
@@ -201,7 +201,8 @@ describe('L08-2 · SM wallet history type filter', () => {
 
 // L08-9: the page decides the link from fresh permissions: both order:read_related and invoice:read_related.
 describe('L08-9 · order link permission on the wallets page', () => {
-  const orderLine = { ...tx('o-1', 30_000), type: 'ONLINE_EARNING', referenceType: 'SERVICE_ORDER', referenceId: 'order-1' };
+  const orderLine = { ...tx('o-1', 30_000), type: 'ONLINE_EARNING', referenceType: 'SERVICE_ORDER', referenceId: 'order-1',
+    link: { source: 'SERVICE_ORDER', serviceOrderId: 'order-1', serviceOrderCode: null, warrantyClaimId: null, withdrawalRequestId: null, withdrawalStatus: null, voucherEntryKind: null } };
   beforeEach(() => {
     setActivePinia(createPinia());
     vi.clearAllMocks();

@@ -26,7 +26,10 @@ import {
   type WalletConfig,
   type PayoutOverview,
   type WalletSummary,
+  type WalletLedgerFilters,
+  type WalletLedgerSummary,
 } from '../../api/wallet.api';
+import { EMPTY_LEDGER_PICK, ledgerFilters, type WalletLedgerPick } from '../../utils/wallet-ledger-filters';
 import { FhButton, FhSkeleton } from '../../components';
 import ConsoleLoadError from '../../components/console/ConsoleLoadError.vue';
 import ConsoleStatCard from '../../components/console/ConsoleStatCard.vue';
@@ -163,6 +166,15 @@ const techTxTotalPages = ref<number | null>(null);
 /** L08-2: one transaction type at a time, as the server filters it; 'ALL' sends none. */
 const techTxType = ref<string>('ALL');
 let techTxRun = 0;
+/** L08: dates (Vietnam days) and order picked for the history; each change starts again at page 1. */
+const techTxPick = ref<WalletLedgerPick>({ ...EMPTY_LEDGER_PICK });
+/** A plain Vietnamese reason for a refused read (bad dates, order), '' for the generic one. */
+const techTxErrorMessage = ref('');
+/** L08: the period summary of the list on screen; unknown stays unknown, never 0. */
+const techLedgerSummary = ref<WalletLedgerSummary | 'loading' | 'error' | null>(null);
+/** The summary's snapshot time: later pages are read up to it so new lines do not shift the pages. */
+const techTxAsOf = ref<string | null>(null);
+let techSummaryRun = 0;
 
 const tabs = computed(() => [
   { key: 'wallets' as const, label: 'Ví kỹ thuật viên', count: walletsTotal.value },
@@ -381,6 +393,56 @@ const handleAdjust = async () => {
   }
 };
 
+function httpStatus(err: unknown): number | null {
+  const status = (err as { response?: { status?: unknown } } | null)?.response?.status;
+  return typeof status === 'number' ? status : null;
+}
+
+/** L08: a refused filter gets a sentence the SM can act on; anything else keeps the generic message. */
+function ledgerErrorMessage(err: unknown, filters: WalletLedgerFilters): string {
+  const status = httpStatus(err);
+  const byOrder = Boolean(filters.serviceOrderId || filters.orderCode);
+  if (status === 400 && (filters.dateFrom || filters.dateTo)) {
+    return 'Khoảng ngày lọc không hợp lệ. Hãy chọn lại “Từ ngày” và “Đến ngày”; ngày bắt đầu không được sau ngày kết thúc.';
+  }
+  if (status === 400 && byOrder) return 'Mã đơn không hợp lệ. Hãy nhập đúng mã đơn hoặc mã định danh của đơn.';
+  if (status === 403 && byOrder) return 'Bạn cần quyền xem đơn và hóa đơn liên quan để lọc theo đơn.';
+  return '';
+}
+
+/** Reads the period summary for a new list. A newer list, opening or close drops the older answer. */
+const loadTechLedgerSummary = (technicianId: string, filters: WalletLedgerFilters) => {
+  const own = ++techSummaryRun;
+  const opening = historyRun;
+  const current = () => own === techSummaryRun && opening === historyRun;
+  techLedgerSummary.value = 'loading';
+  techTxAsOf.value = null;
+  Promise.resolve()
+    .then(() => walletApi.getWalletTransactionSummary(technicianId, filters))
+    .then((summary) => {
+      if (!current()) return;
+      if (!summary || typeof summary !== 'object' || summary.technicianId !== technicianId) {
+        techLedgerSummary.value = 'error';
+        return;
+      }
+      techLedgerSummary.value = summary;
+      techTxAsOf.value = typeof summary.asOf === 'string' && Number.isFinite(Date.parse(summary.asOf)) ? summary.asOf : null;
+    })
+    .catch(() => { if (current()) techLedgerSummary.value = 'error'; });
+};
+
+/**
+ * L08: once the summary is known, other pages stop at its snapshot (dateTo = asOf) so lines added since do not
+ * shift them. Only when asOf falls inside the picked range; the picked end otherwise stays.
+ */
+function pinnedFilters(filters: WalletLedgerFilters): WalletLedgerFilters {
+  const asOf = techTxAsOf.value ? Date.parse(techTxAsOf.value) : NaN;
+  if (!Number.isFinite(asOf)) return filters;
+  if (filters.dateTo && Date.parse(filters.dateTo) <= asOf) return filters;
+  if (filters.dateFrom && Date.parse(filters.dateFrom) >= asOf) return filters;
+  return { ...filters, dateTo: techTxAsOf.value! };
+}
+
 /** Reads one page of the open history. A newer page, opening or close drops the older answer. */
 const loadTechTransactions = (page: number, fresh = false) => {
   const technicianId = selectedTech.value?.id;
@@ -391,14 +453,20 @@ const loadTechTransactions = (page: number, fresh = false) => {
   techTxPage.value = page;
   techTxLoading.value = true;
   techTxError.value = false;
+  techTxErrorMessage.value = '';
   techTransactions.value = [];
-  // Another page of the same list keeps the pager; a new list starts unknown.
+  const filters = ledgerFilters(techTxPick.value, techTxType.value);
+  // Another page of the same list keeps the pager; a new list starts unknown, with its own summary.
   if (fresh) {
     techTxTotal.value = null;
     techTxTotalPages.value = null;
+    loadTechLedgerSummary(technicianId, filters);
+  } else if (techLedgerSummary.value === 'error') {
+    // "Thử lại" reads a failed summary again too.
+    loadTechLedgerSummary(technicianId, filters);
   }
-  const type = techTxType.value === 'ALL' ? undefined : techTxType.value;
-  walletApi.getWalletTransactions(technicianId, { page, limit: TECH_TX_PAGE_SIZE, ...(type ? { type } : {}) })
+  const query = fresh ? filters : pinnedFilters(filters);
+  walletApi.getWalletTransactions(technicianId, { page, limit: TECH_TX_PAGE_SIZE, ...query })
     .then((res) => {
       if (!current()) return;
       techTransactions.value = res.data;
@@ -407,9 +475,10 @@ const loadTechTransactions = (page: number, fresh = false) => {
       const pages = res.meta?.totalPages;
       techTxTotalPages.value = typeof pages === 'number' && Number.isFinite(pages) && pages >= 0 ? pages : null;
     })
-    .catch(() => {
+    .catch((err: unknown) => {
       if (!current()) return;
       techTxError.value = true;
+      techTxErrorMessage.value = ledgerErrorMessage(err, query);
       // A failed new list has no known total; a failed other page keeps the pager so the SM can go back or try again.
       if (fresh) {
         techTxTotal.value = null;
@@ -426,6 +495,12 @@ const changeTechTxType = (type: string) => {
   loadTechTransactions(1, true);
 };
 
+/** L08: new dates or order is another list too: back to page 1 with its own total and summary. */
+const changeTechTxPick = (pick: WalletLedgerPick) => {
+  techTxPick.value = { ...pick };
+  loadTechTransactions(1, true);
+};
+
 /** One path for both ways in. A newer opening or a close drops the older answers. */
 const openTechHistory = (technicianId: string, name: string, accountNumber?: string | null) => {
   const own = ++historyRun;
@@ -433,6 +508,7 @@ const openTechHistory = (technicianId: string, name: string, accountNumber?: str
   showTxModal.value = true;
   techWallet.value = 'loading';
   techTxType.value = 'ALL';
+  techTxPick.value = { ...EMPTY_LEDGER_PICK };
   loadTechTransactions(1, true);
   walletApi.getWalletDetail(technicianId)
     .then((wallet) => {
@@ -1245,8 +1321,12 @@ onMounted(() => {
       :total-pages="techTxTotalPages"
       :tx-type="techTxType"
       :can-open-order="canOpenOrder"
+      :pick="techTxPick"
+      :error-message="techTxErrorMessage"
+      :ledger-summary="techLedgerSummary"
       @update:page="(page: number) => loadTechTransactions(page)"
       @update:tx-type="changeTechTxType"
+      @update:pick="changeTechTxPick"
       @close="closeTechHistory"
     />
   </div>

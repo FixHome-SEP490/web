@@ -12,13 +12,18 @@ const line = (over: Record<string, unknown>) => ({
   id: String(over.id), walletId: 'w-1', type: 'ADJUSTMENT', amount: 50_000, balanceBefore: 100_000, balanceAfter: 150_000,
   createdAt: '2026-12-20T03:00:00Z', referenceType: null, referenceId: null, description: null, ...over,
 });
+// L08: the server resolves each line's link; ids it cannot vouch for are null.
+const link = (source: string, over: Record<string, unknown> = {}) => ({
+  source, serviceOrderId: null, serviceOrderCode: null, warrantyClaimId: null,
+  withdrawalRequestId: null, withdrawalStatus: null, voucherEntryKind: null, ...over,
+});
 const transactions = [
-  line({ id: 'a1', referenceType: 'ADMIN_ADJUSTMENT', referenceId: ACTOR_ID, description: 'Bù phí đi lại' }),
-  line({ id: 'a2', balanceBefore: 150_000, balanceAfter: 100_000, referenceType: 'WARRANTY_CLAIM', referenceId: 'claim-1' }),
-  line({ id: 'o1', type: 'ONLINE_EARNING', referenceType: 'SERVICE_ORDER', referenceId: ORDER_ID }),
-  line({ id: 'v1', referenceType: 'VOUCHER_FUNDING', referenceId: 'fund-1' }),
-  line({ id: 'w1', type: 'WITHDRAW', balanceBefore: 150_000, balanceAfter: 100_000, referenceType: 'WITHDRAWAL_REQUEST', referenceId: 'wd-1' }),
-  line({ id: 'x1', type: 'TOP_UP', referenceType: 'SOMETHING_NEW', referenceId: 'ref-x' }),
+  line({ id: 'a1', referenceType: 'ADMIN_ADJUSTMENT', referenceId: ACTOR_ID, description: 'Bù phí đi lại', link: link('ADMIN_ADJUSTMENT') }),
+  line({ id: 'a2', balanceBefore: 150_000, balanceAfter: 100_000, referenceType: 'WARRANTY_CLAIM', referenceId: 'claim-1', link: link('WARRANTY_CLAIM') }),
+  line({ id: 'o1', type: 'ONLINE_EARNING', referenceType: 'SERVICE_ORDER', referenceId: ORDER_ID, link: link('SERVICE_ORDER', { serviceOrderId: ORDER_ID }) }),
+  line({ id: 'v1', referenceType: 'VOUCHER_FUNDING', referenceId: 'fund-1', link: link('VOUCHER_FUNDING', { voucherEntryKind: 'CASH_TECH_CREDIT' }) }),
+  line({ id: 'w1', type: 'WITHDRAW', balanceBefore: 150_000, balanceAfter: 100_000, referenceType: 'WITHDRAWAL_REQUEST', referenceId: 'wd-1', link: link('WITHDRAWAL_REQUEST') }),
+  line({ id: 'x1', type: 'TOP_UP', referenceType: 'SOMETHING_NEW', referenceId: 'ref-x', link: link('UNKNOWN') }),
 ];
 const mountWith = (canOpenOrder: boolean) => mount(TechnicianWalletHistoryModal, {
   props: { open: true, technician: { id: 't-1', name: 'Trần Văn A' }, transactions: transactions as never, canOpenOrder },

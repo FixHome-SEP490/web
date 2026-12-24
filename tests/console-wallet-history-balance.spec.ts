@@ -7,7 +7,7 @@ import { createPinia, setActivePinia } from 'pinia';
 const { walletApi } = vi.hoisted(() => ({
   walletApi: {
     listWallets: vi.fn(), listWithdrawals: vi.fn(), getPayoutOverview: vi.fn(), getWalletConfig: vi.fn(),
-    getWalletTransactions: vi.fn(), getWalletDetail: vi.fn(),
+    getWalletTransactions: vi.fn(), getWalletDetail: vi.fn(), getWalletTransactionSummary: vi.fn(),
   },
 }));
 vi.mock('../src/api/wallet.api', () => ({ walletApi }));
