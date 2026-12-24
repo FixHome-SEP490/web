@@ -374,7 +374,13 @@ describe('W2/W3 · inbox thread', () => {
     expect(wrapper.find('[data-testid="inbox-row-case-1-technician"]').text()).toContain('KTV Minh');
     expect(wrapper.findAll('[data-testid="inbox-row-unread"]')).toHaveLength(1);
     expect(wrapper.get('[data-testid="inbox-pick"]').text()).toContain('Chọn một hội thoại');
-    expect(apiClientMock.get).toHaveBeenCalledTimes(1);
+    // L09: the list plus the two card totals (limit 1); no case, thread or workbench is read.
+    expect(apiClientMock.get).toHaveBeenCalledTimes(3);
+    expect(apiClientMock.get.mock.calls.map(([url, config]) => [url, config.params])).toEqual([
+      ['/support/cases/inbox', { page: 1, limit: 1, assignee: 'MINE' }],
+      ['/support/cases/inbox', { page: 1, limit: 1, assignee: 'UNASSIGNED' }],
+      ['/support/cases/inbox', { page: 1, limit: 20 }],
+    ]);
     expect(apiClientMock.post).not.toHaveBeenCalled();
   });
 
@@ -709,6 +715,131 @@ describe('W2/W3 · inbox thread', () => {
     await flushPromises();
     expect(wrapper.find('[data-testid="inbox-rows-outdated"]').exists()).toBe(false);
     expect(wrapper.get('[data-testid="inbox-row-case-1-technician"]').attributes('disabled')).toBeUndefined();
+  });
+});
+
+describe('L09 · inbox cards', () => {
+  const inboxRow = { caseId: 'case-1', channel: 'customer', caseStatus: 'open', assignment: null,
+    context: { serviceOrderId: null, orderCode: 'FH-1', bookingId: null, orderStatus: null },
+    counterpart: { displayName: 'An', role: 'customer' }, lastMessage: null, unreadCount: 0 };
+  const totals: Record<string, number> = { MINE: 9, UNASSIGNED: 3 };
+  function routeCards(options: { failCounts?: boolean; unread?: unknown } = {}) {
+    apiClientMock.get.mockImplementation((url: string, config: { params?: Record<string, unknown> } = {}) => {
+      if (url === '/support/cases/work-summary') {
+        return Promise.resolve(envelope({ counters: { unreadThreads: options.unread ?? { state: 'ok', count: 4 } }, items: [], generatedAt: null }));
+      }
+      if (url === '/support/cases/inbox') {
+        const params = config.params ?? {};
+        if (params.limit === 1) {
+          if (options.failCounts) return Promise.reject(httpError(503));
+          return Promise.resolve(envelope([inboxRow], { page: 1, limit: 1, total: totals[String(params.assignee)], totalPages: 9 }));
+        }
+        return Promise.resolve(envelope([inboxRow], { page: 1, limit: 20, total: 1, totalPages: 1 }));
+      }
+      return Promise.reject(new Error(`unexpected ${url}`));
+    });
+  }
+  async function mountCards(url = '/console/support?tab=inbox', withSummary = true) {
+    if (withSummary) await useWorkSummary().refresh();
+    const router = makeRouter('/console/support', SupportInboxPanel);
+    await router.push(url);
+    const wrapper = mount(SupportInboxPanel, { global: { plugins: [router] }, attachTo: document.body });
+    await flushPromises();
+    return { wrapper, router };
+  }
+  const card = (wrapper: Awaited<ReturnType<typeof mountCards>>['wrapper'], key: string) => wrapper.get(`[data-testid="inbox-quick-${key}"]`);
+
+  it('shows the three server numbers on real buttons, unread from the work summary without another read', async () => {
+    signIn(UserRole.SERVICE_MANAGER);
+    routeCards();
+    const { wrapper } = await mountCards();
+    expect(wrapper.findAll('[data-testid^="inbox-quick-"]').map((el) => el.attributes('data-testid'))).toEqual(['inbox-quick-unread', 'inbox-quick-mine', 'inbox-quick-unassigned']);
+    expect(card(wrapper, 'unread').element.tagName).toBe('BUTTON');
+    expect(card(wrapper, 'unread').text()).toContain('Chưa đọc');
+    expect(card(wrapper, 'unread').text()).toContain('4');
+    expect(card(wrapper, 'mine').text()).toContain('Của tôi');
+    expect(card(wrapper, 'mine').text()).toContain('9');
+    expect(card(wrapper, 'unassigned').text()).toContain('Chưa nhận');
+    expect(card(wrapper, 'unassigned').text()).toContain('3');
+    expect(wrapper.text()).not.toContain('Khách 20');
+    const unreadReads = apiClientMock.get.mock.calls.filter(([url, config]) => url === '/support/cases/inbox' && config?.params?.unreadOnly);
+    expect(unreadReads).toHaveLength(0);
+    expect(card(wrapper, 'mine').attributes('aria-pressed')).toBe('false');
+  });
+
+  it('each card opens its filter from page 1 and is pressed; pressing it again shows every conversation', async () => {
+    signIn(UserRole.SERVICE_MANAGER);
+    routeCards();
+    const { wrapper, router } = await mountCards('/console/support?tab=inbox&iq=FH-1&ipage=2');
+    const countReads = () => apiClientMock.get.mock.calls.filter(([, config]) => config?.params?.limit === 1).length;
+    const before = countReads();
+
+    await card(wrapper, 'unread').trigger('click');
+    await flushPromises();
+    expect(router.currentRoute.value.query).toMatchObject({ iunread: '1' });
+    expect(router.currentRoute.value.query.iq).toBeUndefined();
+    expect(router.currentRoute.value.query.ipage).toBeUndefined();
+    expect(card(wrapper, 'unread').attributes('aria-pressed')).toBe('true');
+    expect(apiClientMock.get).toHaveBeenLastCalledWith('/support/cases/inbox', expect.objectContaining({ params: { page: 1, limit: 20, unreadOnly: 'true' } }));
+
+    await card(wrapper, 'mine').trigger('click');
+    await flushPromises();
+    expect(router.currentRoute.value.query.iassignee).toBe('MINE');
+    expect(router.currentRoute.value.query.iunread).toBeUndefined();
+    expect(card(wrapper, 'mine').attributes('aria-pressed')).toBe('true');
+    expect(card(wrapper, 'unread').attributes('aria-pressed')).toBe('false');
+    expect((wrapper.get('[data-testid="inbox-filter-assignee"]').element as HTMLSelectElement).value).toBe('MINE');
+
+    await card(wrapper, 'unassigned').trigger('click');
+    await flushPromises();
+    expect(router.currentRoute.value.query.iassignee).toBe('UNASSIGNED');
+    expect(apiClientMock.get).toHaveBeenLastCalledWith('/support/cases/inbox', expect.objectContaining({ params: { page: 1, limit: 20, assignee: 'UNASSIGNED' } }));
+
+    await card(wrapper, 'unassigned').trigger('click');
+    await flushPromises();
+    expect(router.currentRoute.value.query.iassignee).toBeUndefined();
+    expect(card(wrapper, 'unassigned').attributes('aria-pressed')).toBe('false');
+    // Changing the filter does not read the card totals again.
+    expect(countReads()).toBe(before);
+  });
+
+  it('a card is not pressed while a search narrows the list', async () => {
+    signIn(UserRole.SERVICE_MANAGER);
+    routeCards();
+    const { wrapper } = await mountCards('/console/support?tab=inbox&iassignee=MINE&iq=An');
+    expect(card(wrapper, 'mine').attributes('aria-pressed')).toBe('false');
+  });
+
+  it('never shows a made-up 0: loading is a placeholder and a failed read says "Chưa tải được"', async () => {
+    signIn(UserRole.SERVICE_MANAGER);
+    routeCards({ failCounts: true, unread: { state: 'unavailable' } });
+    let { wrapper } = await mountCards();
+    for (const key of ['unread', 'mine', 'unassigned']) {
+      expect(card(wrapper, key).text()).toContain('Chưa tải được');
+      expect(card(wrapper, key).text()).not.toMatch(/\b0\b/);
+    }
+    wrapper.unmount();
+    resetWorkSummaryForTests();
+    routeCards();
+    ({ wrapper } = await mountCards('/console/support?tab=inbox', false));
+    // The work summary has not been read yet: a placeholder, not 0.
+    expect(card(wrapper, 'unread').find('.animate-pulse').exists()).toBe(true);
+    expect(card(wrapper, 'unread').text()).not.toMatch(/\d/);
+  });
+
+  it('on a narrow screen the cards step aside while a thread is open', async () => {
+    signIn(UserRole.SERVICE_MANAGER);
+    routeCards();
+    const { wrapper } = await mountCards('/console/support?tab=inbox&icase=case-1&ichannel=customer');
+    expect(wrapper.get('[data-testid="inbox-quick"]').classes()).toEqual(expect.arrayContaining(['hidden', 'lg:grid']));
+  });
+
+  it('hides "Chưa đọc" when the server hides that counter', async () => {
+    signIn(UserRole.SERVICE_MANAGER);
+    routeCards({ unread: { state: 'hidden' } });
+    const { wrapper } = await mountCards();
+    expect(wrapper.find('[data-testid="inbox-quick-unread"]').exists()).toBe(false);
+    expect(wrapper.findAll('[data-testid^="inbox-quick-"]')).toHaveLength(2);
   });
 });
 

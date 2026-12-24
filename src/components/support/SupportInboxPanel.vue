@@ -10,6 +10,7 @@ import { ChevronLeft, Info, RotateCcw, Search, SlidersHorizontal, X } from 'luci
 import { FhButton } from '..';
 import ConsolePagination from '../console/ConsolePagination.vue';
 import ConsoleLoadError from '../console/ConsoleLoadError.vue';
+import ConsoleStatCard from '../console/ConsoleStatCard.vue';
 import { consoleSearchField } from '../console/console-ui';
 import SupportCaseContactPanel from './SupportCaseContactPanel.vue';
 import SupportCaseCode from './SupportCaseCode.vue';
@@ -32,6 +33,7 @@ import { getHttpStatus } from '../../api/client';
 import { useAuthStore } from '../../stores/auth';
 import { useQueryChoice, useQueryPage, useQueryState } from '../../composables/useQueryState';
 import { useSupportCaseRefresh } from '../../composables/useSupportCaseRefresh';
+import { useWorkSummary } from '../../composables/useWorkSummary';
 import { orderStatusLabel } from '../console/console-labels';
 import {
   encodeSupportQueueQuery,
@@ -97,8 +99,10 @@ const rowsOutdated = ref(false);
 watch(viewNow, (key) => { rowsOutdated.value = rows.value.length > 0 && key !== rowsKey; });
 const filtersOpen = ref(assignee.value !== 'ALL');
 
-async function loadList(options: { background?: boolean } = {}) {
+async function loadList(options: { background?: boolean; counts?: boolean } = {}) {
   if (!canRead.value) return;
+  // A card that could not be read is tried again with the next list read (a retry or another filter).
+  if (options.background || options.counts || mineCount.value === 'failed' || unassignedCount.value === 'failed') void loadCounts();
   const run = ++listRun;
   const key = viewKey();
   const background = !!options.background && rowsKey === key && !error.value;
@@ -150,10 +154,17 @@ async function loadList(options: { background?: boolean } = {}) {
 }
 
 let reloadQueued = false;
+let countsQueued = true;
 function requestReload() {
   if (reloadQueued) return;
   reloadQueued = true;
-  void nextTick(() => { reloadQueued = false; void loadList(); });
+  void nextTick(() => {
+    reloadQueued = false;
+    // The cards are read with the first list and after an account switch; a filter change does not re-read them.
+    const counts = countsQueued;
+    countsQueued = false;
+    void loadList({ counts });
+  });
 }
 watch(() => [committedSearch.value, unreadOnly.value, assignee.value, page.value].join('|'), requestReload);
 
@@ -176,6 +187,71 @@ function resetFilters() {
   assignee.value = 'ALL';
   page.value = 1;
   requestReload();
+}
+
+// ---- L09: three cards above the list. "Chưa đọc" is the console's work summary (no extra read); "Của tôi" and
+// "Chưa nhận" are the inbox total for that assignee (limit 1). null = not read yet; 'failed' = could not be read
+// (never shown as 0). They do not follow the search or the filters, and are read with the list's refreshes.
+type QuickKey = 'unread' | 'mine' | 'unassigned';
+type QuickCount = number | 'failed' | null;
+const work = useWorkSummary();
+const mineCount = ref<QuickCount>(null);
+const unassignedCount = ref<QuickCount>(null);
+let countsRun = 0;
+
+async function loadCounts() {
+  if (!canRead.value) return;
+  const run = ++countsRun;
+  const read = (who: SupportInboxAssignee, previous: QuickCount): Promise<QuickCount> =>
+    smConsoleApi.inbox({ page: 1, limit: 1, assignee: who }).then(
+      (result) => result.meta.total,
+      (failure: unknown) => {
+        const status = getHttpStatus(failure);
+        // A background failure keeps the last number read; lost access or no number yet says "Chưa tải được".
+        return status !== 401 && status !== 403 && typeof previous === 'number' ? previous : 'failed';
+      },
+    );
+  const [mine, unassigned] = await Promise.all([read('MINE', mineCount.value), read('UNASSIGNED', unassignedCount.value)]);
+  if (run !== countsRun) return;
+  mineCount.value = mine;
+  unassignedCount.value = unassigned;
+}
+
+const unreadCount = computed<QuickCount | 'hidden'>(() => {
+  const value = work.counter('unreadThreads');
+  if (!value) return null;
+  if (value.state === 'hidden') return 'hidden';
+  return value.state === 'ok' ? value.count : 'failed';
+});
+const quickCards = computed(() => {
+  const cards: { key: QuickKey; label: string; count: QuickCount }[] = [];
+  if (unreadCount.value !== 'hidden') cards.push({ key: 'unread', label: 'Chưa đọc', count: unreadCount.value });
+  cards.push({ key: 'mine', label: 'Của tôi', count: mineCount.value }, { key: 'unassigned', label: 'Chưa nhận', count: unassignedCount.value });
+  return cards;
+});
+const QUICK_FILTERS: Record<QuickKey, { unread: boolean; assignee: SupportInboxAssignee }> = {
+  unread: { unread: true, assignee: 'ALL' },
+  mine: { unread: false, assignee: 'MINE' },
+  unassigned: { unread: false, assignee: 'UNASSIGNED' },
+};
+/** A card is pressed when the list shows exactly its filter (no search, no other filter). */
+function quickActive(key: QuickKey): boolean {
+  const filter = QUICK_FILTERS[key];
+  return !committedSearch.value && unreadOnly.value === filter.unread && assignee.value === filter.assignee;
+}
+/** Opens the card's filter from page 1; pressing the pressed card again goes back to every conversation. */
+function applyQuick(key: QuickKey) {
+  if (quickActive(key)) {
+    resetFilters();
+    return;
+  }
+  const filter = QUICK_FILTERS[key];
+  searchInput.value = '';
+  committedSearch.value = '';
+  unreadOnly.value = filter.unread;
+  assignee.value = filter.assignee;
+  page.value = 1;
+  if (filter.assignee !== 'ALL') filtersOpen.value = true;
 }
 
 // ---- selection, case and its workbench
@@ -340,6 +416,10 @@ watch(selectedCaseId, (caseId, previous) => {
 watch(principal, () => {
   // Another account must never see the rows, the open thread, the details or a late answer read for the previous one.
   ++listRun;
+  ++countsRun;
+  mineCount.value = null;
+  unassignedCount.value = null;
+  countsQueued = true;
   resetCaseState();
   rows.value = [];
   total.value = 0;
@@ -370,6 +450,7 @@ useSupportCaseRefresh({
 
 onBeforeUnmount(() => {
   ++listRun;
+  ++countsRun;
   ++detailRun;
   ++claimToken;
   listController?.abort();
@@ -641,8 +722,32 @@ function trapFocus(event: KeyboardEvent) {
       <button type="button" class="min-h-11 cursor-pointer font-semibold text-brand-700 hover:underline" @click="loadList()">Thử lại</button>
     </p>
 
+    <!-- L09: hidden on narrow screens while a thread is open, so the thread keeps the whole height -->
     <div
-      class="grid h-[calc(100dvh-10rem)] min-h-[26rem] grid-cols-1 gap-3 lg:min-h-[32rem] lg:grid-cols-[19rem_minmax(0,1fr)]"
+      class="grid-cols-3 gap-2 sm:gap-3"
+      :class="selectedKey ? 'hidden lg:grid' : 'grid'"
+      role="group"
+      aria-label="Lọc nhanh hội thoại"
+      data-testid="inbox-quick"
+      :inert="sheet || undefined"
+    >
+      <ConsoleStatCard
+        v-for="card in quickCards"
+        :key="card.key"
+        interactive
+        compact
+        :active="quickActive(card.key)"
+        :loading="card.count === null"
+        :label="card.label"
+        :value="typeof card.count === 'number' ? card.count : '—'"
+        :sublabel="card.count === 'failed' ? 'Chưa tải được' : ''"
+        :data-testid="`inbox-quick-${card.key}`"
+        @click="applyQuick(card.key)"
+      />
+    </div>
+
+    <div
+      class="grid h-[calc(100dvh-10rem)] min-h-[26rem] grid-cols-1 gap-3 lg:h-[calc(100dvh-16.5rem)] lg:min-h-[32rem] lg:grid-cols-[19rem_minmax(0,1fr)]"
       :class="detailOpen && docked ? 'lg:grid-cols-[19rem_minmax(0,1fr)_22rem]' : ''"
     >
       <!-- List with its own filters: hidden on narrow screens while a thread is open -->
