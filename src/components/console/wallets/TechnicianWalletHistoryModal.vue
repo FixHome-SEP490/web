@@ -1,19 +1,18 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { RouterLink } from 'vue-router';
 import {
   X,
   Wallet,
-  ArrowUp,
-  ArrowDown,
 } from 'lucide-vue-next';
 import { FhSkeleton } from '../../../components';
+import WalletOrderGroup from './WalletOrderGroup.vue';
+import WalletTxLine from './WalletTxLine.vue';
 import ConsolePagination from '../ConsolePagination.vue';
 import ConsoleLoadError from '../ConsoleLoadError.vue';
 import FhButton from '../../FhButton.vue';
 import { consoleField, consoleLabel } from '../console-ui';
-import type { WalletLedgerSummary, WalletSummary, WalletTransaction, WithdrawalReqStatus } from '../../../api/wallet.api';
-import { formatCurrencyVND, formatDateTimeVN, formatDateVN, formatWalletTxType } from '../../../utils/formatters';
+import type { WalletLedgerSummary, WalletSummary, WalletTransaction } from '../../../api/wallet.api';
+import { formatCurrencyVND, formatDateTimeVN, formatDateVN } from '../../../utils/formatters';
 import {
   EMPTY_LEDGER_PICK,
   ORDER_CODE_MAX,
@@ -43,6 +42,8 @@ interface Props {
   txType?: string;
   /** L08-9: the viewer may open the order and its invoice (order:read_related and invoice:read_related). */
   canOpenOrder?: boolean;
+  /** Session the order breakdown is read with. */
+  accessToken?: string;
   /** L08: the dates (Vietnam days, both included) and order the list is read with. */
   pick?: WalletLedgerPick;
   /** L08: a plain Vietnamese reason for a refused read; '' shows the generic message. */
@@ -61,6 +62,7 @@ const props = withDefaults(defineProps<Props>(), {
   totalPages: null,
   txType: 'ALL',
   canOpenOrder: false,
+  accessToken: '',
   pick: () => ({ ...EMPTY_LEDGER_PICK }),
   errorMessage: '',
   ledgerSummary: null,
@@ -191,70 +193,36 @@ const totalLabel = computed(() => {
   return filterLabel.value ? `Số giao dịch loại «${filterLabel.value}»` : 'Tổng số giao dịch';
 });
 
+type HistoryRow =
+  | { kind: 'line'; key: string; tx: WalletTransaction }
+  | { kind: 'order'; key: string; orderId: string; orderCode: string | null; lines: WalletTransaction[] };
+
 /**
- * L08-10: where a line comes from, read only from its stored reference type (the description is never parsed).
- * Unknown types show nothing rather than a guess.
+ * Lines of one order on this page read as one group, at the place of its newest line. The order comes only from the
+ * server's link, so top-ups, withdrawals and adjustments stay on their own and never get a made-up order.
  */
-const SOURCE_LABELS: Record<string, string> = {
-  SERVICE_ORDER: 'Đơn sửa chữa',
-  WARRANTY_CLAIM: 'Bảo hành',
-  VOUCHER_FUNDING: 'Voucher',
-  VOUCHER_REFUND: 'Voucher',
-  WITHDRAWAL_REQUEST: 'Yêu cầu rút tiền',
-};
-
-/** L08: the withdrawal's state now, as the server reports it. A ledger line itself stays "Đã ghi sổ". */
-const WITHDRAWAL_STATUS_LABELS: Record<WithdrawalReqStatus, string> = {
-  PENDING: 'chờ xử lý',
-  PROCESSING: 'đang chuyển về ngân hàng',
-  SUCCESS: 'đã chuyển khoản',
-  REJECTED: 'bị từ chối',
-  FAILED: 'chuyển không được',
-};
-
-// Map transaction details to clear Vietnamese user-friendly format
-function txDetails(tx: WalletTransaction) {
-  const meta = formatWalletTxType(tx.type, tx);
-  const isCredit = meta.isCredit;
-
-  let title = meta.label;
-  if (tx.type === 'ONLINE_EARNING') {
-    title = 'Thu nhập ròng (Đơn online)';
-  } else if (tx.type === 'PLATFORM_FEE') {
-    title = 'Khấu trừ phí nền tảng (Đơn offline)';
-  } else if (tx.type === 'ADJUSTMENT') {
-    // Who made an adjustment is not stored on the line, so it is never credited to anyone.
-    title = isCredit ? 'Điều chỉnh tăng số dư' : 'Điều chỉnh giảm số dư';
-  } else if (tx.type === 'WITHDRAW') {
-    title = 'Rút tiền về ngân hàng';
-  } else if (tx.type === 'TOP_UP') {
-    title = 'Nạp tiền vào ví';
-  } else if (tx.type === 'WITHDRAW_REFUND') {
-    title = 'Hoàn tiền rút không thành công';
+const historyRows = computed<HistoryRow[]>(() => {
+  const rows: HistoryRow[] = [];
+  const groups = new Map<string, Extract<HistoryRow, { kind: 'order' }>>();
+  for (const tx of props.transactions) {
+    const orderId = props.canOpenOrder && typeof tx.link?.serviceOrderId === 'string' ? tx.link.serviceOrderId : '';
+    if (!orderId) {
+      rows.push({ kind: 'line', key: tx.id, tx });
+      continue;
+    }
+    const code = typeof tx.link?.serviceOrderCode === 'string' && tx.link.serviceOrderCode ? tx.link.serviceOrderCode : null;
+    const group = groups.get(orderId);
+    if (group) {
+      group.lines.push(tx);
+      group.orderCode ??= code;
+      continue;
+    }
+    const created = { kind: 'order' as const, key: `${props.technician?.id ?? ''}:${orderId}`, orderId, orderCode: code, lines: [tx] };
+    groups.set(orderId, created);
+    rows.push(created);
   }
-
-  const link = tx.link && typeof tx.link === 'object' ? tx.link : null;
-  const sourceType = link?.source && link.source !== 'UNKNOWN' ? link.source : tx.referenceType;
-  const source = sourceType ? SOURCE_LABELS[sourceType] ?? null : null;
-  // L08: the order comes only from the server's resolver (null when the viewer may not read it or it does not exist),
-  // and is linked only for a viewer holding order and invoice reading.
-  const orderId = typeof link?.serviceOrderId === 'string' && link.serviceOrderId ? link.serviceOrderId : null;
-  const orderCode = typeof link?.serviceOrderCode === 'string' && link.serviceOrderCode ? link.serviceOrderCode : null;
-  const withdrawal = link?.withdrawalStatus ? WITHDRAWAL_STATUS_LABELS[link.withdrawalStatus] ?? null : null;
-  // The sign is read from the balances the server reports, never guessed from the type.
-  const signed = typeof tx.signedAmount === 'number' && Number.isFinite(tx.signedAmount) && tx.signedAmount !== 0 ? tx.signedAmount : null;
-  const credit = tx.direction === 'credit' ? true : tx.direction === 'debit' ? false : signed !== null ? signed > 0 : isCredit;
-
-  return {
-    title,
-    desc: tx.description || '',
-    source,
-    orderLink: orderId && props.canOpenOrder ? `/console/orders/${encodeURIComponent(orderId)}` : null,
-    orderLabel: orderCode ? `Xem đơn ${orderCode}` : 'Xem đơn sửa chữa',
-    withdrawal,
-    isCredit: credit,
-  };
-}
+  return rows;
+});
 </script>
 
 <template>
@@ -494,76 +462,19 @@ function txDetails(tx: WalletTransaction) {
               <p class="mt-1 text-xs text-ink-400">Kỹ thuật viên chưa phát sinh biến động số dư trong ví.</p>
             </div>
 
-            <!-- Transaction Items -->
+            <!-- Transaction Items: an order's lines are one group, everything else is its own line -->
             <ul v-else class="divide-y divide-ink-100/80">
-              <li
-                v-for="tx in transactions"
-                :key="tx.id"
-                class="flex items-center justify-between gap-4 py-3.5 transition-colors hover:bg-ink-50/50 rounded-xl px-2"
-              >
-                <!-- Left: Direction Icon + Name & Date/Description -->
-                <div class="flex min-w-0 items-center gap-3">
-                  <!-- Circular Direction Icon -->
-                  <div
-                    v-if="txDetails(tx).isCredit"
-                    class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-emerald-100 bg-emerald-50 text-emerald-600"
-                    aria-hidden="true"
-                  >
-                    <ArrowUp :size="16" :stroke-width="2.5" />
-                  </div>
-                  <div
-                    v-else
-                    class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-rose-100 bg-rose-50 text-rose-600"
-                    aria-hidden="true"
-                  >
-                    <ArrowDown :size="16" :stroke-width="2.5" />
-                  </div>
-
-                  <!-- Text information -->
-                  <div class="min-w-0">
-                    <div class="truncate text-xs font-bold text-ink-900 sm:text-sm">
-                      {{ txDetails(tx).title }}
-                    </div>
-                    <div class="flex flex-wrap items-center gap-x-1.5 text-[11px] text-ink-500">
-                      <span class="font-num text-ink-600">{{ formatDateTimeVN(tx.createdAt) }}</span>
-                      <span v-if="txDetails(tx).source" class="text-ink-500" data-testid="tx-source">
-                        · {{ txDetails(tx).source }}
-                        <template v-if="txDetails(tx).orderLink">
-                          ·
-                          <RouterLink
-                            :to="txDetails(tx).orderLink!"
-                            class="font-medium text-brand-700 underline-offset-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 rounded-sm"
-                            data-testid="tx-order-link"
-                          >{{ txDetails(tx).orderLabel }}</RouterLink>
-                        </template>
-                      </span>
-                      <span v-if="txDetails(tx).withdrawal" class="text-ink-500" data-testid="tx-withdrawal-status">
-                        · Lệnh rút hiện {{ txDetails(tx).withdrawal }}
-                      </span>
-                      <span v-if="txDetails(tx).desc" class="text-ink-400">· {{ txDetails(tx).desc }}</span>
-                    </div>
-                    <div class="mt-0.5 text-[11px] text-ink-400">
-                      Số dư sau: <span class="font-num font-medium text-ink-600">{{ formatCurrencyVND(tx.balanceAfter) }}</span>
-                    </div>
-                  </div>
-                </div>
-
-                <!-- Right: Amount + Status Tag -->
-                <div class="flex shrink-0 flex-col items-end gap-1 text-right">
-                  <div
-                    class="font-num text-xs font-bold sm:text-sm"
-                    :class="txDetails(tx).isCredit ? 'text-emerald-600' : 'text-rose-600'"
-                  >
-                    {{ txDetails(tx).isCredit ? '+' : '-' }}{{ formatCurrencyVND(tx.amount) }}
-                  </div>
-                  <!-- A ledger line is recorded, not a bank transfer: payout status lives on the withdrawal request. -->
-                  <span
-                    class="inline-flex items-center rounded-full border border-ink-200 bg-ink-50 px-2 py-0.5 text-[10px] font-medium text-ink-600"
-                    data-testid="tx-recorded"
-                  >
-                    Đã ghi sổ
-                  </span>
-                </div>
+              <li v-for="row in historyRows" :key="row.key" class="rounded-xl px-2 py-3.5 transition-colors hover:bg-ink-50/50">
+                <WalletTxLine v-if="row.kind === 'line'" :tx="row.tx" />
+                <WalletOrderGroup
+                  v-else
+                  :technician-id="technician.id"
+                  :order-id="row.orderId"
+                  :order-code="row.orderCode"
+                  :lines="row.lines"
+                  :access-token="accessToken"
+                  :filtered="pickApplied || txType !== 'ALL'"
+                />
               </li>
             </ul>
           </div>

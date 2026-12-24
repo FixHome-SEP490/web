@@ -14,7 +14,7 @@ import { useAuthStore } from '../../stores/auth';
 import { useWorkSummary } from '../../composables/useWorkSummary';
 
 type DeskTab = 'inbox' | 'cases';
-const LEGACY_QUEUE_KEYS = ['scope', 'caseType', 'stopOrReplace', 'status', 'q', 'page', 'serviceOrderId'] as const;
+const LEGACY_QUEUE_KEYS = ['scope', 'caseType', 'stopOrReplace', 'status', 'caseScope', 'category', 'q', 'page', 'serviceOrderId'] as const;
 
 const route = useRoute();
 const auth = useAuthStore();

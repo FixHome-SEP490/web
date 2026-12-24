@@ -1573,7 +1573,7 @@ watch([caseId, principal], ([id]) => {
         </div>
 
         <!-- A07: stored evidence ids open through the case reader; old https links keep opening as before. -->
-        <SupportEvidenceGallery :case-id="supportCase.id" :refs="supportCase.evidenceRefs ?? []" />
+        <SupportEvidenceGallery :case-id="supportCase.id" :refs="supportCase.evidenceRefs ?? []" :link-images="supportCase.scope === 'HISTORICAL_APPEAL'" />
       </div>
 
       <!-- Section F: Kết quả xử lý (nếu đã có kết luận) -->

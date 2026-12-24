@@ -1321,6 +1321,7 @@ onMounted(() => {
       :total-pages="techTxTotalPages"
       :tx-type="techTxType"
       :can-open-order="canOpenOrder"
+      :access-token="authStore.token ?? ''"
       :pick="techTxPick"
       :error-message="techTxErrorMessage"
       :ledger-summary="techLedgerSummary"

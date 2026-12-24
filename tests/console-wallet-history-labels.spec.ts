@@ -40,8 +40,10 @@ describe('L08-10 · honest wallet line labels', () => {
     expect(formatWalletTxType('ADJUSTMENT', { balanceBefore: 1, balanceAfter: 2 }).label).not.toMatch(/Admin/);
   });
 
-  it('shows "Đã ghi sổ" on every line and never prints a raw reference id', () => {
+  it('shows "Đã ghi sổ" on every line and never prints a raw reference id', async () => {
     const w = mountWith(true);
+    // An order's lines sit inside its group until it is opened.
+    await w.get('[data-testid="tx-order-toggle"]').trigger('click');
     expect(w.findAll('[data-testid="tx-recorded"]')).toHaveLength(transactions.length);
     expect(w.text()).not.toMatch(/Thành công|Đã trừ/);
     for (const id of [ACTOR_ID, ORDER_ID, 'claim-1', 'fund-1', 'wd-1', 'ref-x']) expect(w.text()).not.toContain(id);

@@ -535,6 +535,12 @@ export interface SupportCaseQuery {
   unassigned?: boolean;
   overdue?: boolean;
   status?: SupportCaseStatus;
+  /** resolved + rejected, as the "Đã đóng" card counts them. The server refuses it together with `status`. */
+  statusGroup?: 'closed';
+  /** Case scope: about an order, general help, or a technician's appeal of a cancelled order. */
+  scope?: SupportCaseScope;
+  /** Topic; only GENERAL cases carry one. */
+  category?: SupportGeneralCategory;
   bookingId?: string;
   serviceOrderId?: string;
   assignedManagerId?: string;
@@ -558,7 +564,7 @@ export interface SupportCaseCounts {
   appliedScope: 'actionable' | null;
 }
 
-export type SupportCaseCountsQuery = Omit<SupportCaseQuery, 'status' | 'page' | 'limit' | 'sort'>;
+export type SupportCaseCountsQuery = Omit<SupportCaseQuery, 'status' | 'statusGroup' | 'page' | 'limit' | 'sort'>;
 
 export interface SupportCaseResolvePayload {
   commandId?: string;
@@ -1307,6 +1313,8 @@ function normalizeQuery(query: SupportCaseQuery): Record<string, unknown> {
     'limit',
     'caseType',
     'status',
+    'scope',
+    'category',
     'bookingId',
     'serviceOrderId',
     'assignedManagerId',
@@ -1317,6 +1325,7 @@ function normalizeQuery(query: SupportCaseQuery): Record<string, unknown> {
     const value = query[key];
     if (value !== undefined && value !== null && value !== '') params[key] = value;
   }
+  if (query.statusGroup === 'closed' && params.status === undefined) params.statusGroup = 'closed';
   if (query.unassigned === true) params.unassigned = true;
   if (query.actionable === true) params.actionable = true;
   if (query.overdue === true) params.overdue = true;
@@ -1400,7 +1409,7 @@ export const supportCasesApi = {
   async countCases(query: SupportCaseCountsQuery = {}): Promise<SupportCaseCounts> {
     // The counts ignore status, page, limit and sort: never send them, even if a caller passes them.
     const params = normalizeQuery(query);
-    for (const key of ['status', 'page', 'limit', 'sort']) delete params[key];
+    for (const key of ['status', 'statusGroup', 'page', 'limit', 'sort']) delete params[key];
     const response = await apiClient.get<unknown>('/support/cases/counts', { params });
     const data = unwrapEnvelope(response.data, 'Backend returned an invalid support case counts response.').data;
     if (!isRecord(data)) invalid('Backend returned an invalid support case counts response.');
