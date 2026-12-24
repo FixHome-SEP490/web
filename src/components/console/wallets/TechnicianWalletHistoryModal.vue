@@ -29,6 +29,8 @@ interface Props {
   pageSize?: number;
   total?: number | null;
   totalPages?: number | null;
+  /** L08-2: the transaction type the list is filtered on; 'ALL' is no filter. */
+  txType?: string;
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -39,6 +41,7 @@ const props = withDefaults(defineProps<Props>(), {
   pageSize: 20,
   total: null,
   totalPages: null,
+  txType: 'ALL',
 });
 /** Only a wallet read for the technician on screen counts. */
 const walletRead = computed<WalletSummary | null>(() =>
@@ -47,7 +50,21 @@ const walletRead = computed<WalletSummary | null>(() =>
 const emit = defineEmits<{
   (e: 'close'): void;
   (e: 'update:page', value: number): void;
+  (e: 'update:txType', value: string): void;
 }>();
+
+/** The types the server filters on (same chips as the technician's own wallet page). */
+const TX_FILTERS = [
+  { id: 'ALL', label: 'Tất cả' },
+  { id: 'ONLINE_EARNING', label: 'Thu nhập online' },
+  { id: 'PLATFORM_FEE', label: 'Phí nền tảng' },
+  { id: 'TOP_UP', label: 'Nạp tiền' },
+  { id: 'WITHDRAW', label: 'Rút tiền' },
+  { id: 'WITHDRAW_REFUND', label: 'Hoàn tiền rút' },
+  { id: 'ADJUSTMENT', label: 'Điều chỉnh' },
+] as const;
+const filterLabel = computed(() =>
+  props.txType === 'ALL' ? null : TX_FILTERS.find((f) => f.id === props.txType)?.label ?? null);
 
 // Map transaction details to clear Vietnamese user-friendly format
 function txDetails(tx: WalletTransaction) {
@@ -138,6 +155,28 @@ function txDetails(tx: WalletTransaction) {
             </button>
           </div>
 
+          <!-- L08-2: filter by transaction type -->
+          <div
+            class="-mx-6 flex items-center gap-2 overflow-x-auto px-6 pt-3 pb-1 sm:flex-wrap"
+            role="group"
+            aria-label="Lọc theo loại giao dịch"
+            data-testid="tx-type-filter"
+          >
+            <button
+              v-for="f in TX_FILTERS"
+              :key="f.id"
+              type="button"
+              class="h-9 shrink-0 cursor-pointer whitespace-nowrap rounded-full border px-3 text-xs transition-[background-color,border-color,color,transform] duration-150 active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
+              :class="txType === f.id
+                ? 'bg-brand-50 text-brand-700 font-semibold border-brand-200'
+                : 'bg-white text-ink-600 border-ink-200 hover:bg-ink-50'"
+              :aria-pressed="txType === f.id"
+              @click="emit('update:txType', f.id)"
+            >
+              {{ f.label }}
+            </button>
+          </div>
+
           <!-- Body: List of Transactions (Scrollable, no heavy cards) -->
           <div class="flex-1 overflow-y-auto overscroll-contain py-2 pr-1">
             <!-- Loading -->
@@ -151,6 +190,10 @@ function txDetails(tx: WalletTransaction) {
             </p>
 
             <!-- Empty -->
+            <div v-else-if="transactions.length === 0 && filterLabel" class="py-12 text-center text-sm text-ink-500">
+              <p class="font-medium text-ink-700">Không có giao dịch loại «{{ filterLabel }}».</p>
+              <p class="mt-1 text-xs text-ink-400">Chọn “Tất cả” để xem mọi giao dịch của ví.</p>
+            </div>
             <div v-else-if="transactions.length === 0" class="py-12 text-center text-sm text-ink-500">
               <p class="font-medium text-ink-700">Chưa có giao dịch nào.</p>
               <p class="mt-1 text-xs text-ink-400">Kỹ thuật viên chưa phát sinh biến động số dư trong ví.</p>
@@ -228,9 +271,9 @@ function txDetails(tx: WalletTransaction) {
             <div class="flex flex-wrap items-center justify-between gap-3">
               <div class="flex items-center gap-1.5 text-xs text-ink-500" data-testid="tx-total">
                 <span class="flex h-2 w-2 rounded-full bg-blue-500" />
-                <span v-if="total !== null">Tổng số giao dịch: <strong class="font-num text-ink-800 font-semibold">{{ total }}</strong></span>
-                <span v-else-if="loading">Đang tải tổng số giao dịch…</span>
-                <span v-else>Tổng số giao dịch: <strong class="font-semibold text-ink-700">Chưa tải được</strong></span>
+                <span v-if="total !== null">{{ filterLabel ? `Số giao dịch loại «${filterLabel}»` : 'Tổng số giao dịch' }}: <strong class="font-num text-ink-800 font-semibold">{{ total }}</strong></span>
+                <span v-else-if="loading">Đang tải số giao dịch…</span>
+                <span v-else>{{ filterLabel ? `Số giao dịch loại «${filterLabel}»` : 'Tổng số giao dịch' }}: <strong class="font-semibold text-ink-700">Chưa tải được</strong></span>
               </div>
 
               <button

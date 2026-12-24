@@ -156,6 +156,8 @@ const TECH_TX_PAGE_SIZE = 20;
 const techTxPage = ref(1);
 const techTxTotal = ref<number | null>(null);
 const techTxTotalPages = ref<number | null>(null);
+/** L08-2: one transaction type at a time, as the server filters it; 'ALL' sends none. */
+const techTxType = ref<string>('ALL');
 let techTxRun = 0;
 
 const tabs = computed(() => [
@@ -391,7 +393,8 @@ const loadTechTransactions = (page: number, fresh = false) => {
     techTxTotal.value = null;
     techTxTotalPages.value = null;
   }
-  walletApi.getWalletTransactions(technicianId, { page, limit: TECH_TX_PAGE_SIZE })
+  const type = techTxType.value === 'ALL' ? undefined : techTxType.value;
+  walletApi.getWalletTransactions(technicianId, { page, limit: TECH_TX_PAGE_SIZE, ...(type ? { type } : {}) })
     .then((res) => {
       if (!current()) return;
       techTransactions.value = res.data;
@@ -409,12 +412,20 @@ const loadTechTransactions = (page: number, fresh = false) => {
     .finally(() => { if (current()) techTxLoading.value = false; });
 };
 
+/** Another type is another list: back to page 1 with its own total. */
+const changeTechTxType = (type: string) => {
+  if (type === techTxType.value) return;
+  techTxType.value = type;
+  loadTechTransactions(1, true);
+};
+
 /** One path for both ways in. A newer opening or a close drops the older answers. */
 const openTechHistory = (technicianId: string, name: string, accountNumber?: string | null) => {
   const own = ++historyRun;
   selectedTech.value = { id: technicianId, name, accountNumber };
   showTxModal.value = true;
   techWallet.value = 'loading';
+  techTxType.value = 'ALL';
   loadTechTransactions(1, true);
   walletApi.getWalletDetail(technicianId)
     .then((wallet) => {
@@ -1225,7 +1236,9 @@ onMounted(() => {
       :page-size="TECH_TX_PAGE_SIZE"
       :total="techTxTotal"
       :total-pages="techTxTotalPages"
+      :tx-type="techTxType"
       @update:page="(page: number) => loadTechTransactions(page)"
+      @update:tx-type="changeTechTxType"
       @close="closeTechHistory"
     />
   </div>

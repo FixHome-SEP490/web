@@ -101,3 +101,63 @@ describe('L08-1 · SM wallet history paging', () => {
     expect(total).not.toMatch(/\b0\b/);
   });
 });
+
+// L08-2: filter on the server's transaction type; another type is another list (page 1, its own total).
+describe('L08-2 · SM wallet history type filter', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    vi.clearAllMocks();
+    walletApi.listWallets.mockResolvedValue({ data: [walletRow], meta: { total: 1, totalPages: 1 } });
+    walletApi.listWithdrawals.mockResolvedValue({ data: [], meta: { total: 0, totalPages: 1 } });
+    walletApi.getPayoutOverview.mockResolvedValue({ provider: 'disabled', sourceBalance: null, paidOut: { count: 0, amount: 0 }, processing: { count: 0, amount: 0 }, pending: { count: 0, amount: 0 }, failed: { count: 0, amount: 0 } });
+    walletApi.getWalletDetail.mockRejectedValue(new Error('không cần cho phần này'));
+  });
+
+  const chip = (w: VueWrapper, label: string) =>
+    w.get('[data-testid="tx-type-filter"]').findAll('button').find((b) => b.text() === label)!;
+
+  it('sends the type, goes back to page 1 and labels the total as the filtered one', async () => {
+    walletApi.getWalletTransactions.mockImplementation((_id: string, q: { page: number; type?: string }) =>
+      Promise.resolve(q.type === 'WITHDRAW'
+        ? { data: pageOf('wd', 3), meta: { page: 1, limit: 20, total: 3, totalPages: 1 } }
+        : { data: pageOf(`p${q.page}`, 20), meta: { page: q.page, limit: 20, total: 57, totalPages: 3 } }));
+    const w = mount(ConsoleWalletsPage, { global: { stubs } });
+    await flushPromises();
+    await openHistory(w);
+    expect(chip(w, 'Tất cả').attributes('aria-pressed')).toBe('true');
+    await w.get('[role="dialog"] [data-testid="pagination-page-2"]').trigger('click');
+    await flushPromises();
+
+    await chip(w, 'Rút tiền').trigger('click');
+    await flushPromises();
+    expect(walletApi.getWalletTransactions).toHaveBeenLastCalledWith('t-1', { page: 1, limit: 20, type: 'WITHDRAW' });
+    expect(chip(w, 'Rút tiền').attributes('aria-pressed')).toBe('true');
+    expect(rows(w)).toHaveLength(3);
+    const total = w.get('[data-testid="tx-total"]').text();
+    expect(total).toContain('Rút tiền');
+    expect(total).toContain('3');
+    expect(total).not.toContain('57');
+
+    await chip(w, 'Tất cả').trigger('click');
+    await flushPromises();
+    expect(walletApi.getWalletTransactions).toHaveBeenLastCalledWith('t-1', { page: 1, limit: 20 });
+    expect(w.get('[data-testid="tx-total"]').text()).toContain('Tổng số giao dịch');
+  });
+
+  it('an empty filtered list says so, and a reopened history starts unfiltered', async () => {
+    walletApi.getWalletTransactions.mockImplementation((_id: string, q: { type?: string }) =>
+      Promise.resolve(q.type ? { data: [], meta: { page: 1, limit: 20, total: 0, totalPages: 0 } } : { data: pageOf('all', 2), meta: { page: 1, limit: 20, total: 2, totalPages: 1 } }));
+    const w = mount(ConsoleWalletsPage, { global: { stubs } });
+    await flushPromises();
+    await openHistory(w);
+    await chip(w, 'Điều chỉnh').trigger('click');
+    await flushPromises();
+    expect(w.get('[role="dialog"]').text()).toContain('Không có giao dịch loại «Điều chỉnh»');
+    expect(w.get('[role="dialog"]').text()).not.toContain('Chưa có giao dịch nào');
+
+    await w.get('button[aria-label="Đóng"]').trigger('click');
+    await openHistory(w);
+    expect(walletApi.getWalletTransactions).toHaveBeenLastCalledWith('t-1', { page: 1, limit: 20 });
+    expect(chip(w, 'Tất cả').attributes('aria-pressed')).toBe('true');
+  });
+});
