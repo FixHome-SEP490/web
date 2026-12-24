@@ -590,33 +590,41 @@ const totalOrdersCount = computed(() => {
   return total.value ?? 0;
 });
 
+// L09: the cards count every order on the platform (not the filters below), and a
+// failed read says so instead of showing 0.
+const kpiState = computed<'loading' | 'ready' | 'unavailable'>(() => {
+  if (ops.value) return 'ready';
+  return opsQuery.data.value === undefined && effectiveDeniedState.value === 'none' ? 'loading' : 'unavailable';
+});
+const kpiValue = (count: number): number | string => (kpiState.value === 'ready' ? count : kpiState.value === 'loading' ? '' : 'Chưa tải được');
+
 // 4 KPI Cards configuration - clean interactive filters synced with statusFilter
-const kpiCards = computed<{ key: 'total' | 'active' | 'completed' | 'cancelled'; label: string; value: number; icon: typeof FileText; tone: ConsoleStatTone }[]>(() => [
+const kpiCards = computed<{ key: 'total' | 'active' | 'completed' | 'cancelled'; label: string; value: number | string; icon: typeof FileText; tone: ConsoleStatTone }[]>(() => [
   {
     key: 'total',
     label: 'Tổng đơn',
-    value: totalOrdersCount.value,
+    value: kpiValue(totalOrdersCount.value),
     icon: FileText,
     tone: 'neutral',
   },
   {
     key: 'active',
     label: 'Đang thực hiện',
-    value: activeCount.value,
+    value: kpiValue(activeCount.value),
     icon: CirclePlay,
     tone: 'brand',
   },
   {
     key: 'completed',
     label: 'Hoàn thành',
-    value: completedCount.value,
+    value: kpiValue(completedCount.value),
     icon: CheckCircle2,
     tone: 'success',
   },
   {
     key: 'cancelled',
     label: 'Đã hủy',
-    value: cancelledCount.value,
+    value: kpiValue(cancelledCount.value),
     icon: CircleX,
     tone: 'danger',
   },
@@ -954,9 +962,11 @@ async function exportToCsv() {
         :key="kpi.key"
         interactive
         :active="isKpiActive(kpi.key)"
-        :loading="opsQuery.loading.value && !ops"
+        :loading="kpiState === 'loading'"
         :label="kpi.label"
         :value="kpi.value"
+        sublabel="Toàn hệ thống"
+        :data-testid="`orders-kpi-${kpi.key}`"
         :icon="kpi.icon"
         :tone="kpi.tone"
         @click="selectKpiStatus(kpi.key)"

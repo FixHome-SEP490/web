@@ -25,6 +25,8 @@ export interface NavItem {
   badgeLabel?: string;
   /** V6: 'alert' (red) is work waiting; 'unknown' (neutral) is a counter that could not be read. Default: brand. */
   badgeTone?: 'alert' | 'unknown';
+  /** L09: while a badge shows, the link opens the list already filtered to the work it counts. */
+  badgeTo?: string;
 }
 
 export interface NavGroup {
@@ -134,6 +136,7 @@ onBeforeUnmount(() => {
 const hoveredItem = ref<{ label: string, top: number } | null>(null);
 
 const getItemPath = (item: NavItem): string => item.path || item.to || '';
+const getItemLink = (item: NavItem): string => (item.badgeTo && getBadge(item) ? item.badgeTo : getItemPath(item));
 const badgeClass = (item: NavItem) =>
   item.badgeTone === 'alert' ? 'bg-danger-600 text-white' : item.badgeTone === 'unknown' ? 'bg-ink-200 text-ink-800' : 'bg-brand-600 text-white';
 const getGroupTitle = (group: NavGroup): string => group.group || group.title || '';
@@ -267,7 +270,7 @@ const isActive = (item: NavItem) => {
             <router-link
               v-for="item in group.items"
               :key="getItemPath(item)"
-              :to="getItemPath(item)"
+              :to="getItemLink(item)"
               class="nav-item group"
               :class="{ 'active': isActive(item) }"
               @mouseenter="(e) => { showTooltip(e, item.label, item.badgeLabel ?? getBadge(item)); prefetchRoute(getItemPath(item)); }"
