@@ -37,6 +37,8 @@ export interface AdminRevenueSummary {
   platformFee: number;
   technicianNet: number;
   unpaidPlatformFee: number;
+  /** The platform's part of kept booking guarantees; the server does not count it in `platformFee`. */
+  guaranteePlatformShare: number;
 }
 
 export interface AdminRevenueTrendDay { day: string; orders: number; orderValue: number; platformFee: number }
@@ -53,7 +55,7 @@ export interface AdminRevenueResult {
 }
 
 export const EMPTY_REVENUE_SUMMARY: AdminRevenueSummary = {
-  orders: 0, paidOrders: 0, orderValue: 0, laborTotal: 0, partsTotal: 0, commission: 0, partsOpsFee: 0, platformFee: 0, technicianNet: 0, unpaidPlatformFee: 0,
+  orders: 0, paidOrders: 0, orderValue: 0, laborTotal: 0, partsTotal: 0, commission: 0, partsOpsFee: 0, platformFee: 0, technicianNet: 0, unpaidPlatformFee: 0, guaranteePlatformShare: 0,
 };
 
 type RevenueMeta = {

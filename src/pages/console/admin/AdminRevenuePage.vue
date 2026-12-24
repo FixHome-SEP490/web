@@ -215,6 +215,16 @@ async function exportFile() {
         />
       </div>
 
+      <!-- Not part of "Doanh thu sàn": also shown when no order was completed in the period. -->
+      <p
+        v-if="summary.guaranteePlatformShare > 0"
+        class="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1 rounded-[var(--radius-md)] border border-ink-200 bg-white px-4 py-3 text-sm text-ink-700 shadow-(--shadow-e1)"
+        data-testid="revenue-guarantee-share"
+      >
+        <span>Phần sàn từ khoản đảm bảo được giữ (tính riêng, chưa gồm trong Doanh thu sàn)</span>
+        <strong class="font-num text-ink-900">{{ money(summary.guaranteePlatformShare) }}</strong>
+      </p>
+
       <section
         v-if="bars.length > 1"
         class="animate-slide-up-delay-2 rounded-[var(--radius-md)] border border-ink-200 bg-white p-4 shadow-(--shadow-e1)"

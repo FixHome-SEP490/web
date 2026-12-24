@@ -7,6 +7,7 @@ const { report } = vi.hoisted(() => ({ report: vi.fn() }));
 vi.mock('../src/api/admin-revenue.api', async (original) => ({ ...(await original<object>()), adminRevenueApi: { report } }));
 const { toastError, toastSuccess } = vi.hoisted(() => ({ toastError: vi.fn(), toastSuccess: vi.fn() }));
 vi.mock('vue-sonner', () => ({ toast: { error: toastError, success: toastSuccess } }));
+import apiClient from '../src/api/client';
 import AdminRevenuePage from '../src/pages/console/admin/AdminRevenuePage.vue';
 import { csvCell, toCsv } from '../src/utils/csv-export';
 import { periodBounds, periodLabel } from '../src/utils/period-presets';
@@ -81,6 +82,26 @@ describe('Admin platform revenue page', () => {
     expect(csv).toContain(`"'=HYPERLINK(""x"")"`);
     expect(csv).toContain('"Tổng kỳ","","","","2 đơn",800000,700000,100000,70000,0,70000,730000');
     expect(toastSuccess).toHaveBeenCalledWith('Đã xuất 2 đơn (CSV).');
+  });
+
+  it('shows the kept guarantee share on its own line, only above 0, even with no completed order', async () => {
+    let w = await mountPage();
+    expect(w.find('[data-testid="revenue-guarantee-share"]').exists()).toBe(false);
+    w.unmount();
+    report.mockResolvedValue({ ...result([]), total: 0, summary: { ...summary, orders: 0, platformFee: 0, guaranteePlatformShare: 6100 } });
+    w = await mountPage();
+    expect(w.get('[data-testid="revenue-guarantee-share"]').text()).toContain('6.100 ₫');
+    expect(w.get('[data-testid="revenue-summary"]').text()).not.toContain('6.100 ₫');
+    w.unmount();
+  });
+
+  it('reads the kept guarantee share from the server, 0 on an older backend', async () => {
+    const { adminRevenueApi } = await vi.importActual<typeof import('../src/api/admin-revenue.api')>('../src/api/admin-revenue.api');
+    const get = vi.spyOn(apiClient, 'get').mockResolvedValue({ data: { data: [], meta: { summary: { platformFee: 7, guaranteePlatformShare: '5000' } } } });
+    expect((await adminRevenueApi.report({})).summary).toMatchObject({ platformFee: 7, guaranteePlatformShare: 5000 });
+    get.mockResolvedValue({ data: { data: [], meta: { summary: { platformFee: 7 } } } });
+    expect((await adminRevenueApi.report({})).summary.guaranteePlatformShare).toBe(0);
+    get.mockRestore();
   });
 
   it('is listed for the admin under Tài chính, not for the service manager', () => {
