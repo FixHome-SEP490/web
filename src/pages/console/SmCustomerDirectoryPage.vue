@@ -10,7 +10,6 @@ import ConsolePagination from '../../components/console/ConsolePagination.vue';
 import ConsoleSearch from '../../components/console/ConsoleSearch.vue';
 import ConsoleTable, { type ConsoleColumn } from '../../components/console/ConsoleTable.vue';
 import { CONSOLE_LOAD_ERROR, consoleField } from '../../components/console/console-ui';
-import { bookingStatusLabel, orderStatusLabel } from '../../components/console/console-labels';
 import {
   smDirectoryApi,
   type AccountStatus,
@@ -20,7 +19,9 @@ import {
 } from '../../api/sm-directory.api';
 import { getHttpStatus } from '../../api/client';
 import { useAuthStore } from '../../stores/auth';
-import { SEARCH_MAX_LENGTH, useQueryChoice, useQueryPage, useQueryState } from '../../composables/useQueryState';
+import { useQueryChoice, useQueryPage } from '../../composables/useQueryState';
+import { useDirectorySearch } from '../../composables/useDirectorySearch';
+import { bookingRowText, orderRowText, supportRowText, warrantyRowText } from './sm-directory-rows';
 import { userFacingError } from '../../utils/user-facing-error';
 import { vnDateString, vnDateTimeString } from '../../utils/vn-time';
 
@@ -69,7 +70,8 @@ const principal = computed(() =>
 );
 
 // V3 A02: search, status and page live in the address, so going back from an order or a case lands on the same list.
-const search = useQueryState<string>('q', raw => (raw ?? '').slice(0, SEARCH_MAX_LENGTH), value => value.trim() ? value : undefined);
+// L07: a phone number or email typed in the box is searched but never written to the address.
+const search = useDirectorySearch();
 const status = useQueryChoice<AccountStatus | ''>('status', ['', 'active', 'suspended', 'locked', 'pending_verification'], '');
 const identityStatus = ref<IdentityStatus | ''>('');
 // The server refused this principal's identity filter, so it stays hidden and
@@ -485,9 +487,9 @@ onBeforeUnmount(() => {
                 <section v-if="detail.availableSections.bookings">
                   <h3 class="font-semibold text-ink-900">Lịch đặt gần đây</h3>
                   <ul v-if="detail.recentBookings?.length" class="mt-1 divide-y divide-ink-100 text-xs">
-                    <li v-for="booking in detail.recentBookings" :key="booking.id" class="flex flex-wrap items-center justify-between gap-2 py-2">
-                      <span class="font-num text-ink-800">{{ booking.code ?? 'Lịch chưa có mã' }}</span>
-                      <span class="text-ink-500">{{ bookingStatusLabel(booking.status) }}<template v-if="booking.scheduledAt"> · {{ vnDateTimeString(booking.scheduledAt) }}</template></span>
+                    <li v-for="booking in detail.recentBookings" :key="booking.id" class="py-2" data-testid="directory-booking-row">
+                      <span class="block truncate font-medium text-ink-800">{{ bookingRowText(booking).title }}</span>
+                      <span class="block text-ink-500">{{ bookingRowText(booking).meta }}</span>
                     </li>
                   </ul>
                   <p v-else class="mt-1 text-xs text-ink-500">Chưa có lịch gần đây.</p>
@@ -497,8 +499,10 @@ onBeforeUnmount(() => {
                   <h3 class="font-semibold text-ink-900">Đơn sửa chữa gần đây</h3>
                   <ul v-if="detail.recentOrders?.length" class="mt-1 divide-y divide-ink-100 text-xs">
                     <li v-for="order in detail.recentOrders" :key="order.id" class="flex flex-wrap items-center justify-between gap-2 py-2" data-testid="directory-order-row">
-                      <router-link :to="`/console/orders/${encodeURIComponent(order.id)}`" class="font-num text-brand-700 hover:underline">{{ order.code ?? 'Đơn chưa có mã' }}</router-link>
-                      <span class="text-ink-500">{{ orderStatusLabel(order.status) }}<template v-if="order.createdAt"> · {{ vnDateString(order.createdAt) }}</template></span>
+                      <div class="min-w-0">
+                        <router-link :to="`/console/orders/${encodeURIComponent(order.id)}`" class="block truncate font-medium text-brand-700 hover:underline">{{ orderRowText(order).title }}</router-link>
+                        <span class="block text-ink-500">{{ orderRowText(order).meta }}</span>
+                      </div>
                       <!-- V3 A02: each order row filters the queue by its own ID; opening the link creates nothing. -->
                       <router-link
                         v-if="detail.availableSections.support"
@@ -516,9 +520,9 @@ onBeforeUnmount(() => {
                 <section v-if="detail.availableSections.support">
                   <h3 class="font-semibold text-ink-900">Yêu cầu hỗ trợ</h3>
                   <ul v-if="detail.supportCases?.length" class="mt-1 divide-y divide-ink-100 text-xs">
-                    <li v-for="item in detail.supportCases" :key="item.id" class="flex flex-wrap items-center justify-between gap-2 py-2">
-                      <router-link :to="`/console/support/${item.id}`" class="font-num text-brand-700 hover:underline">{{ item.code ?? 'Yêu cầu chưa có mã' }}</router-link>
-                      <span class="text-ink-500">{{ item.status }}</span>
+                    <li v-for="item in detail.supportCases" :key="item.id" class="py-2" data-testid="directory-support-row">
+                      <router-link :to="`/console/support/${encodeURIComponent(item.id)}`" class="block truncate font-medium text-brand-700 hover:underline">{{ supportRowText(item).title }}</router-link>
+                      <span class="block text-ink-500">{{ supportRowText(item).meta }}</span>
                     </li>
                   </ul>
                   <p v-else class="mt-1 text-xs text-ink-500">Chưa có yêu cầu hỗ trợ.</p>
@@ -527,9 +531,9 @@ onBeforeUnmount(() => {
                 <section v-if="detail.availableSections.warranty">
                   <h3 class="font-semibold text-ink-900">Bảo hành</h3>
                   <ul v-if="detail.warrantyClaims?.length" class="mt-1 divide-y divide-ink-100 text-xs">
-                    <li v-for="claim in detail.warrantyClaims" :key="claim.id" class="flex flex-wrap items-center justify-between gap-2 py-2">
-                      <router-link :to="`/console/warranty/${claim.id}`" class="font-num text-brand-700 hover:underline">{{ claim.code ?? 'Phiếu chưa có mã' }}</router-link>
-                      <span class="text-ink-500">{{ claim.status }}</span>
+                    <li v-for="claim in detail.warrantyClaims" :key="claim.id" class="py-2" data-testid="directory-warranty-row">
+                      <router-link :to="`/console/warranty/${encodeURIComponent(claim.id)}`" class="block truncate font-medium text-brand-700 hover:underline">{{ warrantyRowText(claim).title }}</router-link>
+                      <span class="block text-ink-500">{{ warrantyRowText(claim).meta }}</span>
                     </li>
                   </ul>
                   <p v-else class="mt-1 text-xs text-ink-500">Chưa có phiếu bảo hành.</p>
