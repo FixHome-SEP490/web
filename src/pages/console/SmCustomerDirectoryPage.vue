@@ -23,6 +23,7 @@ import { useAuthStore } from '../../stores/auth';
 import { useQueryChoice, useQueryPage, useQueryState } from '../../composables/useQueryState';
 import { looksLikeContactSearch, useDirectorySearch } from '../../composables/useDirectorySearch';
 import { bookingRowText, contactLookupErrorText, contactMatchText, DIRECTORY_ROWS_SHOWN, orderRowText, supportCodesText, supportRowText, warrantyRowText } from './sm-directory-rows';
+import ContactRevealLine from '../../components/console/ContactRevealLine.vue';
 import DirectorySection from '../../components/console/DirectorySection.vue';
 import DirectoryContextLine from '../../components/console/DirectoryContextLine.vue';
 import CustomerRiskSection from '../../components/console/CustomerRiskSection.vue';
@@ -129,7 +130,7 @@ const { onDialogKeydown: onCustomerDrawerKeydown } = useDialogFocus(
 // L07e: the drawer header and folded parts. Lists show 5 rows, then "Xem thêm" shows the rest the server sent.
 const contact = computed(() => {
   const source = detail.value ?? selected.value;
-  return source ? { phone: source.maskedPhone ?? '—', email: source.maskedEmail ?? '—' } : null;
+  return source ? { phone: source.maskedPhone, email: source.maskedEmail } : null;
 });
 const headerBadges = computed(() => {
   const source = detail.value ?? selected.value;
@@ -545,9 +546,14 @@ onBeforeUnmount(() => {
                     :class="badge.good ? 'bg-success-50 text-success-800' : 'bg-ink-100 text-ink-700'"
                   >{{ badge.text }}</span>
                 </p>
-                <p v-if="contact" class="mt-1 text-xs text-ink-600" data-testid="customer-drawer-contact">
-                  Liên hệ: <span class="font-num">{{ contact.phone }}</span> · <span class="break-all">{{ contact.email }}</span>
-                </p>
+                <ContactRevealLine
+                  v-if="contact"
+                  kind="customer"
+                  :person-id="selected.id"
+                  :masked-phone="contact.phone"
+                  :masked-email="contact.email"
+                  data-testid="customer-drawer-contact"
+                />
               </div>
               <button type="button" class="cursor-pointer rounded-lg p-1.5 text-ink-400 transition-colors hover:bg-ink-100 hover:text-ink-900" aria-label="Đóng" @click="closeDrawer">
                 <X :size="18" aria-hidden="true" />

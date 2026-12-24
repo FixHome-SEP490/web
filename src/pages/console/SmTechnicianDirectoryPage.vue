@@ -40,6 +40,7 @@ import {
   warrantyRowText,
   workingHoursOn,
 } from './sm-directory-rows';
+import ContactRevealLine from '../../components/console/ContactRevealLine.vue';
 import DirectorySection from '../../components/console/DirectorySection.vue';
 import DirectoryContextLine from '../../components/console/DirectoryContextLine.vue';
 import { useDialogFocus } from '../../composables/useDialogFocus';
@@ -184,7 +185,7 @@ const canOpenReputation = computed(
 // L07e: the drawer header and folded parts. Lists show 5 rows, then "Xem thêm" shows the rest the server sent.
 const contact = computed(() => {
   const source = detail.value ?? selected.value;
-  return source ? { phone: source.maskedPhone ?? '—', email: source.maskedEmail ?? '—' } : null;
+  return source ? { phone: source.maskedPhone, email: source.maskedEmail } : null;
 });
 const headerBadges = computed(() => {
   const source = detail.value ?? selected.value;
@@ -648,9 +649,14 @@ onBeforeUnmount(() => {
                     :class="badge.good ? 'bg-success-50 text-success-800' : 'bg-ink-100 text-ink-700'"
                   >{{ badge.text }}</span>
                 </p>
-                <p v-if="contact" class="mt-1 text-xs text-ink-600" data-testid="technician-drawer-contact">
-                  Liên hệ: <span class="font-num">{{ contact.phone }}</span> · <span class="break-all">{{ contact.email }}</span>
-                </p>
+                <ContactRevealLine
+                  v-if="contact"
+                  kind="technician"
+                  :person-id="selected.id"
+                  :masked-phone="contact.phone"
+                  :masked-email="contact.email"
+                  data-testid="technician-drawer-contact"
+                />
                 <p v-if="drawerQuoteText" class="mt-1 text-xs text-ink-700" data-testid="technician-drawer-quote-line">{{ drawerQuoteText }}</p>
               </div>
               <button type="button" class="cursor-pointer rounded-lg p-1.5 text-ink-400 transition-colors hover:bg-ink-100 hover:text-ink-900" aria-label="Đóng" @click="closeDrawer">
