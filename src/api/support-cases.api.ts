@@ -173,6 +173,8 @@ export interface CreateHistoricalAppealPayload {
   requestId: string;
   serviceOrderId: string;
   reason: string;
+  /** 0 to 3 links from the media upload. Left out of the request when empty, so a server without the field still takes it. */
+  evidenceRefs?: string[];
 }
 
 /**
@@ -1701,9 +1703,10 @@ export const supportCasesApi = {
   /** L03: a technician who no longer holds a cancelled order asks for its cancellation to be reviewed. */
   async createHistoricalAppeal(payload: CreateHistoricalAppealPayload): Promise<ScopedCaseResult> {
     const reason = typeof payload?.reason === 'string' ? payload.reason.trim() : '';
-    if (!isUuidV4(payload?.requestId) || reason.length < 10 || reason.length > 2000) invalid('Invalid historical appeal.');
+    if (!isUuidV4(payload?.requestId) || reason.length < 10 || reason.length > 2000 || (payload.evidenceRefs?.length ?? 0) > 3) invalid('Invalid historical appeal.');
     const response = await apiClient.post<unknown>('/support/cases/historical-appeals', {
       requestId: payload.requestId, serviceOrderId: assertId(payload.serviceOrderId), reason,
+      ...(payload.evidenceRefs?.length ? { evidenceRefs: [...payload.evidenceRefs] } : {}),
     });
     return scopedResult(response.data, 'HISTORICAL_APPEAL', 'Backend returned an invalid historical appeal response.');
   },

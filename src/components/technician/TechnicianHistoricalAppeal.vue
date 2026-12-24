@@ -6,8 +6,10 @@ import { computed, nextTick, onMounted, ref, useId, useTemplateRef } from 'vue';
 import { useRouter } from 'vue-router';
 import { MessageSquareWarning } from 'lucide-vue-next';
 import FhButton from '../FhButton.vue';
+import WarrantyLinePhotos from './WarrantyLinePhotos.vue';
 import { supportCasesApi } from '../../api/support-cases.api';
 import { useSupportCommand } from '../../composables/useSupportCommand';
+import { useEvidencePhotos } from '../../composables/useEvidencePhotos';
 import {
   HISTORICAL_APPEAL_ANCHOR,
   SCOPED_RATE_LIMIT_TEXT,
@@ -29,6 +31,7 @@ const reason = ref('');
 const touched = ref(false);
 const failure = ref<ScopedCaseFailure | null>(null);
 const command = useSupportCommand();
+const evidence = useEvidencePhotos(3);
 const uid = useId();
 const ids = { reason: `appeal-reason-${uid}`, hint: `appeal-hint-${uid}`, error: `appeal-error-${uid}`, counter: `appeal-counter-${uid}` };
 const reasonInput = useTemplateRef<HTMLTextAreaElement>('reason-input');
@@ -36,7 +39,7 @@ const errorEl = useTemplateRef<HTMLElement>('error-el');
 
 const trimmed = computed(() => reason.value.trim());
 const reasonError = computed(() => (touched.value && trimmed.value.length < MIN ? `Nội dung ít nhất ${MIN} ký tự.` : ''));
-const fingerprint = computed(() => JSON.stringify([props.orderId, trimmed.value]));
+const fingerprint = computed(() => JSON.stringify([props.orderId, trimmed.value, ...evidence.urls()]));
 const blocked = computed(() => command.blockedFingerprint.value === fingerprint.value);
 
 const failureText = computed(() => {
@@ -45,7 +48,7 @@ const failureText = computed(() => {
     case 'unavailable': return 'Chỉ gửi khiếu nại cho đơn đã hủy mà bạn không còn phụ trách. Đơn bạn đang phụ trách dùng mục báo sự cố của đơn.';
     case 'command_reused': return SCOPED_REUSED_TEXT;
     case 'rate_limited': return SCOPED_RATE_LIMIT_TEXT;
-    case 'invalid': return 'Thông tin chưa hợp lệ, kiểm tra lại nội dung.';
+    case 'invalid': return 'Thông tin chưa hợp lệ, kiểm tra lại nội dung và ảnh.';
     case 'forbidden': return 'Tài khoản của bạn hiện không gửi được khiếu nại.';
     case 'open_limit':
     case 'retryable': return SCOPED_RETRY_TEXT;
@@ -79,13 +82,14 @@ async function submit() {
     reasonInput.value?.focus();
     return;
   }
-  if (blocked.value || command.busy.value) return;
+  if (blocked.value || command.busy.value || evidence.uploading.value) return;
   failure.value = null;
   const text = trimmed.value;
+  const photos = evidence.urls();
   let lastError: unknown = null;
   const result = await command.run(fingerprint.value, async (requestId) => {
     try {
-      return await supportCasesApi.createHistoricalAppeal({ requestId, serviceOrderId: props.orderId, reason: text });
+      return await supportCasesApi.createHistoricalAppeal({ requestId, serviceOrderId: props.orderId, reason: text, ...(photos.length ? { evidenceRefs: photos } : {}) });
     } catch (error) {
       lastError = error;
       throw error;
@@ -135,7 +139,11 @@ async function submit() {
       />
       <p v-if="reasonError" :id="ids.error" class="text-xs font-medium text-danger-700">{{ reasonError }}</p>
       <p :id="ids.hint" class="text-xs text-ink-600">Nội dung này là tin nhắn đầu tiên gửi FixHome. Nội dung chỉ gửi tới FixHome, khách hàng không xem được.</p>
-      <p class="text-xs text-ink-600" data-testid="historical-appeal-one-open">Mỗi đơn chỉ có một khiếu nại đang mở. Nếu bạn đã gửi trước đó, ứng dụng mở lại khiếu nại đó.</p>
+      <div data-testid="historical-appeal-photos">
+        <WarrantyLinePhotos :evidence="evidence" line-name="khiếu nại" hint="Ảnh minh chứng (không bắt buộc, tối đa 3 ảnh)" :disabled="command.busy.value" />
+        <p v-if="evidence.uploading.value" role="status" class="mt-1 text-xs text-ink-600">Đang tải ảnh lên, vui lòng chờ xong rồi gửi.</p>
+      </div>
+      <p class="text-xs text-ink-600" data-testid="historical-appeal-one-open">Mỗi đơn chỉ có một khiếu nại đang mở. Nếu bạn đã gửi trước đó, ứng dụng mở lại khiếu nại đó<template v-if="evidence.photos.value.length"> và không thêm ảnh ở đây vào</template>.</p>
       <p
         v-if="failureText"
         ref="error-el"
@@ -146,7 +154,7 @@ async function submit() {
       >{{ failureText }}</p>
       <div class="flex flex-wrap justify-end gap-2">
         <FhButton variant="ghost" :disabled="command.busy.value" @click="cancel">Hủy</FhButton>
-        <FhButton type="submit" :loading="command.busy.value" :disabled="blocked" data-testid="historical-appeal-submit">
+        <FhButton type="submit" :loading="command.busy.value" :disabled="blocked || evidence.uploading.value" data-testid="historical-appeal-submit">
           {{ command.busy.value ? 'Đang gửi…' : failure === 'retryable' ? 'Gửi lại' : 'Gửi khiếu nại' }}
         </FhButton>
       </div>

@@ -26,6 +26,8 @@ import { canDepartNow } from '../../utils/booking-session';
 import { getServiceArtworkUrl } from '../../utils/service-presentation';
 import { chosenSessionLabel } from '../../utils/warranty-schedule';
 import WarrantyNextStep from '../../components/WarrantyNextStep.vue';
+import WarrantyPartReplacement from '../../components/technician/WarrantyPartReplacement.vue';
+import { replaceableParts } from '../../utils/warranty-part-replacement';
 import {
   claimToneToPillStatus,
   coverageStanding,
@@ -33,6 +35,7 @@ import {
   technicianNextStep,
   inspectionResultLabels,
   notCoveredReasonLabels,
+  proposeNotice,
   type InspectionResult,
   type NotCoveredReason,
 } from '../../utils/warranty-claim';
@@ -257,6 +260,16 @@ async function load() {
   }
 }
 
+// Only parts were named faulty: the server then covers every labour line of the order, none of which is the fault.
+const partFaultOnly = computed(() => claim.value?.visit?.proposedResult === 'covered_part' && !!claim.value.visit.faultyPartIds?.length);
+const canReplaceParts = computed(() => !!claim.value && replaceableParts(claim.value).length > 0);
+/** A new part was recorded: the claim read again no longer lists the old one as installed. */
+function onPartReplaced(updated: StaffWarrantyClaim) {
+  cache.markChanged(affectedBy.warrantyChange);
+  claim.value = updated;
+  notice.value = { type: 'success', text: 'Đã ghi hồ sơ linh kiện mới.' };
+}
+
 function onDone(updated: StaffWarrantyClaim) {
   const mode = modalMode.value;
   modalMode.value = null;
@@ -271,16 +284,9 @@ function onDone(updated: StaffWarrantyClaim) {
     type: 'success',
     text:
       mode === 'propose'
-        ? proposeNotice(updated.status)
+        ? proposeNotice(updated)
         : 'Đã cập nhật yêu cầu bảo hành.',
   };
-}
-
-// BUG DETECTOR 157: a workmanship fault goes straight to re-service, the manager does not review it.
-function proposeNotice(status: string): string {
-  return status === 'in_progress'
-    ? 'Đã ghi nhận lỗi do tay nghề. Bạn tiến hành sửa lại cho khách, yêu cầu này không cần quản lý dịch vụ duyệt.'
-    : 'Đã gửi kết luận. Quản lý dịch vụ sẽ duyệt trước khi thông báo cho khách hàng.';
 }
 
 async function depart() {
@@ -685,7 +691,7 @@ onBeforeUnmount(() => {
                 Lý do: <span class="font-medium text-ink-900">{{ notCoveredReasonLabels[claim.visit.notCoveredReasonCode as NotCoveredReason] || claim.visit.notCoveredReasonCode }}</span>
               </p>
               <div v-if="claim.coveredCoverages?.length" class="space-y-1 pt-1" data-testid="warranty-covered-lines">
-                <p class="text-xs font-semibold text-ink-600">Hạng mục bị lỗi</p>
+                <p class="text-xs font-semibold text-ink-600">{{ partFaultOnly ? 'Công được bảo hành' : 'Hạng mục bị lỗi' }}</p>
                 <ul class="space-y-1">
                   <li v-for="line in claim.coveredCoverages" :key="line.id" class="flex flex-wrap items-baseline justify-between gap-x-3 rounded-lg bg-ink-50/70 px-3 py-1.5 text-sm">
                     <span class="font-medium text-ink-900">{{ line.itemDescription }}</span>
@@ -749,6 +755,11 @@ onBeforeUnmount(() => {
             </div>
           </section>
 
+          <section v-if="canReplaceParts" class="bg-white rounded-2xl border border-ink-200/80 p-5 sm:p-6 shadow-(--shadow-e1) space-y-3" data-testid="warranty-replace-section">
+            <h2 class="text-base font-semibold text-ink-900">Thay linh kiện</h2>
+            <WarrantyPartReplacement :claim="claim" @changed="onPartReplaced" />
+          </section>
+
           <!-- Bảo hành của đơn này: every line, still covered or not; the faulty ones the technician named are marked -->
           <section v-if="orderCoverages.length || claim.coverage || claim.coveredCoverages?.length" class="bg-white rounded-2xl border border-ink-200/80 p-5 sm:p-6 shadow-(--shadow-e1) space-y-3" data-testid="warranty-order-coverages">
             <h2 class="text-base font-semibold text-ink-900">Bảo hành của đơn này</h2>
@@ -764,7 +775,7 @@ onBeforeUnmount(() => {
                 <span class="flex flex-wrap items-center gap-1.5 font-medium text-ink-900">
                   <span v-if="coverageKindLabel(describeCoverage(cov).kind)" class="text-ink-500 font-normal">{{ coverageKindLabel(describeCoverage(cov).kind) }} ·</span>
                   <span>{{ describeCoverage(cov).itemDescription }}</span>
-                  <span v-if="isFaultyLine(cov.id)" class="rounded-full bg-brand-100 px-2 py-0.5 text-[11px] font-semibold text-brand-700">{{ claim.coveredCoverages?.length ? 'Bị lỗi' : 'Khách chọn (cũ)' }}</span>
+                  <span v-if="isFaultyLine(cov.id)" class="rounded-full bg-brand-100 px-2 py-0.5 text-[11px] font-semibold text-brand-700">{{ partFaultOnly ? 'Được bảo hành' : claim.coveredCoverages?.length ? 'Bị lỗi' : 'Khách chọn (cũ)' }}</span>
                 </span>
                 <span class="font-num" :class="coverageStanding(cov).active ? 'text-success-700' : 'text-ink-500'">
                   <template v-if="cov.warrantyDaysSnapshot">{{ cov.warrantyDaysSnapshot }} ngày · </template>{{ coverageStanding(cov).label }}
@@ -903,7 +914,7 @@ onBeforeUnmount(() => {
       </template>
     </div>
 
-    <TechnicianWarrantyActionModal :claim="claim" :mode="modalMode" @close="modalMode = null" @done="onDone" />
+    <TechnicianWarrantyActionModal :claim="claim" :mode="modalMode" @close="modalMode = null" @done="onDone" @changed="onPartReplaced" />
     <WarrantyPartRecordsModal v-if="claim" :order-id="claim.serviceOrderId" :open="partRecordsOpen" @close="partRecordsOpen = false" />
     <TechnicianWarrantyReportModal v-if="claim" :claim-id="claim.id" :mode="reportMode" @close="reportMode = null" @done="onReportDone" />
     <CameraCapture

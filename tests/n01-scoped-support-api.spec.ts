@@ -51,6 +51,16 @@ describe('N01 general case and L03 appeal API', () => {
     });
     expect(result.reused).toBe(true);
     expect(result.case.scope).toBe('HISTORICAL_APPEAL');
+
+    // No photo field at all without photos (an older server refuses it), the links when there are some, never more than 3.
+    const base = { requestId: REQUEST, serviceOrderId: ORDER, reason: 'Tôi đã đến đúng giờ nhưng đơn bị hủy' };
+    const answer = envelope({ ...mine({ scope: 'HISTORICAL_APPEAL', category: null, caseType: 'cancellation_review', serviceOrderId: ORDER }), firstMessageId: null, reused: false });
+    apiClientMock.post.mockResolvedValue(answer);
+    await supportCasesApi.createHistoricalAppeal({ ...base, evidenceRefs: [] });
+    expect(apiClientMock.post).toHaveBeenLastCalledWith('/support/cases/historical-appeals', base);
+    await supportCasesApi.createHistoricalAppeal({ ...base, evidenceRefs: ['https://cdn.test/a.jpg'] });
+    expect(apiClientMock.post).toHaveBeenLastCalledWith('/support/cases/historical-appeals', { ...base, evidenceRefs: ['https://cdn.test/a.jpg'] });
+    await expect(supportCasesApi.createHistoricalAppeal({ ...base, evidenceRefs: ['1', '2', '3', '4'] })).rejects.toThrow();
   });
 
   it('reads scope and category on my cases; an older server sends none', async () => {

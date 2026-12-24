@@ -276,7 +276,7 @@ export function managerWaitLabel(
 
 export type InspectionResult = 'covered_workmanship' | 'covered_part' | 'not_covered';
 
-/** What a technician can choose on the web. `covered_part` (a faulty part, with the part named) comes from the mobile app, so the web only offers it to a manager approving that proposal. */
+/** What a technician chooses: covered or not. A covered conclusion is sent as `covered_part` when only parts were ticked as faulty, as on the app. */
 export type SelectableInspectionResult = Exclude<InspectionResult, 'covered_part'>;
 
 export const inspectionResultLabels: Record<InspectionResult, string> = {
@@ -289,6 +289,14 @@ export const selectableInspectionLabels: Record<SelectableInspectionResult, stri
   covered_workmanship: inspectionResultLabels.covered_workmanship,
   not_covered: inspectionResultLabels.not_covered,
 };
+
+/** Shown to the technician after the conclusion is sent. BUG DETECTOR 157: a covered fault in time goes straight to re-service, without a manager. */
+export function proposeNotice(claim: { status: string; visit?: { faultyPartIds?: string[] | null } | null }): string {
+  if (claim.status !== 'in_progress') return 'Đã gửi kết luận. Quản lý dịch vụ sẽ duyệt trước khi thông báo cho khách hàng.';
+  return claim.visit?.faultyPartIds?.length
+    ? 'Đã ghi nhận kết luận được bảo hành. Bạn thay linh kiện và ghi hồ sơ linh kiện mới trước khi báo hoàn tất, yêu cầu này không cần quản lý dịch vụ duyệt.'
+    : 'Đã ghi nhận lỗi do tay nghề. Bạn tiến hành sửa lại cho khách, yêu cầu này không cần quản lý dịch vụ duyệt.';
+}
 
 export type NotCoveredReason =
   | 'customer_misuse'
