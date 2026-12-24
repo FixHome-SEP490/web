@@ -402,11 +402,12 @@ export const assistedBookingDraftsApi = {
     return normalizeMine(data);
   },
 
-  async accept(draftId: string, payload: { operationKey: string; expectedVersion: number; quoteFingerprint: string }): Promise<AssistedReceipt> {
+  async accept(draftId: string, payload: { operationKey: string; expectedVersion: number; quoteFingerprint: string; guaranteeConsent?: { policyVersion: string } }): Promise<AssistedReceipt> {
     assertUuidV4(payload.operationKey, 'operationKey');
     assertFingerprint(payload.quoteFingerprint);
     const response = await apiClient.post<unknown>(`/assisted-booking-drafts/mine/${encodeURIComponent(assertId(draftId))}/accept`, {
       operationKey: payload.operationKey, expectedVersion: payload.expectedVersion, quoteFingerprint: payload.quoteFingerprint,
+      ...(payload.guaranteeConsent ? { guaranteeConsent: payload.guaranteeConsent } : {}),
     });
     return normalizeReceipt(response.data);
   },

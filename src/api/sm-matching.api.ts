@@ -5,6 +5,7 @@
 import apiClient, { staffKycRequestConfig } from './client';
 import { readPage } from './paging';
 import type { CandidateEmptyReason } from './bookings.api';
+import { readTechnicianGuarantee, type TechnicianGuarantee } from '../utils/guarantee';
 
 export type MatchingQueueBucket =
   | 'waiting'
@@ -122,6 +123,8 @@ export interface MatchingQueueRow {
   linkedOrder: MatchingLinkedOrder | null;
   /** Part A: present (true) only when technicians see the "high risk" label for this unit's customer. */
   customerHighRisk?: true;
+  /** Absent on an older backend. */
+  guarantee?: TechnicianGuarantee;
   /** Part A: technicians who declined this unit; absent when the server did not count. */
   refusedCount?: number;
   /** Part A: invitations that ran out without an answer; absent when the server did not count. */
@@ -447,6 +450,7 @@ function mapQueueArea(value: unknown): MatchingQueueArea {
 function mapQueueRow(value: unknown): MatchingQueueRow {
   const row = record(value, 'Backend returned an invalid matching queue row.');
   const ordersAllowed = sectionPermission(row, 'orders');
+  const guarantee = readTechnicianGuarantee(row);
   return {
     unitId: requiredString(row.unitId, 'Matching unit without a unitId.'),
     unitType: oneOfLower(row.unitType, MATCHING_UNIT_TYPES, 'Backend returned an unsupported matching unitType.'),
@@ -468,6 +472,7 @@ function mapQueueRow(value: unknown): MatchingQueueRow {
     area: row.area == null ? null : mapQueueArea(row.area),
     linkedOrder: ordersAllowed ? mapLinkedOrder(row.linkedOrder) : null,
     ...(row.customerHighRisk === true ? { customerHighRisk: true as const } : {}),
+    ...(guarantee ? { guarantee } : {}),
     ...countField('refusedCount', row.refusedCount),
     ...countField('expiredInviteCount', row.expiredInviteCount),
   };

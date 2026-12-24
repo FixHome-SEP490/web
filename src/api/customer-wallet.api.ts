@@ -1,6 +1,7 @@
 import apiClient from './client';
 import { readPage, type PageResult } from './paging';
 import type { BankAccount, BankOption } from './wallet.api';
+import { wholeVnd } from '../utils/guarantee';
 
 export type CustomerWalletTransactionType =
   | 'top_up'
@@ -11,7 +12,10 @@ export type CustomerWalletTransactionType =
   /** Sent to the customer's bank (PO 14/10/2026). */
   | 'withdrawal'
   /** A withdrawal the bank did not take, returned to the wallet. */
-  | 'withdrawal_refund';
+  | 'withdrawal_refund'
+  /** Optional booking guarantee: money set aside, and money given back. */
+  | 'guarantee_hold'
+  | 'guarantee_release';
 
 /** One change of the customer's wallet: money in (top-up, refund, admin credit, failed withdrawal) or out (an invoice, admin debit, withdrawal). */
 export interface CustomerWalletTransaction {
@@ -31,9 +35,11 @@ export const customerWalletTypeLabels: Record<CustomerWalletTransactionType, str
   adjustment_debit: 'FixHome trừ tiền',
   withdrawal: 'Rút về ngân hàng',
   withdrawal_refund: 'Hoàn tiền rút không thành công',
+  guarantee_hold: 'Giữ khoản đảm bảo',
+  guarantee_release: 'Trả lại khoản đảm bảo',
 };
 
-const OUTGOING_TYPES: ReadonlySet<CustomerWalletTransactionType> = new Set(['invoice_payment', 'adjustment_debit', 'withdrawal']);
+const OUTGOING_TYPES: ReadonlySet<CustomerWalletTransactionType> = new Set(['invoice_payment', 'adjustment_debit', 'withdrawal', 'guarantee_hold']);
 
 export const isIncomingWalletTransaction = (t: Pick<CustomerWalletTransaction, 'type'>) => !OUTGOING_TYPES.has(t.type);
 
@@ -77,7 +83,10 @@ export interface CustomerWithdrawalInfo {
 }
 
 export interface CustomerWalletSummary {
+  /** Money the customer can use; what is held is not part of it. */
   balance: number;
+  /** Held as booking guarantees; absent on an older backend. */
+  heldVnd?: number;
   transactions: CustomerWalletTransaction[];
   meta: { page: number; limit: number; total: number; totalPages: number };
 }
@@ -98,8 +107,10 @@ export const customerWalletApi = {
   async summary(page = 1, pageSize = 20): Promise<CustomerWalletSummary> {
     const res = await apiClient.get<{ data: CustomerWalletSummary }>('/customer/wallet', { params: { page, pageSize } });
     const data = res.data.data;
+    const heldVnd = wholeVnd(data?.heldVnd);
     return {
       balance: Number(data?.balance ?? 0),
+      ...(heldVnd === null ? {} : { heldVnd }),
       transactions: (data?.transactions ?? []).map((t) => ({ ...t, amount: Number(t.amount), balanceAfter: Number(t.balanceAfter) })),
       meta: data?.meta ?? { page, limit: pageSize, total: 0, totalPages: 0 },
     };

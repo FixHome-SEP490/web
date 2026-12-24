@@ -74,6 +74,9 @@ export function formatWalletTxType(
       return { label: 'Rút tiền về ngân hàng', isCredit: false };
     case 'WITHDRAW_REFUND':
       return { label: 'Hoàn tiền rút không thành công', isCredit: true };
+    case 'guarantee_compensation':
+    case 'GUARANTEE_COMPENSATION':
+      return { label: 'Phần từ khoản đảm bảo của khách', isCredit: true };
     case 'ADJUSTMENT':
       return {
         // Who adjusted is not stored on the line (L08-10), so the label names no one.

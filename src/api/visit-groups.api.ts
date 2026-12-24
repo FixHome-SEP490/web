@@ -32,6 +32,8 @@ export interface CreateVisitDto {
   aiSessionId?: string;
   /** One consent for the whole visit; required when the fee is on and a device needs inspection. */
   inspectionFeeConsent?: { policyVersion: string };
+  /** Optional guarantee, one for the whole visit. */
+  guaranteeConsent?: { policyVersion: string };
   items: VisitDeviceInput[];
 }
 
@@ -57,6 +59,8 @@ export interface Visit {
   preferredEndAt: string;
   leadBookingId: string | null;
   items: VisitItem[];
+  /** The optional guarantee of the visit; read with readGuarantee. */
+  guarantee?: unknown;
 }
 
 /** A server-paged parent row for the customer or assigned technician lists. */
@@ -175,6 +179,9 @@ export interface VisitCheckout {
   financialFollowupRequired?: boolean;
   /** The visit's one inspection fee; `total` already includes it when due. Read with readVisitInspectionFee. */
   inspectionFee?: unknown;
+  /** Guarantee applied to the visit's bill and what is still to pay; read with invoiceGuaranteeLines. */
+  guaranteeAppliedVnd?: unknown;
+  amountDueVnd?: unknown;
 }
 
 const URGENCY = { LOW: 'low', NORMAL: 'medium', HIGH: 'high', EMERGENCY: 'critical' } as const;

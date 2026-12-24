@@ -8,6 +8,7 @@ import type { BookingSlot, SessionOption } from '../utils/booking-session';
 import { readFailedWorkFinance } from './stopped-work-finance.api';
 import { isOrderWorkStopped } from '../utils/order-work-stopped';
 import { parseDayKey } from '../utils/vn-time';
+import { readQuoteDeclined, type QuoteDeclined } from '../utils/guarantee';
 import {
   readAssignmentHistory,
   readCancellationCounts,
@@ -104,6 +105,8 @@ export interface HistoricalOrderItem {
   serviceName?: string | null;
   /** Only for the technician who quoted a visit whose inspection fee is due: where to collect it. */
   inspectionVisitGroupId?: string;
+  /** The customer refused this technician's quote. */
+  quoteDeclined?: QuoteDeclined;
 }
 
 export type TechnicianOrderItem = ServiceOrderItem | HistoricalOrderItem;
@@ -179,6 +182,13 @@ export interface ArrivalCheckIn { lat: number; lng: number; accuracyMeters: numb
 export interface ServiceOrderItem {
   /** Only true shows the technician's high-risk label; anything else hides it (user-approved 24/12/2026). */
   customerHighRisk?: boolean;
+  /** Customer: the optional guarantee; read with readGuarantee. */
+  guarantee?: unknown;
+  /** Technician: whether a guarantee is held; read with readTechnicianGuarantee. */
+  guaranteeStatus?: unknown;
+  guaranteeAmountVnd?: unknown;
+  /** Technician: the customer refused the quote; read with readQuoteDeclined. */
+  quoteDeclined?: unknown;
   /** Only on the reported order, also inside a visit; null when an earlier technician sent it. */
   delayNotice?: DelayNoticeView | null;
   workStopped?: boolean;
@@ -256,7 +266,10 @@ export interface ServiceOrderItem {
     status: 'DRAFT' | 'SENT' | 'ACCEPTED' | 'REJECTED' | 'approved' | 'draft' | 'pending';
     laborTotal: number;
     partsTotal: number;
+    /** The customer's or technician's report about this quote; read with readQuoteDispute. Absent on an older backend. */
+    dispute?: unknown;
     items: {
+      id?: string;
       type: 'LABOR' | 'PARTS';
       description: string;
       quantity: number;
@@ -746,6 +759,7 @@ const inspectionVisitGroup = (value: unknown): { inspectionVisitGroupId: string 
 
 function normalizeTechnicianOrder(order: TechnicianOrderItem): TechnicianOrderItem {
   if (isHistoricalOrder(order)) {
+    const quoteDeclined = readQuoteDeclined((order as { quoteDeclined?: unknown }).quoteDeclined);
     // Fail closed: return only the history allowlist, even if an API adds fields unexpectedly.
     return {
       id: order.id, code: order.code,
@@ -755,6 +769,7 @@ function normalizeTechnicianOrder(order: TechnicianOrderItem): TechnicianOrderIt
       ...(order.workStopped === true && order.operationalDisposition === 'STOPPED'
         ? { workStopped: true, operationalDisposition: 'STOPPED' as const } : {}),
       ...inspectionVisitGroup((order as { inspectionVisitGroupId?: unknown }).inspectionVisitGroupId),
+      ...(quoteDeclined ? { quoteDeclined } : {}),
     };
   }
   return normalizeOrder(order);
@@ -1236,10 +1251,11 @@ export const ordersApi = {
 
   async approveQuotation(quotationId: string): Promise<Record<string, unknown>> { const res = await apiClient.post<{data: Record<string,unknown>}>(`/quotations/${quotationId}/decision`, {action:'APPROVE'}); return res.data.data; },
 
-  async rejectQuotation(quotationId: string, reason?: string, options: { inspectionFeeAcknowledged?: boolean } = {}): Promise<Record<string, unknown>> {
-    void reason;
+  async rejectQuotation(quotationId: string, _label?: string, options: { inspectionFeeAcknowledged?: boolean; reason?: string } = {}): Promise<Record<string, unknown>> {
+    // Only what the customer typed is sent; the page's own label never goes out as their reason.
+    const note = options.reason?.trim().slice(0, 300);
     // The acknowledgement is sent only when the customer ticked it (booking agreed to the inspection fee).
-    const body = options.inspectionFeeAcknowledged ? { action: 'REJECT', inspectionFeeAcknowledged: true } : { action: 'REJECT' };
+    const body = { action: 'REJECT', ...(options.inspectionFeeAcknowledged ? { inspectionFeeAcknowledged: true } : {}), ...(note ? { reason: note } : {}) };
     const res = await apiClient.post<{data: Record<string,unknown>}>(`/quotations/${quotationId}/decision`, body);
     return res.data.data;
   },

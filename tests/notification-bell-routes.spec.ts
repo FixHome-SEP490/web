@@ -110,6 +110,13 @@ describe('Notification bell role-safe references', () => {
     ['SERVICE_MANAGER', 'WARRANTY_PROPOSAL_READY', 'SERVICE_ORDER', 'order-1', '/console/warranty'],
     ['SERVICE_MANAGER', 'WARRANTY_AUTO_APPROVED', 'SERVICE_ORDER', 'order-1', '/console/warranty'],
     ['CUSTOMER', 'WARRANTY_VISIT_RESCHEDULED', 'SERVICE_ORDER', 'order-1', '/app/orders/order-1'],
+    // Quote review and booking guarantee (PO 24/12/2026).
+    ['CUSTOMER', 'QUOTE_DISPUTE_DECIDED', 'SERVICE_ORDER', 'order-1', '/app/orders/order-1'],
+    ['CUSTOMER', 'GUARANTEE_RELEASED', 'BOOKING', 'booking-1', '/app/bookings/booking-1'],
+    ['CUSTOMER', 'GUARANTEE_APPLIED', 'SERVICE_ORDER', 'order-1', '/app/orders/order-1'],
+    ['TECHNICIAN', 'GUARANTEE_RETAINED', 'SERVICE_ORDER', 'order-1', '/tech/jobs/order-1'],
+    ['TECHNICIAN', 'QUOTE_DISPUTE_DECIDED', 'SERVICE_ORDER', 'order-1', '/tech/jobs/order-1'],
+    ['SERVICE_MANAGER', 'QUOTE_DISPUTE_OPENED', 'SUPPORT_CASE', 'case-1', '/console/support/case-1'],
   ])('keeps %s %s %s on an accessible target', async (role, type, referenceType, referenceId, expected) => {
     await clickNotice(role, notification({ type, referenceType, referenceId }), expected);
   });

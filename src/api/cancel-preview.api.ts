@@ -74,6 +74,8 @@ export interface CancelPreview {
    * the fee applies only when the customer refuses the quotation after the technician checked.
    */
   inspectionFee?: { agreedAmountVnd: number };
+  /** The optional guarantee: returned in full at once, or reviewed by a manager first. */
+  guarantee?: { amountVnd: number; outcome: 'RELEASE' | 'REVIEW' };
 }
 
 const RULES = new Set<CancelPenaltyRule>([
@@ -165,6 +167,7 @@ export function readCancelPreview(value: unknown): CancelPreview | null {
       : null,
     previewToken,
     ...readCancelInspectionFee(row.inspectionFee),
+    ...readCancelGuarantee(row.guarantee),
   };
 }
 
@@ -174,6 +177,14 @@ function readCancelInspectionFee(value: unknown): { inspectionFee: { agreedAmoun
   const amount = int(fee?.agreedAmountVnd);
   return fee && fee.appliesOnCancel !== true && amount !== null && amount > 0 && Number.isSafeInteger(amount)
     ? { inspectionFee: { agreedAmountVnd: amount } } : {};
+}
+
+/** An outcome this page does not know reads as a review, never as an automatic refund. */
+function readCancelGuarantee(value: unknown): Pick<CancelPreview, 'guarantee'> {
+  const row = record(value);
+  const amountVnd = int(row?.amountVnd);
+  return row && amountVnd !== null && amountVnd > 0
+    ? { guarantee: { amountVnd, outcome: row.outcome === 'RELEASE' ? 'RELEASE' : 'REVIEW' } } : {};
 }
 
 /** 409 CANCEL_PREVIEW_STALE: what the preview showed changed; nothing was written. */

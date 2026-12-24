@@ -41,7 +41,9 @@ export type WalletTxType =
   | 'WITHDRAW_REFUND'
   | 'ONLINE_EARNING'
   | 'PLATFORM_FEE'
-  | 'ADJUSTMENT';
+  | 'ADJUSTMENT'
+  /** The technician's share of a guarantee kept by a manager's decision. */
+  | 'guarantee_compensation';
 
 export interface WalletTransaction {
   id: string;

@@ -1,5 +1,7 @@
 import apiClient from './client';
 import type { PaginationMeta } from '../types';
+import { readGuarantee, type GuaranteeView } from '../utils/guarantee';
+import { readGuaranteeReview, readQuoteDisputeDetail, type GuaranteeReview, type QuoteDisputeDetail } from './quote-dispute.api';
 
 export type SupportCaseType =
   | 'matching_exhausted'
@@ -14,6 +16,8 @@ export type SupportCaseType =
   | 'property_damage'
   | 'quality'
   | 'pricing_dispute'
+  /** A reported or refused quotation the manager concludes on. */
+  | 'quote_dispute'
   | 'conduct'
   | 'other'
   | 'technician_replacement';
@@ -392,6 +396,11 @@ export interface SupportCaseDetail extends SupportCaseSummary {
   parentCaseId?: string | null;
   /** C06: follow-up cases of this closed case, oldest first. Only on GET /support/cases/:id. */
   followUpCaseIds?: string[];
+  /** quote_dispute cases: the quotation, both reasons and what the manager may conclude. */
+  quoteDispute?: QuoteDisputeDetail | null;
+  /** cancellation_review cases with a held guarantee. */
+  guaranteeReview?: GuaranteeReview | null;
+  guarantee?: GuaranteeView | null;
 }
 
 export interface FollowUpPayload {
@@ -647,6 +656,7 @@ const CASE_TYPES: readonly SupportCaseType[] = [
   'property_damage',
   'quality',
   'pricing_dispute',
+  'quote_dispute',
   'conduct',
   'other',
   'technician_replacement',
@@ -1068,6 +1078,9 @@ function normalizeDetail(payload: unknown): SupportCaseDetail {
     cashSettlement: normalizeNullableContext(payload, 'cashSettlement', normalizeCashSettlementContext),
     technicianDelay: normalizeNullableContext(payload, 'technicianDelay', normalizeTechnicianDelay),
     parentCaseId: typeof payload.parentCaseId === 'string' && SAFE_ID.test(payload.parentCaseId) ? payload.parentCaseId : null,
+    ...(payload.quoteDispute == null ? {} : { quoteDispute: readQuoteDisputeDetail(payload.quoteDispute) }),
+    ...(payload.guaranteeReview == null ? {} : { guaranteeReview: readGuaranteeReview(payload.guaranteeReview) }),
+    ...(payload.guarantee == null ? {} : { guarantee: readGuarantee(payload.guarantee) }),
     followUpCaseIds: Array.isArray(payload.followUpCaseIds)
       ? payload.followUpCaseIds.filter((id): id is string => typeof id === 'string' && SAFE_ID.test(id)) : [],
   };
