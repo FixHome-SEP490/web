@@ -9,11 +9,13 @@ import ConsoleSearch from '../../components/console/ConsoleSearch.vue';
 import ConsolePagination from '../../components/console/ConsolePagination.vue';
 import ConsoleTable, { type ConsoleColumn } from '../../components/console/ConsoleTable.vue';
 import ConsoleTabs from '../../components/console/ConsoleTabs.vue';
+import ConsoleStatCard from '../../components/console/ConsoleStatCard.vue';
 import RefundApprovalQueue from '../../components/console/RefundApprovalQueue.vue';
 import { consoleField } from '../../components/console/console-ui';
 import {
   supportCasesApi,
   SupportCaseContractError,
+  type SupportCaseCounts,
   type SupportCaseStatus,
   type SupportCaseSummary,
   type SupportCaseType,
@@ -159,6 +161,84 @@ function displayCaseTypeLabel(row: SupportCaseSummary): string {
   return supportCaseTypeLabels[row.caseType];
 }
 
+// The filters the list and the Hồ sơ cards share (status, page and sort belong to the list only).
+function sharedFilters() {
+  const selectedType = caseTypeFilter.value;
+  return {
+    caseType: selectedType === STOP_OR_REPLACE_FILTER || selectedType === '' ? undefined : selectedType,
+    stopOrReplace: selectedType === STOP_OR_REPLACE_FILTER ? true : undefined,
+    assignedManagerId: ownScope.value ? auth.user?.id : undefined,
+    unassigned: scope.value === 'unassigned' || undefined,
+    overdue: scope.value === 'overdue' || undefined,
+    actionable: scope.value === 'actionable' || undefined,
+    serviceOrderId: serviceOrderIdFilter.value || undefined,
+    ...supportQueueSearchParams(committedSearch.value),
+  };
+}
+
+// Hồ sơ cards (Backend 5c30b4b GET /support/cases/counts): a number, a grey frame while reading, or "Chưa tải được".
+// A failed read never shows 0. A background refresh that fails keeps the last numbers for the same filters.
+type CountKey = 'total' | 'open' | 'inReview' | 'closed';
+const statusCards: ReadonlyArray<{ key: CountKey; label: string; status: SupportCaseStatus | '' }> = [
+  { key: 'total', label: 'Tổng', status: '' },
+  { key: 'open', label: 'Đang mở', status: 'open' },
+  { key: 'inReview', label: 'Đang rà soát', status: 'in_review' },
+  // The list has no combined closed filter: the card opens the resolved cases, rejected stays in the status box.
+  { key: 'closed', label: 'Đã đóng', status: 'resolved' },
+];
+const counts = ref<SupportCaseCounts | null>(null);
+const countsFailed = ref(false);
+let latestCountsRequest = 0;
+let countsKey = '';
+let countsAskedKey = '';
+const countsViewKey = () => [principal.value, scope.value, caseTypeFilter.value, committedSearch.value, serviceOrderIdFilter.value].join('|');
+
+function failCounts() {
+  counts.value = null;
+  countsFailed.value = true;
+  countsKey = '';
+}
+
+async function loadCounts(options: { background?: boolean } = {}) {
+  const requestId = ++latestCountsRequest;
+  const key = countsViewKey();
+  countsAskedKey = key;
+  const actionable = scope.value === 'actionable';
+  if (actionable && !canActionable.value) {
+    failCounts();
+    return;
+  }
+  const background = !!options.background && countsKey === key && counts.value !== null;
+  if (!background) {
+    counts.value = null;
+    countsFailed.value = false;
+  }
+  try {
+    const result = await supportCasesApi.countCases(sharedFilters());
+    if (requestId !== latestCountsRequest) return;
+    if (actionable && result.appliedScope !== 'actionable') {
+      failCounts();
+      return;
+    }
+    counts.value = result;
+    countsFailed.value = false;
+    countsKey = key;
+  } catch {
+    if (requestId !== latestCountsRequest || background) return;
+    failCounts();
+  }
+}
+
+function cardActive(status: SupportCaseStatus | '') {
+  if (status === 'resolved') return statusFilter.value === 'resolved' || statusFilter.value === 'rejected';
+  return statusFilter.value === status;
+}
+
+function selectStatus(status: SupportCaseStatus | '') {
+  statusFilter.value = status;
+  page.value = 1;
+}
+
 async function loadCases(options: { background?: boolean } = {}) {
   const requestId = ++latestRequest;
   const key = viewKey();
@@ -177,21 +257,11 @@ async function loadCases(options: { background?: boolean } = {}) {
   if (!background) loading.value = true;
   error.value = '';
   try {
-    const selectedType = caseTypeFilter.value;
-    const isStopOrReplace = selectedType === STOP_OR_REPLACE_FILTER;
-    const caseType = selectedType === STOP_OR_REPLACE_FILTER || selectedType === '' ? undefined : selectedType;
     const response = await supportCasesApi.listCases({
+      ...sharedFilters(),
       page: page.value,
       limit: pageSize,
-      caseType,
-      stopOrReplace: isStopOrReplace ? true : undefined,
       status: statusFilter.value || undefined,
-      assignedManagerId: ownScope.value ? auth.user?.id : undefined,
-      unassigned: scope.value === 'unassigned' || undefined,
-      overdue: scope.value === 'overdue' || undefined,
-      actionable: actionable || undefined,
-      serviceOrderId: serviceOrderIdFilter.value || undefined,
-      ...supportQueueSearchParams(committedSearch.value),
       sort: 'priority',
     });
     if (requestId !== latestRequest) return;
@@ -249,6 +319,8 @@ function requestReload() {
   void nextTick(() => {
     reloadQueued = false;
     void loadCases();
+    // Status and page changes keep the cards; other filters (or a failed read) read them again.
+    if (countsViewKey() !== countsAskedKey || countsFailed.value) void loadCounts();
   });
 }
 
@@ -257,9 +329,14 @@ const principal = computed(() => [auth.user?.id, auth.token, auth.userRole, [...
 // V3 A03 (S03): events, focus and reconnect refresh at once; while the screen is visible a light periodic read also
 // catches unread changes the server does not push (a first message before anyone claims). Never marks anything read.
 useSupportCaseRefresh({ scope: principal, enabled: computed(() => !loading.value && !!auth.user && auth.hasPermission('support:read_all')),
-  accepts: () => true, refresh: () => loadCases({ background: true }), pollMs: QUEUE_POLL_MS });
+  accepts: () => true, refresh: () => { void loadCounts({ background: true }); return loadCases({ background: true }); }, pollMs: QUEUE_POLL_MS });
 watch(principal, () => {
   ++latestRequest;
+  ++latestCountsRequest;
+  counts.value = null;
+  countsFailed.value = false;
+  countsKey = '';
+  countsAskedKey = '';
   cases.value = [];
   total.value = 0;
   rowsKey = '';
@@ -328,6 +405,7 @@ function openCase(item: SupportCaseSummary) {
 
 onMounted(() => {
   void loadCases();
+  void loadCounts();
 });
 watch([loading, error, total, scopeUnconfirmed], () => emit('total', loading.value || error.value || scopeUnconfirmed.value ? null : total.value), { immediate: true });
 watch(scope, () => { scopeUnconfirmed.value = false; });
@@ -363,6 +441,33 @@ watch(
     <RefundApprovalQueue v-if="canApproveRefunds" v-show="view === 'refunds'" @total="refundTotal = $event" />
 
     <template v-if="view === 'cases'">
+    <div data-testid="support-case-cards">
+      <div class="grid grid-cols-2 gap-2 lg:grid-cols-4" role="group" aria-label="Số hồ sơ theo trạng thái">
+        <ConsoleStatCard
+          v-for="card in statusCards"
+          :key="card.key"
+          interactive
+          compact
+          :active="cardActive(card.status)"
+          :loading="counts === null && !countsFailed"
+          :label="card.label"
+          :value="counts ? counts[card.key] : '—'"
+          :sublabel="countsFailed ? 'Chưa tải được' : ''"
+          :data-testid="`support-card-${card.key}`"
+          @click="selectStatus(card.status)"
+        />
+      </div>
+      <p class="mt-1.5 flex flex-wrap items-center gap-x-3 text-xs text-ink-600" data-testid="support-cards-scope">
+        <span>Theo bộ lọc đang chọn</span>
+        <button
+          v-if="countsFailed"
+          type="button"
+          class="min-h-11 cursor-pointer font-semibold text-brand-700 hover:underline focus-visible:ring-2 focus-visible:ring-brand-500"
+          data-testid="support-cards-retry"
+          @click="loadCounts()"
+        >Thử lại</button>
+      </p>
+    </div>
     <div class="flex flex-wrap gap-1.5" role="group" aria-label="Phân công và thời hạn">
       <button
         v-for="(label, key) in scopes" :key="key" type="button"
