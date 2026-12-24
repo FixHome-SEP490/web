@@ -1116,9 +1116,12 @@ export const ordersApi = {
     /** Staff only: the assignment and status the manager confirmed. `null` means the order showed no technician. */
     expectedAssignmentId?: string | null;
     expectedStatus?: string;
+    /** L02: the token of the cancel preview the user confirmed; a changed preview is refused with 409 CANCEL_PREVIEW_STALE. */
+    previewToken?: string;
   }): Promise<Record<string, unknown>> {
     const body = {
       reason,
+      ...(options?.previewToken ? { previewToken: options.previewToken } : {}),
       ...(options?.onBehalfOfCustomer ? { onBehalfOfCustomer: true } : {}),
       ...(options?.expectedAssignmentId !== undefined ? { expectedAssignmentId: options.expectedAssignmentId } : {}),
       ...(options?.expectedStatus ? { expectedStatus: options.expectedStatus.toLowerCase() } : {}),

@@ -84,6 +84,9 @@ import CameraCapture from '../../components/technician/CameraCapture.vue';
 import TechnicianVisitDeviceNavigator from '../../components/technician/TechnicianVisitDeviceNavigator.vue';
 import RoutePreviewCard from '../../components/technician/RoutePreviewCard.vue';
 import TravelRouteSection from '../../components/common/TravelRouteSection.vue';
+import CancelPreviewSummary from '../../components/common/CancelPreviewSummary.vue';
+import { cancelPreviewApi } from '../../api/cancel-preview.api';
+import { useCancelPreview } from '../../composables/useCancelPreview';
 import { getBestPosition } from '../../utils/best-position';
 import { useQueryClient } from '@tanstack/vue-query';
 import { useCacheUpdates, useCachedQuery } from '../../composables/useCachedQuery';
@@ -622,6 +625,14 @@ watch(
   { immediate: true },
 );
 
+// L02: a single order's cancel shows the server's preview; leaving a whole visit has none and sends no token.
+const withdrawPreview = useCancelPreview(() => cancelPreviewApi.order(jobId));
+watch(showWithdrawModal, (open) => {
+  if (open && !visitGroupId.value) void withdrawPreview.open();
+  else withdrawPreview.reset();
+});
+const withdrawWaiting = computed(() => !visitGroupId.value && (withdrawPreview.pending.value || withdrawPreview.locked.value));
+
 const openWithdraw = () => {
   moreOpen.value = false;
   withdrawError.value = '';
@@ -639,18 +650,24 @@ const handleWithdrawOrder = async () => {
     return;
   }
 
+  if (withdrawWaiting.value) return;
   withdrawing.value = true;
   actionLoading.value = true;
   withdrawError.value = '';
   try {
     // A visit is left as a whole: every device's order goes back to matching together.
     if (visitGroupId.value) await visitGroupsApi.withdraw(visitGroupId.value, reason);
-    else await ordersApi.cancelOrder(jobId, reason);
+    else {
+      const previewToken = withdrawPreview.token.value;
+      await ordersApi.cancelOrder(jobId, reason, previewToken ? { previewToken } : undefined);
+    }
     void cache.refresh(affectedBy.orderChange);
     showWithdrawModal.value = false;
     toast.success(visitGroupId.value ? 'Đã rút khỏi cả lượt sửa.' : 'Đã huỷ đơn.');
     await router.push('/tech/jobs');
   } catch (err: unknown) {
+    // The preview changed since it was shown: the new one is on screen, confirm again.
+    if (!visitGroupId.value && await withdrawPreview.handleStale(err)) return;
     withdrawError.value = userFacingError(err, 'Chưa huỷ được đơn. Vui lòng thử lại.');
     notifyError(withdrawError.value);
   } finally {
@@ -3253,7 +3270,7 @@ const toggleMore = async () => {
           <div class="flex items-start justify-between gap-3">
             <div>
               <h3 id="cancel-order-title" class="text-lg font-bold text-ink-900">Huỷ đơn sửa chữa?</h3>
-              <p class="mt-1 text-sm text-danger-700">Huỷ đơn sẽ bị trừ điểm uy tín.</p>
+              <p v-if="visitGroupId || !withdrawPreview.preview.value?.allowed" class="mt-1 text-sm text-danger-700" data-testid="withdraw-points-warning">Huỷ đơn sẽ bị trừ điểm uy tín.</p>
             </div>
             <button type="button" class="shrink-0 -m-1 p-2 rounded-lg text-ink-400 hover:text-ink-700" aria-label="Đóng" :disabled="withdrawing" @click="showWithdrawModal = false">
               <X :size="18" />
@@ -3281,11 +3298,19 @@ const toggleMore = async () => {
             ></textarea>
           </fieldset>
 
+          <CancelPreviewSummary
+            v-if="!visitGroupId"
+            :preview="withdrawPreview.preview.value"
+            :state="withdrawPreview.state.value"
+            :stale="withdrawPreview.stale.value"
+            audience="technician"
+          />
+
           <p v-if="withdrawError" role="alert" class="text-sm text-danger-700">{{ withdrawError }}</p>
 
           <div class="flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
             <FhButton variant="secondary" :disabled="withdrawing" @click="showWithdrawModal = false">Giữ lại đơn</FhButton>
-            <FhButton variant="danger" :loading="withdrawing" :disabled="withdrawing" @click="handleWithdrawOrder">Huỷ đơn sửa chữa</FhButton>
+            <FhButton variant="danger" :loading="withdrawing" :disabled="withdrawing || withdrawWaiting" data-testid="cancel-order-confirm" @click="handleWithdrawOrder">Huỷ đơn sửa chữa</FhButton>
           </div>
         </div>
       </div>

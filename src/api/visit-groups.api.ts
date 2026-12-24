@@ -264,8 +264,9 @@ export const visitGroupsApi = {
     return res.data.data?.sessions ?? [];
   },
 
-  async cancel(id: string, reason: string): Promise<Visit> {
-    const res = await apiClient.post<{ data: Visit }>(`/visit-groups/${id}/cancel`, { reason });
+  /** Customer only. L02: `previewToken` from the visit cancel preview; a changed preview is refused with 409 CANCEL_PREVIEW_STALE. */
+  async cancel(id: string, reason: string, previewToken?: string): Promise<Visit> {
+    const res = await apiClient.post<{ data: Visit }>(`/visit-groups/${id}/cancel`, previewToken ? { reason, previewToken } : { reason });
     return normalizeVisit(res.data.data);
   },
 
