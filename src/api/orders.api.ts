@@ -510,8 +510,20 @@ export interface WarrantyInspectionResult {
   reServiceNotes: string | null;
   reServiceEvidenceRefs: string[] | null;
   faultyPartIds?: string[] | null;
+  /**
+   * What was redone on each faulty labour line, with its 1 to 3 after photos (id = the warranty coverage of
+   * that line); null or absent on older visits and older servers.
+   */
+  lineCompletions?: WarrantyLineCompletion[] | null;
   checkedInAt: string | null;
   completedAt: string | null;
+}
+
+/** One faulty labour line after the technician redid it, as the customer reads it. */
+export interface WarrantyLineCompletion {
+  id: string;
+  notes: string;
+  evidenceRefs: string[];
 }
 
 export interface CreateWarrantyClaimPayload {
