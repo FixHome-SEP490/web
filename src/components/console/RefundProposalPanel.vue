@@ -380,11 +380,11 @@ const approveTitle = computed(() => `Hoàn ${money(live.value?.amountVnd ?? null
       </p>
 
       <div v-if="live" class="space-y-2 rounded-xl bg-ink-50 px-4 py-3 text-sm text-ink-800" data-testid="refund-live" :data-status="live.status">
-        <p class="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <p class="flex flex-wrap items-center gap-x-4 gap-y-1">
           <FhStatusPill status="PENDING" :label="refundProposalStatusLabels.PENDING" />
           <span class="font-num font-semibold text-ink-900">{{ money(live.amountVnd) }}</span>
-          <span>· Bên chịu: {{ refundLiablePartyLabel(live.liableParty) }}</span>
-          <span class="font-num">· hết hạn {{ formatSupportDate(live.expiresAt) }}</span>
+          <span>Bên chịu: {{ refundLiablePartyLabel(live.liableParty) }}</span>
+          <span class="font-num">Hết hạn {{ formatSupportDate(live.expiresAt) }}</span>
         </p>
         <p v-if="live.grossRefundVnd !== null" class="font-num">Tổng hoàn (trước voucher): {{ money(live.grossRefundVnd) }}</p>
         <p class="[overflow-wrap:anywhere]">Lý do: {{ live.reason ?? '—' }}</p>

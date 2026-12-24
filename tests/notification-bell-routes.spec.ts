@@ -50,6 +50,10 @@ describe('Notification bell role-safe references', () => {
     expect(get).not.toHaveBeenCalled();
   });
 
+  it('opens the case of a new refund proposal for an Admin', async () => {
+    await clickNotice('ADMIN', notification({ type: 'SUPPORT_REFUND_PROPOSED', title: 'Có đề xuất hoàn tiền' }), '/console/support/case-1');
+  });
+
   it.each([
     ['TECHNICIAN', '/tech/jobs/order-9?supportCaseId=case-1#order-support'], ['CUSTOMER', '/app/orders/order-9?supportCaseId=case-1#order-support'],
   ])('opens "Hỗ trợ đơn này" on the order of the case for %s', async (role, expected) => {

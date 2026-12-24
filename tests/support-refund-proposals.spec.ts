@@ -354,7 +354,7 @@ describe('Approver queue (D3, tab B)', () => {
   it('the tab shows for an Admin (PO 24/12/2026), its badge only from meta.total, and a row opens the case at #case-refund', async () => {
     signInAdmin();
     apiClientMock.get.mockImplementation(async (url: string) => {
-      if (url === '/support/refund-proposals') return envelope([proposal({ proposedByName: 'Quản lý A' })], { page: 1, limit: 20, total: 3, totalPages: 1 });
+      if (url === '/support/refund-proposals') return envelope([proposal({ proposedByName: 'Quản lý A', amountVnd: 0, grossRefundVnd: 200000 })], { page: 1, limit: 20, total: 3, totalPages: 1 });
       return envelope([], { page: 1, limit: 10, total: 0, totalPages: 0 });
     });
     const r = router();
@@ -366,6 +366,8 @@ describe('Approver queue (D3, tab B)', () => {
     const row = wrapper.get('[data-testid="refund-queue-row"]');
     expect(row.text()).toContain('Nền tảng');
     expect(row.text()).not.toContain('platform');
+    // A voucher invoice: 0 ₫ to the customer never stands alone.
+    expect(row.text()).toMatch(/Tổng hoàn trước voucher 200\.000/);
     // BE 4f747c7: the proposer's name, in place of "Quản lý khác".
     expect(row.text()).toContain('Quản lý A');
     expect(row.text()).not.toContain('Quản lý khác');
