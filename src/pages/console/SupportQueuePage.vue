@@ -8,6 +8,8 @@ import ConsoleLoadError from '../../components/console/ConsoleLoadError.vue';
 import ConsoleSearch from '../../components/console/ConsoleSearch.vue';
 import ConsolePagination from '../../components/console/ConsolePagination.vue';
 import ConsoleTable, { type ConsoleColumn } from '../../components/console/ConsoleTable.vue';
+import ConsoleTabs from '../../components/console/ConsoleTabs.vue';
+import RefundApprovalQueue from '../../components/console/RefundApprovalQueue.vue';
 import { consoleField } from '../../components/console/console-ui';
 import {
   supportCasesApi,
@@ -48,6 +50,26 @@ const router = useRouter();
 const route = useRoute();
 const auth = useAuthStore();
 const isAdmin = computed(() => auth.userRole === 'ADMIN');
+// D3: "Chờ duyệt hoàn tiền" only for a service manager whose own account holds refund:approve (no new menu or route).
+type QueueView = 'cases' | 'refunds';
+const canApproveRefunds = computed(() => auth.userRole === 'SERVICE_MANAGER' && auth.hasPermission('refund:approve'));
+const viewQuery = useQueryChoice<QueueView>('view', ['cases', 'refunds'], 'cases');
+const view = computed<QueueView>({
+  get: () => (canApproveRefunds.value ? viewQuery.value : 'cases'),
+  set: (value) => { viewQuery.value = value; },
+});
+/** The pending count only when the server sent one (meta.total); never a 0 or a guess. */
+const refundTotal = ref<number | null>(null);
+const viewTabs = computed(() => [
+  { key: 'cases' as const, label: 'Danh sách hồ sơ', testId: 'support-view-cases' },
+  {
+    key: 'refunds' as const,
+    label: 'Chờ duyệt hoàn tiền',
+    count: refundTotal.value && refundTotal.value > 0 ? refundTotal.value : null,
+    ariaLabel: refundTotal.value && refundTotal.value > 0 ? `Chờ duyệt hoàn tiền, ${refundTotal.value} đề xuất` : undefined,
+    testId: 'support-view-refunds',
+  },
+]);
 // Scope, type, status, search and page live in the address bar (A03), so going back from a case keeps them.
 const scope = useQueryChoice('scope', SUPPORT_QUEUE_SCOPES, 'all');
 const allScopes = { all: 'Tất cả', actionable: 'Đến lượt bạn', mine: 'Tôi phụ trách', unassigned: 'Chưa có người nhận', overdue: 'Quá hạn' } as const;
@@ -337,6 +359,10 @@ watch(
     <p v-if="isAdmin" class="animate-slide-up text-sm text-ink-600" role="status">Chỉ xem. Quản lý dịch vụ thực hiện các thao tác xử lý.</p>
     <p v-if="serviceOrderIdFilter" class="animate-slide-up text-sm text-ink-600" role="status">Đang xem yêu cầu hỗ trợ của một đơn. <router-link :to="`/console/orders/${encodeURIComponent(serviceOrderIdFilter)}`" class="font-medium text-brand-700 underline">Xem đơn sửa chữa</router-link> · <router-link to="/console/support" class="font-medium text-brand-700 underline">Xem tất cả yêu cầu</router-link></p>
 
+    <ConsoleTabs v-if="canApproveRefunds" v-model="view" :tabs="viewTabs" variant="pill" aria-label="Hồ sơ hoặc đề xuất hoàn tiền" />
+    <RefundApprovalQueue v-if="canApproveRefunds" v-show="view === 'refunds'" @total="refundTotal = $event" />
+
+    <template v-if="view === 'cases'">
     <div class="flex flex-wrap gap-1.5" role="group" aria-label="Phân công và thời hạn">
       <button
         v-for="(label, key) in scopes" :key="key" type="button"
@@ -457,5 +483,6 @@ watch(
 
       <ConsolePagination v-model:page="page" :total-pages="totalPages" :disabled="loading" />
     </div>
+    </template>
   </div>
 </template>

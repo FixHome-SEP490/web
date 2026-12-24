@@ -1178,7 +1178,14 @@ describe('SupportDetailPage for a complaint', () => {
     quality.unmount();
 
     for (const caseType of ['parts_dispute', 'warranty_dispute']) {
-      const wrapper = await mountPage(claimedCase({ caseType }));
+      // D3: a warranty dispute offers it only once its refund proposals are read and there are none.
+      if (caseType === 'warranty_dispute') {
+        apiClientMock.get.mockImplementation(async (url: string) => {
+          if (url === '/support/cases/case-1/refund-proposals') return envelope([]);
+          throw new Error(`unexpected GET ${url}`);
+        });
+      }
+      const wrapper = await mountPage(claimedCase({ caseType }), { advise: true });
       const selects = wrapper.findAll('select');
       expect(selects[1].findAll('option').map((o) => o.attributes('value'))).toContain('refund_to_wallet');
       await selects[1].setValue('refund_to_wallet');

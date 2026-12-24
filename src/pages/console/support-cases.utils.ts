@@ -108,6 +108,22 @@ export const liablePartyLabels: Record<string, string> = {
   shared: 'Chia sẻ trách nhiệm',
 };
 
+/** D3: a refund proposal's state in plain words, and the pill it wears. */
+export const refundProposalStatusLabels: Record<string, string> = {
+  PENDING: 'Chờ duyệt',
+  EXECUTED: 'Đã thực hiện',
+  REJECTED: 'Bị từ chối',
+  WITHDRAWN: 'Đã rút',
+  EXPIRED: 'Hết hạn',
+  FAILED: 'Thất bại',
+};
+export const refundProposalPillStatus: Record<string, string> = {
+  PENDING: 'PENDING', EXECUTED: 'SUCCESS', REJECTED: 'REJECTED', WITHDRAWN: 'INACTIVE', EXPIRED: 'INACTIVE', FAILED: 'FAILED',
+};
+/** The liable party in Vietnamese; an unknown or missing value never shows the raw code. */
+export const refundLiablePartyLabel = (party: string | null | undefined): string =>
+  (party ? liablePartyLabels[party] : undefined) ?? 'Chưa xác định';
+
 /** A case still waiting for the manager after the promised response time. */
 export function isResponseOverdue(
   status: SupportCaseStatus,
@@ -310,4 +326,16 @@ export function supportQueueSearchParams(text: string): { code?: string; search?
     return { code: value };
   }
   return { search: value };
+}
+
+/** D3 approver queue: how long a proposal still waits before it expires, in hours and minutes. */
+export function refundTimeLeft(expiresAt: string | null | undefined, now = Date.now()): string {
+  const deadline = expiresAt ? Date.parse(expiresAt) : NaN;
+  if (!Number.isFinite(deadline)) return 'Chưa rõ hạn';
+  const minutes = Math.floor((deadline - now) / 60_000);
+  if (minutes <= 0) return 'Đã hết hạn';
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  if (hours === 0) return `Còn ${rest} phút`;
+  return rest ? `Còn ${hours} giờ ${rest} phút` : `Còn ${hours} giờ`;
 }
