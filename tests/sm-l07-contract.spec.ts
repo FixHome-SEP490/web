@@ -139,7 +139,7 @@ describe('L07(b) · exact phone or email look-up', () => {
 });
 
 describe('L07(c) · matching queue counts', () => {
-  const countsBody = { asOf: '2026-12-24T02:00:00.000Z', unit: 'dispatch_unit', counts: { waiting: 7, active_matching: 3, exhausted: 1, closed_other: 2, overdue: 1, all: 25 } };
+  const countsBody = { asOf: '2026-12-24T02:00:00.000Z', unit: 'dispatch_unit', counts: { waiting: 7, active_matching: 3, exhausted: 1, closed_other: 2, overdue: 1, high_risk: 2, all: 25 } };
 
   it('sends the queue filters without bucket, sort or paging, and keeps a bad number unknown', async () => {
     apiClientMock.get.mockResolvedValue({ data: { success: true, data: { ...countsBody, counts: { ...countsBody.counts, overdue: -1, all: 'x' } } } });
@@ -147,7 +147,7 @@ describe('L07(c) · matching queue counts', () => {
     const [url, config] = apiClientMock.get.mock.calls[0];
     expect(url).toBe('/service-manager/matching/queue/counts');
     expect(config.params).toEqual({ search: 'FH', bookingMode: 'urgent', overdue: true });
-    expect(result.counts).toEqual({ waiting: 7, active_matching: 3, exhausted: 1, closed_other: 2, overdue: null, all: null });
+    expect(result.counts).toEqual({ waiting: 7, active_matching: 3, exhausted: 1, closed_other: 2, overdue: null, high_risk: 2, all: null });
   });
 
   async function mountQueue(countsAnswer: () => Promise<unknown>) {
@@ -166,7 +166,7 @@ describe('L07(c) · matching queue counts', () => {
   it('shows each bucket count next to its name, read with the same filters as the list', async () => {
     const wrapper = await mountQueue(() => Promise.resolve({ data: { success: true, data: countsBody } }));
     const options = wrapper.get('[data-testid="matching-bucket"]').findAll('option').map((option) => option.text());
-    expect(options).toEqual(['Đang chờ ghép (7)', 'Đang gửi lời mời (3)', 'Hết danh sách gợi ý (1)', 'Đã đóng (lý do khác) (2)', 'Quá hạn cửa sổ hẹn (1)', 'Tất cả đơn vị (25)']);
+    expect(options).toEqual(['Đang chờ ghép (7)', 'Đang gửi lời mời (3)', 'Hết danh sách gợi ý (1)', 'Đã đóng (lý do khác) (2)', 'Quá hạn cửa sổ hẹn (1)', 'Khách rủi ro cao (2)', 'Tất cả đơn vị (25)']);
     const countsCall = apiClientMock.get.mock.calls.find(([url]) => url === '/service-manager/matching/queue/counts');
     expect(countsCall?.[1].params).toEqual({ bookingMode: 'urgent' });
     expect(wrapper.find('[data-testid="matching-counts-failed"]').exists()).toBe(false);

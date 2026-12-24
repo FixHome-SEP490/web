@@ -79,3 +79,18 @@ export function customerRiskWriteText(failure: CustomerRiskWriteFailure): string
       return 'Chưa lưu được thay đổi. Bạn thử lại sau ít phút.';
   }
 }
+
+/** Matching queue line: "⚠ Khách có rủi ro cao · N thợ từ chối · M lời mời hết hạn" (the mark is drawn apart). */
+export function matchingRiskLineText(row: { refusedCount?: number; expiredInviteCount?: number }): string {
+  const parts = ['Khách có rủi ro cao'];
+  if (row.refusedCount !== undefined) parts.push(`${row.refusedCount} thợ từ chối`);
+  if (row.expiredInviteCount !== undefined) parts.push(`${row.expiredInviteCount} lời mời hết hạn`);
+  return parts.join(' · ');
+}
+
+/** "Mở khách ›": the customer look-up, searched by code and opened on this customer. */
+export function customerDirectoryLink(customer: { id: string; code: string | null }): { path: string; query: Record<string, string> } {
+  const query: Record<string, string> = { customer: customer.id };
+  if (customer.code) query.q = customer.code;
+  return { path: '/console/directory/customers', query };
+}

@@ -12,6 +12,7 @@ export type MatchingQueueBucket =
   | 'exhausted'
   | 'closed_other'
   | 'overdue'
+  | 'high_risk'
   | 'all';
 
 export type MatchingBookingStatus =
@@ -119,6 +120,12 @@ export interface MatchingQueueRow {
   customer: MatchingQueueCustomer | null;
   area: MatchingQueueArea | null;
   linkedOrder: MatchingLinkedOrder | null;
+  /** Part A: present (true) only when technicians see the "high risk" label for this unit's customer. */
+  customerHighRisk?: true;
+  /** Part A: technicians who declined this unit; absent when the server did not count. */
+  refusedCount?: number;
+  /** Part A: invitations that ran out without an answer; absent when the server did not count. */
+  expiredInviteCount?: number;
 }
 
 export interface MatchingUnitDevice {
@@ -257,6 +264,7 @@ export const MATCHING_QUEUE_BUCKETS: readonly MatchingQueueBucket[] = [
   'exhausted',
   'closed_other',
   'overdue',
+  'high_risk',
   'all',
 ];
 
@@ -459,7 +467,15 @@ function mapQueueRow(value: unknown): MatchingQueueRow {
     customer: row.customer == null ? null : mapQueueCustomer(row.customer),
     area: row.area == null ? null : mapQueueArea(row.area),
     linkedOrder: ordersAllowed ? mapLinkedOrder(row.linkedOrder) : null,
+    ...(row.customerHighRisk === true ? { customerHighRisk: true as const } : {}),
+    ...countField('refusedCount', row.refusedCount),
+    ...countField('expiredInviteCount', row.expiredInviteCount),
   };
+}
+
+function countField<K extends 'refusedCount' | 'expiredInviteCount'>(key: K, value: unknown): Partial<Record<K, number>> {
+  const n = optionalNumber(value);
+  return n !== null && Number.isSafeInteger(n) && n >= 0 ? { [key]: n } as Partial<Record<K, number>> : {};
 }
 
 function mapUnitDevice(value: unknown, ordersAllowed: boolean): MatchingUnitDevice {

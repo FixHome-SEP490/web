@@ -14,7 +14,7 @@ import NotificationSemanticIcon from './NotificationSemanticIcon.vue';
 import { useAuthStore } from '../../stores/auth';
 import { useNotificationsStore } from '../../stores/notifications.store';
 import { useNotificationClickGuard } from '../../composables/useNotificationClickGuard';
-import { resolveCustomerNotificationPath, resolveTechnicianSupportPath, staffSupportNotificationPath, getNotificationCategory, type NotificationItem } from '../../api/notifications.api';
+import { resolveCustomerNotificationPath, resolveTechnicianSupportPath, staffHighRiskNotificationPath, staffSupportNotificationPath, getNotificationCategory, type NotificationItem } from '../../api/notifications.api';
 import { vnRelativeTime } from '../../utils/vn-time';
 
 const router = useRouter();
@@ -171,6 +171,11 @@ const handleItemClick = async (item: NotificationItem) => {
 
   // 2. SERVICE_MANAGER or ADMIN navigation
   if (role === 'SERVICE_MANAGER' || role === 'ADMIN') {
+    const highRiskPath = staffHighRiskNotificationPath(item);
+    if (highRiskPath) {
+      router.push(highRiskPath);
+      return;
+    }
     if (itemType.startsWith('WARRANTY_')) {
       router.push('/console/warranty');
       return;

@@ -354,6 +354,17 @@ export function staffSupportNotificationPath(item: Pick<NotificationItem, 'type'
   return type === 'ASSISTED_BOOKING_DRAFT_ACCEPTED' || type === 'ASSISTED_BOOKING_DRAFT_DECLINED' ? `${path}#case-draft` : path;
 }
 
+/**
+ * Part A: BOOKING_HIGH_RISK_UNMATCHED (referenceId = bookingId) opens the matching queue on the "Khách rủi ro cao"
+ * bucket with that booking's unit open. Null for any other notice.
+ */
+export function staffHighRiskNotificationPath(item: Pick<NotificationItem, 'type' | 'referenceId'>): string | null {
+  if ((item.type || '').toUpperCase() !== 'BOOKING_HIGH_RISK_UNMATCHED') return null;
+  const id = (item.referenceId || '').trim();
+  if (!/^[a-zA-Z0-9_-]{1,96}$/.test(id)) return '/console/matching?bucket=high_risk';
+  return `/console/matching?bucket=high_risk&unitId=${encodeURIComponent(id)}`;
+}
+
 /** N01: one case in the "Hỗ trợ FixHome" tab of the Messages page. */
 function mySupportTabPath(base: '/app' | '/tech', caseId: string): string {
   return `${base}/messages?tab=support&caseId=${encodeURIComponent(caseId)}`;

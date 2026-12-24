@@ -46,6 +46,7 @@ import {
 import type { CandidateEmptyReason } from '../../api/bookings.api';
 import { getHttpStatus } from '../../api/client';
 import { useLiveReload } from '../../composables/useLiveReload';
+import { customerDirectoryLink, matchingRiskLineText } from '../../utils/customer-risk';
 import { useQueryChoice, useQueryPage, useQueryState } from '../../composables/useQueryState';
 import { chatSocketService, type BookingUpdatedEvent } from '../../services/chat-socket.service';
 import { whileOffline } from '../../services/live-updates';
@@ -71,6 +72,7 @@ const BUCKET_LABELS: Record<MatchingQueueBucket, string> = {
   exhausted: 'Hết danh sách gợi ý',
   closed_other: 'Đã đóng (lý do khác)',
   overdue: 'Quá hạn cửa sổ hẹn',
+  high_risk: 'Khách rủi ro cao',
   all: 'Tất cả đơn vị',
 };
 
@@ -225,6 +227,8 @@ function supportStatusLabel(status: string): string {
 }
 
 const auth = useAuthStore();
+// Part A: "Mở khách ›" goes to the customer look-up, which needs its own read permission.
+const canOpenCustomer = computed(() => auth.hasPermission('user:read_all'));
 const canRead = computed(() => auth.hasPermission('booking:read_all'));
 const canReadOrders = computed(() => auth.hasPermission('order:read_related'));
 const canReadSupport = computed(() => auth.hasPermission('support:read_all'));
@@ -1469,6 +1473,21 @@ onBeforeUnmount(() => {
                 Khẩn cấp
               </span>
             </div>
+            <div
+              v-if="row.customerHighRisk"
+              class="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-[var(--radius-sm)] border border-warning-200 bg-warning-50 px-2 py-1 text-xs text-warning-800"
+              role="note"
+              data-testid="matching-row-high-risk"
+            >
+              <span><span aria-hidden="true">⚠ </span>{{ matchingRiskLineText(row) }}</span>
+              <router-link
+                v-if="row.customer && canOpenCustomer"
+                :to="customerDirectoryLink(row.customer)"
+                class="inline-flex min-h-6 items-center font-medium text-brand-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+                :aria-label="`Mở khách ${row.customer.fullName}`"
+                data-testid="matching-row-open-customer"
+              >Mở khách ›</router-link>
+            </div>
           </template>
 
           <template #cell-services="{ row }">
@@ -1669,6 +1688,15 @@ onBeforeUnmount(() => {
                         <template v-if="detail.customer">
                           {{ detail.customer.fullName }}
                           <span class="block font-num text-ink-500">{{ detail.customer.code ?? '—' }} · {{ detail.customer.maskedPhone ?? '—' }}</span>
+                          <span v-if="detail.customerHighRisk" class="mt-1 block text-warning-800" data-testid="matching-detail-high-risk">
+                            <span aria-hidden="true">⚠ </span>{{ matchingRiskLineText(detail) }}
+                            <router-link
+                              v-if="canOpenCustomer"
+                              :to="customerDirectoryLink(detail.customer)"
+                              class="ml-1 font-medium text-brand-700 hover:underline"
+                              data-testid="matching-detail-open-customer"
+                            >Mở khách ›</router-link>
+                          </span>
                         </template>
                         <template v-else>—</template>
                       </dd>
