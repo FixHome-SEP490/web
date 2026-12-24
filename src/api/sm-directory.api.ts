@@ -67,12 +67,29 @@ export interface DirectoryBookingRef {
   createdAt?: string | null;
 }
 
+/**
+ * L07(a): what a support case or warranty claim belongs to. `restricted`: it has a parent the viewer may not read,
+ * and nothing about it is sent. `orderMissing` / `bookingMissing`: the reference is kept but the row is gone.
+ */
+export type DirectoryContextKind = 'order' | 'booking' | 'general' | 'restricted';
+export interface DirectoryContext {
+  kind: DirectoryContextKind;
+  order: { id: string; code: string | null; status: string | null; serviceName: string | null } | null;
+  booking: { id: string; status: string | null; serviceName: string | null } | null;
+  orderMissing: boolean;
+  bookingMissing: boolean;
+}
+
 export interface DirectorySupportRef {
   id: string;
   code: string | null;
   status: string;
   type?: string | null;
   createdAt?: string | null;
+  reasonCode?: string | null;
+  resolutionCode?: string | null;
+  /** Absent on an older server. */
+  context?: DirectoryContext | null;
 }
 
 export interface DirectoryWarrantyRef {
@@ -81,6 +98,7 @@ export interface DirectoryWarrantyRef {
   status: string;
   scheduledAt?: string | null;
   createdAt?: string | null;
+  context?: DirectoryContext | null;
 }
 
 export interface ReputationEventRef {
@@ -349,6 +367,24 @@ function mapBookingRef(value: unknown): DirectoryBookingRef {
   };
 }
 
+const CONTEXT_KINDS: readonly DirectoryContextKind[] = ['order', 'booking', 'general', 'restricted'];
+
+/** An unknown kind reads as `restricted`: nothing about a parent is shown. */
+function mapContext(value: unknown): DirectoryContext | null {
+  if (!isRecord(value)) return null;
+  const kind = CONTEXT_KINDS.includes(value.kind as DirectoryContextKind) ? value.kind as DirectoryContextKind : 'restricted';
+  if (kind === 'restricted' || kind === 'general') {
+    return { kind, order: null, booking: null, orderMissing: false, bookingMissing: false };
+  }
+  const order = isRecord(value.order) && optionalString(value.order.id)
+    ? { id: String(value.order.id).trim(), code: optionalString(value.order.code), status: optionalString(value.order.status), serviceName: optionalString(value.order.serviceName) }
+    : null;
+  const booking = isRecord(value.booking) && optionalString(value.booking.id)
+    ? { id: String(value.booking.id).trim(), status: optionalString(value.booking.status), serviceName: optionalString(value.booking.serviceName) }
+    : null;
+  return { kind, order, booking, orderMissing: value.orderMissing === true, bookingMissing: value.bookingMissing === true };
+}
+
 function mapSupportRef(value: unknown): DirectorySupportRef {
   const support = record(value, 'Backend returned an invalid support case.');
   return {
@@ -357,6 +393,9 @@ function mapSupportRef(value: unknown): DirectorySupportRef {
     status: requiredString(support.status, 'Support case without a status.'),
     type: optionalString(support.type),
     createdAt: optionalString(support.createdAt),
+    reasonCode: optionalString(support.reasonCode),
+    resolutionCode: optionalString(support.resolutionCode),
+    context: mapContext(support.context),
   };
 }
 
@@ -368,6 +407,7 @@ function mapWarrantyRef(value: unknown): DirectoryWarrantyRef {
     status: requiredString(warranty.status, 'Warranty claim without a status.'),
     scheduledAt: optionalString(warranty.scheduledAt),
     createdAt: optionalString(warranty.createdAt),
+    context: mapContext(warranty.context),
   };
 }
 
@@ -564,7 +604,43 @@ function optionalParam(params: Record<string, string | number>, key: string, val
   else if (typeof value === 'number' && Number.isFinite(value)) params[key] = value;
 }
 
+/** L07(b): an exact phone number or email, never both, never in the address. */
+export type ContactLookupBody = { phone: string } | { email: string };
+export type ContactLookupPage<T> = PageResult<T> & { match: 'phone' | 'email' | null };
+export const CONTACT_LOOKUP_PAGE_SIZE_MAX = 50;
+
+/** "a@b.vn" → email; anything else → phone (the server answers 400 to a partial number). */
+export function contactLookupBody(text: string): ContactLookupBody {
+  const value = text.trim();
+  return value.includes('@') ? { email: value.slice(0, 254) } : { phone: value.slice(0, 32) };
+}
+
+async function contactLookup<T>(
+  path: string,
+  body: ContactLookupBody,
+  query: { page?: number; pageSize?: number },
+  options: SmReadOptions,
+  mapRow: (value: unknown) => T,
+): Promise<ContactLookupPage<T>> {
+  const page = Math.min(1000, pageOf(query.page));
+  const pageSize = Math.min(CONTACT_LOOKUP_PAGE_SIZE_MAX, sizeOf(query.pageSize));
+  const payload = 'email' in body ? { email: body.email, page, pageSize } : { phone: body.phone, page, pageSize };
+  const response = await apiClient.post<unknown>(path, payload, staffKycRequestConfig(options));
+  const listed = listBody(response.data);
+  const result = readPage(listed, { page, pageSize }, mapRow);
+  const meta = isRecord(listed) && isRecord(listed.meta) ? listed.meta : {};
+  return { ...result, match: meta.match === 'phone' || meta.match === 'email' ? meta.match : null };
+}
+
 export const smDirectoryApi = {
+  contactLookupCustomers(body: ContactLookupBody, query: { page?: number; pageSize?: number }, options: SmReadOptions) {
+    return contactLookup('/service-manager/customers/contact-lookup', body, query, options, mapCustomerRow);
+  },
+
+  contactLookupTechnicians(body: ContactLookupBody, query: { page?: number; pageSize?: number }, options: SmReadOptions) {
+    return contactLookup('/service-manager/technicians/contact-lookup', body, query, options, mapTechnicianRow);
+  },
+
   async listTechnicians(
     query: TechnicianDirectoryQuery = {},
     options: SmReadOptions,

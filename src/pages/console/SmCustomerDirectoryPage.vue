@@ -11,6 +11,7 @@ import ConsoleSearch from '../../components/console/ConsoleSearch.vue';
 import ConsoleTable, { type ConsoleColumn } from '../../components/console/ConsoleTable.vue';
 import { CONSOLE_LOAD_ERROR, consoleField } from '../../components/console/console-ui';
 import {
+  contactLookupBody,
   smDirectoryApi,
   type AccountStatus,
   type CustomerDirectoryDetail,
@@ -20,9 +21,10 @@ import {
 import { getHttpStatus } from '../../api/client';
 import { useAuthStore } from '../../stores/auth';
 import { useQueryChoice, useQueryPage } from '../../composables/useQueryState';
-import { useDirectorySearch } from '../../composables/useDirectorySearch';
-import { bookingRowText, DIRECTORY_ROWS_SHOWN, orderRowText, supportRowText, warrantyRowText } from './sm-directory-rows';
+import { looksLikeContactSearch, useDirectorySearch } from '../../composables/useDirectorySearch';
+import { bookingRowText, contactLookupErrorText, contactMatchText, DIRECTORY_ROWS_SHOWN, orderRowText, supportCodesText, supportRowText, warrantyRowText } from './sm-directory-rows';
 import DirectorySection from '../../components/console/DirectorySection.vue';
+import DirectoryContextLine from '../../components/console/DirectoryContextLine.vue';
 import { useDialogFocus } from '../../composables/useDialogFocus';
 import { userFacingError } from '../../utils/user-facing-error';
 import { vnDateString, vnDateTimeString } from '../../utils/vn-time';
@@ -88,6 +90,8 @@ const rows = ref<CustomerDirectoryRow[]>([]);
 const total = ref(0);
 const state = ref<LoadState>('idle');
 const loadError = ref('');
+/** L07(b): set while the rows come from the exact phone/email look-up (POST, never in the address). */
+const contactMatch = ref<{ match: 'phone' | 'email' | null } | null>(null);
 const loading = computed(() => state.value === 'loading');
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)));
 const hasFilters = computed(
@@ -193,6 +197,34 @@ async function loadList() {
     run === listGeneration && signature === principal.value && !controller.signal.aborted;
   state.value = 'loading';
   loadError.value = '';
+  const contactText = looksLikeContactSearch(search.value) ? search.value.trim() : '';
+  contactMatch.value = null;
+  if (contactText) {
+    try {
+      const found = await smDirectoryApi.contactLookupCustomers(contactLookupBody(contactText), { page: page.value, pageSize }, scope);
+      if (!isCurrent()) return;
+      rows.value = found.items;
+      total.value = found.total;
+      contactMatch.value = { match: found.match };
+      state.value = 'ready';
+    } catch (reason) {
+      if (!isCurrent()) return;
+      rows.value = [];
+      total.value = 0;
+      const statusCode = getHttpStatus(reason) ?? 0;
+      if (statusCode === 401) {
+        clearAll();
+        state.value = 'denied';
+        return;
+      }
+      // The look-up has its own refusals (400, 403, 429, 503), each said in its own words.
+      state.value = 'error';
+      loadError.value = contactLookupErrorText(statusCode);
+    } finally {
+      if (listController === controller) listController = null;
+    }
+    return;
+  }
   try {
     const result = await smDirectoryApi.listCustomers(
       identityFilter ? { ...query, identityStatus: identityFilter } : query,
@@ -423,6 +455,7 @@ onBeforeUnmount(() => {
       </p>
       <ConsoleLoadError v-else-if="state === 'error'" :message="loadError" @retry="loadList" />
       <template v-else>
+        <p v-if="contactMatch && state === 'ready'" class="text-xs text-ink-600" role="status" data-testid="directory-contact-match">{{ contactMatchText(contactMatch.match) }}</p>
         <ConsoleTable
           :columns="columns"
           :rows="rows"
@@ -564,6 +597,8 @@ onBeforeUnmount(() => {
                       <li v-for="item in shownRows(detail.supportCases, 'support')" :key="item.id" class="py-2" data-testid="directory-support-row">
                         <router-link :to="`/console/support/${encodeURIComponent(item.id)}`" class="block truncate font-medium text-brand-700 hover:underline">{{ supportRowText(item).title }}</router-link>
                         <span class="block text-ink-500">{{ supportRowText(item).meta }}</span>
+                        <span v-if="supportCodesText(item)" class="block text-ink-500" data-testid="directory-support-codes">{{ supportCodesText(item) }}</span>
+                        <DirectoryContextLine :context="item.context" :can-open-order="detail.availableSections.orders" />
                       </li>
                     </ul>
                     <p v-else class="pb-2 text-xs text-ink-500">Chưa có yêu cầu hỗ trợ.</p>
@@ -575,6 +610,7 @@ onBeforeUnmount(() => {
                       <li v-for="claim in shownRows(detail.warrantyClaims, 'warranty')" :key="claim.id" class="py-2" data-testid="directory-warranty-row">
                         <router-link :to="`/console/warranty/${encodeURIComponent(claim.id)}`" class="block truncate font-medium text-brand-700 hover:underline">{{ warrantyRowText(claim).title }}</router-link>
                         <span class="block text-ink-500">{{ warrantyRowText(claim).meta }}</span>
+                        <DirectoryContextLine :context="claim.context" :can-open-order="detail.availableSections.orders" />
                       </li>
                     </ul>
                     <p v-else class="pb-2 text-xs text-ink-500">Chưa có phiếu bảo hành.</p>

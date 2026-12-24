@@ -17,6 +17,7 @@ import {
   skillLevelLabel,
 } from '../../components/console/console-labels';
 import {
+  contactLookupBody,
   smDirectoryApi,
   type AvailabilityState,
   type TechnicianDirectoryDetail,
@@ -26,17 +27,21 @@ import {
 import { getHttpStatus } from '../../api/client';
 import { useAuthStore } from '../../stores/auth';
 import { useQueryChoice, useQueryPage } from '../../composables/useQueryState';
-import { useDirectorySearch } from '../../composables/useDirectorySearch';
+import { looksLikeContactSearch, useDirectorySearch } from '../../composables/useDirectorySearch';
 import {
+  contactLookupErrorText,
+  contactMatchText,
   DIRECTORY_ROWS_SHOWN,
   orderRowText,
   scheduleTimeZoneLabel,
   serviceAreaSummary,
+  supportCodesText,
   supportRowText,
   warrantyRowText,
   workingHoursOn,
 } from './sm-directory-rows';
 import DirectorySection from '../../components/console/DirectorySection.vue';
+import DirectoryContextLine from '../../components/console/DirectoryContextLine.vue';
 import { useDialogFocus } from '../../composables/useDialogFocus';
 import ConsoleTabs from '../../components/console/ConsoleTabs.vue';
 import TechnicianCooperationTab from '../../components/console/TechnicianCooperationTab.vue';
@@ -127,6 +132,8 @@ const rows = ref<TechnicianDirectoryRow[]>([]);
 const total = ref(0);
 const state = ref<LoadState>('idle');
 const loadError = ref('');
+/** L07(b): set while the rows come from the exact phone/email look-up (POST, never in the address). */
+const contactMatch = ref<{ match: 'phone' | 'email' | null } | null>(null);
 const loading = computed(() => state.value === 'loading');
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)));
 const hasFilters = computed(
@@ -248,8 +255,13 @@ async function loadList() {
   const signature = principal.value;
   state.value = 'loading';
   loadError.value = '';
+  const contactText = looksLikeContactSearch(search.value) ? search.value.trim() : '';
+  contactMatch.value = null;
   try {
-    const result = await smDirectoryApi.listTechnicians(
+    const found = contactText
+      ? await smDirectoryApi.contactLookupTechnicians(contactLookupBody(contactText), { page: page.value, pageSize }, { accessToken, signal: controller.signal })
+      : null;
+    const result = found ?? await smDirectoryApi.listTechnicians(
       {
         page: page.value,
         pageSize,
@@ -262,12 +274,20 @@ async function loadList() {
     if (run !== listGeneration || signature !== principal.value) return;
     rows.value = result.items;
     total.value = result.total;
+    contactMatch.value = found ? { match: found.match } : null;
     state.value = 'ready';
   } catch (reason) {
     if (run !== listGeneration || signature !== principal.value || controller.signal.aborted) return;
     rows.value = [];
     total.value = 0;
-    if ([401, 403].includes(getHttpStatus(reason) ?? 0)) {
+    const statusCode = getHttpStatus(reason) ?? 0;
+    if (contactText && statusCode !== 401) {
+      // The look-up has its own refusals (400, 403, 429, 503), each said in its own words.
+      state.value = 'error';
+      loadError.value = contactLookupErrorText(statusCode);
+      return;
+    }
+    if ([401, 403].includes(statusCode)) {
       clearAll();
       state.value = 'denied';
       return;
@@ -513,6 +533,7 @@ onBeforeUnmount(() => {
         </p>
         <ConsoleLoadError v-else-if="state === 'error'" :message="loadError" @retry="loadList" />
         <template v-else>
+          <p v-if="contactMatch && state === 'ready'" class="text-xs text-ink-600" role="status" data-testid="directory-contact-match">{{ contactMatchText(contactMatch.match) }}</p>
           <ConsoleTable
             :columns="columns"
             :rows="rows"
@@ -649,6 +670,8 @@ onBeforeUnmount(() => {
                       <li v-for="item in shownRows(detail.supportCases, 'support')" :key="item.id" class="py-2" data-testid="directory-support-row">
                         <router-link :to="`/console/support/${encodeURIComponent(item.id)}`" class="block truncate font-medium text-brand-700 hover:underline">{{ supportRowText(item).title }}</router-link>
                         <span class="block text-ink-500">{{ supportRowText(item).meta }}</span>
+                        <span v-if="supportCodesText(item)" class="block text-ink-500" data-testid="directory-support-codes">{{ supportCodesText(item) }}</span>
+                        <DirectoryContextLine :context="item.context" :can-open-order="detail.availableSections.orders" />
                       </li>
                     </ul>
                     <p v-else class="pb-2 text-xs text-ink-500">Chưa có yêu cầu hỗ trợ.</p>
@@ -679,6 +702,7 @@ onBeforeUnmount(() => {
                       <li v-for="claim in shownRows(detail.warrantyClaims, 'warranty')" :key="claim.id" class="py-2" data-testid="directory-warranty-row">
                         <router-link :to="`/console/warranty/${encodeURIComponent(claim.id)}`" class="block truncate font-medium text-brand-700 hover:underline">{{ warrantyRowText(claim).title }}</router-link>
                         <span class="block text-ink-500">{{ warrantyRowText(claim).meta }}</span>
+                        <DirectoryContextLine :context="claim.context" :can-open-order="detail.availableSections.orders" />
                       </li>
                     </ul>
                     <p v-else class="pb-2 text-xs text-ink-500">Chưa có phiếu bảo hành.</p>
@@ -787,6 +811,7 @@ onBeforeUnmount(() => {
                         <li v-for="claim in schedule.warrantyVisits" :key="claim.id" class="py-2" data-testid="schedule-warranty-row">
                           <router-link :to="`/console/warranty/${encodeURIComponent(claim.id)}`" class="block truncate font-medium text-brand-700 hover:underline">{{ warrantyRowText(claim).title }}</router-link>
                           <span class="block text-ink-500">{{ warrantyRowText(claim).meta }}</span>
+                          <DirectoryContextLine :context="claim.context" :can-open-order="schedule.availableSections.orders" />
                         </li>
                       </ul>
                       <p v-if="!schedule.availableSections.orders && !schedule.availableSections.warranty && !schedule.availableSections.kyc" class="mt-2 text-xs text-ink-500">

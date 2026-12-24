@@ -7,7 +7,9 @@ import { useAuthStore } from '../src/stores/auth';
 
 // L07: directory drawer rows show the service and Vietnamese statuses, never a
 // stand-in code; a phone number or email typed in the search never reaches the address.
-const { listTechnicians, getTechnician, getTechnicianSchedule, listCustomers, getCustomer } = vi.hoisted(() => ({
+const { listTechnicians, getTechnician, getTechnicianSchedule, listCustomers, getCustomer, contactLookupCustomers, contactLookupTechnicians } = vi.hoisted(() => ({
+  contactLookupCustomers: vi.fn(),
+  contactLookupTechnicians: vi.fn(),
   listTechnicians: vi.fn(),
   getTechnician: vi.fn(),
   getTechnicianSchedule: vi.fn(),
@@ -15,8 +17,9 @@ const { listTechnicians, getTechnician, getTechnicianSchedule, listCustomers, ge
   getCustomer: vi.fn(),
 }));
 
-vi.mock('../src/api/sm-directory.api', () => ({
-  smDirectoryApi: { listTechnicians, getTechnician, getTechnicianSchedule, listCustomers, getCustomer },
+vi.mock('../src/api/sm-directory.api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/api/sm-directory.api')>()),
+  smDirectoryApi: { listTechnicians, getTechnician, getTechnicianSchedule, listCustomers, getCustomer, contactLookupCustomers, contactLookupTechnicians },
 }));
 
 import SmTechnicianDirectoryPage from '../src/pages/console/SmTechnicianDirectoryPage.vue';
@@ -237,26 +240,34 @@ describe('L07 directory search and the address bar', () => {
     return router;
   }
 
-  it('searches a phone number or email without writing it to ?q=, and keeps a name in ?q=', async () => {
+  it('looks a phone number or email up exactly (POST) without writing it to ?q=, and keeps a name in ?q=', async () => {
     listCustomers.mockResolvedValue(pageOf([customerRow]));
+    contactLookupCustomers.mockResolvedValue({ ...pageOf([customerRow]), match: 'phone' });
     const router = await mountWithRouter('/console/directory/customers');
     const wrapper = mount(SmCustomerDirectoryPage, { global: { plugins: [router], stubs: { Teleport: true } } });
     await flushPromises();
 
+    const listReads = listCustomers.mock.calls.length;
     await wrapper.get('input[type="search"]').setValue('0901234567');
     await flushPromises();
-    expect(listCustomers.mock.calls.at(-1)?.[0]).toMatchObject({ search: '0901234567' });
+    expect(contactLookupCustomers.mock.calls.at(-1)?.slice(0, 2)).toEqual([{ phone: '0901234567' }, { page: 1, pageSize: 20 }]);
+    // L07(b): a phone number never goes to the GET ?search= (partial match is gone).
+    expect(listCustomers.mock.calls.length).toBe(listReads);
     expect(router.currentRoute.value.query.q).toBeUndefined();
+    expect(wrapper.get('[data-testid="directory-contact-match"]').text()).toContain('khớp đúng số điện thoại');
 
+    contactLookupCustomers.mockResolvedValue({ ...pageOf([customerRow]), match: 'email' });
     await wrapper.get('input[type="search"]').setValue('khach@gmail.com');
     await flushPromises();
-    expect(listCustomers.mock.calls.at(-1)?.[0]).toMatchObject({ search: 'khach@gmail.com' });
+    expect(contactLookupCustomers.mock.calls.at(-1)?.[0]).toEqual({ email: 'khach@gmail.com' });
     expect(router.currentRoute.value.query.q).toBeUndefined();
+    expect(wrapper.get('[data-testid="directory-contact-match"]').text()).toContain('khớp đúng email');
 
     await wrapper.get('input[type="search"]').setValue('Lan');
     await flushPromises();
     expect(listCustomers.mock.calls.at(-1)?.[0]).toMatchObject({ search: 'Lan' });
     expect(router.currentRoute.value.query.q).toBe('Lan');
+    expect(wrapper.find('[data-testid="directory-contact-match"]').exists()).toBe(false);
 
     // From a name back to a number: the name leaves the address too.
     await wrapper.get('input[type="search"]').setValue('0901234567');
@@ -267,12 +278,16 @@ describe('L07 directory search and the address bar', () => {
 
   it('keeps a name typed next to a phone number out of ?q=', async () => {
     listCustomers.mockResolvedValue(pageOf([customerRow]));
+    contactLookupCustomers.mockRejectedValue(Object.assign(new Error('400'), { response: { status: 400 } }));
     const router = await mountWithRouter('/console/directory/customers');
     const wrapper = mount(SmCustomerDirectoryPage, { global: { plugins: [router], stubs: { Teleport: true } } });
     await flushPromises();
     await wrapper.get('input[type="search"]').setValue('Nguyen 0901234567');
     await flushPromises();
-    expect(listCustomers.mock.calls.at(-1)?.[0]).toMatchObject({ search: 'Nguyen 0901234567' });
+    // Sent as a phone look-up: the server refuses it (400) and the page says how to type it.
+    expect(contactLookupCustomers.mock.calls.at(-1)?.[0]).toEqual({ phone: 'Nguyen 0901234567' });
+    expect(listCustomers.mock.calls.some(([query]) => String(query.search ?? '').includes('0901234567'))).toBe(false);
+    expect(wrapper.text()).toContain('Nhập đủ số');
     expect(router.currentRoute.value.query.q).toBeUndefined();
     wrapper.unmount();
   });
@@ -300,9 +315,10 @@ describe('L07 directory search and the address bar', () => {
     await flushPromises();
     expect(listTechnicians.mock.calls.at(-1)?.[0].search).toBeUndefined();
     expect(router.currentRoute.value.query.q).toBeUndefined();
+    contactLookupTechnicians.mockResolvedValue({ ...pageOf([techRow]), match: 'phone' });
     await wrapper.get('input[type="search"]').setValue('+84901234567');
     await flushPromises();
-    expect(listTechnicians.mock.calls.at(-1)?.[0]).toMatchObject({ search: '+84901234567' });
+    expect(contactLookupTechnicians.mock.calls.at(-1)?.[0]).toEqual({ phone: '+84901234567' });
     expect(router.currentRoute.value.query.q).toBeUndefined();
     wrapper.unmount();
   });
