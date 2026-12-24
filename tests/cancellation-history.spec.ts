@@ -34,6 +34,9 @@ describe('technicianAtCancel reading', () => {
     const mismatch = readTechnicianAtCancel({ status: 'mismatch', assignmentId: 'as-x', technicianName: 'Không được hiện' });
     expect(mismatch).toMatchObject({ status: 'mismatch', assignmentId: 'as-x', technicianName: null });
     expect(technicianAtCancelView(mismatch).title).toBe('Dữ liệu thợ không khớp đơn');
+    // The server says mismatch both for another order's assignment and for one it cannot find: the line claims neither.
+    expect(technicianAtCancelView(mismatch).detail).toBe('Bản ghi lúc huỷ không khớp với lượt nhận nào của đơn này');
+    expect(technicianAtCancelView(mismatch).detail).not.toContain('đơn khác');
     const none = readTechnicianAtCancel({ status: 'none_at_cancel', technicianName: 'Không được hiện' });
     expect(technicianAtCancelView(none).title).toBe('Lúc huỷ không có thợ giữ đơn');
     expect(technicianAtCancelView(readTechnicianAtCancel({ status: 'not_recorded' })).title).toBe('Không có dữ liệu lịch sử');

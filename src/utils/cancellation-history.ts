@@ -180,7 +180,7 @@ export function technicianAtCancelView(value: TechnicianAtCancel | null | undefi
     case 'recorded':
       return { title: value.technicianName ?? 'Chưa có tên thợ', detail: assignmentSpan(value.assignedAt, value.unassignedAt), tone: 'normal' };
     case 'mismatch':
-      return { title: 'Dữ liệu thợ không khớp đơn', detail: 'Bản ghi lúc huỷ trỏ tới lượt nhận của đơn khác', tone: 'warning' };
+      return { title: 'Dữ liệu thợ không khớp đơn', detail: 'Bản ghi lúc huỷ không khớp với lượt nhận nào của đơn này', tone: 'warning' };
     case 'none_at_cancel':
       return { title: 'Lúc huỷ không có thợ giữ đơn', detail: null, tone: 'muted' };
     default:
