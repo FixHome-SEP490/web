@@ -125,6 +125,12 @@ const handleItemClick = async (item: NotificationItem) => {
 
   // 1. TECHNICIAN navigation
   if (role === 'TECHNICIAN') {
+    // A return decision carries the exit, never an order; REJECTED/NEEDS_INFO notices carry the manager's own note as
+    // the message, so this goes before the message-text check below.
+    if (refType === 'TECHNICIAN_COOPERATION' || itemType === 'TECHNICIAN_RETURN_DECIDED') {
+      router.push('/tech/cooperation');
+      return;
+    }
     // Warranty notices carry the order, not the claim: the warranty list is where the claim to act on is.
     if (itemType.startsWith('WARRANTY_')) {
       router.push('/tech/warranty');

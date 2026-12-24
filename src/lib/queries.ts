@@ -5,6 +5,7 @@ import { toValue, type MaybeRefOrGetter } from 'vue';
 import { bookingsApi } from '../api/bookings.api';
 import { dashboardApi, type OperationalDashboard } from '../api/dashboard.api';
 import { isHistoricalOrder, ordersApi, type ServiceOrderItem } from '../api/orders.api';
+import { technicianCooperationSelfApi } from '../api/technician-cooperation.api';
 import { technicianOnboardingApi } from '../api/technician-onboarding.api';
 import { technicianProfileApi } from '../api/technician-profile.api';
 import { walletApi } from '../api/wallet.api';
@@ -47,6 +48,10 @@ export const sharedQueries = {
   technicianOnboarding: {
     key: queryKeys.technician.onboarding,
     fetch: () => technicianOnboardingApi.getStatus(),
+  },
+  technicianCooperation: {
+    key: queryKeys.technician.cooperation,
+    fetch: () => technicianCooperationSelfApi.getMine(),
   },
   customerRecentOrders: {
     key: queryKeys.orders.customerRecent,

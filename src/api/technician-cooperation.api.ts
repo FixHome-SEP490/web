@@ -332,6 +332,13 @@ export function cooperationErrorCode(error: unknown): string | null {
   return typeof code === 'string' ? code : null;
 }
 
+/** The server's own sentence for a cooperation error (data.error.message), or null when it sent none. */
+export function cooperationErrorMessage(error: unknown): string | null {
+  const data = isRecord(error) && isRecord(error.response) ? error.response.data : null;
+  const message = isRecord(data) && isRecord(data.error) ? data.error.message : null;
+  return typeof message === 'string' && message.trim() ? message.trim() : null;
+}
+
 // ── L06: the technician's own side (TECHNICIAN role, /technicians/me/cooperation) ──────────────────────────────────
 // Stop in two steps (preview, then confirm with a server receipt) and ask to come back. The server decides every right
 // and condition; the client reads its capability flags. Data in the wrong shape is dropped as unknown, never guessed.
@@ -432,6 +439,11 @@ export interface ExitPreviewReserve {
   sufficient: boolean | null;
   /** Test ledger quote; null when an older server did not send it (show neutral). */
   sandbox: boolean | null;
+  /**
+   * L06 (Backend 47734de): the HELD hold this exit would share instead of holding anything new. null when none, when an
+   * older server did not send it, or when it came in the wrong shape.
+   */
+  sharedHold: { id: string; amountVnd: number } | null;
 }
 
 export interface ExitPreview {
@@ -608,8 +620,17 @@ function readPreview(raw: unknown): ExitPreview {
       live,
       sufficient: typeof q.sufficient === 'boolean' ? q.sufficient : null,
       sandbox: sandboxOf(q.sandbox),
+      sharedHold: readSharedHold(q.sharedHold),
     },
   };
+}
+
+/** A shared hold is usable only with a known id and amount; anything else is none (null), never a guess. */
+function readSharedHold(raw: unknown): ExitPreviewReserve['sharedHold'] {
+  if (!isRecord(raw)) return null;
+  const id = uuid(raw.id);
+  const amountVnd = typeof raw.amountVnd === 'number' ? count(raw.amountVnd) : null;
+  return id && amountVnd !== null ? { id, amountVnd } : null;
 }
 
 /** A replayed command (same requestId) says so in meta. */

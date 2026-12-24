@@ -1151,6 +1151,18 @@ const openAvatarModal = () => {
           <ReputationCard role="technician" />
           <ContactVerificationCard class="xl:col-span-2" />
           <ChangePasswordCard class="xl:col-span-2" />
+          <!-- L06: stopping cooperation is its own page, kept apart from sign-out and the account settings above. -->
+          <router-link
+            to="/tech/cooperation"
+            class="xl:col-span-2 min-h-14 px-5 py-4 flex items-center gap-3 rounded-2xl bg-white border border-ink-200/80 shadow-xs text-left hover:bg-ink-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
+            data-testid="profile-cooperation-entry"
+          >
+            <span class="min-w-0 flex-1">
+              <span class="block text-base font-semibold text-ink-900">Dừng hợp tác với FixHome</span>
+              <span class="block text-sm text-ink-600">Biên nhận, xin quay lại</span>
+            </span>
+            <ChevronRight :size="18" class="text-ink-400 shrink-0" aria-hidden="true" />
+          </router-link>
         </div>
       </div>
 

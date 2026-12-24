@@ -20,6 +20,7 @@ import { visitGroupsApi, type VisitGroupAssignedPageItem, type VisitGroupPageDev
 import { usePagedList } from '../../composables/usePagedList';
 import { useCacheUpdates, useCachedQuery } from '../../composables/useCachedQuery';
 import { affectedBy, queryKeys } from '../../lib/query-keys';
+import { sharedQueries } from '../../lib/queries';
 import { useQueryChoice, useQueryPage } from '../../composables/useQueryState';
 import { useChatStore } from '../../stores/chat.store';
 import { userFacingError } from '../../utils/user-facing-error';
@@ -269,6 +270,12 @@ onUnmounted(() => {
   }
   jobTabResizeObserver?.disconnect();
 });
+// L06: after stopping cooperation, one line says new jobs stopped. Only on a successful read: a failed one says nothing.
+// The layout hides its wallet notice in that state, so the two never stack. Read after the job list, which comes first.
+const cooperationQuery = useCachedQuery(sharedQueries.technicianCooperation);
+const cooperationExited = computed(
+  () => cooperationQuery.query.isSuccess.value && cooperationQuery.data.value?.state === 'EXITED',
+);
 </script>
 
 <template>
@@ -325,6 +332,16 @@ onUnmounted(() => {
         </div>
       </div>
     </header>
+
+    <p
+      v-if="cooperationExited"
+      role="status"
+      class="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-2xl border border-ink-200 bg-ink-50 px-4 py-2.5 text-sm text-ink-700"
+      data-testid="jobs-cooperation-exited"
+    >
+      <span>Bạn đã dừng hợp tác: không nhận đơn mới, việc đã nhận vẫn làm tiếp.</span>
+      <router-link to="/tech/cooperation" class="font-semibold text-brand-700 hover:underline whitespace-nowrap">Xem chi tiết</router-link>
+    </p>
 
     <section v-if="listView === 'history'" class="animate-slide-up space-y-3" aria-label="Lịch sử đã rời công việc" data-testid="technician-withdrawn-history">
       <div class="flex flex-wrap items-baseline justify-between gap-2">

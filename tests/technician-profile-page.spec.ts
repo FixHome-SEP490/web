@@ -115,6 +115,15 @@ describe('Hồ sơ kỹ thuật viên: bố cục gọn', () => {
     technicianProfileApi.getMyServiceAreas.mockResolvedValue([]);
   });
 
+  // L06: the info tab has its own card to the cooperation page, apart from sign-out and the account cards.
+  it('the info tab links to "Dừng hợp tác với FixHome" (receipts, asking to come back)', async () => {
+    const wrapper = await mountPage();
+    const entry = wrapper.get('[data-testid="profile-cooperation-entry"]');
+    expect(entry.attributes('href')).toBe('/tech/cooperation');
+    expect(entry.text()).toContain('Dừng hợp tác với FixHome');
+    expect(entry.text()).toContain('Biên nhận, xin quay lại');
+  });
+
   it('has no second availability switch: the header owns it', async () => {
     const wrapper = await mountPage();
 
