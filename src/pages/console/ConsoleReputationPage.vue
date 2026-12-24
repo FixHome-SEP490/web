@@ -335,7 +335,7 @@ onMounted(() => {
       <ConsoleSearch
         v-model="search"
         :maxlength="100"
-        placeholder="Tìm tên, email, số điện thoại"
+        placeholder="Tìm theo tên"
         label="Tìm kiếm"
         class="sm:w-80 lg:w-96"
       />

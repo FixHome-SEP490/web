@@ -100,6 +100,14 @@ describe('Service Manager reputation page', () => {
     stats.mockResolvedValue(allStats);
   });
 
+  it('the search box says it finds by name only (contacts are masked for SM, backend c0febd0)', async () => {
+    const w = mountPage();
+    await flushPromises();
+    const input = w.get('input[placeholder="Tìm theo tên"]');
+    expect(input.exists()).toBe(true);
+    expect(w.find('input[placeholder*="email"]').exists()).toBe(false);
+  });
+
   it('lists names, roles in words, official rule tiers, points and running bans, and searches from page 1', async () => {
     const w = mountPage();
     await flushPromises();
