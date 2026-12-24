@@ -44,7 +44,8 @@ describe('previewReserveLine', () => {
   it('maps NOT_APPLIED, QUOTED enough (live, sandbox, unknown), QUOTED short and UNKNOWN; status before sufficient', () => {
     expect(previewReserveLine(quote({ status: 'NOT_APPLIED', amountVnd: 0, sufficient: null }), null)).toBe('Khoản bảo đảm: chưa áp dụng');
     expect(previewReserveLine(quote({ live: true }), null)).toBe('Khoản bảo đảm 300.000 ₫ · Sẽ giữ trong ví (tạm không rút được)');
-    expect(previewReserveLine(quote({ sandbox: true }), null)).toContain('sổ thử nghiệm');
+    // A quote has no hold id or ledger: sandbox true alone never gives the test-ledger label.
+    expect(previewReserveLine(quote({ sandbox: true }), null)).toBe('Khoản bảo đảm 300.000 ₫');
     const neutral = previewReserveLine(quote({ sandbox: null }), null);
     expect(neutral).toBe('Khoản bảo đảm 300.000 ₫');
     expect(previewReserveLine(quote({ sandbox: false }), null)).toBe('Khoản bảo đảm 300.000 ₫');
@@ -80,6 +81,14 @@ describe('currentHoldLine and the test-ledger label', () => {
     expect(currentHoldLine(hold({ state: 'RELEASED' }), null)).toBe('Đã trả lại');
     expect(currentHoldLine(null, receiptReserve({ live: true }))).toBe('300.000 ₫ · Đang giữ trong ví (tạm không rút được)');
     expect(currentHoldLine(null, null)).toBe('Chưa có khoản bảo đảm nào được ghi nhận');
+  });
+
+  it('an older RELEASED hold does not speak for a live HELD receipt; it does when the receipt points at it', () => {
+    const released = hold({ state: 'RELEASED', releasedAt: '2026-12-22T03:00:00.000Z' });
+    expect(currentHoldLine(released, receiptReserve({ live: true, holdId: null })))
+      .toBe('300.000 ₫ · Đang giữ trong ví (tạm không rút được)');
+    expect(currentHoldLine(released, receiptReserve({ holdId: HOLD_ID, state: 'RELEASED', releasedAt: null })))
+      .toBe('Đã trả lại lúc 10:00 22/12/2026');
   });
 
   it('labels the test ledger only from a hold id or a SANDBOX ledger', () => {

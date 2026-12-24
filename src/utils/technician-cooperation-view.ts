@@ -23,6 +23,7 @@ export const LIVE_HOLD_LINE = 'Khoản bảo đảm tạm không rút được t
 export const UNVERIFIED_RESERVE = 'Chưa xác minh — FixHome xem xét, không trừ hay ghi nợ';
 
 const money = (amount: number) => formatCurrencyVND(amount);
+const releasedLine = (releasedAt: string | null) => (releasedAt ? `Đã trả lại lúc ${vnDateTimeString(releasedAt)}` : 'Đã trả lại');
 
 /** The test-ledger label comes only from a hold id or a SANDBOX ledger (FINAL F11, coordinator point 2). */
 export function isTestLedger(source: { holdId?: string | null; ledger?: string | null }): boolean {
@@ -43,8 +44,8 @@ export function previewReserveLine(reserve: ExitPreviewReserve, currentHold: Sec
   if (reserve.status === 'NOT_APPLIED') return 'Khoản bảo đảm: chưa áp dụng';
   if (reserve.status !== 'QUOTED' || reserve.sufficient !== true) return `Khoản bảo đảm ${money(reserve.amountVnd)} · ${UNVERIFIED_RESERVE}`;
   if (reserve.live) return `Khoản bảo đảm ${money(reserve.amountVnd)} · Sẽ giữ trong ví (tạm không rút được)`;
-  // A test quote has no hold yet: the server's own flag says it is the test ledger. Unknown (null) stays neutral.
-  if (reserve.sandbox === true) return `Khoản bảo đảm ${money(reserve.amountVnd)} · Ghi trên sổ thử nghiệm, không phải tiền thật`;
+  // A quote has no hold id or ledger yet, so it never carries the test-ledger label (task item 3, coordinator point 2):
+  // reserve.sandbox alone is not enough. The receipt and the hold, which have holdId/ledger, carry the label.
   return `Khoản bảo đảm ${money(reserve.amountVnd)}`;
 }
 
@@ -63,7 +64,7 @@ export function receiptReserveLine(reserve: ExitReceiptReserve | null): string {
       if (reserve.live) return `${money(reserve.amountVnd)} · Đang giữ trong ví (tạm không rút được)`;
       return `${money(reserve.amountVnd)} · Đang giữ`;
     case 'RELEASED':
-      return reserve.releasedAt ? `Đã trả lại lúc ${vnDateTimeString(reserve.releasedAt)}` : 'Đã trả lại';
+      return releasedLine(reserve.releasedAt);
     case 'OWNER_REVIEW':
       return 'FixHome đang xem xét';
     case 'NONE':
@@ -73,14 +74,21 @@ export function receiptReserveLine(reserve: ExitReceiptReserve | null): string {
   }
 }
 
-/** The security hold line of "Số tiền liên quan": the hold, else the current receipt's reserve, else nothing recorded. */
+/**
+ * The security hold line of "Số tiền liên quan".
+ * getMine returns the HELD hold, else the latest one, which may be an older RELEASED hold. A RELEASED hold speaks for the
+ * current receipt only when that receipt points at it (holdId); otherwise the receipt's own reserve wins (e.g. live).
+ */
 export function currentHoldLine(hold: SecurityHold | null, receiptReserve: ExitReceiptReserve | null): string {
-  if (hold) {
-    if (hold.state === 'RELEASED') return hold.releasedAt ? `Đã trả lại lúc ${vnDateTimeString(hold.releasedAt)}` : 'Đã trả lại';
+  if (hold?.state === 'HELD') {
     if (isTestLedger(hold)) return `${money(hold.amountVnd)} · Đang giữ trên sổ thử nghiệm, không phải tiền thật`;
     return `${money(hold.amountVnd)} · Đang giữ trong ví (tạm không rút được)`;
   }
-  if (receiptReserve) return receiptReserveLine(receiptReserve);
+  if (receiptReserve) {
+    if (hold && receiptReserve.holdId === hold.id) return releasedLine(hold.releasedAt);
+    return receiptReserveLine(receiptReserve);
+  }
+  if (hold) return releasedLine(hold.releasedAt);
   return 'Chưa có khoản bảo đảm nào được ghi nhận';
 }
 

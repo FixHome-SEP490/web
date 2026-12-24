@@ -4,7 +4,7 @@
 // (canStartExit, canRequestReturn), reads fresh after every command and never sends a command again by itself.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue';
 import { useQueryClient } from '@tanstack/vue-query';
-import { FhButton, FhSkeleton } from '../../components';
+import { FhButton, FhCard, FhSkeleton, FhStatusPill } from '../../components';
 import {
   EXIT_REASON_CODES,
   cooperationErrorMessage,
@@ -42,6 +42,10 @@ const loadState = ref<'loading' | 'ready' | 'error'>('loading');
 const confirmedReceipt = ref<ExitReceipt | null>(null);
 /** The read after a successful confirm failed: the confirm receipt stays on screen with a note and [Thử lại]. */
 const rereadFailed = ref(false);
+/** Confirm answered 200 and the read after it has not landed yet: the confirm receipt rules, never the old ACTIVE cache. */
+const rereadPending = ref(false);
+/** Until a fresh read lands after confirm, only the confirm receipt is shown (coordinator point 3). */
+const receiptOnly = computed(() => (rereadPending.value || rereadFailed.value) && !!confirmedReceipt.value);
 const rereading = ref(false);
 const justConfirmed = ref(false);
 const notice = ref<{ tone: 'success' | 'warning'; text: string } | null>(null);
@@ -89,23 +93,23 @@ async function retryAfterConfirm() {
 
 type View = 'loading' | 'error' | 'active' | 'exited';
 const view = computed<View>(() => {
-  if (rereadFailed.value && confirmedReceipt.value) return 'exited';
+  if (receiptOnly.value) return 'exited';
   if (!mine.value) return loadState.value === 'loading' ? 'loading' : 'error';
   return mine.value.state === 'EXITED' ? 'exited' : 'active';
 });
 const receipt = computed<ExitReceipt | null>(() => {
   if (view.value !== 'exited') return null;
-  if (rereadFailed.value) return confirmedReceipt.value;
+  if (receiptOnly.value) return confirmedReceipt.value;
   return mine.value?.currentReceipt ?? confirmedReceipt.value;
 });
 
 const money = (amount: number) => formatCurrencyVND(amount);
 const thresholdText = computed(() => {
-  const value = rereadFailed.value ? null : mine.value?.jobMinimumBalanceVnd ?? null;
+  const value = receiptOnly.value ? null : mine.value?.jobMinimumBalanceVnd ?? null;
   return value === null ? 'Chưa đọc được' : money(value);
 });
 const holdText = computed(() =>
-  currentHoldLine(rereadFailed.value ? null : mine.value?.securityHold ?? null, receipt.value?.reserve ?? null));
+  currentHoldLine(receiptOnly.value ? null : mine.value?.securityHold ?? null, receipt.value?.reserve ?? null));
 const reasonOf = (code: ExitReasonCode | null, text: string | null) =>
   `${code ? REASON_LABELS[code] : 'Chưa rõ lý do'}${text ? ` · ${text}` : ''}`;
 /** W9: back after an approved return; the time is the end of the latest exit. */
@@ -133,6 +137,8 @@ const uncertain = ref(false);
 const commandError = ref('');
 /** One per preview; a retry of the same press reuses it. */
 let confirmRequestId: string | null = null;
+/** Bumped by every preview and every reset: a late preview answer for an older reason or a closed flow is dropped. */
+let previewGeneration = 0;
 
 const now = ref(Date.now());
 let clock: ReturnType<typeof setInterval> | null = null;
@@ -166,6 +172,7 @@ async function focusReceipt() {
 }
 
 function resetFlow() {
+  previewGeneration += 1;
   step.value = 'idle';
   reasonCode.value = null;
   reasonText.value = '';
@@ -182,6 +189,8 @@ function resetFlow() {
 function startExit() {
   notice.value = null;
   justConfirmed.value = false;
+  preview.value = null;
+  accepted.value = false;
   step.value = 'step1';
   void focusStep();
 }
@@ -198,7 +207,13 @@ watch([reasonCode, reasonTrimmed], () => {
   }
 });
 
+function selectReason(code: ExitReasonCode) {
+  // The reason is locked while its preview is being made.
+  if (!previewing.value) reasonCode.value = code;
+}
+
 function onReasonKey(event: KeyboardEvent, index: number) {
+  if (previewing.value) return;
   const last = EXIT_REASON_CODES.length - 1;
   const next = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? (index === last ? 0 : index + 1)
     : event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? (index === 0 ? last : index - 1)
@@ -212,6 +227,8 @@ function onReasonKey(event: KeyboardEvent, index: number) {
 async function runPreview() {
   const code = reasonCode.value;
   if (!code || !reasonValid.value || previewing.value) return;
+  const text = reasonTrimmed.value;
+  const generation = ++previewGeneration;
   previewing.value = true;
   previewError.value = '';
   staleText.value = '';
@@ -219,12 +236,15 @@ async function runPreview() {
   preview.value = null;
   accepted.value = false;
   const [previewResult, mineResult] = await Promise.allSettled([
-    api.preview({ reasonCode: code, ...(code === 'OTHER' ? { reasonText: reasonTrimmed.value } : {}) }),
+    api.preview({ reasonCode: code, ...(code === 'OTHER' ? { reasonText: text } : {}) }),
     api.getMine(),
   ]);
   previewing.value = false;
   if (disposed) return;
   if (mineResult.status === 'fulfilled') applyMine(mineResult.value);
+  // The flow was closed or the reason changed while waiting: this answer is for something no longer on screen.
+  if (generation !== previewGeneration || step.value !== 'step1' || reasonCode.value !== code
+    || (code === 'OTHER' && reasonTrimmed.value !== text)) return;
   // Only the hold read now counts; an older read could be another hold.
   previewHold.value = mineResult.status === 'fulfilled' ? mineResult.value.securityHold : null;
   if (previewResult.status === 'fulfilled') {
@@ -234,7 +254,8 @@ async function runPreview() {
   }
   const outcome = classifyCommandError(previewResult.reason);
   if (outcome === 'exitDisabled' || outcome === 'alreadyExited') {
-    if (mineResult.status !== 'fulfilled') await refreshAfterCommand();
+    // Always read after the error: the parallel read may predate the change on the server.
+    await refreshAfterCommand();
     resetFlow();
     notice.value = { tone: 'warning', text: cooperationErrorMessage(previewResult.reason)
       ?? (outcome === 'exitDisabled' ? 'Chức năng dừng hợp tác hiện chưa mở.' : 'Bạn đã dừng hợp tác trước đó.') };
@@ -261,7 +282,10 @@ function backToStep1() {
 
 async function confirmExit() {
   const current = preview.value;
-  if (!current || !accepted.value || expired.value || termsLocked.value || confirming.value) return;
+  // W6 [Gửi lại] sends the same request id even after the preview expired: the server looks the request id up first and
+  // either replays the receipt or answers PREVIEW_STALE (W7). Only a first press is held back by the client checks.
+  const resend = uncertain.value;
+  if (!current || !accepted.value || confirming.value || (!resend && (expired.value || termsLocked.value))) return;
   confirmRequestId ??= newCooperationRequestId();
   confirming.value = true;
   commandError.value = '';
@@ -269,12 +293,21 @@ async function confirmExit() {
     const result = await api.confirm({ previewId: current.previewId, acceptedPolicyVersion: current.policyVersion, requestId: confirmRequestId });
     if (disposed) return;
     confirmedReceipt.value = result.receipt;
+    rereadFailed.value = false;
+    rereadPending.value = true;
+    // The header and the banners read the shared cache: confirm 200 means stopped, even if the next read fails.
+    if (mine.value) {
+      queryClient.setQueryData<CooperationMine>(queryKeys.technician.cooperation, {
+        ...mine.value, state: 'EXITED', canStartExit: false, canRequestReturn: false, currentReceipt: result.receipt,
+      });
+    }
     resetFlow();
     justConfirmed.value = true;
-    rereadFailed.value = false;
-    const fresh = await readMine();
-    rereadFailed.value = !fresh;
     void focusReceipt();
+    const fresh = await readMine();
+    if (disposed) return;
+    rereadPending.value = false;
+    rereadFailed.value = !fresh;
   } catch (error) {
     if (disposed) return;
     await onConfirmError(error);
@@ -336,7 +369,7 @@ watch(mine, (value) => {
 });
 
 // ── Ask to come back ────────────────────────────────────────────────────────
-const returnRequest = computed(() => (view.value === 'exited' && !rereadFailed.value ? mine.value?.returnRequest ?? null : null));
+const returnRequest = computed(() => (view.value === 'exited' && !receiptOnly.value ? mine.value?.returnRequest ?? null : null));
 type ReturnPhase = 'none' | 'waiting' | 'needsInfo' | 'rejected';
 const returnPhase = computed<ReturnPhase>(() => {
   switch (returnRequest.value?.status) {
@@ -346,7 +379,7 @@ const returnPhase = computed<ReturnPhase>(() => {
     default: return 'none';
   }
 });
-const showReturnForm = computed(() => !!mine.value?.canRequestReturn && !rereadFailed.value && returnPhase.value !== 'waiting');
+const showReturnForm = computed(() => !!mine.value?.canRequestReturn && !receiptOnly.value && returnPhase.value !== 'waiting');
 const returnDraft = ref('');
 const returnTrimmed = computed(() => returnDraft.value.trim());
 const returnValid = computed(() => returnTrimmed.value.length >= 10 && returnTrimmed.value.length <= 2000);
@@ -443,7 +476,7 @@ async function onReturnError(error: unknown, basis: string) {
 // ── Past receipts ───────────────────────────────────────────────────────────
 type OpenReceipt = { state: 'loading' } | { state: 'ready'; receipt: ExitReceipt } | { state: 'error' } | { state: 'missing' };
 const openReceipts = ref<Record<string, OpenReceipt>>({});
-const pastReceipts = computed(() => (rereadFailed.value ? [] : mine.value?.pastReceipts ?? []));
+const pastReceipts = computed(() => (receiptOnly.value ? [] : mine.value?.pastReceipts ?? []));
 
 async function loadReceipt(episodeId: string) {
   openReceipts.value = { ...openReceipts.value, [episodeId]: { state: 'loading' } };
@@ -473,6 +506,7 @@ function toggleReceipt(episodeId: string) {
 }
 
 const busyText = computed(() => {
+  if (rereadPending.value) return 'Đang tải lại…';
   if (previewing.value) return 'Đang kiểm tra…';
   if (confirming.value || returnSending.value) return 'Đang gửi…';
   if (rereading.value) return 'Đang tải lại…';
@@ -524,17 +558,14 @@ onBeforeUnmount(() => {
       </p>
 
       <!-- Trạng thái -->
-      <section class="space-y-3 rounded-2xl border border-ink-200/80 bg-white p-5 shadow-xs sm:p-6" data-testid="cooperation-status">
+      <FhCard as="section" class="space-y-3" data-testid="cooperation-status">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <h2 class="text-lg font-semibold text-ink-900">Trạng thái</h2>
-          <span
-            class="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-semibold"
-            :class="view === 'exited' ? 'border-ink-200 bg-ink-100 text-ink-700' : 'border-success-200 bg-success-50 text-success-700'"
+          <FhStatusPill
+            :status="view === 'exited' ? 'INACTIVE' : 'ACTIVE'"
+            :label="view === 'exited' ? 'Đã dừng hợp tác' : 'Đang hợp tác'"
             data-testid="cooperation-pill"
-          >
-            <span class="h-1.5 w-1.5 rounded-full" :class="view === 'exited' ? 'bg-ink-500' : 'bg-success-600'" aria-hidden="true" />
-            {{ view === 'exited' ? 'Đã dừng hợp tác' : 'Đang hợp tác' }}
-          </span>
+          />
         </div>
 
         <template v-if="view === 'active' && mine">
@@ -572,10 +603,10 @@ onBeforeUnmount(() => {
             <FhButton variant="secondary" size="sm" class="w-full sm:w-auto" :loading="rereading" @click="retryAfterConfirm">Thử lại</FhButton>
           </div>
         </template>
-      </section>
+      </FhCard>
 
       <!-- Số tiền liên quan -->
-      <section class="space-y-3 rounded-2xl border border-ink-200/80 bg-white p-5 shadow-xs sm:p-6" data-testid="cooperation-money">
+      <FhCard as="section" class="space-y-3" data-testid="cooperation-money">
         <h2 class="text-lg font-semibold text-ink-900">Số tiền liên quan</h2>
         <dl class="divide-y divide-ink-100 text-sm">
           <div class="flex flex-col gap-1 py-2 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
@@ -588,12 +619,13 @@ onBeforeUnmount(() => {
           </div>
         </dl>
         <p class="text-xs text-ink-500">Ngưỡng nhận việc là số dư cần có trong ví để nhận đơn, khác với khoản bảo đảm.</p>
-      </section>
+      </FhCard>
 
       <!-- W4: bước 1/2 -->
-      <section
+      <FhCard
         v-if="view === 'active' && step === 'step1'"
-        class="space-y-4 rounded-2xl border border-ink-200/80 bg-white p-5 shadow-xs sm:p-6"
+        as="section"
+        class="space-y-4"
         data-testid="cooperation-step1"
       >
         <h2 ref="stepHeading" tabindex="-1" class="text-lg font-semibold text-ink-900 focus:outline-none">Bước 1/2 · Xem trước khi dừng hợp tác</h2>
@@ -618,11 +650,12 @@ onBeforeUnmount(() => {
               type="button"
               role="radio"
               :aria-checked="reasonCode === code"
+              :aria-disabled="previewing"
               :tabindex="reasonCode === code || (reasonCode === null && index === 0) ? 0 : -1"
               :data-testid="`cooperation-reason-${code}`"
               class="min-h-11 cursor-pointer rounded-xl border px-4 text-sm font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
               :class="reasonCode === code ? 'border-brand-600 bg-brand-50 text-brand-700' : 'border-ink-200 bg-white text-ink-700 hover:bg-ink-50'"
-              @click="reasonCode = code"
+              @click="selectReason(code)"
               @keydown="onReasonKey($event, index)"
             >
               {{ REASON_LABELS[code] }}
@@ -638,6 +671,7 @@ onBeforeUnmount(() => {
             rows="3"
             maxlength="600"
             aria-describedby="cooperation-reason-count"
+            :disabled="previewing"
             class="w-full rounded-xl border border-ink-300 bg-white px-3 py-2 text-sm focus-visible:outline-brand-600"
             data-testid="cooperation-reason-text"
           />
@@ -722,12 +756,13 @@ onBeforeUnmount(() => {
             Tiếp tục
           </FhButton>
         </div>
-      </section>
+      </FhCard>
 
       <!-- W5: bước 2/2 -->
-      <section
+      <FhCard
         v-if="view === 'active' && step === 'step2' && preview"
-        class="space-y-4 rounded-2xl border border-ink-200/80 bg-white p-5 shadow-xs sm:p-6"
+        as="section"
+        class="space-y-4"
         data-testid="cooperation-step2"
       >
         <h2 ref="stepHeading" tabindex="-1" class="text-lg font-semibold text-ink-900 focus:outline-none">Bước 2/2 · Xác nhận dừng hợp tác</h2>
@@ -747,7 +782,7 @@ onBeforeUnmount(() => {
           <span>{{ preview.terms?.confirmStatement }}</span>
         </label>
 
-        <p v-if="expired" role="alert" class="rounded-xl border border-warning-200 bg-warning-50 px-4 py-3 text-sm text-warning-800" data-testid="cooperation-expired">
+        <p v-if="expired && !uncertain" role="alert" class="rounded-xl border border-warning-200 bg-warning-50 px-4 py-3 text-sm text-warning-800" data-testid="cooperation-expired">
           Bản xem trước đã hết hạn. Vui lòng quay lại bước 1 để xem trước lại.
         </p>
         <p v-if="commandError" role="alert" class="rounded-xl border border-danger-200 bg-danger-50 px-4 py-3 text-sm text-danger-700" data-testid="cooperation-command-error">
@@ -786,11 +821,11 @@ onBeforeUnmount(() => {
             {{ confirming ? 'Đang gửi…' : 'Xác nhận dừng hợp tác' }}
           </FhButton>
         </div>
-      </section>
+      </FhCard>
 
       <!-- W8: biên nhận -->
       <template v-if="view === 'exited'">
-        <section class="space-y-3 rounded-2xl border border-ink-200/80 bg-white p-5 shadow-xs sm:p-6" data-testid="cooperation-receipt">
+        <FhCard as="section" class="space-y-3" data-testid="cooperation-receipt">
           <h2 ref="receiptHeading" tabindex="-1" class="text-lg font-semibold text-ink-900 focus:outline-none">Biên nhận dừng hợp tác</h2>
           <template v-if="receipt">
             <dl class="divide-y divide-ink-100 text-sm">
@@ -825,9 +860,9 @@ onBeforeUnmount(() => {
             </dl>
           </template>
           <p v-else class="text-sm text-ink-700" data-testid="cooperation-receipt-missing">Chưa đọc được biên nhận của lần dừng này.</p>
-        </section>
+        </FhCard>
 
-        <section v-if="!rereadFailed" class="space-y-3 rounded-2xl border border-ink-200/80 bg-white p-5 shadow-xs sm:p-6" data-testid="cooperation-remaining">
+        <FhCard v-if="!receiptOnly" as="section" class="space-y-3" data-testid="cooperation-remaining">
           <h2 class="text-lg font-semibold text-ink-900">Việc còn lại hiện tại</h2>
           <ul class="list-disc space-y-1 pl-5 text-sm text-ink-700">
             <li v-for="line in obligationsLines(mine?.currentObligations ?? null)" :key="line">{{ line }}</li>
@@ -837,10 +872,10 @@ onBeforeUnmount(() => {
             <router-link to="/tech/warranty" class="text-brand-700 hover:underline">Bảo hành</router-link>
             <router-link to="/tech/wallet" class="text-brand-700 hover:underline">Ví của tôi</router-link>
           </nav>
-        </section>
+        </FhCard>
 
         <!-- Xin quay lại -->
-        <section v-if="!rereadFailed" class="space-y-3 rounded-2xl border border-ink-200/80 bg-white p-5 shadow-xs sm:p-6" data-testid="cooperation-return">
+        <FhCard v-if="!receiptOnly" as="section" class="space-y-3" data-testid="cooperation-return">
           <h2 class="text-lg font-semibold text-ink-900">Xin quay lại</h2>
           <div v-if="returnPhase === 'waiting' && returnRequest" class="space-y-1 text-sm text-ink-700" data-testid="cooperation-return-waiting">
             <p>Đã gửi yêu cầu lúc <span class="font-num">{{ vnDateTimeString(returnRequest.createdAt) }}</span>. FixHome đang xem xét.</p>
@@ -897,11 +932,11 @@ onBeforeUnmount(() => {
           <p v-else-if="returnPhase !== 'waiting'" class="text-sm text-ink-600" data-testid="cooperation-return-closed">
             Hiện chưa gửi được yêu cầu quay lại.
           </p>
-        </section>
+        </FhCard>
       </template>
 
       <!-- Biên nhận trước đây -->
-      <section v-if="pastReceipts.length" class="space-y-3 rounded-2xl border border-ink-200/80 bg-white p-5 shadow-xs sm:p-6" data-testid="cooperation-past">
+      <FhCard v-if="pastReceipts.length" as="section" class="space-y-3" data-testid="cooperation-past">
         <div class="space-y-0.5">
           <h2 class="text-lg font-semibold text-ink-900">Biên nhận trước đây</h2>
           <p class="text-xs text-ink-500">20 lần dừng gần nhất (kể cả lần hiện tại)</p>
@@ -942,7 +977,7 @@ onBeforeUnmount(() => {
             </template>
           </li>
         </ul>
-      </section>
+      </FhCard>
     </template>
   </div>
 </template>

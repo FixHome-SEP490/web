@@ -16,6 +16,8 @@ vi.mock('../src/api/technician-cooperation.api', async (importOriginal) => ({
 }));
 
 import TechnicianCooperationPage from '../src/pages/technician/TechnicianCooperationPage.vue';
+import { queryKeys } from '../src/lib/query-keys';
+import { createTestQueryClient, installQueryClient } from './support/query-client';
 
 const EP = '11111111-1111-4111-8111-111111111111';
 const EP_OLD = '66666666-6666-4666-8666-666666666666';
@@ -505,5 +507,172 @@ describe('asking to come back', () => {
     const [first, second, third] = api.requestReturn.mock.calls.map((call) => call[0].requestId);
     expect(second).not.toBe(first);
     expect(third).toBe(second);
+  });
+});
+
+describe('review follow-ups (24/12)', () => {
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    let reject!: (reason: unknown) => void;
+    const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
+    return { promise, resolve, reject };
+  }
+
+  it('confirm 200 while the read after it is still pending: the confirm receipt shows, never W3 from the cache', async () => {
+    const queryClient = createTestQueryClient({ queries: { gcTime: Infinity } });
+    installQueryClient(queryClient);
+    const pending = deferred<CooperationMine>();
+    api.getMine.mockResolvedValueOnce(active()).mockResolvedValueOnce(active()).mockReturnValueOnce(pending.promise);
+    api.preview.mockResolvedValue(preview());
+    api.confirm.mockResolvedValue({ receipt: receipt({ receiptNo: 'EXIT-2026-000777' }), replayed: false });
+    wrapper = await mountPage();
+    await toStep2(wrapper);
+    await click(wrapper, 'cooperation-confirm');
+    expect(byTest(wrapper, 'cooperation-start').exists()).toBe(false);
+    expect(byTest(wrapper, 'cooperation-pill').text()).toBe('Đã dừng hợp tác');
+    expect(byTest(wrapper, 'cooperation-receipt-no').text()).toBe('EXIT-2026-000777');
+    expect(byTest(wrapper, 'cooperation-busy').text()).toBe('Đang tải lại…');
+    // The header and the banners already read the stop from the shared cache.
+    expect(queryClient.getQueryData<CooperationMine>(queryKeys.technician.cooperation)?.state).toBe('EXITED');
+    pending.resolve(exited());
+    await flushPromises();
+    expect(byTest(wrapper, 'cooperation-receipt-no').text()).toBe('EXIT-2026-000123');
+    expect(byTest(wrapper, 'cooperation-return-form').exists()).toBe(true);
+  });
+
+  it('confirm 200 and the read after it fails: the shared cache still says stopped', async () => {
+    const queryClient = createTestQueryClient({ queries: { gcTime: Infinity } });
+    installQueryClient(queryClient);
+    api.getMine.mockResolvedValueOnce(active()).mockResolvedValueOnce(active()).mockRejectedValueOnce(serverError);
+    api.preview.mockResolvedValue(preview());
+    api.confirm.mockResolvedValue({ receipt: receipt(), replayed: false });
+    wrapper = await mountPage();
+    await toStep2(wrapper);
+    await click(wrapper, 'cooperation-confirm');
+    expect(byTest(wrapper, 'cooperation-reread-failed').exists()).toBe(true);
+    const cached = queryClient.getQueryData<CooperationMine>(queryKeys.technician.cooperation);
+    expect(cached?.state).toBe('EXITED');
+    expect(cached?.canStartExit).toBe(false);
+    expect(cached?.currentReceipt?.receiptNo).toBe('EXIT-2026-000123');
+  });
+
+  it('W6 after the preview expired: [Gửi lại] still sends the same request id; PREVIEW_STALE leads to step 1', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    vi.setSystemTime(new Date('2026-12-23T03:00:00.000Z'));
+    api.getMine.mockResolvedValue(active());
+    api.preview.mockResolvedValue(preview({ expiresAt: '2026-12-23T03:00:05.000Z' }));
+    api.confirm.mockRejectedValueOnce(new Error('Network Error'))
+      .mockRejectedValueOnce(conflict('COOPERATION_PREVIEW_STALE', 'Bản xem trước đã hết hạn. Vui lòng xem lại trước khi xác nhận.'));
+    wrapper = await mountPage();
+    await toStep2(wrapper);
+    await click(wrapper, 'cooperation-confirm');
+    expect(byTest(wrapper, 'cooperation-uncertain').exists()).toBe(true);
+    vi.advanceTimersByTime(6000);
+    await flushPromises();
+    // No pointer to a button that is not there.
+    expect(byTest(wrapper, 'cooperation-expired').exists()).toBe(false);
+    await click(wrapper, 'cooperation-resend');
+    expect(api.confirm).toHaveBeenCalledTimes(2);
+    expect(api.confirm.mock.calls[1][0].requestId).toBe(api.confirm.mock.calls[0][0].requestId);
+    expect(byTest(wrapper, 'cooperation-step1').exists()).toBe(true);
+    expect(byTest(wrapper, 'cooperation-stale').text()).toBe('Bản xem trước đã hết hạn. Vui lòng xem lại trước khi xác nhận.');
+    expect(byTest(wrapper, 'cooperation-reason-TEMPORARY_BREAK').attributes('aria-checked')).toBe('true');
+  });
+
+  it('while a preview loads the reason is locked; a late answer after [Quay lại] is dropped', async () => {
+    const first = deferred<ExitPreview>();
+    api.getMine.mockResolvedValue(active());
+    api.preview.mockReturnValueOnce(first.promise).mockResolvedValueOnce(preview({ reasonCode: 'CHANGE_JOB' }));
+    wrapper = await mountPage();
+    await click(wrapper, 'cooperation-start');
+    await click(wrapper, 'cooperation-reason-TEMPORARY_BREAK');
+    await byTest(wrapper, 'cooperation-preview').trigger('click');
+    await flushPromises();
+    expect(byTest(wrapper, 'cooperation-busy').text()).toBe('Đang kiểm tra…');
+    const chip = byTest(wrapper, 'cooperation-reason-CHANGE_JOB');
+    expect(chip.attributes('aria-disabled')).toBe('true');
+    await chip.trigger('click');
+    await byTest(wrapper, 'cooperation-reason-TEMPORARY_BREAK').trigger('keydown', { key: 'End' });
+    await flushPromises();
+    expect(byTest(wrapper, 'cooperation-reason-TEMPORARY_BREAK').attributes('aria-checked')).toBe('true');
+    // Close the flow, then the old answer lands: nothing of it shows when the flow opens again.
+    await wrapper.findAll('[data-testid="cooperation-step1"] button').find((b) => b.text() === 'Quay lại')!.trigger('click');
+    await flushPromises();
+    first.resolve(preview());
+    await flushPromises();
+    await click(wrapper, 'cooperation-start');
+    expect(byTest(wrapper, 'cooperation-preview-result').exists()).toBe(false);
+    expect(byTest(wrapper, 'cooperation-continue').exists()).toBe(false);
+    expect(wrapper.findAll('[role="radio"]').every((r) => r.attributes('aria-checked') === 'false')).toBe(true);
+  });
+
+  it('Home and End move the reason to the first and last chip', async () => {
+    api.getMine.mockResolvedValue(active());
+    wrapper = await mountPage();
+    await click(wrapper, 'cooperation-start');
+    const radios = wrapper.findAll('[role="radio"]');
+    await radios[0].trigger('keydown', { key: 'End' });
+    await flushPromises();
+    expect(radios[2].attributes('aria-checked')).toBe('true');
+    expect(document.activeElement).toBe(radios[2].element);
+    await radios[2].trigger('keydown', { key: 'Home' });
+    await flushPromises();
+    expect(radios[0].attributes('aria-checked')).toBe('true');
+    expect(document.activeElement).toBe(radios[0].element);
+  });
+
+  it('preview EXIT_DISABLED always reads again: a parallel read that still allowed stopping does not leave W3', async () => {
+    api.getMine.mockResolvedValueOnce(active()).mockResolvedValueOnce(active())
+      .mockResolvedValue(active({ exitEnabled: false, canStartExit: false }));
+    api.preview.mockRejectedValueOnce(conflict('COOPERATION_EXIT_DISABLED', 'Chức năng dừng hợp tác chưa mở.'));
+    wrapper = await mountPage();
+    await toPreview(wrapper);
+    expect(api.getMine).toHaveBeenCalledTimes(3);
+    expect(byTest(wrapper, 'cooperation-disabled').exists()).toBe(true);
+    expect(byTest(wrapper, 'cooperation-start').exists()).toBe(false);
+    expect(byTest(wrapper, 'cooperation-step1').exists()).toBe(false);
+    expect(byTest(wrapper, 'cooperation-notice').text()).toBe('Chức năng dừng hợp tác chưa mở.');
+  });
+
+  it('preview ALREADY_EXITED reads again and shows W8', async () => {
+    api.getMine.mockResolvedValueOnce(active()).mockResolvedValueOnce(active()).mockResolvedValue(exited());
+    api.preview.mockRejectedValueOnce(conflict('COOPERATION_ALREADY_EXITED', 'Bạn đã dừng hợp tác trước đó.'));
+    wrapper = await mountPage();
+    await toPreview(wrapper);
+    expect(api.getMine).toHaveBeenCalledTimes(3);
+    expect(byTest(wrapper, 'cooperation-receipt-no').text()).toBe('EXIT-2026-000123');
+    expect(byTest(wrapper, 'cooperation-notice').text()).toBe('Bạn đã dừng hợp tác trước đó.');
+  });
+
+  it('a network error on the preview keeps the reason and says so', async () => {
+    api.getMine.mockResolvedValue(active());
+    api.preview.mockRejectedValueOnce(new Error('Network Error'));
+    wrapper = await mountPage();
+    await toPreview(wrapper, 'CHANGE_JOB');
+    expect(byTest(wrapper, 'cooperation-preview-error').text()).toBe('Chưa tạo được bản xem trước. Vui lòng thử lại.');
+    expect(byTest(wrapper, 'cooperation-reason-CHANGE_JOB').attributes('aria-checked')).toBe('true');
+  });
+
+  it('the busy region says "Đang gửi…" while confirm is pending', async () => {
+    const pending = deferred<{ receipt: ExitReceipt; replayed: boolean }>();
+    api.getMine.mockResolvedValue(active());
+    api.preview.mockResolvedValue(preview());
+    api.confirm.mockReturnValueOnce(pending.promise);
+    wrapper = await mountPage();
+    await toStep2(wrapper);
+    await click(wrapper, 'cooperation-confirm');
+    const busy = byTest(wrapper, 'cooperation-busy');
+    expect(busy.attributes('aria-live')).toBe('polite');
+    expect(busy.text()).toBe('Đang gửi…');
+  });
+
+  it('a sandbox quote without a hold id or SANDBOX ledger stays neutral (no test-ledger label)', async () => {
+    api.getMine.mockResolvedValue(active());
+    api.preview.mockResolvedValue(preview());
+    wrapper = await mountPage();
+    await toPreview(wrapper);
+    const text = byTest(wrapper, 'cooperation-preview-result').text();
+    expect(text).toContain('Khoản bảo đảm 300.000 ₫');
+    expect(text).not.toContain('sổ thử nghiệm');
   });
 });
