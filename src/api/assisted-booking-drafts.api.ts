@@ -81,6 +81,8 @@ export interface AssistedDraft {
   status: AssistedDraftStatus;
   version: number;
   kind: 'booking' | 'visit_group' | null;
+  /** Devices of a visit draft (request.data.items); null when not sent. */
+  itemCount: number | null;
   date: string | null;
   slot: BookingSlot | null;
   /** The stored single-device request, to fill the form again on "Sửa"; null for a visit group or an unreadable one. */
@@ -205,6 +207,7 @@ export function normalizeAssistedDraft(raw: unknown): AssistedDraft {
   return {
     id, caseId, status, version,
     kind: oneOf(raw.kind, ['booking', 'visit_group'] as const),
+    itemCount: isRecord(raw.request) && isRecord(raw.request.data) && Array.isArray(raw.request.data.items) ? raw.request.data.items.length : null,
     date: typeof schedule.date === 'string' ? schedule.date : null,
     slot: oneOf(schedule.slot, SLOTS),
     booking: readBooking(raw.request),

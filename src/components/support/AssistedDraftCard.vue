@@ -3,7 +3,10 @@
 // ("Đề xuất đặt dịch vụ từ FixHome"). The newest draft of the case is shown; while it waits, the customer confirms it
 // with the current quote they see ("Xác nhận đặt lịch"), or declines it with an optional note, which is also how to
 // ask for a change. Buttons follow only the capabilities the server returns. A confirmed draft opens the new booking.
-import { computed, ref, useId, watch } from 'vue';
+// Mobile parity (24/12/2026): "Xem và xác nhận" opens a review read fresh (full content, "Chưa tạo đơn…"), a changed
+// price lists each line old → new, a draft notice for this case reads the card again, and a failed re-read keeps the
+// last content with the actions locked.
+import { computed, onUnmounted, ref, useId, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { CalendarCheck } from 'lucide-vue-next';
 import FhButton from '../FhButton.vue';
@@ -18,13 +21,19 @@ import {
   type MyAssistedDraft,
 } from '../../api/assisted-booking-drafts.api';
 import { useSupportCommand } from '../../composables/useSupportCommand';
+import { chatSocketService, type NotificationNewEvent } from '../../services/chat-socket.service';
 import { formatDateTimeVN } from '../../utils/formatters';
 import { userFacingError } from '../../utils/user-facing-error';
 import {
   CUSTOMER_DRAFT_STATUS_LABELS,
   DRAFT_PILL_STATUS,
   availabilityProblems,
+  changedQuoteLines,
+  customerLineName,
+  customerLineValue,
+  customerScheduleText,
   draftScheduleLabel,
+  fullAddress,
   invalidatedReasonLabel,
   quoteLineText,
   shortAddress,
@@ -45,6 +54,12 @@ const declineOpen = ref(false);
 const declineNote = ref('');
 /** A newer quote the server answered an accept with (ASSISTED_DRAFT_QUOTE_CHANGED): confirm again on it. */
 const freshQuote = ref<{ quote: AssistedQuote; version: number } | null>(null);
+/** The last re-read failed: the content shown is the earlier one and nothing can be sent from it. */
+const stale = ref(false);
+const reviewOpen = ref(false);
+const reviewLoading = ref(false);
+/** Lines whose price changed when an accept was refused for a new quote; null before any such refusal. */
+const changedLines = ref<{ name: string; from: string; to: string }[] | null>(null);
 let run = 0;
 
 async function load() {
@@ -62,15 +77,36 @@ async function load() {
     if (current !== run) return;
     draft.value = detail;
     freshQuote.value = null;
+    stale.value = false;
     state.value = 'ok';
   } catch (failure) {
     if (current !== run) return;
     // Not this customer's (403/404): the card has nothing to show.
     const status = getHttpStatus(failure);
+    if (status === 403 || status === 404) {
+      draft.value = null;
+      state.value = 'none';
+      return;
+    }
+    // As on mobile: an earlier read stays on screen, marked as not updated, with the actions locked.
+    if (draft.value && state.value === 'ok') {
+      stale.value = true;
+      return;
+    }
     draft.value = null;
-    state.value = status === 403 || status === 404 ? 'none' : 'error';
+    state.value = 'error';
   }
 }
+
+// A draft proposed, revised or withdrawn for this case arrives as a notification, not a case event.
+const DRAFT_NOTICES = new Set(['ASSISTED_BOOKING_DRAFT_PROPOSED', 'ASSISTED_BOOKING_DRAFT_REVISED', 'ASSISTED_BOOKING_DRAFT_WITHDRAWN']);
+const stopNotices = chatSocketService.subscribe({
+  onNotificationNew(event: NotificationNewEvent | { notification?: NotificationNewEvent }) {
+    const notice = ('notification' in event && event.notification ? event.notification : event) as Partial<NotificationNewEvent>;
+    if (DRAFT_NOTICES.has(String(notice.type)) && notice.referenceId === props.caseId && !command.busy.value) void load();
+  },
+});
+onUnmounted(stopNotices);
 
 watch(() => props.caseId, () => {
   command.reset();
@@ -78,6 +114,9 @@ watch(() => props.caseId, () => {
   actionNotice.value = '';
   retryKey.value = null;
   declineOpen.value = false;
+  reviewOpen.value = false;
+  changedLines.value = null;
+  stale.value = false;
   state.value = 'loading';
   void load();
 }, { immediate: true });
@@ -95,15 +134,15 @@ const acceptBlock = computed(() => {
   if (draft.value?.address?.areaPaused) return 'Khu vực của địa chỉ này đang tạm dừng nhận đơn mới.';
   return problems.value[0] ?? '';
 });
-const canAccept = computed(() => !!draft.value?.capabilities.canAccept && !acceptBlock.value && !busy.value);
-const canDecline = computed(() => !!draft.value?.capabilities.canDecline && !busy.value);
+const canAccept = computed(() => !!draft.value?.capabilities.canAccept && !acceptBlock.value && !busy.value && !stale.value);
+const canDecline = computed(() => !!draft.value?.capabilities.canDecline && !busy.value && !stale.value);
 const noteTooLong = computed(() => declineNote.value.trim().length > NOTE_MAX);
 
 function failureText(failure: unknown): string {
   const result = assistedDraftFailure(failure);
   switch (result.kind) {
     case 'quote_changed': return 'Giá vừa thay đổi. Xem giá mới bên trên rồi bấm Xác nhận đặt lịch lần nữa.';
-    case 'unavailable': return userFacingError(failure, 'Đề xuất này không còn hiệu lực. Liên hệ FixHome nếu bạn vẫn cần đặt lịch.');
+    case 'unavailable': return 'Đề xuất đã hết hạn hoặc không còn hiệu lực. Bạn có thể nhắn FixHome trong yêu cầu hỗ trợ.';
     case 'command_reused': return 'Yêu cầu này đã được gửi với nội dung khác. Tải lại rồi thử lại.';
     case 'rate_limited': return 'Bạn thao tác hơi nhanh. Đợi một chút rồi thử lại.';
     case 'forbidden': return 'Tài khoản của bạn không thực hiện được thao tác này.';
@@ -139,22 +178,49 @@ async function send<T>(key: string, fingerprint: string, action: (operationKey: 
   actionError.value = raw ? failureText(raw) : 'Chưa gửi được. Kiểm tra lại rồi thử lại.';
   retryKey.value = failure.kind === 'busy' || failure.kind === 'retryable' || failure.kind === 'rate_limited' ? key : null;
   if (failure.kind === 'quote_changed') {
+    const before = shownQuote.value;
     if (failure.quote) freshQuote.value = { quote: failure.quote, version: failure.version ?? version.value };
     else await load();
+    changedLines.value = shownQuote.value ? changedQuoteLines(before, shownQuote.value) : [];
   } else if (['unavailable', 'version_changed', 'conflict', 'not_found'].includes(failure.kind)) {
     await load();
   }
   return null;
 }
 
+/** "Xem và xác nhận": the review reads the draft fresh first, like the mobile confirmation screen. */
+async function openReview() {
+  if (!canAccept.value) return;
+  actionError.value = '';
+  changedLines.value = null;
+  reviewOpen.value = true;
+  reviewLoading.value = true;
+  await load();
+  reviewLoading.value = false;
+  if (!pending.value) reviewOpen.value = false;
+}
+
+function closeReview() {
+  if (!busy.value) reviewOpen.value = false;
+}
+
+const reviewConfirmText = computed(() => {
+  if (changedLines.value) return 'Xác nhận với giá mới';
+  return retryKey.value === `accept:${draft.value?.id}` ? 'Gửi lại' : 'Xác nhận đặt lịch';
+});
+
 async function accept() {
   const row = draft.value;
   const quote = shownQuote.value;
-  if (!row || !quote || !canAccept.value) return;
+  if (!row || !quote || !canAccept.value || reviewLoading.value) return;
   const expectedVersion = version.value;
   const receipt = await send(`accept:${row.id}`, `accept:${row.id}:${expectedVersion}:${quote.fingerprint}`,
     (operationKey) => assistedBookingDraftsApi.accept(row.id, { operationKey, expectedVersion, quoteFingerprint: quote.fingerprint }));
-  if (!receipt) return;
+  if (!receipt) {
+    if (!pending.value) reviewOpen.value = false;
+    return;
+  }
+  reviewOpen.value = false;
   if (receipt.bookingId) await router.push(`/app/bookings/${encodeURIComponent(receipt.bookingId)}`);
   else if (receipt.visitGroupId) await router.push(`/app/visits/${encodeURIComponent(receipt.visitGroupId)}`);
   else await load();
@@ -221,18 +287,20 @@ const endedText = computed(() => {
     </p>
     <p v-if="draft.contextNote" class="[overflow-wrap:anywhere]">Ghi chú: “{{ draft.contextNote }}”</p>
     <p v-if="priceChanged" role="status" class="rounded-[var(--radius-sm)] bg-warning-50 px-2 py-1 text-warning-900" data-testid="assisted-card-price-changed">
-      Giá đã thay đổi so với lúc soạn. Giá trên là giá hiện tại.
+      Giá đã thay đổi so với lúc FixHome gửi. Xem giá mới trước khi xác nhận.
     </p>
     <p v-if="pending && draft.expiresAt" class="text-xs text-ink-600">Hết hạn lúc <time class="font-num" :datetime="draft.expiresAt">{{ formatDateTimeVN(draft.expiresAt) }}</time></p>
     <p v-if="acceptBlock" class="text-sm text-danger-700" data-testid="assisted-card-blocked">{{ acceptBlock }}</p>
+    <p v-if="stale" role="alert" class="text-sm text-danger-700" data-testid="assisted-card-stale">
+      Chưa cập nhật được. Đang hiện nội dung lần đọc trước.
+      <button type="button" class="ml-1 font-semibold text-brand-700 underline" @click="load()">Thử lại</button>
+    </p>
 
     <template v-if="pending && (draft.capabilities.canAccept || draft.capabilities.canDecline)">
       <p class="text-xs text-ink-600">Muốn đổi lịch hay dịch vụ? Chọn Từ chối kèm ghi chú để FixHome soạn lại.</p>
       <div class="flex flex-col gap-2 sm:flex-row">
-        <FhButton v-if="draft.capabilities.canAccept" class="w-full sm:w-auto" :loading="busy && retryKey !== `decline:${draft.id}`" :disabled="!canAccept"
-          data-testid="assisted-card-accept" @click="accept">
-          {{ retryKey === `accept:${draft.id}` ? 'Gửi lại' : 'Xác nhận đặt lịch' }}
-        </FhButton>
+        <FhButton v-if="draft.capabilities.canAccept" class="w-full sm:w-auto" :disabled="!canAccept"
+          data-testid="assisted-card-accept" @click="openReview">Xem và xác nhận</FhButton>
         <FhButton v-if="draft.capabilities.canDecline" variant="secondary" class="w-full sm:w-auto" :disabled="!canDecline"
           data-testid="assisted-card-decline" @click="openDecline">Từ chối kèm ghi chú</FhButton>
       </div>
@@ -247,6 +315,45 @@ const endedText = computed(() => {
 
     <p v-if="actionNotice" role="status" class="text-success-700" data-testid="assisted-card-notice">{{ actionNotice }}</p>
     <p v-if="actionError" role="alert" class="text-danger-700" data-testid="assisted-card-error-text">{{ actionError }}</p>
+
+    <FhConfirmDialog
+      :open="reviewOpen"
+      :loading="busy"
+      :danger="false"
+      title="Đề xuất đặt dịch vụ từ FixHome"
+      consequence="Chưa tạo đơn, chưa thu tiền, chưa giao thợ. Bấm “Xác nhận đặt lịch” để gửi yêu cầu đặt lịch theo nội dung trên."
+      :confirm-text="reviewConfirmText"
+      cancel-text="Quay lại"
+      :confirm-disabled="!canAccept || reviewLoading"
+      @confirm="accept"
+      @cancel="closeReview"
+    >
+      <div class="space-y-2 text-sm text-ink-800" :aria-busy="reviewLoading" data-testid="assisted-review">
+        <div v-if="changedLines" role="status" class="rounded-[var(--radius-sm)] border border-warning-200 bg-warning-50 p-2.5 text-warning-900" data-testid="assisted-review-changed">
+          <p class="font-medium">Giá đã thay đổi. Chưa đặt lịch; hãy xem giá mới và xác nhận lại.</p>
+          <ul v-if="changedLines.length" class="mt-1 space-y-0.5">
+            <li v-for="line in changedLines" :key="line.name" class="font-num">{{ line.name }}: {{ line.from }} → {{ line.to }}</li>
+          </ul>
+        </div>
+        <h4 class="font-semibold text-ink-900">Nội dung đề xuất</h4>
+        <p v-if="reviewLoading" class="text-ink-600">Đang tải đề xuất…</p>
+        <template v-else>
+          <ul v-if="shownQuote" class="space-y-1" data-testid="assisted-review-lines">
+            <li v-for="line in shownQuote.lines" :key="`${line.serviceId}:${line.variantCode}`" class="flex flex-wrap justify-between gap-x-3">
+              <span>{{ customerLineName(line) }}</span><span class="font-num whitespace-nowrap">{{ customerLineValue(line) }}</span>
+            </li>
+          </ul>
+          <p v-if="draft.kind === 'visit_group'" data-testid="assisted-review-visit">Đặt nhiều thiết bị{{ draft.itemCount ? ` (${draft.itemCount} thiết bị)` : '' }}</p>
+          <p data-testid="assisted-review-schedule">Lịch: {{ customerScheduleText(draft) }}</p>
+          <p v-if="fullAddress(draft.address)" class="[overflow-wrap:anywhere]" data-testid="assisted-review-address">Địa chỉ: {{ fullAddress(draft.address) }}</p>
+          <p v-if="draft.contextNote" class="[overflow-wrap:anywhere]">Ghi chú của FixHome: {{ draft.contextNote }}</p>
+          <p v-if="draft.expiresAt" class="text-xs text-ink-600">Hết hạn lúc <time class="font-num" :datetime="draft.expiresAt">{{ formatDateTimeVN(draft.expiresAt) }}</time></p>
+        </template>
+        <p v-if="stale" role="alert" class="text-danger-700">Chưa cập nhật được. Đang hiện nội dung lần đọc trước.</p>
+        <p v-if="acceptBlock" class="text-danger-700">{{ acceptBlock }}</p>
+        <p v-if="actionError" role="alert" class="text-danger-700" data-testid="assisted-review-error">{{ actionError }}</p>
+      </div>
+    </FhConfirmDialog>
 
     <FhConfirmDialog
       :open="declineOpen"

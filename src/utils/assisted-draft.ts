@@ -1,6 +1,6 @@
 // D2: wording shared by the service manager's "Soạn lịch hộ khách" block and the customer's card.
-import type { AssistedAvailability, AssistedDraft, AssistedDraftStatus, AssistedQuoteLine } from '../api/assisted-booking-drafts.api';
-import type { BookingSlot } from './booking-session';
+import type { AssistedAvailability, AssistedDraft, AssistedDraftStatus, AssistedQuote, AssistedQuoteLine } from '../api/assisted-booking-drafts.api';
+import { SLOT_LABELS, type BookingSlot } from './booking-session';
 import { formatCurrencyVND } from './formatters';
 
 export const SLOT_NAMES: Record<BookingSlot, string> = { morning: 'Sáng', afternoon: 'Chiều', evening: 'Tối' };
@@ -74,4 +74,43 @@ export function shortAddress(address: { label: string | null; text: string | nul
   const text = address.text ?? '';
   const start = text.length > 24 ? `${text.slice(0, 24).trimEnd()}…` : text;
   return [address.label, start].filter(Boolean).join(' – ') || 'Địa chỉ đã lưu';
+}
+
+// ── The customer's review before confirming (same wording as the mobile confirmation screen) ──
+const WEEKDAYS = ['Chủ nhật', 'Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7'];
+const SESSION_NAMES: Record<BookingSlot, string> = { morning: 'Buổi sáng', afternoon: 'Buổi chiều', evening: 'Buổi tối' };
+
+/** "Thứ 6, 26/12/2026 · Buổi sáng (08:00 - 12:00)" from the stored calendar day and session. */
+export function customerScheduleText(draft: Pick<AssistedDraft, 'date' | 'slot'>): string {
+  const match = draft.date ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(draft.date) : null;
+  const day = match ? `${WEEKDAYS[new Date(Date.UTC(+match[1], +match[2] - 1, +match[3])).getUTCDay()]}, ${match[3]}/${match[2]}/${match[1]}` : 'Chưa có ngày';
+  const session = draft.slot ? `${SESSION_NAMES[draft.slot]} (${SLOT_LABELS[draft.slot]})` : 'Chưa có buổi';
+  return `${day} · ${session}`;
+}
+
+/** "Vệ sinh máy lạnh · Gói tiêu chuẩn". */
+export function customerLineName(line: AssistedQuoteLine): string {
+  return line.scope ? `${line.serviceName} · ${line.scope}` : line.serviceName;
+}
+
+/** "1 × 250.000 ₫", or "1 × báo giá sau khi kiểm tra" without a firm price. */
+export function customerLineValue(line: AssistedQuoteLine): string {
+  return `${line.quantity} × ${line.unitPriceVnd !== null ? formatCurrencyVND(line.unitPriceVnd) : 'báo giá sau khi kiểm tra'}`;
+}
+
+/** Lines whose price differs between two quotes (same service and variant); a new line reads "chưa có" before. */
+export function changedQuoteLines(before: AssistedQuote | null, after: AssistedQuote): { name: string; from: string; to: string }[] {
+  const key = (line: AssistedQuoteLine) => `${line.serviceId}|${line.variantCode ?? ''}`;
+  const old = new Map((before?.lines ?? []).map((line) => [key(line), line]));
+  return after.lines.flatMap((line) => {
+    const previous = old.get(key(line));
+    const from = previous ? customerLineValue(previous) : 'chưa có';
+    const to = customerLineValue(line);
+    return from === to ? [] : [{ name: line.serviceName, from, to }];
+  });
+}
+
+/** The whole saved address, "Nhà – 12 Lê Lợi, …", for the review (the card itself keeps the short form). */
+export function fullAddress(address: { label: string | null; text: string | null } | null): string {
+  return address ? [address.label, address.text].filter(Boolean).join(' – ') : '';
 }

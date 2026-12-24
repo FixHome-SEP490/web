@@ -25,6 +25,7 @@ import AssistedBookingDraftPanel from '../src/components/console/AssistedBooking
 import AssistedDraftCard from '../src/components/support/AssistedDraftCard.vue';
 import BookingSessionPicker from '../src/components/customer/BookingSessionPicker.vue';
 import { resolveCustomerNotificationPath, staffSupportNotificationPath, type NotificationItem } from '../src/api/notifications.api';
+import { chatSocketService, type ChatSocketHandlers } from '../src/services/chat-socket.service';
 
 const CASE = '11111111-1111-4111-8111-111111111111';
 const DRAFT = '22222222-2222-4222-8222-222222222222';
@@ -246,6 +247,13 @@ function customerGets(detail: Record<string, unknown> | null) {
     throw new Error(`unexpected GET ${url}`);
   });
 }
+/** "Xem và xác nhận" on the card, then the review's own button (teleported to the body). */
+async function openReview(wrapper: { get: (s: string) => { trigger: (e: string) => Promise<void> } }) {
+  await wrapper.get('[data-testid="assisted-card-accept"]').trigger('click');
+  await flushPromises();
+}
+const reviewButton = (text: string) => Array.from(document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find((b) => b.textContent?.trim() === text);
+const review = () => document.querySelector<HTMLElement>('[data-testid="assisted-review"]');
 const mine = (over: Record<string, unknown> = {}) => draftRow({
   capabilities: { canRevise: false, canWithdraw: false, canAccept: true, canDecline: true },
   address: { id: ADDRESS, label: 'Nhà', text: '12 Lê Lợi, Phường Bến Nghé, Quận 1', areaPaused: false },
@@ -269,8 +277,14 @@ describe('AssistedDraftCard (D2, card B)', () => {
     expect(card.text()).toContain('Soạn bởi: Nguyễn A');
     expect(card.text()).not.toContain('Phường Bến Nghé, Quận 1');
     expect(wrapper.get('[data-testid="assisted-card-decline"]').text()).toBe('Từ chối kèm ghi chú');
+    expect(wrapper.get('[data-testid="assisted-card-accept"]').text()).toBe('Xem và xác nhận');
+    // The card books nothing: it opens the review, read fresh, as on mobile.
+    const readsBefore = apiClientMock.get.mock.calls.length;
+    await openReview(wrapper);
+    expect(apiClientMock.post).not.toHaveBeenCalled();
+    expect(apiClientMock.get.mock.calls.length).toBeGreaterThan(readsBefore);
     apiClientMock.post.mockResolvedValueOnce(receipt('ASSISTED_DRAFT_ACCEPTED', { status: 'ACCEPTED', version: 2, bookingId: BOOKING }));
-    await wrapper.get('[data-testid="assisted-card-accept"]').trigger('click');
+    reviewButton('Xác nhận đặt lịch')!.click();
     await flushPromises();
     const [url, body] = apiClientMock.post.mock.calls[0];
     expect(url).toBe(`/assisted-booking-drafts/mine/${DRAFT}/accept`);
@@ -284,14 +298,19 @@ describe('AssistedDraftCard (D2, card B)', () => {
     customerGets(mine());
     const wrapper = await mountCard();
     apiClientMock.post.mockRejectedValueOnce(httpError(409, 'ASSISTED_DRAFT_QUOTE_CHANGED', { version: 1, quote: quote(FP2, 300000) }));
-    await wrapper.get('[data-testid="assisted-card-accept"]').trigger('click');
+    await openReview(wrapper);
+    reviewButton('Xác nhận đặt lịch')!.click();
     await flushPromises();
     expect(router.currentRoute.value.path).toBe('/app/messages');
     expect(wrapper.get('[data-testid="assisted-card-price-changed"]').exists()).toBe(true);
     expect(wrapper.get('[data-testid="assisted-card-lines"]').text()).toContain('300.000');
-    expect(wrapper.get('[data-testid="assisted-card-error-text"]').text()).toContain('Xác nhận đặt lịch lần nữa');
+    // The review stays open and lists each line old → new, as on mobile.
+    const changed = document.querySelector('[data-testid="assisted-review-changed"]')!.textContent!.replace(/\s+/g, ' ');
+    expect(changed).toContain('Giá đã thay đổi. Chưa đặt lịch; hãy xem giá mới và xác nhận lại.');
+    expect(changed).toMatch(/Vệ sinh máy lạnh: 1 × 250\.000\s₫ → 1 × 300\.000\s₫/);
+    expect(document.querySelector('[data-testid="assisted-review-error"]')!.textContent).toContain('Xác nhận đặt lịch lần nữa');
     apiClientMock.post.mockResolvedValueOnce(receipt('ASSISTED_DRAFT_ACCEPTED', { status: 'ACCEPTED', version: 2, bookingId: BOOKING }));
-    await wrapper.get('[data-testid="assisted-card-accept"]').trigger('click');
+    reviewButton('Xác nhận với giá mới')!.click();
     await flushPromises();
     expect(apiClientMock.post.mock.calls[1][1]).toMatchObject({ quoteFingerprint: FP2, expectedVersion: 1 });
     expect(apiClientMock.post.mock.calls[1][1].operationKey).not.toBe(apiClientMock.post.mock.calls[0][1].operationKey);
@@ -321,10 +340,15 @@ describe('AssistedDraftCard (D2, card B)', () => {
 
     customerGets(mine());
     wrapper = await mountCard();
+    await openReview(wrapper);
     apiClientMock.post.mockRejectedValueOnce(httpError(409, 'SUPPORT_ACTION_UNAVAILABLE'));
     customerGets(mine({ status: 'EXPIRED', capabilities: { canRevise: false, canWithdraw: false, canAccept: false, canDecline: false } }));
-    await wrapper.get('[data-testid="assisted-card-accept"]').trigger('click');
+    reviewButton('Xác nhận đặt lịch')!.click();
     await flushPromises();
+    expect(apiClientMock.post).toHaveBeenCalledTimes(2);
+    expect(apiClientMock.post.mock.calls[1][0]).toBe(`/assisted-booking-drafts/mine/${DRAFT}/accept`);
+    expect(wrapper.get('[data-testid="assisted-card-error-text"]').text()).toBe('Đề xuất đã hết hạn hoặc không còn hiệu lực. Bạn có thể nhắn FixHome trong yêu cầu hỗ trợ.');
+    expect(review()).toBeNull();
     expect(wrapper.get('[data-testid="assisted-card-ended"]').text()).toContain('hết hạn');
     expect(wrapper.find('[data-testid="assisted-card-accept"]').exists()).toBe(false);
     wrapper.unmount();
@@ -334,6 +358,69 @@ describe('AssistedDraftCard (D2, card B)', () => {
     expect(wrapper.get('[data-testid="assisted-card-blocked"]').text()).toContain('tạm dừng nhận đơn mới');
     expect(wrapper.get('[data-testid="assisted-card-accept"]').attributes('disabled')).toBeDefined();
     wrapper.unmount();
+  });
+
+  it('the review shows the whole proposal in the mobile wording, with the "nothing booked yet" notice', async () => {
+    customerGets(mine({ kind: 'visit_group', request: { kind: 'visit_group', data: { items: [{}, {}, {}] } } }));
+    const wrapper = await mountCard();
+    await openReview(wrapper);
+    const dialog = document.querySelector('[role="dialog"]')!.textContent!.replace(/\s+/g, ' ');
+    expect(dialog).toContain('Chưa tạo đơn, chưa thu tiền, chưa giao thợ. Bấm “Xác nhận đặt lịch” để gửi yêu cầu đặt lịch theo nội dung trên.');
+    expect(dialog).toContain('Nội dung đề xuất');
+    expect(document.querySelector('[data-testid="assisted-review-lines"]')!.textContent!.replace(/\s+/g, ' ')).toMatch(/Vệ sinh máy lạnh · Gói tiêu chuẩn\s*1 × 250\.000\s₫/);
+    expect(document.querySelector('[data-testid="assisted-review-visit"]')!.textContent).toBe('Đặt nhiều thiết bị (3 thiết bị)');
+    // 26/12/2099 is a Saturday.
+    expect(document.querySelector('[data-testid="assisted-review-schedule"]')!.textContent).toBe('Lịch: Thứ 7, 26/12/2099 · Buổi sáng (08:00 - 12:00)');
+    expect(document.querySelector('[data-testid="assisted-review-address"]')!.textContent).toBe('Địa chỉ: Nhà – 12 Lê Lợi, Phường Bến Nghé, Quận 1');
+    expect(dialog).toContain('Ghi chú của FixHome: Đã hẹn qua điện thoại');
+    reviewButton('Quay lại')!.click();
+    await flushPromises();
+    expect(review()).toBeNull();
+    expect(apiClientMock.post).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  it('a draft notice for this case reads the card again; other notices and cases do not', async () => {
+    let handlers: ChatSocketHandlers = {};
+    const subscribe = vi.spyOn(chatSocketService, 'subscribe').mockImplementation((next) => { handlers = next; return () => undefined; });
+    customerGets(mine());
+    const wrapper = await mountCard();
+    const reads = () => apiClientMock.get.mock.calls.filter(([url]) => url === '/assisted-booking-drafts/mine').length;
+    expect(reads()).toBe(1);
+    const notice = (type: string, referenceId: string) => ({ id: 'n', title: '', message: '', type, referenceId, referenceType: null, isRead: false, createdAt: '' });
+    handlers.onNotificationNew!(notice('ASSISTED_BOOKING_DRAFT_SUBMITTED', CASE));
+    handlers.onNotificationNew!(notice('ASSISTED_BOOKING_DRAFT_REVISED', 'another-case'));
+    await flushPromises();
+    expect(reads()).toBe(1);
+    customerGets(mine({ status: 'WITHDRAWN', capabilities: { canRevise: false, canWithdraw: false, canAccept: false, canDecline: false } }));
+    handlers.onNotificationNew!(notice('ASSISTED_BOOKING_DRAFT_WITHDRAWN', CASE));
+    await flushPromises();
+    expect(reads()).toBe(2);
+    expect(wrapper.get('[data-testid="assisted-card-ended"]').text()).toContain('FixHome đã rút đề xuất này');
+    wrapper.unmount();
+    subscribe.mockRestore();
+  });
+
+  it('a failed re-read keeps the last content, says so and locks both actions', async () => {
+    let handlers: ChatSocketHandlers = {};
+    const subscribe = vi.spyOn(chatSocketService, 'subscribe').mockImplementation((next) => { handlers = next; return () => undefined; });
+    customerGets(mine());
+    const wrapper = await mountCard();
+    apiClientMock.get.mockRejectedValue(httpError(500));
+    handlers.onNotificationNew!({ id: 'n', title: '', message: '', type: 'ASSISTED_BOOKING_DRAFT_REVISED', referenceId: CASE, referenceType: null, isRead: false, createdAt: '' });
+    await flushPromises();
+    expect(wrapper.find('[data-testid="assisted-card"]').exists()).toBe(true);
+    expect(wrapper.get('[data-testid="assisted-card-lines"]').text()).toContain('Vệ sinh máy lạnh');
+    expect(wrapper.get('[data-testid="assisted-card-stale"]').text()).toContain('Chưa cập nhật được. Đang hiện nội dung lần đọc trước.');
+    expect(wrapper.get('[data-testid="assisted-card-accept"]').attributes('disabled')).toBeDefined();
+    expect(wrapper.get('[data-testid="assisted-card-decline"]').attributes('disabled')).toBeDefined();
+    customerGets(mine());
+    await wrapper.get('[data-testid="assisted-card-stale"] button').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[data-testid="assisted-card-stale"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="assisted-card-accept"]').attributes('disabled')).toBeUndefined();
+    wrapper.unmount();
+    subscribe.mockRestore();
   });
 
   it('shows nothing when the case has no draft', async () => {
