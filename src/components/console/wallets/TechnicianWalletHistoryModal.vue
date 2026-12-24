@@ -9,9 +9,9 @@ import {
 } from 'lucide-vue-next';
 import { FhSkeleton } from '../../../components';
 import ConsolePagination from '../ConsolePagination.vue';
+import ConsoleLoadError from '../ConsoleLoadError.vue';
 import type { WalletSummary, WalletTransaction } from '../../../api/wallet.api';
 import { formatCurrencyVND, formatDateTimeVN, formatWalletTxType } from '../../../utils/formatters';
-import { CONSOLE_LOAD_ERROR } from '../console-ui';
 
 interface Props {
   open: boolean;
@@ -235,9 +235,8 @@ function txDetails(tx: WalletTransaction) {
             </div>
 
             <!-- Error -->
-            <p v-else-if="error" class="py-12 text-center text-sm text-danger-700">
-              {{ CONSOLE_LOAD_ERROR }}
-            </p>
+            <!-- L08: a failed read (first page included) can be read again from here (coordinator 24/12). -->
+            <ConsoleLoadError v-else-if="error" class="my-4" @retry="emit('update:page', page)" />
 
             <!-- Empty -->
             <div v-else-if="transactions.length === 0 && filterLabel" class="py-12 text-center text-sm text-ink-500">
