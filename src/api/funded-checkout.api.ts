@@ -108,15 +108,18 @@ function responseClock(date: unknown, receivedAtMs: number): { serverTimeAtRespo
     ? { serverTimeAtResponse: new Date(Date.parse(date)).toISOString(), receivedAtMs } : {};
 }
 const previewFields = ['scopeId', 'claimId', 'previewOnly', 'paymentAvailable', 'reason', 'originalGrossVnd',
-  'eligibleBaseVnd', 'fixHomeDiscountSubsidyVnd', 'customerDueVnd', 'reasonCodes'];
+  'eligibleBaseVnd', 'fixHomeDiscountSubsidyVnd', 'customerDueVnd', 'guaranteeAppliedVnd', 'amountDueVnd', 'reasonCodes'];
+const optionalPreviewFields = ['reason', 'guaranteeAppliedVnd', 'amountDueVnd'];
 function checkoutPreview(value: unknown): value is VoucherCheckoutPreview {
   return obj(value) && Object.keys(value).every((field) => previewFields.includes(field))
-    && previewFields.every((field) => field === 'reason' || Object.hasOwn(value, field))
+    && previewFields.every((field) => optionalPreviewFields.includes(field) || Object.hasOwn(value, field))
     && typeof value.scopeId === 'string' && typeof value.claimId === 'string'
     && value.previewOnly === true && typeof value.paymentAvailable === 'boolean'
     && (value.reason === undefined || value.reason === null || typeof value.reason === 'string')
     && vnd(value.originalGrossVnd) && vnd(value.eligibleBaseVnd)
     && vnd(value.fixHomeDiscountSubsidyVnd) && vnd(value.customerDueVnd)
+    && (value.guaranteeAppliedVnd === undefined || vnd(value.guaranteeAppliedVnd))
+    && (value.amountDueVnd === undefined || vnd(value.amountDueVnd))
     && Array.isArray(value.reasonCodes) && value.reasonCodes.every((code) => typeof code === 'string');
 }
 function cashSettlement(value: unknown): Record<string, unknown> {
@@ -167,6 +170,8 @@ export const fundedCheckoutApi = {
         ...(quote.reason !== undefined ? { reason: quote.reason } : {}),
         originalGrossVnd: quote.originalGrossVnd, eligibleBaseVnd: quote.eligibleBaseVnd,
         fixHomeDiscountSubsidyVnd: quote.fixHomeDiscountSubsidyVnd, customerDueVnd: quote.customerDueVnd,
+        ...(quote.guaranteeAppliedVnd !== undefined ? { guaranteeAppliedVnd: quote.guaranteeAppliedVnd } : {}),
+        ...(quote.amountDueVnd !== undefined ? { amountDueVnd: quote.amountDueVnd } : {}),
         reasonCodes: [...quote.reasonCodes],
       },
     };

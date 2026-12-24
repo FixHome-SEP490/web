@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
+import { Flag } from 'lucide-vue-next';
 import FhButton from '../FhButton.vue';
 import FhMoney from '../FhMoney.vue';
 import FhCostBreakdown from '../FhCostBreakdown.vue';
@@ -75,11 +76,13 @@ const costTotal = (cost: AdditionalCostRecord) => {
       <QuoteDisputeNotice v-if="details.order.quotation?.dispute" :dispute="details.order.quotation.dispute" />
       <QuoteReportDialog v-if="details.order.quotation?.id" :open="reportOpen" :quotation-id="details.order.quotation.id" :items="details.order.quotation.items" @close="reportOpen = false" @reported="onReported" />
       <div v-if="quoteReady" class="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:justify-end">
-        <FhButton v-if="canReportQuotation(details.order.quotation)" variant="ghost" size="md" :disabled="disabled" data-testid="visit-quote-report" @click="reportOpen = true">Báo giá không hợp lý</FhButton>
+        <FhButton v-if="canReportQuotation(details.order.quotation)" variant="secondary" size="md" :disabled="disabled" data-testid="visit-quote-report" @click="reportOpen = true"><Flag :size="16" class="shrink-0" aria-hidden="true" /> Báo giá không hợp lý</FhButton>
         <FhButton variant="secondary" size="md" :disabled="disabled" data-testid="visit-quote-reject" @click="emit('quote', 'REJECT')">Từ chối báo giá</FhButton>
         <FhButton size="md" :disabled="disabled" data-testid="visit-quote-approve" @click="emit('quote', 'APPROVE')">Duyệt báo giá</FhButton>
       </div>
     </section>
+    <!-- The manager asked for a new quote: the old lines are gone, the answer and the case stay readable. -->
+    <QuoteDisputeNotice v-else-if="details.order.quotation?.dispute" :dispute="details.order.quotation.dispute" />
 
     <section v-if="details.costs.length || details.costsError" class="space-y-3" data-testid="visit-inline-additional">
       <h3 class="text-base font-semibold text-ink-900">Chi phí phát sinh</h3>

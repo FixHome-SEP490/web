@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import { reactive } from 'vue';
+import { toast } from 'vue-sonner';
 
 enableAutoUnmount(afterEach);
 vi.mock('../src/stores/auth', () => ({ useAuthStore: () => ({ user: { id: 'synthetic-customer' } }) }));
@@ -396,6 +397,7 @@ describe.each(['solo', 'visit'] as const)('%s quotation approval', kind => {
 
   // PO 24/12/2026: a quotation can be reported; while a manager looks at it nobody approves or refuses it.
   it('reports an unreasonable quote and blocks the decision until the conclusion', async () => {
+    const said = vi.spyOn(toast, 'success');
     const quotation = states[targetId].quotation as Record<string, unknown>;
     quotation.dispute = null;
     (quotation.items as Record<string, unknown>[])[0].id = 'line-1';
@@ -423,6 +425,12 @@ describe.each(['solo', 'visit'] as const)('%s quotation approval', kind => {
     expect(notice).toContain('#ABCD1234');
     expect(w.find('[data-testid="quotation-approve"], [data-testid="visit-quote-approve"]').exists()).toBe(false);
     expect(w.text()).not.toContain('Từ chối báo giá');
+    if (kind === 'solo') {
+      // The dialog and its button are gone: the code is in the toast, the notice has focus and the card stays on top.
+      expect(said).toHaveBeenCalledWith('Đã gửi yêu cầu xem xét báo giá. Mã yêu cầu: #ABCD1234');
+      expect(document.activeElement?.querySelector('[data-testid="quote-dispute"]')).not.toBeNull();
+      expect(w.get('[data-testid="order-costs"]').classes()).toContain('order-1');
+    }
   });
 
   it('shows the conclusion, then the customer decides again with an optional reason', async () => {
@@ -438,6 +446,38 @@ describe.each(['solo', 'visit'] as const)('%s quotation approval', kind => {
     dialogButton('Từ chối báo giá')!.click();
     await flushPromises();
     expect(http.post.mock.calls[0]).toEqual([`/quotations/q-${targetId}/decision`, { action: 'REJECT', reason: 'Tôi đổi ý' }]);
+  });
+
+  it('after "gửi báo giá mới": the void quote is not called approved and the conclusion stays readable', async () => {
+    const quotation = states[targetId].quotation as Record<string, unknown>;
+    quotation.status = 'superseded';
+    quotation.dispute = { supportCaseId: 's1', caseCode: '#A', status: 'REVISION_REQUESTED', conclusionText: 'Tách rõ tiền công', decidedAt: null };
+    const answer = http.get.getMockImplementation()!;
+    http.get.mockImplementation(async (url: string) => (url.endsWith('/invoice') ? envelope(null) : answer(url)));
+    const w = await open();
+    const notice = w.get('[data-testid="quote-dispute"]').text();
+    expect(notice).toContain('yêu cầu gửi báo giá mới');
+    expect(notice).toContain('Tách rõ tiền công');
+    expect(w.find(approveSelector + ', [data-testid="quotation-approve"]').exists()).toBe(false);
+    if (kind === 'solo') {
+      const costs = w.get('[data-testid="order-costs"]').text();
+      expect(costs).toContain('Đang chờ báo giá mới');
+      expect(costs).not.toContain('Tạm tính theo báo giá đã duyệt');
+      expect(costs).not.toContain('Chưa xác định');
+      expect(w.find('[data-testid="order-awaiting-new-quote"]').exists()).toBe(true);
+    }
+  });
+
+  it('refusing one device of a visit speaks of the guarantee of the whole visit', async () => {
+    const guarantee = { id: 'g1', status: 'HELD', amountVnd: 50000, appliedVnd: 0, releasedVnd: 0, retainedVnd: 0, supportCaseId: null };
+    Object.assign(states[targetId], { guarantee });
+    visits.get.mockResolvedValue({ ...await visits.get(), guarantee });
+    const w = await open();
+    await w.findAll('button').find(b => b.text() === 'Từ chối báo giá')!.trigger('click');
+    await flushPromises();
+    const text = document.body.querySelector('[role="dialog"]')!.textContent!.replace(/\s/g, ' ');
+    expect(text).toContain('Khoản đảm bảo 50.000 ₫ là của cả lượt');
+    expect(text).not.toContain('được chuyển Quản lý dịch vụ xem xét');
   });
 
   it('an older backend shows neither the report button nor the reason box', async () => {

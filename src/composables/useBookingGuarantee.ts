@@ -19,6 +19,8 @@ export function useBookingGuarantee(options: {
   const chosen = ref(false);
   const checking = ref(false);
   const notice = ref('');
+  /** Tell the customer that an invited technician may call or message: only when the server says it is on. */
+  const contactNotice = ref(false);
   const topUpBusy = ref(false);
   const topUpError = ref('');
   /** VNPay page to open by hand when the browser blocked the new tab. */
@@ -40,12 +42,15 @@ export function useBookingGuarantee(options: {
       const next = await bookingGuaranteeApi.policy();
       if (current !== read) return false;
       const previous = policy.value;
-      if (chosen.value && previous && (previous.policyVersion !== next.policyVersion || previous.amountVnd !== next.amountVnd)) {
+      if (chosen.value && !next.offered) {
+        notice.value = 'Khoản đảm bảo hiện không áp dụng. Bạn vẫn đặt lịch bình thường, tiền đã nạp vẫn ở trong ví.';
+      } else if (chosen.value && previous && (previous.policyVersion !== next.policyVersion || previous.amountVnd !== next.amountVnd)) {
         chosen.value = false;
         notice.value = 'Khoản đảm bảo vừa thay đổi. Vui lòng xem và chọn lại.';
       }
       if (!next.offered) chosen.value = false;
       policy.value = next;
+      contactNotice.value = next.invitedContact === true;
       if (next.shortfallVnd <= 0) waitingTopUp.value = false;
       return true;
     } catch {
@@ -135,6 +140,7 @@ export function useBookingGuarantee(options: {
     chosen.value = false;
     checking.value = false;
     notice.value = '';
+    contactNotice.value = false;
     topUpError.value = '';
     topUpUrl.value = '';
     waitingTopUp.value = false;
@@ -150,7 +156,7 @@ export function useBookingGuarantee(options: {
     document.removeEventListener('visibilitychange', onReturn);
   });
 
-  return { policy, chosen, checking, notice, topUpBusy, topUpError, topUpUrl, topUpAmount, waitingTopUp, shown, short, blocksSubmit, load, choose, recheck, topUp, payload, handleError, reset };
+  return { policy, chosen, checking, notice, contactNotice, topUpBusy, topUpError, topUpUrl, topUpAmount, waitingTopUp, shown, short, blocksSubmit, load, choose, recheck, topUp, payload, handleError, reset };
 }
 
 export type BookingGuaranteeState = ReturnType<typeof useBookingGuarantee>;

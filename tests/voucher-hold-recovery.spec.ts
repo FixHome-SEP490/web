@@ -86,6 +86,10 @@ describe('GET /vouchers/checkout/:scopeId/hold contract', () => {
     expect(apiClient.get).toHaveBeenCalledWith(holdPath);
     expect(found?.reservation).toMatchObject({ ...reservation(), serverTimeAtResponse: '2030-01-01T00:05:00.000Z' });
     expect(found?.preview).toEqual(preview);
+    // A newer backend also says what the booking guarantee took off.
+    const withGuarantee = { ...preview, guaranteeAppliedVnd: 50000, amountDueVnd: 0 };
+    vi.mocked(apiClient.get).mockResolvedValue(ok({ reservation: reservation(), preview: withGuarantee }) as never);
+    expect((await fundedCheckoutApi.getHold(scopeId))?.preview).toEqual(withGuarantee);
   });
 
   it('returns null only when the server says there is no hold', async () => {

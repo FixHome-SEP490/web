@@ -676,6 +676,16 @@ function handleGuaranteeError(error: unknown): boolean {
   return true;
 }
 
+/**
+ * No answer about a booking sent directly: it may exist. While the guarantee is offered a gateway error counts too,
+ * because a second try after changing the choice would open, or add, a booking with the other choice.
+ */
+function isOutcomeUnknown(error: unknown): boolean {
+  const response = (error as { response?: { status?: number } } | undefined)?.response;
+  if (!response) return true;
+  return guarantee.shown.value && (response.status === 408 || Number(response.status) >= 500);
+}
+
 function serviceArtworkUrlById(serviceId: string | null | undefined, fallbackName?: string | null): string {
   const service = findServiceById(serviceId ?? null);
   if (service) {
@@ -1825,7 +1835,12 @@ async function retrySavedDraftSubmit() {
       draftNotice.value = 'Chưa nhận được kết quả đặt lịch hợp lệ. Bạn có thể kiểm tra lại bằng cùng yêu cầu.';
     }
   } catch (error: unknown) {
-    if (isPhoneNotVerified(error)) { submitOutcomeUnknown.value = false; return; } // the global notice already tells them
+    if (isPhoneNotVerified(error)) { // the global notice already tells them
+      // Refused, nothing booked: the next submit sends what the form shows then, not this request again.
+      pendingDraftSubmit.value = null;
+      submitOutcomeUnknown.value = false;
+      return;
+    }
     if (handleInspectionFeeError(error) || handleGuaranteeError(error)) {
       // The saved request carried the old consent: the next submit builds a new one.
       pendingDraftSubmit.value = null;
@@ -1843,6 +1858,7 @@ async function retrySavedDraftSubmit() {
     if (quotaCheck.isLimit) {
       pendingVisitLimitReached.value = true;
       pendingLimitMessage.value = quotaCheck.message;
+      pendingDraftSubmit.value = null;
       submitOutcomeUnknown.value = false;
       draftNotice.value = '';
       void saveDraftQuietly();
@@ -2463,7 +2479,7 @@ async function submitVisit(current: VisitDeviceInput[]) {
       document.getElementById('pending-limit-banner')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
     }
-    if (!(error as { response?: unknown })?.response) {
+    if (isOutcomeUnknown(error)) {
       submitOutcomeUnknown.value = true;
       toast.warning('Chưa xác nhận được kết quả gửi yêu cầu. Vui lòng kiểm tra Đơn của tôi trước khi gửi lại.');
       return;
@@ -2657,15 +2673,15 @@ async function createAndFindTech() {
 
     // No HTTP answer: the request may still have reached the server. Freeze
     // the button instead of blindly POSTing a possible duplicate.
-    if (!errObj?.response) {
+    if (isOutcomeUnknown(error)) {
       submitOutcomeUnknown.value = true;
       toast.warning('Chưa xác nhận được kết quả gửi yêu cầu. Vui lòng kiểm tra Đơn của tôi trước khi gửi lại.');
       return;
     }
 
     const backendMessage =
-      errObj.response.data?.error?.message ||
-      errObj.response.data?.message;
+      errObj?.response?.data?.error?.message ||
+      errObj?.response?.data?.message;
 
     let friendlyMessage = userFacingError(error, 'Không thể tạo yêu cầu đặt thợ. Vui lòng thử lại.');
     if (typeof backendMessage === 'string') {
@@ -4024,7 +4040,7 @@ async function createAndFindTech() {
           </template>
         </section>
 
-        <p class="text-xs leading-relaxed text-ink-600" data-testid="booking-contact-note">Kỹ thuật viên được mời có thể gọi hoặc nhắn tin để xác nhận lịch với bạn.</p>
+        <p v-if="guarantee.contactNotice.value" class="text-xs leading-relaxed text-ink-600" data-testid="booking-contact-note">Kỹ thuật viên được mời có thể gọi hoặc nhắn tin để xác nhận lịch với bạn.</p>
 
         <BookingGuaranteeChoice :state="guarantee" :disabled="loading || submitOutcomeUnknown" />
 

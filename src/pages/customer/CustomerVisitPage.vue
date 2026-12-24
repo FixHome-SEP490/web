@@ -51,7 +51,7 @@ import { useCancelPreview } from '../../composables/useCancelPreview';
 import { cancelPreviewApi } from '../../api/cancel-preview.api';
 import GuaranteeStatusCard from '../../components/customer/GuaranteeStatusCard.vue';
 import GuaranteeInvoiceLines from '../../components/customer/GuaranteeInvoiceLines.vue';
-import { invoiceGuaranteeLines } from '../../utils/guarantee';
+import { invoiceGuaranteeLines, voucherPreviewDue } from '../../utils/guarantee';
 import { rejectGuaranteeText } from '../../utils/quotation-decision';
 import CancelPreviewSummary from '../../components/common/CancelPreviewSummary.vue';
 import { VISIT_DEVICE_LIMIT, visitGroupsApi, type Visit, type VisitCheckout, type VisitDeviceState } from '../../api/visit-groups.api';
@@ -96,7 +96,7 @@ const hasCompletedInitialRead = ref(false);
 const child = useVisitOrderDetails(() => visitId.value, load, isStoppedOrder);
 const { details: orderDetails, fresh: childDetailsFresh, deciding: childDeciding, feedback: childFeedback, rejectPrompt: childRejectPrompt } = child;
 const childRejectConsequence = computed(() => 'Thiết bị này sẽ không được sửa.'
-  + rejectGuaranteeText(visit.value?.guarantee, childRejectPrompt.value ? orderDetails.value[childRejectPrompt.value.orderId]?.order.quotation : null)
+  + rejectGuaranteeText(visit.value?.guarantee, childRejectPrompt.value ? orderDetails.value[childRejectPrompt.value.orderId]?.order.quotation : null, true)
   + (childRejectPrompt.value?.amountVnd
     ? ` Phí kiểm tra tối đa ${formatCurrencyVND(childRejectPrompt.value.amountVnd)} cho cả lượt, chỉ áp dụng khi không thiết bị nào được sửa và không có thiết bị bị gián đoạn, thanh toán qua hóa đơn FixHome.`
     : ''));
@@ -729,7 +729,9 @@ const activeFundedVoucher = computed(() => savedFundedVoucher.value ?? (!savedVo
   ? fundedVoucher.value : null));
 const walletBalance = ref<number | null>(null);
 const walletError = ref(false);
-const voucherDue = computed(() => activeFundedVoucher.value?.preview.customerDueVnd ?? invoiceGuaranteeLines(checkout.value)?.due ?? checkout.value?.total ?? 0);
+/** What is left to pay with the held voucher; null without one. */
+const heldVoucherDue = computed(() => (activeFundedVoucher.value ? voucherPreviewDue(activeFundedVoucher.value.preview) : null));
+const voucherDue = computed(() => heldVoucherDue.value ?? invoiceGuaranteeLines(checkout.value)?.due ?? checkout.value?.total ?? 0);
 const walletCovers = computed(() => walletBalance.value !== null && checkout.value !== null && walletBalance.value >= voucherDue.value);
 const vnpayAllowed = computed(() => voucherDue.value >= 5000);
 const payMethods = computed<PayMethod[]>(() => (['wallet', 'vnpay', 'cash'] as PayMethod[]).filter((method) =>
@@ -810,7 +812,7 @@ async function refreshCashIntent(groupId: string) {
 
 async function createCashIntent() {
   if (voucherCollectionBlocked.value) return;
-  if (voucherReconciliationRequired.value || checkoutError.value || loadError.value || activeFundedVoucher.value?.preview.customerDueVnd === 0) return;
+  if (voucherReconciliationRequired.value || checkoutError.value || loadError.value || heldVoucherDue.value === 0) return;
   const groupId = visitId.value;
   if (financialFollowupRequired.value || !cashFirstEnabled.value || !checkout.value?.ready || checkout.value.paid || checkout.value.pendingCash
     || busy.value || checkoutLoading.value || cashIntent.value?.status === 'pending' || cashIntent.value?.status === 'received') return;
@@ -890,7 +892,7 @@ async function confirmZeroCheckout() {
   if (voucherCollectionBlocked.value) return;
   if (voucherReconciliationRequired.value || busy.value || checkoutLoading.value || checkoutError.value || loadError.value || financialFollowupRequired.value
     || !checkout.value?.ready || checkout.value.paid || checkout.value.pendingCash
-    || activeFundedVoucher.value?.preview.customerDueVnd !== 0) return;
+    || heldVoucherDue.value !== 0) return;
   const held = reservationForAction();
   if (!held) return;
   busy.value = true;
@@ -911,7 +913,7 @@ async function confirmZeroCheckout() {
 
 async function payWithWallet() {
   if (voucherCollectionBlocked.value) return;
-  if (voucherReconciliationRequired.value || checkoutError.value || loadError.value || activeFundedVoucher.value?.preview.customerDueVnd === 0) return;
+  if (voucherReconciliationRequired.value || checkoutError.value || loadError.value || heldVoucherDue.value === 0) return;
   if (checkoutLoading.value || busy.value || checkoutState.value === 'waiting' || checkoutState.value === 'paid' || checkoutState.value === 'pending_cash' || checkoutState.value === 'zero_due' || !walletCovers.value) return;
   busy.value = true;
   const groupId = visitId.value;
@@ -936,7 +938,7 @@ async function payWithWallet() {
 }
 async function payWithVnpay() {
   if (voucherCollectionBlocked.value) return;
-  if (voucherReconciliationRequired.value || checkoutError.value || loadError.value || activeFundedVoucher.value?.preview.customerDueVnd === 0) return;
+  if (voucherReconciliationRequired.value || checkoutError.value || loadError.value || heldVoucherDue.value === 0) return;
   if (checkoutLoading.value || busy.value || !vnpayAllowed.value || checkoutState.value === 'waiting' || checkoutState.value === 'paid' || checkoutState.value === 'pending_cash' || checkoutState.value === 'zero_due') return;
   busy.value = true;
   const groupId = visitId.value;
@@ -958,7 +960,7 @@ async function payWithVnpay() {
 const cashDisputeReason = ref('');
 async function answerCash(agreed: boolean) {
   if (voucherCollectionBlocked.value) return;
-  if (voucherReconciliationRequired.value || checkoutError.value || loadError.value || activeFundedVoucher.value?.preview.customerDueVnd === 0) return;
+  if (voucherReconciliationRequired.value || checkoutError.value || loadError.value || heldVoucherDue.value === 0) return;
   if (checkoutLoading.value || busy.value || checkoutState.value !== 'pending_cash') return;
   busy.value = true;
   const groupId = visitId.value;
@@ -1600,7 +1602,8 @@ async function answerCash(agreed: boolean) {
               <span v-else-if="checkoutState === 'waiting'" data-testid="visit-checkout-state" class="font-semibold text-ink-600">Chờ kết quả các thiết bị</span>
               <div v-else class="sm:text-right">
                 <span data-testid="visit-checkout-state" class="block text-xs font-medium text-ink-600">{{ voucherAttemptPending ? 'Chờ xác minh voucher' : checkoutState === 'wallet_short' ? 'Ví chưa đủ' : checkoutState === 'vnpay' ? 'Chọn VNPay' : 'Sẵn sàng thanh toán' }}</span>
-                <span v-if="activeFundedVoucher" class="block text-xs text-brand-700">Khách dự kiến trả theo máy chủ: <FhMoney :amount="activeFundedVoucher.preview.customerDueVnd" /></span>
+                <span v-if="heldVoucherDue !== null" class="block text-xs text-brand-700">Khách dự kiến trả theo máy chủ: <FhMoney :amount="heldVoucherDue" /></span>
+                <span v-if="activeFundedVoucher?.preview.guaranteeAppliedVnd" class="block text-xs text-ink-600" data-testid="visit-voucher-guarantee">Đã trừ khoản đảm bảo <FhMoney :amount="activeFundedVoucher.preview.guaranteeAppliedVnd" /></span>
               </div>
             </div>
             <p v-if="checkout.waiting > 0" class="text-ink-600">Còn {{ checkout.waiting }} thiết bị đang xử lý. Bạn thanh toán một lần khi mọi thiết bị đã có kết quả, chỉ cho các máy sửa được.</p>
@@ -1659,7 +1662,7 @@ async function answerCash(agreed: boolean) {
                   @released="clearFundedVoucher"
                   @expired="clearFundedVoucher"
                 />
-                <FhButton v-if="activeFundedVoucher?.preview.customerDueVnd === 0" class="w-full" size="lg" :disabled="voucherCollectionBlocked || busy || checkoutLoading" :loading="busy" data-testid="visit-confirm-zero" @click="confirmZeroCheckout">Xác nhận tất toán 0 ₫</FhButton>
+                <FhButton v-if="heldVoucherDue === 0" class="w-full" size="lg" :disabled="voucherCollectionBlocked || busy || checkoutLoading" :loading="busy" data-testid="visit-confirm-zero" @click="confirmZeroCheckout">Xác nhận tất toán 0 ₫</FhButton>
                 <template v-else>
                 <div class="divide-y divide-ink-100 overflow-hidden rounded-xl border border-ink-200/90" role="radiogroup" aria-label="Cách thanh toán" data-testid="visit-pay-methods">
                   <button
@@ -1708,7 +1711,7 @@ async function answerCash(agreed: boolean) {
                   <FhButton v-else-if="!cashInstructionsOpen" variant="secondary" class="w-full" size="lg" :disabled="voucherCollectionBlocked || busy || checkoutLoading" data-testid="visit-cash-intent" @click="openCashInstructions">Tiếp tục với tiền mặt</FhButton>
                   <section v-else class="space-y-2 rounded-xl border border-ink-200 bg-ink-50 p-4" role="status" aria-live="polite" aria-labelledby="visit-cash-instructions-title" tabindex="-1" data-testid="visit-cash-instructions">
                     <h3 id="visit-cash-instructions-title" class="font-semibold text-ink-900">Hướng dẫn trả tiền mặt</h3>
-                    <p v-if="activeFundedVoucher">Số tiền khách dự kiến trả theo máy chủ: <strong class="font-num"><FhMoney :amount="activeFundedVoucher.preview.customerDueVnd" /></strong></p>
+                    <p v-if="heldVoucherDue !== null">Số tiền khách dự kiến trả theo máy chủ: <strong class="font-num"><FhMoney :amount="heldVoucherDue" /></strong></p>
                     <p v-else>Số tiền của cả lượt: <strong class="font-num"><FhMoney :amount="voucherDue" /></strong></p>
                     <p>Nút này chỉ mở hướng dẫn. Chưa ghi nhận đã thanh toán và chưa gửi xác nhận tiền mặt lên hệ thống.</p>
                     <p>Đưa số tiền trên trực tiếp cho kỹ thuật viên. Kỹ thuật viên khai báo số tiền đã nhận; sau đó bạn xác nhận đúng số tiền hoặc báo chưa đúng.</p>

@@ -12,6 +12,8 @@ export interface GuaranteePolicy {
   availableBalanceVnd: number;
   shortfallVnd: number;
   minTopUpVnd: number;
+  /** An invited technician may contact the customer before accepting; sent even when the guarantee is not offered. */
+  invitedContact: boolean;
 }
 
 export type GuaranteeStatus = 'HELD' | 'REVIEW_PENDING' | 'APPLIED' | 'RELEASED' | 'RETAINED' | 'UNKNOWN';
@@ -80,8 +82,9 @@ export function readGuaranteePolicy(value: unknown): GuaranteePolicy | null {
   const amountVnd = wholeVnd(value.amountVnd);
   const policyVersion = text(value.policyVersion);
   const availableBalanceVnd = wholeVnd(value.availableBalanceVnd);
+  const invitedContact = value.invitedContact === true;
   if (!value.offered) {
-    return { offered: false, amountVnd: amountVnd ?? 0, policyVersion: policyVersion ?? '', availableBalanceVnd: availableBalanceVnd ?? 0, shortfallVnd: 0, minTopUpVnd: 0 };
+    return { offered: false, amountVnd: amountVnd ?? 0, policyVersion: policyVersion ?? '', availableBalanceVnd: availableBalanceVnd ?? 0, shortfallVnd: 0, minTopUpVnd: 0, invitedContact };
   }
   if (!amountVnd || !policyVersion || availableBalanceVnd === null) return null;
   return {
@@ -91,6 +94,7 @@ export function readGuaranteePolicy(value: unknown): GuaranteePolicy | null {
     availableBalanceVnd,
     shortfallVnd: wholeVnd(value.shortfallVnd) ?? Math.max(0, amountVnd - availableBalanceVnd),
     minTopUpVnd: wholeVnd(value.minTopUpVnd) ?? 0,
+    invitedContact,
   };
 }
 
@@ -172,6 +176,10 @@ export function invoiceGuaranteeLines(invoice: unknown): { applied: number; due:
   const due = wholeVnd(invoice.amountDueVnd);
   return applied && due !== null ? { applied, due } : null;
 }
+
+/** What a held voucher leaves to pay: after the guarantee too when the server says so. */
+export const voucherPreviewDue = (preview: { customerDueVnd: number; amountDueVnd?: number }): number =>
+  preview.amountDueVnd ?? preview.customerDueVnd;
 
 export const GUARANTEE_UNKNOWN_TEXT = 'Chưa xác nhận khoản đảm bảo';
 

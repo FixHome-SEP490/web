@@ -275,11 +275,22 @@ describe('AssistedDraftCard (D2, card B)', () => {
     apiClientMock.post.mockRejectedValue(new Error('timeout'));
     const wrapper = await mountCard();
     await openReview(wrapper);
+    expect(document.querySelector('[data-testid="booking-contact-note"]')).toBeNull();
     document.querySelector<HTMLInputElement>('[data-testid="guarantee-hold"]')!.click();
     await flushPromises();
     reviewButton('Xác nhận đặt lịch')!.click();
     await flushPromises();
     expect(apiClientMock.post.mock.calls[0][1]).toMatchObject({ guaranteeConsent: { policyVersion: 'G1' } });
+    wrapper.unmount();
+  });
+
+  it('says a technician may call only when the server turned that on', async () => {
+    customerGets(mine());
+    const drafts = apiClientMock.get.getMockImplementation()!;
+    apiClientMock.get.mockImplementation(async (url: string) => (url === '/booking-guarantee/policy' ? envelope({ offered: false, invitedContact: true }) : drafts(url)));
+    const wrapper = await mountCard();
+    await openReview(wrapper);
+    expect(document.querySelector('[data-testid="booking-contact-note"]')).not.toBeNull();
     wrapper.unmount();
   });
 

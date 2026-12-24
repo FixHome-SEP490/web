@@ -4,7 +4,7 @@ import { createPinia, setActivePinia } from 'pinia';
 
 // The optional guarantee in the booking wizard: never the default, never in the way, never booked by itself.
 const m = vi.hoisted(() => ({
-  policy: vi.fn(), topUp: vi.fn(), createBooking: vi.fn(), push: vi.fn(), currentDraft: vi.fn(), saveDraft: vi.fn(),
+  policy: vi.fn(), topUp: vi.fn(), createBooking: vi.fn(), push: vi.fn(), currentDraft: vi.fn(), saveDraft: vi.fn(), submitDraft: vi.fn(),
 }));
 vi.mock('../src/api/booking-guarantee.api', () => ({ bookingGuaranteeApi: { policy: m.policy } }));
 vi.mock('../src/api/customer-wallet.api', () => ({ customerWalletApi: { topUp: m.topUp } }));
@@ -15,7 +15,7 @@ vi.mock('../src/api/catalog.api', () => ({ catalogApi: { getCategories: async ()
 vi.mock('../src/api/catalog-pricing.api', () => ({ catalogPricingApi: { getPreview: async () => { throw { response: { status: 404 } }; } }, isCatalogV2PricingUnavailableError: () => true }));
 vi.mock('../src/api/profile.api', () => ({ profileApi: { getAddresses: async () => [{ id: 'a1', label: 'Nhà', line1: '1 Lê Lợi', district: 'Quận 1', province: 'HCM', isDefault: true }] } }));
 vi.mock('../src/api/visit-groups.api', () => ({ VISIT_DEVICE_LIMIT: 5, visitGroupsApi: { contact: async () => ({ enabled: false, deviceLimit: 3, hotline: null }) } }));
-vi.mock('../src/api/booking-drafts.api', () => ({ bookingDraftsApi: { current: m.currentDraft, save: m.saveDraft, discard: vi.fn(), submit: vi.fn() } }));
+vi.mock('../src/api/booking-drafts.api', () => ({ bookingDraftsApi: { current: m.currentDraft, save: m.saveDraft, discard: vi.fn(), submit: m.submitDraft } }));
 vi.mock('../src/stores/auth.store', () => ({ useAuthStore: () => ({ user: { id: 'customer-1' } }) }));
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: m.push, back: vi.fn(), replace: vi.fn(), go: vi.fn() }), useRoute: () => ({ query: {}, meta: {} }) }));
 import Wizard from '../src/pages/customer/NewBookingWizardPage.vue';
@@ -66,7 +66,7 @@ describe('booking wizard · optional guarantee', () => {
   });
 
   it('defaults to no guarantee and never says "rủi ro" to the customer', async () => {
-    m.policy.mockResolvedValue(offered({ availableBalanceVnd: 0, shortfallVnd: 50000 }));
+    m.policy.mockResolvedValue(offered({ availableBalanceVnd: 0, shortfallVnd: 50000, invitedContact: true }));
     const w = await toReview();
     expect((w.get(id('guarantee-none')).element as HTMLInputElement).checked).toBe(true);
     expect(w.text().toLowerCase()).not.toContain('rủi ro');
@@ -155,6 +155,77 @@ describe('booking wizard · optional guarantee', () => {
     await submit(w);
     expect(m.createBooking).toHaveBeenCalledTimes(4);
     expect(m.createBooking.mock.calls[3][0]).not.toHaveProperty('guaranteeConsent');
+  });
+
+  it('says a technician may call only when the server turned that on, guarantee offered or not', async () => {
+    m.policy.mockResolvedValue({ ...offered(), offered: false, invitedContact: true });
+    expect((await toReview()).find(id('booking-contact-note')).exists()).toBe(true);
+    for (const policy of [offered(), { ...offered(), offered: false }]) {
+      m.policy.mockResolvedValue(policy);
+      expect((await toReview()).find(id('booking-contact-note')).exists()).toBe(false);
+    }
+  });
+
+  it('a chosen guarantee that is no longer offered is said, not dropped in silence', async () => {
+    m.policy.mockResolvedValue(offered({ availableBalanceVnd: 0, shortfallVnd: 50000 }));
+    m.topUp.mockResolvedValue('https://sandbox.vnpay.test/pay');
+    vi.spyOn(window, 'open').mockReturnValue(tab() as unknown as Window);
+    const w = await toReview();
+    await w.get(id('guarantee-hold')).setValue(true);
+    await w.get(id('guarantee-topup')).trigger('click');
+    await flushPromises();
+    m.policy.mockResolvedValue({ ...offered(), offered: false });
+    window.dispatchEvent(new Event('focus'));
+    await flushPromises();
+    expect(w.find(id('booking-guarantee')).exists()).toBe(false);
+    expect(w.text()).toContain('Khoản đảm bảo hiện không áp dụng. Bạn vẫn đặt lịch bình thường, tiền đã nạp vẫn ở trong ví.');
+    await submit(w);
+    expect(m.createBooking.mock.calls[0][0]).not.toHaveProperty('guaranteeConsent');
+  });
+
+  it.each([
+    ['an unverified phone', { response: { status: 403, data: { error: { code: 'PHONE_NOT_VERIFIED', message: 'x' } } } }, false],
+    ['too many waiting visits', refusal('PENDING_VISIT_LIMIT_REACHED'), true],
+  ])('after %s the next request carries the choice on screen, not the refused one', async (_name, error, limited) => {
+    m.policy.mockResolvedValue(offered());
+    m.saveDraft.mockResolvedValue({ id: 'd1', version: 1, expiresAt: '2030-01-01T00:00:00.000Z', snapshot: {} });
+    m.submitDraft.mockRejectedValueOnce(error).mockResolvedValue({ kind: 'booking', bookingId: 'b1', visitGroupId: null });
+    const w = await toReview();
+    await w.get(id('booking-draft-save')).trigger('click');
+    await flushPromises();
+    await w.get(id('guarantee-hold')).setValue(true);
+    await submit(w);
+    expect(m.submitDraft.mock.calls[0][1].request.data.guaranteeConsent).toEqual({ policyVersion: 'G1' });
+    if (limited) {
+      await w.findAll('button').find((b) => b.text() === 'Để sau')!.trigger('click');
+      await flushPromises();
+    }
+    await w.get(id('guarantee-none')).setValue(true);
+    await submit(w);
+    expect(m.submitDraft).toHaveBeenCalledTimes(2);
+    expect(m.submitDraft.mock.calls[1][1].request.data).not.toHaveProperty('guaranteeConsent');
+    expect(m.createBooking).not.toHaveBeenCalled();
+  });
+
+  it('a gateway error while the guarantee is offered freezes the choice; without the offer it reads as before', async () => {
+    const timeout = { response: { status: 504, data: {} } };
+    m.policy.mockResolvedValue(offered());
+    m.createBooking.mockRejectedValue(timeout);
+    const w = await toReview();
+    await w.get(id('guarantee-hold')).setValue(true);
+    await submit(w);
+    expect(w.get(id('booking-submit')).attributes('disabled')).toBeDefined();
+    expect(w.get(id('guarantee-none')).element.closest('fieldset')!.disabled).toBe(true);
+    await submit(w);
+    expect(m.createBooking).toHaveBeenCalledTimes(1);
+    w.unmount();
+    m.createBooking.mockClear();
+    m.policy.mockResolvedValue({ ...offered(), offered: false });
+    const old = await toReview();
+    await submit(old);
+    expect(old.get(id('booking-submit')).attributes('disabled')).toBeUndefined();
+    await submit(old);
+    expect(m.createBooking).toHaveBeenCalledTimes(2);
   });
 
   it('opens the short explanation and Escape closes it', async () => {
