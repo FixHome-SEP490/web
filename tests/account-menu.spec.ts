@@ -109,11 +109,13 @@ describe('account menu items', () => {
       '/app/vouchers',
       '/app/orders',
       '/app/history',
+      '/app/messages?tab=support&new=1',
     ]);
     expect(onPublic.map((l) => l.group)).toEqual([
       'account',
       'account',
       'account',
+      'activity',
       'activity',
       'activity',
     ]);
@@ -125,11 +127,13 @@ describe('account menu items', () => {
       '/app/vouchers',
       '/app/history',
       '/app/warranties',
+      '/app/messages?tab=support&new=1',
     ]);
     expect(inApp.map((l) => l.group)).toEqual([
       'account',
       'account',
       'account',
+      'activity',
       'activity',
       'activity',
     ]);
@@ -329,6 +333,7 @@ describe('customer header', () => {
       'menu-vouchers',
       'menu-history',
       'menu-warranties',
+      'menu-support',
       'menu-logout',
     ]);
     expect(menu.find('[role="separator"]').exists()).toBe(true);

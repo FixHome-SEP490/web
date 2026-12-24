@@ -10,12 +10,14 @@ import FhButton from '../FhButton.vue';
 import FhSkeleton from '../FhSkeleton.vue';
 import FhStatusPill from '../FhStatusPill.vue';
 import SupportChatThread from './SupportChatThread.vue';
-import { supportCasesApi, type MySupportCase } from '../../api/support-cases.api';
+import { supportCasesApi, type MySupportCase, type SupportGeneralCategory } from '../../api/support-cases.api';
 import { useSupportChatThread } from '../../composables/useSupportChat';
 import { useAuthStore } from '../../stores/auth';
 import { formatDateTimeVN } from '../../utils/formatters';
 import {
   MY_SUPPORT_RATE_LIMIT_TEXT,
+  isGeneralCase,
+  isHistoricalAppeal,
   isMySupportCaseOpen,
   mySupportContextLabel,
   mySupportLoadFailure,
@@ -32,6 +34,8 @@ const emit = defineEmits<{
   (e: 'back'): void;
   /** A fresher read of the case, so the list row can follow it. */
   (e: 'loaded', value: MySupportCase): void;
+  /** "Mở yêu cầu mới" of a closed general case: the form with the same topic. */
+  (e: 'compose', category: SupportGeneralCategory | null): void;
 }>();
 
 const auth = useAuthStore();
@@ -165,7 +169,13 @@ const failureText = computed(() => {
         </div>
         <div v-if="!caseOpen" class="flex shrink-0 gap-2 rounded-[var(--radius-sm)] border border-ink-200 p-3 text-sm text-ink-700" data-testid="my-support-closed">
           <Info :size="16" class="mt-0.5 shrink-0 text-ink-500" aria-hidden="true" />
-          <p>
+          <!-- E2: an appeal has no follow-up and no "new request" of its own. -->
+          <p v-if="isHistoricalAppeal(item)">Yêu cầu này đã đóng.</p>
+          <div v-else-if="isGeneralCase(item)" class="space-y-2">
+            <p>Yêu cầu này đã đóng nên không gửi thêm tin được. Nếu vẫn cần hỗ trợ, hãy mở yêu cầu mới.</p>
+            <FhButton size="sm" variant="secondary" data-testid="my-support-compose-again" @click="emit('compose', item.category ?? null)">Mở yêu cầu mới</FhButton>
+          </div>
+          <p v-else>
             Yêu cầu này đã đóng nên không gửi thêm tin được.
             <template v-if="orderPath && item.canFollowUp"> Nếu vẫn cần hỗ trợ, mở đơn hàng để gửi yêu cầu tiếp nối.</template>
           </p>

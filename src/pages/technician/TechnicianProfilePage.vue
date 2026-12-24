@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SupportContactCard from '../../components/support/SupportContactCard.vue';
 import TechnicianDeclarationDialog from '../../components/technician/TechnicianDeclarationDialog.vue';
 import { DECLARATION_VERSION, experienceError, experienceLevel } from '../../utils/technician-declaration';
 import { tidyAddressText } from '../../utils/address-text';
@@ -1707,6 +1708,7 @@ const openAvatarModal = () => {
       </div>
         </div>
       </div>
+      <SupportContactCard role="technician" />
     </template>
 
     <!-- Confirm Delete Time Off Dialog -->

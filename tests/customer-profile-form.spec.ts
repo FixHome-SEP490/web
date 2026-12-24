@@ -13,7 +13,7 @@ vi.mock('vue-sonner', () => ({ toast: Object.assign(vi.fn(), { error: vi.fn(), w
 import CustomerProfilePage from '../src/pages/customer/CustomerProfilePage.vue';
 
 async function openForm() {
-  const wrapper = mount(CustomerProfilePage, { global: { stubs: { MapTilerMap: true, FhConfirmDialog: true, AvatarDialog: true, ChangePasswordCard: true, ReputationCard: true } } });
+  const wrapper = mount(CustomerProfilePage, { global: { stubs: { MapTilerMap: true, FhConfirmDialog: true, AvatarDialog: true, ChangePasswordCard: true, ReputationCard: true, SupportContactCard: true } } });
   await flushPromises();
   const edit = wrapper.findAll('button').find((b) => b.text().trim() === 'Sửa');
   await edit!.trigger('click');

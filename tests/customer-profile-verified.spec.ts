@@ -23,7 +23,7 @@ vi.mock('../src/stores/auth', () => ({
 vi.mock('vue-sonner', () => ({ toast: Object.assign(vi.fn(), { error: vi.fn(), warning: vi.fn(), success: vi.fn() }) }));
 import CustomerProfilePage from '../src/pages/customer/CustomerProfilePage.vue';
 
-const stubs = { MapTilerMap: true, FhConfirmDialog: true, AvatarDialog: true, ChangePasswordCard: true, ReputationCard: true };
+const stubs = { MapTilerMap: true, FhConfirmDialog: true, AvatarDialog: true, ChangePasswordCard: true, ReputationCard: true, SupportContactCard: true };
 
 function state(status: 'none' | 'pending' | 'verified' | 'rejected') {
   return {

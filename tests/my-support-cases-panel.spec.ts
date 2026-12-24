@@ -4,7 +4,7 @@ import { createPinia, setActivePinia } from 'pinia';
 import { createMemoryHistory, createRouter, type Router } from 'vue-router';
 import { defineComponent, h } from 'vue';
 
-const cases = vi.hoisted(() => ({ listMine: vi.fn(), getMine: vi.fn() }));
+const cases = vi.hoisted(() => ({ listMine: vi.fn(), getMine: vi.fn(), createGeneral: vi.fn(), createHistoricalAppeal: vi.fn() }));
 const chat = vi.hoisted(() => ({
   channels: vi.fn(), messages: vi.fn(), send: vi.fn(), markRead: vi.fn(),
   mineChannel: vi.fn(), mineMessages: vi.fn(), mineSend: vi.fn(), mineMarkRead: vi.fn(),
@@ -24,7 +24,9 @@ vi.mock('../src/services/chat-socket.service', () => ({
 import MySupportCasesPanel from '../src/components/support/MySupportCasesPanel.vue';
 import { resetSupportChatSession } from '../src/composables/useSupportChat';
 import type { MySupportCase } from '../src/api/support-cases.api';
-import { readMySupportQuery, mySupportStatusLabel } from '../src/utils/my-support-case';
+import {
+  generalCategoryOptions, mySupportContextLabel, mySupportOrderPath, mySupportStatusLabel, readMySupportQuery, scopedCaseFailure,
+} from '../src/utils/my-support-case';
 
 const CASE = '7d0c1d0e-3f4a-4b5c-8d6e-0f1a2b3c4d5e';
 const ORDER = '9f3e21aa-0000-4000-8000-000000000001';
@@ -77,7 +79,7 @@ describe('N01 Hỗ trợ FixHome tab', () => {
   });
   afterEach(() => { document.body.innerHTML = ''; });
 
-  it('lists my cases from the server page with status and order context, and offers no form to send', async () => {
+  it('lists my cases from the server page with status and order context, and offers the contact form', async () => {
     cases.listMine.mockResolvedValue(page([row()]));
     const wrapper = await mountAt({ tab: 'support' });
     expect(cases.listMine).toHaveBeenCalledWith({ page: 1, limit: 20 });
@@ -85,9 +87,12 @@ describe('N01 Hỗ trợ FixHome tab', () => {
     expect(item.text()).toContain('Đơn #9F3E21AA · Chất lượng sửa chữa chưa đạt');
     expect(item.text()).toContain('#7D0C1D0E');
     expect(item.text()).toContain('Đang xử lý');
-    // No general-case endpoint yet: nothing here may send a request that would fail.
-    expect(wrapper.text()).not.toContain('Liên hệ hỗ trợ');
+    // The general-case endpoint is on the server: the button opens the form in the query, no route of its own.
     expect(wrapper.find('form').exists()).toBe(false);
+    await wrapper.get('[data-testid="my-support-compose"]').trigger('click');
+    await flushPromises();
+    expect(router.currentRoute.value.query).toEqual({ tab: 'support', new: '1' });
+    expect(wrapper.find('[data-testid="my-support-form"]').exists()).toBe(true);
     wrapper.unmount();
   });
 
@@ -216,12 +221,39 @@ describe('N01 Hỗ trợ FixHome tab', () => {
 
 describe('N01 helpers', () => {
   it('reads only well-formed query values', () => {
-    expect(readMySupportQuery({ caseId: CASE, page: '3', status: 'open' })).toEqual({ caseId: CASE, page: 3, status: 'open' });
-    expect(readMySupportQuery({ caseId: '../x', page: '-1', status: 'closed' })).toEqual({ caseId: null, page: 1, status: null });
+    expect(readMySupportQuery({ caseId: CASE, page: '3', status: 'open' })).toEqual({ caseId: CASE, page: 3, status: 'open', compose: false, category: null });
+    expect(readMySupportQuery({ caseId: '../x', page: '-1', status: 'closed' })).toEqual({ caseId: null, page: 1, status: null, compose: false, category: null });
+    expect(readMySupportQuery({ new: '1', category: 'app_issue' })).toMatchObject({ compose: true, category: 'app_issue' });
+    expect(readMySupportQuery({ new: '1', category: 'nope' })).toMatchObject({ compose: true, category: null });
+    // A case and the form never share the screen.
+    expect(readMySupportQuery({ new: '1', caseId: CASE })).toMatchObject({ compose: false, caseId: CASE });
   });
 
   it('says "Đã đóng" only for a rejected case about no order', () => {
     expect(mySupportStatusLabel({ status: 'rejected', serviceOrderId: null, bookingId: null })).toBe('Đã đóng');
     expect(mySupportStatusLabel({ status: 'rejected', serviceOrderId: ORDER, bookingId: null })).toBe('Đã đóng, không chấp nhận yêu cầu');
+    expect(mySupportStatusLabel({ status: 'rejected', serviceOrderId: null, bookingId: null, scope: 'GENERAL' })).toBe('Đã đóng');
+    // An appeal carries its order on the server but has something to refuse.
+    expect(mySupportStatusLabel({ status: 'rejected', serviceOrderId: ORDER, bookingId: null, scope: 'HISTORICAL_APPEAL' })).toBe('Đã đóng, không chấp nhận yêu cầu');
+  });
+
+  it('context line: general topic, appeal without order, booking only', () => {
+    expect(mySupportContextLabel(row({ scope: 'GENERAL', category: 'wallet_payment', serviceOrderId: null }), 'customer')).toBe('Hỗ trợ chung · Tiền nạp / rút');
+    expect(mySupportContextLabel(row({ scope: 'HISTORICAL_APPEAL', caseType: 'cancellation_review' }), 'technician')).toBe('Khiếu nại sau hủy');
+    expect(mySupportOrderPath(row({ scope: 'HISTORICAL_APPEAL', caseType: 'cancellation_review' }), 'technician')).toBeNull();
+    expect(mySupportContextLabel(row({ serviceOrderId: null, bookingId: ORDER }), 'customer')).toMatch(/^Lịch hẹn #9F3E21AA · /);
+    expect(generalCategoryOptions('technician')).not.toContain('booking_help');
+    expect(generalCategoryOptions('customer')).toContain('booking_help');
+  });
+
+  it('reads the send failure from the error code', () => {
+    const err = (status: number, code?: string) => ({ response: { status, data: code ? { error: { code } } : {} } });
+    expect(scopedCaseFailure(err(409, 'SUPPORT_OPEN_CASE_LIMIT'))).toBe('open_limit');
+    expect(scopedCaseFailure(err(409, 'SUPPORT_COMMAND_REUSED'))).toBe('command_reused');
+    expect(scopedCaseFailure(err(409, 'SUPPORT_ACTION_UNAVAILABLE'))).toBe('unavailable');
+    expect(scopedCaseFailure(err(404, 'OWNERSHIP_DENIED'))).toBe('not_found');
+    expect(scopedCaseFailure(err(429))).toBe('rate_limited');
+    expect(scopedCaseFailure(err(400))).toBe('invalid');
+    expect(scopedCaseFailure(err(503))).toBe('retryable');
   });
 });

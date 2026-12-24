@@ -2,6 +2,7 @@
 // the landing page and the exact phone lookup on the staff order board. All three are reads.
 import apiClient from './client';
 import type { ConsoleOrderBoardFilter } from './orders.api';
+import { SUPPORT_CASE_SCOPES, SUPPORT_GENERAL_CATEGORIES, type SupportCaseScope, type SupportGeneralCategory } from './support-cases.api';
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -59,6 +60,8 @@ export interface SupportInboxRow {
   counterpart: { displayName: string | null; role: SupportInboxChannel };
   lastMessage: { id: string; preview: string; createdAt: string; senderRole: string | null } | null;
   unreadCount: number;
+  /** N01/L03 (Backend 123187d): what the case is about; missing on an older server. */
+  subject?: { scope: SupportCaseScope; category: SupportGeneralCategory | null };
 }
 
 export interface SupportInboxPage {
@@ -128,7 +131,16 @@ function readInboxRow(raw: unknown): SupportInboxRow | null {
       ? { id: lastId, preview: typeof last.preview === 'string' ? last.preview.slice(0, 120) : '', createdAt: lastAt, senderRole: text(last.senderRole) }
       : null,
     unreadCount: count(raw.unreadCount) ?? 0,
+    ...readSubject(raw.subject),
   };
+}
+
+function readSubject(raw: unknown): Pick<SupportInboxRow, 'subject'> {
+  if (!isRecord(raw) || !(SUPPORT_CASE_SCOPES as readonly unknown[]).includes(raw.scope)) return {};
+  const scope = raw.scope as SupportCaseScope;
+  const category = scope === 'GENERAL' && (SUPPORT_GENERAL_CATEGORIES as readonly unknown[]).includes(raw.category)
+    ? raw.category as SupportGeneralCategory : null;
+  return { subject: { scope, category } };
 }
 
 // ---------------------------------------------------------------- B1b work summary
