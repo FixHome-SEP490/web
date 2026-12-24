@@ -25,7 +25,9 @@ import {
 } from '../../api/sm-directory.api';
 import { getHttpStatus } from '../../api/client';
 import { useAuthStore } from '../../stores/auth';
-import { SEARCH_MAX_LENGTH, useQueryChoice, useQueryPage, useQueryState } from '../../composables/useQueryState';
+import { useQueryChoice, useQueryPage } from '../../composables/useQueryState';
+import { useDirectorySearch } from '../../composables/useDirectorySearch';
+import { orderRowText, scheduleTimeZoneLabel, supportRowText, warrantyRowText } from './sm-directory-rows';
 import { useDialogFocus } from '../../composables/useDialogFocus';
 import ConsoleTabs from '../../components/console/ConsoleTabs.vue';
 import TechnicianCooperationTab from '../../components/console/TechnicianCooperationTab.vue';
@@ -98,7 +100,8 @@ const principal = computed(() =>
 );
 
 // V3 A02: filters and page live in the address, so going back from an order or a case lands on the same list.
-const search = useQueryState<string>('q', raw => (raw ?? '').slice(0, SEARCH_MAX_LENGTH), value => value.trim() ? value : undefined);
+// L07: a phone number or email typed in the box is searched but never written to the address.
+const search = useDirectorySearch();
 const verificationStatus = useQueryChoice<string>('verification', ['', 'verified', 'pending', 'rejected'], '');
 const availability = useQueryChoice<AvailabilityState | ''>('availability', ['', 'receiving', 'paused', 'off_hours', 'time_off', 'no_schedule'], '');
 const page = useQueryPage();
@@ -624,8 +627,10 @@ onBeforeUnmount(() => {
                   </p>
                   <ul v-if="detail.recentOrders?.length" class="mt-2 divide-y divide-ink-100 text-xs">
                     <li v-for="order in detail.recentOrders" :key="order.id" class="flex flex-wrap items-center justify-between gap-2 py-2" data-testid="directory-order-row">
-                      <router-link :to="`/console/orders/${encodeURIComponent(order.id)}`" class="font-num text-brand-700 hover:underline">{{ order.code ?? 'Đơn chưa có mã' }}</router-link>
-                      <span class="text-ink-500">{{ orderStatusLabel(order.status) }}<template v-if="order.createdAt"> · {{ vnDateString(order.createdAt) }}</template></span>
+                      <div class="min-w-0">
+                        <router-link :to="`/console/orders/${encodeURIComponent(order.id)}`" class="block truncate font-medium text-brand-700 hover:underline">{{ orderRowText(order).title }}</router-link>
+                        <span class="block text-ink-500">{{ orderRowText(order).meta }}</span>
+                      </div>
                       <!-- V3 A02: one technician can hold several orders; each row filters the queue by its own ID. -->
                       <router-link
                         v-if="detail.availableSections.support"
@@ -643,9 +648,9 @@ onBeforeUnmount(() => {
                 <section v-if="detail.availableSections.support">
                   <h3 class="font-semibold text-ink-900">Yêu cầu hỗ trợ</h3>
                   <ul v-if="detail.supportCases?.length" class="mt-1 divide-y divide-ink-100 text-xs">
-                    <li v-for="item in detail.supportCases" :key="item.id" class="flex flex-wrap items-center justify-between gap-2 py-2">
-                      <router-link :to="`/console/support/${item.id}`" class="font-num text-brand-700 hover:underline">{{ item.code ?? 'Yêu cầu chưa có mã' }}</router-link>
-                      <span class="text-ink-500">{{ item.status }}</span>
+                    <li v-for="item in detail.supportCases" :key="item.id" class="py-2" data-testid="directory-support-row">
+                      <router-link :to="`/console/support/${encodeURIComponent(item.id)}`" class="block truncate font-medium text-brand-700 hover:underline">{{ supportRowText(item).title }}</router-link>
+                      <span class="block text-ink-500">{{ supportRowText(item).meta }}</span>
                     </li>
                   </ul>
                   <p v-else class="mt-1 text-xs text-ink-500">Chưa có yêu cầu hỗ trợ.</p>
@@ -655,16 +660,27 @@ onBeforeUnmount(() => {
                     class="mt-2 inline-block text-xs font-medium text-brand-700 hover:underline"
                     data-testid="directory-current-order-support"
                   >
-                    Xem yêu cầu liên quan · đơn {{ detail.currentOrder.code ?? 'đang làm' }}
+                    Xem yêu cầu liên quan · {{ detail.currentOrder.serviceName || detail.currentOrder.code || 'đơn đang làm' }}
                   </router-link>
                 </section>
 
                 <section v-if="detail.availableSections.warranty">
-                  <h3 class="font-semibold text-ink-900">Bảo hành</h3>
+                  <h3 class="flex items-center justify-between gap-2 font-semibold text-ink-900">
+                    Bảo hành
+                    <!-- L07: the warranty queue reads ?technicianId= and shows every claim of this technician. -->
+                    <router-link
+                      v-if="detail.warrantyClaims?.length"
+                      :to="`/console/warranty?technicianId=${encodeURIComponent(detail.id)}`"
+                      class="text-xs font-medium text-brand-700 hover:underline"
+                      data-testid="directory-warranty-all"
+                    >
+                      Xem tất cả
+                    </router-link>
+                  </h3>
                   <ul v-if="detail.warrantyClaims?.length" class="mt-1 divide-y divide-ink-100 text-xs">
-                    <li v-for="claim in detail.warrantyClaims" :key="claim.id" class="flex flex-wrap items-center justify-between gap-2 py-2">
-                      <router-link :to="`/console/warranty/${claim.id}`" class="font-num text-brand-700 hover:underline">{{ claim.code ?? 'Phiếu chưa có mã' }}</router-link>
-                      <span class="text-ink-500">{{ claim.status }}</span>
+                    <li v-for="claim in detail.warrantyClaims" :key="claim.id" class="py-2" data-testid="directory-warranty-row">
+                      <router-link :to="`/console/warranty/${encodeURIComponent(claim.id)}`" class="block truncate font-medium text-brand-700 hover:underline">{{ warrantyRowText(claim).title }}</router-link>
+                      <span class="block text-ink-500">{{ warrantyRowText(claim).meta }}</span>
                     </li>
                   </ul>
                   <p v-else class="mt-1 text-xs text-ink-500">Chưa có phiếu bảo hành.</p>
@@ -699,7 +715,7 @@ onBeforeUnmount(() => {
                   <p v-else-if="scheduleError" role="alert" class="mt-2 text-xs text-danger-700">{{ scheduleError }}</p>
                   <template v-else-if="schedule">
                     <p class="mt-2 text-xs text-ink-500">
-                      {{ vnDateString(schedule.fromDate) }} – trước {{ vnDateString(schedule.toDateExclusive) }} (không gồm ngày cuối) · {{ schedule.timeZone }}
+                      {{ vnDateString(schedule.fromDate) }} – trước {{ vnDateString(schedule.toDateExclusive) }} (không gồm ngày cuối)<template v-if="scheduleTimeZoneLabel(schedule.timeZone)"> · {{ scheduleTimeZoneLabel(schedule.timeZone) }}</template>
                       · {{ schedule.availability.certainty === 'unknown' ? 'Chưa xác định' : label(AVAILABILITY_LABELS, schedule.availability.state) }}
                       · <span class="font-num">{{ schedule.weeklySchedules.length }}</span> khung giờ
                     </p>
@@ -713,15 +729,15 @@ onBeforeUnmount(() => {
                       </li>
                     </ul>
                     <ul v-if="schedule.availableSections.orders && schedule.scheduledOrders?.length" class="mt-2 divide-y divide-ink-100 text-xs">
-                      <li v-for="order in schedule.scheduledOrders" :key="order.id" class="flex justify-between gap-2 py-2">
-                        <router-link :to="`/console/orders/${order.id}`" class="font-num text-brand-700 hover:underline">{{ order.code ?? 'Đơn chưa có mã' }}</router-link>
-                        <span class="text-ink-500">{{ orderStatusLabel(order.status) }}<template v-if="order.scheduledAt"> · {{ vnDateTimeString(order.scheduledAt) }}</template></span>
+                      <li v-for="order in schedule.scheduledOrders" :key="order.id" class="py-2" data-testid="schedule-order-row">
+                        <router-link :to="`/console/orders/${encodeURIComponent(order.id)}`" class="block truncate font-medium text-brand-700 hover:underline">{{ orderRowText(order, 'scheduled').title }}</router-link>
+                        <span class="block text-ink-500">{{ orderRowText(order, 'scheduled').meta }}</span>
                       </li>
                     </ul>
                     <ul v-if="schedule.availableSections.warranty && schedule.warrantyVisits?.length" class="mt-2 divide-y divide-ink-100 text-xs">
-                      <li v-for="claim in schedule.warrantyVisits" :key="claim.id" class="flex justify-between gap-2 py-2">
-                        <router-link :to="`/console/warranty/${claim.id}`" class="font-num text-brand-700 hover:underline">{{ claim.code ?? 'Phiếu chưa có mã' }}</router-link>
-                        <span class="text-ink-500">{{ claim.status }}<template v-if="claim.scheduledAt"> · {{ vnDateTimeString(claim.scheduledAt) }}</template></span>
+                      <li v-for="claim in schedule.warrantyVisits" :key="claim.id" class="py-2" data-testid="schedule-warranty-row">
+                        <router-link :to="`/console/warranty/${encodeURIComponent(claim.id)}`" class="block truncate font-medium text-brand-700 hover:underline">{{ warrantyRowText(claim).title }}</router-link>
+                        <span class="block text-ink-500">{{ warrantyRowText(claim).meta }}</span>
                       </li>
                     </ul>
                     <p v-if="!schedule.availableSections.orders && !schedule.availableSections.warranty && !schedule.availableSections.kyc" class="mt-2 text-xs text-ink-500">

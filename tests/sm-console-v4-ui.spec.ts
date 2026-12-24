@@ -477,6 +477,32 @@ describe('W2/W3 · inbox thread', () => {
     expect(wrapper.find('[data-testid="inbox-details"]').exists()).toBe(false);
   });
 
+  it('N02-b: Chi tiết says whether a conclusion was only recorded or carried out, and nothing before a conclusion', async () => {
+    signIn(UserRole.SERVICE_MANAGER);
+    const cases: Array<[Record<string, unknown>, string | null]> = [
+      [{}, null],
+      [{ resolutionExecutionKind: 'NOT_RECORDED', needsManualAction: false, nextActor: null }, null],
+      [{ status: 'resolved', resolutionCode: 'warning_issued', resolutionExecutionKind: 'DECISION_RECORDED', needsManualAction: false, nextActor: null }, 'Chỉ ghi nhận kết luận'],
+      [{ status: 'resolved', resolutionCode: 'refund_to_wallet', resolutionExecutionKind: 'DOMAIN_ACTION_EXECUTED', needsManualAction: false, nextActor: null }, 'Đã thực hiện thao tác nghiệp vụ'],
+      // An older server without the field: the result is never guessed from the code.
+      [{ status: 'resolved', resolutionCode: 'refund_to_wallet' }, 'Chưa xác minh việc thực thi'],
+    ];
+    for (const [over, expected] of cases) {
+      routeGets([row()], () => caseDetail(over));
+      const { wrapper } = await mountInbox('/console/support?tab=inbox&icase=case-1&ichannel=customer');
+      await wrapper.get('[data-testid="inbox-open-details"]').trigger('click');
+      await flushPromises();
+      const result = wrapper.find('[data-testid="inbox-details-execution"]');
+      if (expected === null) {
+        expect(result.exists()).toBe(false);
+      } else {
+        expect(result.text()).toBe(expected);
+        expect(wrapper.get('[data-testid="inbox-details-case"]').text()).toContain('Kết quả');
+      }
+      wrapper.unmount();
+    }
+  });
+
   it('a case the SM can no longer open leaves nothing of it on screen', async () => {
     signIn(UserRole.SERVICE_MANAGER);
     apiClientMock.get.mockImplementation((url: string) => (url === '/support/cases/inbox'
