@@ -33,6 +33,7 @@ import RefundProposalPanel from '../../components/console/RefundProposalPanel.vu
 import AssistedBookingDraftPanel from '../../components/console/AssistedBookingDraftPanel.vue';
 import type { RefundPanelState } from '../../api/refund-proposals.api';
 import ContactAttemptsPanel from '../../components/console/ContactAttemptsPanel.vue';
+import QuoteDisputePanel from '../../components/console/QuoteDisputePanel.vue';
 import SafetyPausePanel from '../../components/console/SafetyPausePanel.vue';
 import AdminResponsePanel from '../../components/console/AdminResponsePanel.vue';
 import GroupStopIncidentsPanel from '../../components/console/GroupStopIncidentsPanel.vue';
@@ -760,11 +761,19 @@ function submitIncidentEscalation() {
 /** D01: while a safety pause holds the order, no command closes the case (escalation to Admin keeps it open). */
 const safetyPaused = computed(() => !!workbench.value?.safetyPause);
 const SAFETY_PAUSE_CLOSE_HINT = 'Gỡ tạm dừng trước khi đóng ca.';
+/** A guarantee or quotation still waits for its own conclusion: the general form may only escalate. */
+const DECISION_PENDING_HINT = 'Kết luận báo giá hoặc khoản đảm bảo ở mục phía trên trước khi đóng ca.';
+const decisionPending = computed(() => resolutionCode.value !== 'escalate_admin' && !!(supportCase.value?.quoteDispute?.allowedDecisions.length
+  || supportCase.value?.guaranteeReview?.allowedDecisions.length));
 const resolutionBlockedByPause = computed(() => safetyPaused.value && resolutionCode.value !== 'escalate_admin');
 
 function submitResolution() {
   if (resolutionBlockedByPause.value) {
     formError.value = SAFETY_PAUSE_CLOSE_HINT;
+    return;
+  }
+  if (decisionPending.value) {
+    formError.value = DECISION_PENDING_HINT;
     return;
   }
   if (refundLocksResolve.value) {
@@ -1152,6 +1161,19 @@ watch([caseId, principal], ([id]) => {
         @done="onReplacementDone"
       />
       </div>
+
+      <QuoteDisputePanel
+        v-if="supportCase.quoteDispute || supportCase.guaranteeReview || supportCase.guarantee"
+        :key="`quote-dispute-${supportCase.id}`"
+        :case-id="supportCase.id"
+        :dispute="supportCase.quoteDispute ?? null"
+        :review="supportCase.guaranteeReview ?? null"
+        :guarantee="supportCase.guarantee"
+        :can-decide="canManage && activeOwner"
+        :disabled="!writeReady || resolutionNeedsReload || actionBusy || submitting || showConfirm || !!resolutionRetry"
+        @conflict="onWriteConflict(supportCase.id)"
+        @done="onCaseCommandDone"
+      />
 
       <SafetyPausePanel
         v-if="canManage && workbench"
@@ -1685,8 +1707,11 @@ watch([caseId, principal], ([id]) => {
 
           <div class="flex justify-end">
             <FhButton v-if="resolutionNeedsReload" type="button" variant="secondary" @click="loadCase(caseId)">Tải lại hồ sơ</FhButton>
-            <FhButton v-else type="submit" :disabled="!writeReady || submitting || resolutionBlockedByPause || refundLocksResolve">{{ resolutionRetry ? 'Thử lại cùng lệnh' : 'Kiểm tra và xác nhận' }}</FhButton>
+            <FhButton v-else type="submit" :disabled="!writeReady || submitting || resolutionBlockedByPause || decisionPending || refundLocksResolve">{{ resolutionRetry ? 'Thử lại cùng lệnh' : 'Kiểm tra và xác nhận' }}</FhButton>
           </div>
+          <p v-if="decisionPending" class="text-right text-sm text-warning-800" data-testid="resolve-decision-hint">
+            <a href="#case-quote-dispute" class="underline">{{ DECISION_PENDING_HINT }}</a>
+          </p>
           <p v-if="resolutionBlockedByPause" class="text-right text-sm text-warning-800" data-testid="resolve-safety-pause-hint">
             <a href="#case-safety-pause" class="underline">{{ SAFETY_PAUSE_CLOSE_HINT }}</a>
           </p>

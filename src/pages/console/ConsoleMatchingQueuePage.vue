@@ -7,6 +7,7 @@
 // re-read the queue and the open unit quietly over REST (see "Live refresh").
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { X } from 'lucide-vue-next';
+import GuaranteeIndicator from '../../components/technician/GuaranteeIndicator.vue';
 import ConsoleLoadError from '../../components/console/ConsoleLoadError.vue';
 import ConsolePageHeader from '../../components/console/ConsolePageHeader.vue';
 import ConsolePagination from '../../components/console/ConsolePagination.vue';
@@ -1473,6 +1474,7 @@ onBeforeUnmount(() => {
                 Khẩn cấp
               </span>
             </div>
+            <GuaranteeIndicator :guarantee="row.guarantee" high-risk class="mt-1" />
             <div
               v-if="row.customerHighRisk"
               class="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-[var(--radius-sm)] border border-warning-200 bg-warning-50 px-2 py-1 text-xs text-warning-800"
@@ -1688,6 +1690,7 @@ onBeforeUnmount(() => {
                         <template v-if="detail.customer">
                           {{ detail.customer.fullName }}
                           <span class="block font-num text-ink-500">{{ detail.customer.code ?? '—' }} · {{ detail.customer.maskedPhone ?? '—' }}</span>
+                          <GuaranteeIndicator :guarantee="detail.guarantee" high-risk class="mt-1" />
                           <span v-if="detail.customerHighRisk" class="mt-1 block text-warning-800" data-testid="matching-detail-high-risk">
                             <span aria-hidden="true">⚠ </span>{{ matchingRiskLineText(detail) }}
                             <router-link

@@ -162,7 +162,7 @@ const contactOf = (row: CustomerStaffWithdrawal) =>
     </div>
 
     <div class="animate-slide-up-delay-2 relative z-20 flex flex-wrap items-center gap-2.5 rounded-2xl border border-ink-100 bg-white p-3.5 shadow-[0_2px_10px_rgba(0,0,0,0.02)] sm:p-4">
-      <ConsoleSearch v-model="searchInput" placeholder="Tìm tên, email, số điện thoại" label="Tìm lệnh rút của khách hàng" :maxlength="100" />
+      <ConsoleSearch v-model="searchInput" placeholder="Tìm tên, hoặc nhập đủ email, số điện thoại" label="Tìm lệnh rút của khách hàng" :maxlength="100" />
       <select v-model="status" :class="consoleField" aria-label="Trạng thái rút tiền của khách hàng" data-testid="cw-status">
         <option value="ALL">Tất cả trạng thái</option>
         <option value="PROCESSING">Đang chuyển tiền</option>
