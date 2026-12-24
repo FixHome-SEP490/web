@@ -100,6 +100,7 @@ import { affectedBy, queryKeys } from '../../lib/query-keys';
 import { afterRunningRead, onOrderChange, onResync, whileOffline } from '../../services/live-updates';
 import type { OrderChangeKind } from '../../services/chat-socket.service';
 import { billingAmount, orderBilling } from '../../utils/order-billing';
+import { isAwaitingNewQuotation, isQuotationUnderReview } from '../../utils/quotation-decision';
 import { userFacingError } from '../../utils/user-facing-error';
 import { allowedComplaintTypes } from '../../utils/order-complaint';
 import { vnDateString, vnDateTimeString } from '../../utils/vn-time';
@@ -709,6 +710,8 @@ const canRecoverFixedPriceRepair = computed(() => skipsQuote.value && statusUppe
   gpsCheckedIn.value && hasBeforePhoto.value && !pendingEvidenceUpload.value && uploadingPhase.value === null);
 /** The customer refused the quote: acknowledge it, or ask a manager to look at it. */
 const quoteDeclined = computed(() => historicalJob.value?.quoteDeclined ?? readQuoteDeclined(job.value?.quoteDeclined));
+/** A manager is looking at the quote: no other quote may be sent until the conclusion. */
+const quoteUnderReview = computed(() => isQuotationUnderReview(job.value?.quotation));
 const quotationRejected = computed(() => String(job.value?.quotation?.status ?? '').toLowerCase() === 'rejected');
 const isRepairing = computed(() => statusUpper.value === 'UNDER_REPAIR' || statusUpper.value === 'IN_PROGRESS');
 const completionBlockers = computed(() => {
@@ -760,7 +763,7 @@ const QUOTATION_STATUS: Record<string, string> = {
 
 /** Show the quotation form while there is none, it was refused, or the technician reopens it. */
 const showQuotationForm = computed(
-  () => currentStepNumber.value === 3 && !completionRequested.value && !jobInvoice.value && !skipsQuote.value && !quoteEditorDismissed.value && (!quotationSubmitted.value || quotationRejected.value || editingQuotation.value),
+  () => currentStepNumber.value === 3 && !completionRequested.value && !jobInvoice.value && !skipsQuote.value && !quoteEditorDismissed.value && !quoteUnderReview.value && (!quotationSubmitted.value || quotationRejected.value || editingQuotation.value),
 );
 /** The payment step asks how the customer pays until a cash declaration exists. */
 const showPaymentChoice = computed(
@@ -976,6 +979,13 @@ const nowStep = computed<NowStep | null>(() => {
           disabled: !beforePhotoUploaded.value || actionLoading.value || !quotationValid.value,
           loading: actionLoading.value,
         },
+      };
+    }
+    if (quoteUnderReview.value) {
+      return {
+        title: 'Báo giá đang được xem xét',
+        hint: 'Quản lý dịch vụ sẽ phản hồi. Bạn chưa cần gửi báo giá mới.',
+        action: { label: 'Kiểm tra lại', run: () => loadJob(jobId, { silent: true }), icon: RefreshCw, disabled: actionLoading.value, loading: actionLoading.value },
       };
     }
     if (!quotationSubmitted.value || quotationRejected.value) {
@@ -1356,7 +1366,7 @@ function applyJobBundle(bundle: TechnicianJobBundle) {
   afterPhotoUploaded.value = afterEvidences.value.length > 0 || Number(data.afterEvidenceCount) > 0;
   isCompleted.value = data.status === 'COMPLETED';
   completionRequested.value = !!data.completionRequestedAt;
-  quotationSubmitted.value = !!data.quotation;
+  quotationSubmitted.value = !!data.quotation && !isAwaitingNewQuotation(data.quotation);
   declaredCashAmount.value = invoiceGuaranteeLines(jobInvoice.value)?.due ?? Number(data.grandTotal);
   // Assigned group jobs need sibling navigation before completion too.
   void loadVisitCheckout();
@@ -1765,6 +1775,7 @@ const quotationStatusLabel = computed(() => ({ approved: 'Khách đã duyệt', 
 const jobBilling = computed(() => orderBilling(job.value, jobInvoice.value, additionalCosts.value));
 /** The customer's guarantee paid part of the bill: the server says what is left to collect. Null: the whole bill, as before. */
 const guaranteeLines = computed(() => invoiceGuaranteeLines(visitGroupId.value ? visitCheckout.value : jobInvoice.value));
+const guaranteeBillPaid = computed(() => isPaid.value || (!!visitGroupId.value && visitCheckout.value?.paid === true));
 const cashDue = computed(() => guaranteeLines.value?.due ?? jobBilling.value.total);
 const financialStage = computed(() => jobInvoice.value ? (isPaid.value ? 'Hóa đơn · Đã thanh toán' : 'Hóa đơn cuối cùng')
   : String(job.value?.quotation?.status).toLowerCase() === 'approved' ? 'Báo giá đã duyệt · Tạm tính' : 'Báo giá dự kiến');
@@ -2629,7 +2640,7 @@ const toggleMore = async () => {
           </dl>
         </div>
         <button
-          v-else-if="currentStepNumber === 3 && !skipsQuote && quotationSubmitted && !quotationRejected"
+          v-else-if="currentStepNumber === 3 && !skipsQuote && quotationSubmitted && !quotationRejected && !quoteUnderReview"
           type="button"
           class="mt-2 h-10 -ml-1 px-1 text-sm font-medium text-brand-700 hover:underline whitespace-nowrap"
           @click="editingQuotation = true"
@@ -2682,7 +2693,8 @@ const toggleMore = async () => {
 
         <p v-if="guaranteeLines" class="mt-3 text-sm text-ink-700" data-testid="technician-guarantee-due">
           Hóa đơn đã trừ <span class="font-num whitespace-nowrap"><FhMoney :amount="guaranteeLines.applied" /></span> đảm bảo.
-          <template v-if="guaranteeLines.due === 0">Khách không cần trả thêm.</template>
+          <template v-if="guaranteeBillPaid" />
+          <template v-else-if="guaranteeLines.due === 0">Khách không cần trả thêm.</template>
           <template v-else>Khách còn trả <strong class="font-num whitespace-nowrap"><FhMoney :amount="guaranteeLines.due" /></strong>.</template>
         </p>
 

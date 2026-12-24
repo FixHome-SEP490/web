@@ -6,9 +6,9 @@ vi.mock('../src/api/client', async (importOriginal) => ({ ...(await importOrigin
 
 import {
   guaranteeError, guaranteeSummary, invoiceGuaranteeLines, readGuarantee, readGuaranteePolicy, readQuoteDeclined, readQuoteDispute,
-  readTechnicianGuarantee, technicianGuaranteeText,
+  readTechnicianGuarantee, technicianGuaranteeText, voucherPreviewDue,
 } from '../src/utils/guarantee';
-import { canDecideOfficialQuotation, canReportQuotation, rejectGuaranteeText } from '../src/utils/quotation-decision';
+import { canDecideOfficialQuotation, canReportQuotation, isAwaitingNewQuotation, rejectGuaranteeText } from '../src/utils/quotation-decision';
 import { readCancelPreview } from '../src/api/cancel-preview.api';
 import { bookingsApi } from '../src/api/bookings.api';
 import { ordersApi } from '../src/api/orders.api';
@@ -26,7 +26,10 @@ beforeEach(() => { client.get.mockReset(); client.post.mockReset(); window.sessi
 describe('guarantee readers', () => {
   it('reads a policy only when complete', () => {
     const raw = { offered: true, amountVnd: 50000, policyVersion: 'G1', availableBalanceVnd: 20000, shortfallVnd: 30000, minTopUpVnd: 30000 };
-    expect(readGuaranteePolicy(raw)).toEqual(raw);
+    expect(readGuaranteePolicy(raw)).toEqual({ ...raw, invitedContact: false });
+    expect(readGuaranteePolicy({ ...raw, invitedContact: true })!.invitedContact).toBe(true);
+    expect(readGuaranteePolicy({ offered: false, invitedContact: true })!.invitedContact).toBe(true);
+    expect(readGuaranteePolicy({ ...raw, invitedContact: 'yes' })!.invitedContact).toBe(false);
     expect(readGuaranteePolicy({ ...raw, policyVersion: '' })).toBeNull();
     expect(readGuaranteePolicy({ ...raw, availableBalanceVnd: undefined })).toBeNull();
     expect(readGuaranteePolicy({ offered: false })?.offered).toBe(false);
@@ -85,6 +88,27 @@ describe('guarantee readers', () => {
     expect(rejectGuaranteeText(view(), { dispute: { status: 'REASONABLE' } })).toContain('sẽ được giữ lại');
   });
 
+  it('a visit has one guarantee: refusing one device never says it is kept or reviewed by itself', () => {
+    const visit = (dispute?: unknown) => flat(rejectGuaranteeText(view(), { dispute }, true));
+    expect(visit()).toContain('Khoản đảm bảo 50.000 ₫ là của cả lượt: nếu có thiết bị được sửa, tiền được trừ vào hóa đơn của lượt');
+    expect(visit()).toContain('chưa tự động bị thu');
+    expect(visit({ status: 'REASONABLE' })).toContain('nếu không thiết bị nào được sửa, khoản này có thể được giữ lại');
+    expect(visit({ status: 'REASONABLE' })).not.toContain('nếu từ chối và không sửa');
+    expect(rejectGuaranteeText(null, null, true)).toBe('');
+  });
+
+  it('waits for a new quote only when a manager asked for one', () => {
+    expect(isAwaitingNewQuotation({ status: 'superseded', dispute: { status: 'REVISION_REQUESTED' } })).toBe(true);
+    expect(isAwaitingNewQuotation({ status: 'superseded' })).toBe(false);
+    expect(isAwaitingNewQuotation({ status: 'sent', dispute: { status: 'REVISION_REQUESTED' } })).toBe(false);
+    expect(isAwaitingNewQuotation(null)).toBe(false);
+  });
+
+  it('a voucher preview leaves the amount after the guarantee when the server sends it', () => {
+    expect(voucherPreviewDue({ customerDueVnd: 400000 })).toBe(400000);
+    expect(voucherPreviewDue({ customerDueVnd: 400000, amountDueVnd: 0 })).toBe(0);
+  });
+
   it('keeps a path back to the booking only inside the customer app', () => {
     rememberGuaranteeReturn('https://evil.example');
     rememberGuaranteeReturn('//evil.example/app');
@@ -121,6 +145,15 @@ describe('guarantee in API answers', () => {
     expect(order.quoteDeclined).toEqual({ quotationId: 'q1', declinedAt: null, reason: 'Giá cao', acknowledgedAt: null, canReport: true, supportCaseId: null });
     expect(JSON.stringify(order)).not.toContain('0900000000');
     expect(readQuoteDeclined(null)).toBeNull();
+  });
+
+  it('withdrawn history keeps the refusal block, and only when it was sent', async () => {
+    const row = { id: '11111111-1111-4111-8111-111111111111', code: 'FH-1', status: 'cancelled', historical: true, createdAt: '2026-12-24T01:00:00Z' };
+    const quoteDeclined = { quotationId: 'q1', declinedAt: null, reason: 'Giá cao', acknowledgedAt: null, canReport: true, supportCaseId: null };
+    client.get.mockResolvedValue({ data: { data: [{ ...row, quoteDeclined }, row], meta: { page: 1, limit: 20, total: 2, totalPages: 1 } } });
+    const page = await ordersApi.getTechnicianHistoryPage(1, 20);
+    expect(page.items[0].quoteDeclined).toEqual(quoteDeclined);
+    expect(page.items[1]).not.toHaveProperty('quoteDeclined');
   });
 
   it('cancel preview: an outcome it does not know reads as a review', () => {

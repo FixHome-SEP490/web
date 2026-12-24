@@ -372,6 +372,8 @@ const cooperationExited = computed(
             <FhStatusPill :status="historicalPill(entry).status" :label="historicalPill(entry).label" />
           </div>
           <span class="font-num text-xs text-ink-500">{{ vnDateString(entry.createdAt) }}</span>
+          <!-- The refusal actions (end the job, ask for a review) are on the job page. -->
+          <router-link v-if="entry.quoteDeclined" :to="`/tech/jobs/${entry.id}`" class="inline-flex min-h-9 basis-full items-center gap-1 rounded-lg text-sm font-medium text-brand-700 hover:text-brand-800" :class="focusRing" data-testid="technician-history-quote-declined">Khách đã từ chối báo giá, xem đơn <ChevronRight :size="16" aria-hidden="true" /></router-link>
         </li>
       </ul>
       <FhPagination v-model:page="historyPage" :page-size="PAGE_SIZE" :total="historyTotal" :disabled="historyLoading" @prefetch="prefetchHistory" />
@@ -578,6 +580,7 @@ const cooperationExited = computed(
                   </span>
                   <span v-if="row.old.serviceName" class="block text-sm text-ink-700">{{ row.old.serviceName }}</span>
                   <span v-if="row.old.status === 'CANCELLED' && row.old.cancelledAt" class="block font-num text-xs text-ink-500">Hủy lúc: {{ vnDateTimeString(row.old.cancelledAt) }}</span>
+                  <span v-if="row.old.quoteDeclined" class="block text-sm font-medium text-ink-800" data-testid="technician-old-quote-declined">Khách đã từ chối báo giá.</span>
                   <span class="block text-sm text-ink-500">{{ historicalCancelNote(row.old) ?? (isReleasedJob(row.old) ? 'Bạn không còn phụ trách đơn này, chỉ xem tóm tắt.' : 'Đơn cũ, chỉ xem tóm tắt.') }}</span>
                 </span>
                 <ChevronRight :size="18" class="shrink-0 text-ink-400" aria-hidden="true" />

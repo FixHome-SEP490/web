@@ -52,7 +52,7 @@ function onReported(result: QuoteReportResult) {
       <p class="text-pretty text-ink-600">Đơn đã đóng, bạn có thể nhận việc khác.</p>
     </div>
     <p v-if="reported?.caseCode" role="status" class="text-ink-800">Đã gửi yêu cầu. Mã yêu cầu: <span class="font-num font-medium">{{ reported.caseCode }}</span></p>
-    <router-link v-if="caseId" :to="{ path: '/tech/messages', query: { tab: 'support', caseId } }" class="inline-flex min-h-11 items-center font-medium text-brand-700 underline" data-testid="quote-declined-case">SM đang xem xét, mở cuộc trò chuyện</router-link>
+    <router-link v-if="caseId" :to="{ path: '/tech/messages', query: { tab: 'support', caseId } }" class="inline-flex min-h-11 items-center font-medium text-brand-700 underline" data-testid="quote-declined-case">{{ reported ? 'SM đang xem xét, mở cuộc trò chuyện' : 'Mở cuộc trò chuyện với SM' }}</router-link>
     <p v-if="error" role="alert" class="text-danger-700">{{ error }}</p>
     <div class="flex flex-col gap-2 sm:flex-row">
       <FhButton v-if="!seen" size="md" :loading="ending" :disabled="ending" data-testid="quote-declined-finish" @click="finish">Kết thúc đơn</FhButton>

@@ -127,6 +127,66 @@ describe('shared accept popup', () => {
     expect(post).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps focus inside while a call or message is loading, so Escape and Tab still work', async () => {
+    const w = await open(InvitationsPage, invitation({ guaranteeStatus: 'NONE', contactAvailable: true }));
+    const dialog = w.get(id('invitation-accept-dialog')).element;
+    let answer!: (value: unknown) => void;
+    post.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    const call = w.get(id('accept-call')).element as HTMLButtonElement;
+    call.focus();
+    call.click();
+    await flushPromises();
+    expect(document.activeElement).toBe(dialog);
+    answer({ data: { data: { customerName: 'Chị An', phone: '0901234567' } } });
+    await flushPromises();
+    // The call button became the phone link: focus follows it.
+    expect(document.activeElement).toBe(w.get(id('accept-phone')).element);
+    post.mockRejectedValueOnce(failure(503));
+    const chat = w.get(id('accept-chat')).element as HTMLButtonElement;
+    chat.focus();
+    chat.click();
+    await flushPromises();
+    expect(document.activeElement).toBe(w.get(id('accept-chat')).element);
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await flushPromises();
+    expect(w.find(id('invitation-accept-dialog')).exists()).toBe(false);
+  });
+
+  it('a chat started before a call that fails ends its own loading', async () => {
+    const w = await open(InvitationsPage, invitation({ guaranteeStatus: 'NONE', contactAvailable: true }));
+    let chat!: (error: unknown) => void;
+    post.mockReturnValueOnce(new Promise((_resolve, reject) => { chat = reject; }));
+    post.mockResolvedValueOnce({ data: { data: { customerName: 'Chị An', phone: '0901234567' } } });
+    await w.get(id('accept-chat')).trigger('click');
+    await w.get(id('accept-call')).trigger('click');
+    await flushPromises();
+    chat(failure(503));
+    await flushPromises();
+    expect(w.get(id('accept-chat')).attributes('disabled')).toBeUndefined();
+    expect(w.find(id('accept-contact-error')).exists()).toBe(true);
+  });
+
+  it('Escape in the popup leaves the invitation detail under it open', async () => {
+    items = [invitation({ guaranteeStatus: 'NONE' })];
+    const w = mount(InvitationsPage, { attachTo: document.body, global });
+    await flushPromises();
+    await w.get(`${id('invitation-i1')} button`).trigger('click');
+    await flushPromises();
+    const drawers = () => w.findAll('[role="dialog"]').length;
+    expect(drawers()).toBe(1);
+    await w.findAll('button').filter((b) => b.text().includes('Chấp nhận đơn này')).at(-1)!.trigger('click');
+    await flushPromises();
+    expect(drawers()).toBe(2);
+    // From the page itself (focus lost): the detail under the popup must not close.
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await flushPromises();
+    expect(drawers()).toBe(2);
+    w.get(id('invitation-accept-dialog')).element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await flushPromises();
+    expect(w.find(id('invitation-accept-dialog')).exists()).toBe(false);
+    expect(drawers()).toBe(1);
+  });
+
   it('a customer without a number: says so and keeps the chat', async () => {
     const w = await open(InvitationsPage, invitation({ guaranteeStatus: 'NONE', contactAvailable: true }));
     post.mockResolvedValueOnce({ data: { data: { customerName: 'Chị An', phone: null } } });
@@ -188,6 +248,16 @@ describe('after a refused quote', () => {
     expect(post.mock.calls[0][0]).toBe('/quotations/q1/report');
     expect(post.mock.calls[1][1]).toEqual(post.mock.calls[0][1]);
     expect(w.text()).toContain('#ABC');
+  });
+  it('the case link says a manager is reviewing only after this technician asked for it', async () => {
+    const w = mount(QuoteDeclinedActions, { props: { declined: { ...declined, supportCaseId: 's1' } }, global: { stubs: { ...global.stubs, 'router-link': { template: '<a><slot /></a>' }, RouterLink: { template: '<a><slot /></a>' } } }, attachTo: document.body });
+    expect(w.get(id('quote-declined-case')).text()).toBe('Mở cuộc trò chuyện với SM');
+    await w.get(id('quote-declined-report')).trigger('click');
+    await w.get(id('quote-report-reason')).setValue('Tôi đã báo giá đúng');
+    post.mockResolvedValueOnce({ data: { data: { supportCaseId: 's1', caseCode: '#ABC' } } });
+    await w.get(id('quote-report-dialog')).trigger('submit');
+    await flushPromises();
+    expect(w.get(id('quote-declined-case')).text()).toBe('SM đang xem xét, mở cuộc trò chuyện');
   });
   it('hides the report after seven days', () => {
     expect(mount(QuoteDeclinedActions, { props: { declined: { ...declined, canReport: false } }, global }).find(id('quote-declined-report')).exists()).toBe(false);

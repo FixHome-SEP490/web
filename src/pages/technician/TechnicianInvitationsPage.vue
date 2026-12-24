@@ -72,7 +72,8 @@ const toggleAutoAccept = async () => {
 const detailInvitation = ref<InvitationItem | null>(null);
 
 const onKeydown = (event: KeyboardEvent) => {
-  if (event.key !== 'Escape' || !detailInvitation.value || responding.value) return;
+  // The accept popup opens over the detail and handles Escape itself.
+  if (event.key !== 'Escape' || !detailInvitation.value || responding.value || acceptInvitation.value) return;
   // The AI summary opens over the detail; Escape closes it first.
   if (aiSummaryOpen.value) aiSummaryOpen.value = false;
   else detailInvitation.value = null;

@@ -2,7 +2,7 @@
 // What a technician reads before accepting (PO 24/12/2026, 2.2): the risk badge and the guarantee are two separate
 // facts. Calling or messaging never accepts. The phone is asked for only on "Gọi khách", lives in this component
 // only, and is forgotten when the box closes or shows another invitation.
-import { computed, onBeforeUnmount, ref, useId, useTemplateRef, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, useId, useTemplateRef, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { MessageCircle, Phone, X } from 'lucide-vue-next';
 import FhButton from '../FhButton.vue';
@@ -48,6 +48,23 @@ function forget() {
 watch(() => props.invitation?.id, forget);
 onBeforeUnmount(forget);
 
+// A button that starts loading is disabled and drops focus to the page, where Escape and Tab no longer reach this box:
+// the box holds focus meanwhile, then the same button, or the phone link that replaced it, gets it back.
+let pressed: Element | null = null;
+watch(() => contactBusy.value || chatBusy.value || busy.value || props.refreshing, async (working) => {
+  const active = document.activeElement;
+  if (working) {
+    if (!root.value?.contains(active)) return;
+    pressed = active;
+    root.value.focus({ preventScroll: true });
+    return;
+  }
+  await nextTick();
+  if (!root.value || document.activeElement !== root.value) return;
+  const next = pressed?.isConnected ? pressed : root.value.querySelector('[data-testid="accept-phone"]');
+  if (next instanceof HTMLElement) next.focus({ preventScroll: true });
+});
+
 const highRisk = computed(() => props.invitation?.customerHighRisk === true);
 const guarantee = computed(() => props.invitation?.guarantee ?? null);
 const canContact = computed(() => props.invitation?.contactAvailable === true && !props.gone);
@@ -79,7 +96,7 @@ function failure(error: unknown, fallback: string): string {
 async function call() {
   const inv = props.invitation;
   if (!inv || !canContact.value || contactBusy.value || contact.value) return;
-  const current = ++turn;
+  const current = turn;
   contactBusy.value = true;
   contactError.value = '';
   try {
@@ -124,7 +141,8 @@ async function chat() {
           role="dialog"
           aria-modal="true"
           :aria-labelledby="`${uid}-title`"
-          class="fh-modal-panel max-h-[92dvh] w-full max-w-md space-y-4 overflow-y-auto rounded-t-2xl bg-white p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] text-sm shadow-(--shadow-e3) sm:rounded-2xl sm:p-6"
+          tabindex="-1"
+          class="fh-modal-panel focus:outline-none max-h-[92dvh] w-full max-w-md space-y-4 overflow-y-auto rounded-t-2xl bg-white p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] text-sm shadow-(--shadow-e3) sm:rounded-2xl sm:p-6"
           data-testid="invitation-accept-dialog"
           @keydown="onDialogKeydown"
         >
@@ -147,12 +165,12 @@ async function chat() {
           </div>
 
           <div v-if="canContact" class="space-y-2">
-            <div class="grid grid-cols-1 gap-2 min-[360px]:grid-cols-2">
+            <div class="grid grid-cols-1 gap-2 min-[440px]:grid-cols-2">
               <a v-if="telHref" :href="telHref" class="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-brand-300 bg-white px-3 font-semibold text-brand-700 hover:bg-brand-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500" data-testid="accept-phone">
-                <Phone :size="16" aria-hidden="true" /><span class="font-num">Gọi {{ contact?.phone }}</span>
+                <Phone :size="16" class="shrink-0" aria-hidden="true" /><span class="font-num">Gọi {{ contact?.phone }}</span>
               </a>
-              <FhButton v-else variant="secondary" size="md" :loading="contactBusy" :disabled="contactBusy || busy || !!contact" data-testid="accept-call" @click="call"><Phone :size="16" aria-hidden="true" /> Gọi khách</FhButton>
-              <FhButton variant="secondary" size="md" :loading="chatBusy" :disabled="chatBusy || busy" data-testid="accept-chat" @click="chat"><MessageCircle :size="16" aria-hidden="true" /> Nhắn qua FixHome</FhButton>
+              <FhButton v-else variant="secondary" size="md" :loading="contactBusy" :disabled="contactBusy || busy || !!contact" data-testid="accept-call" @click="call"><Phone :size="16" class="shrink-0" aria-hidden="true" /> Gọi khách</FhButton>
+              <FhButton variant="secondary" size="md" :loading="chatBusy" :disabled="chatBusy || busy" data-testid="accept-chat" @click="chat"><MessageCircle :size="16" class="shrink-0" aria-hidden="true" /> Nhắn qua FixHome</FhButton>
             </div>
             <p v-if="contact && !contact.phone" role="status" class="text-ink-700" data-testid="accept-no-phone">Khách chưa có số điện thoại, bạn nhắn qua FixHome nhé.</p>
             <p v-else-if="contact?.customerName" class="text-ink-600">Khách: {{ contact.customerName }}</p>

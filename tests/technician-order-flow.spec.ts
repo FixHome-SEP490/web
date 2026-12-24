@@ -801,6 +801,45 @@ describe('Technician Order Receiving & Execution Workspace', () => {
     wrapper.unmount();
   });
 
+  it('once the bill is paid, the guarantee line no longer says the customer still pays', async () => {
+    mockGet.mockImplementation(async (path: string) => {
+      if (path === '/service-orders/job-test-101') return { data: { data: { ...activeOrder, status: 'COMPLETED', paymentStatus: 'PAID', arrivalVerified: true, beforeEvidenceCount: 1, afterEvidenceCount: 1, completionRequestedAt: '2026-10-01T10:00:00Z' } } };
+      if (path === '/service-orders/job-test-101/invoice') return { data: { data: { id: 'i1', grandTotal: 150000, laborTotal: 150000, partsTotal: 0, items: [], guaranteeAppliedVnd: 50000, amountDueVnd: 100000 } } };
+      return { data: { data: [] } };
+    });
+    const wrapper = mount(TechnicianJobDetailPage, { global: { stubs } });
+    await flushPromises();
+    const line = wrapper.get('[data-testid="technician-guarantee-due"]').text();
+    expect(line).toContain('Hóa đơn đã trừ');
+    expect(line).not.toContain('Khách còn trả');
+    expect(line).not.toContain('Khách không cần trả thêm');
+    wrapper.unmount();
+  });
+
+  it.each([
+    ['superseded', 'REVISION_REQUESTED', true],
+    ['superseded', null, false],
+    ['sent', 'OPEN', false],
+    ['rejected', 'OPEN', false],
+  ])('quote %s with a report %s: a new quote is asked for: %s', async (status, dispute, asksNew) => {
+    mockGet.mockImplementation(async (path: string) => {
+      if (path === '/service-orders/job-test-101') return { data: { data: { ...activeOrder, status: 'EN_ROUTE', pricingMode: 'inspection_required', arrivalVerified: true, faceVerified: true, beforeEvidenceCount: 1,
+        quotation: { id: 'q1', status, laborTotal: 100000, partsTotal: 0, items: [{ type: 'LABOR', description: 'Thay tụ', quantity: 1, unitPrice: 100000, lineTotal: 100000 }],
+          ...(dispute ? { dispute: { supportCaseId: 's1', caseCode: '#A', status: dispute, conclusionText: null, decidedAt: null } } : {}) } } } };
+      return { data: { data: [] } };
+    });
+    const wrapper = mount(TechnicianJobDetailPage, { global: { stubs } });
+    await flushPromises();
+    const now = wrapper.get('[data-testid="job-now"]').text();
+    expect(now.includes('Tạo báo giá cho khách')).toBe(asksNew);
+    if (dispute === 'OPEN') {
+      expect(now).toContain('Báo giá đang được xem xét');
+      expect(wrapper.text()).not.toContain('Gửi lại báo giá khác');
+      expect(wrapper.find('[data-testid="quotation-form"]').exists()).toBe(false);
+    }
+    wrapper.unmount();
+  });
+
   it('receives cash only for a server-attested pending SOLO intent at the server amount', async () => {
     const orderId = '33333333-3333-4333-8333-333333333333';
     const intentId = '11111111-1111-4111-8111-111111111111';

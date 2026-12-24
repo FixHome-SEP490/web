@@ -786,10 +786,12 @@ function readWithdrawnOrder(value: unknown): HistoricalOrderItem {
     || !['ACCEPTED', 'EN_ROUTE', 'UNDER_REPAIR', 'COMPLETED', 'CANCELLED'].includes(status)
     || typeof row.createdAt !== 'string' || !Number.isFinite(Date.parse(row.createdAt))
     || ['completedAt', 'cancelledAt'].some(key => row[key] != null && (typeof row[key] !== 'string' || !Number.isFinite(Date.parse(row[key]))))) throw invalid();
+  const quoteDeclined = readQuoteDeclined(row.quoteDeclined);
   return {
     id: row.id, code: row.code, status: status as CanonicalOrderStatus, historical: true,
     createdAt: row.createdAt, completedAt: row.completedAt as string | null ?? null,
     cancelledAt: row.cancelledAt as string | null ?? null,
+    ...(quoteDeclined ? { quoteDeclined } : {}),
     ...(typeof row.cancelledBy === 'string' ? { cancelledBy: row.cancelledBy as HistoricalOrderItem['cancelledBy'] } : {}),
     ...(typeof row.cancelReason === 'string' && row.cancelReason ? { cancelReason: row.cancelReason.slice(0, 500) } : {}),
     ...(typeof row.serviceName === 'string' && row.serviceName ? { serviceName: row.serviceName.slice(0, 200) } : {}),
