@@ -5,6 +5,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 // with a reason, confirmed first, never more than the balance.
 const { list, detail, adjust } = vi.hoisted(() => ({ list: vi.fn(), detail: vi.fn(), adjust: vi.fn() }));
 vi.mock('../src/api/admin-customer-wallets.api', () => ({ adminCustomerWalletsApi: { list, detail, adjust } }));
+import apiClient from '../src/api/client';
 import AdminCustomerWalletsPage from '../src/pages/console/admin/AdminCustomerWalletsPage.vue';
 
 const row = { userId: 'c1', fullName: 'Trần Thị Khách', email: 'khach@fixhome.vn', phoneNumber: '0901111222', status: 'active', balance: 150000, updatedAt: null };
@@ -36,6 +37,38 @@ describe('Admin customer wallets', () => {
     await w.get('[data-testid="wallet-with-balance"]').setValue(true);
     await flushPromises();
     expect(list).toHaveBeenLastCalledWith({ search: undefined, withBalance: true, page: 1, pageSize: 20 });
+  });
+
+  it('explains a wallet at 0 whose money is held for a guarantee, and says nothing when none is held', async () => {
+    let w = mount(AdminCustomerWalletsPage);
+    await flushPromises();
+    expect(w.find('[data-testid="wallet-row-held"]').exists()).toBe(false);
+    expect(w.find('[data-testid="wallets-total-held"]').exists()).toBe(false);
+    w.unmount();
+    list.mockResolvedValue({ data: [{ ...row, balance: 0, heldVnd: 50000 }], meta: { page: 1, limit: 20, total: 1, totalPages: 1, totalBalance: 0, totalHeldVnd: 50000 } });
+    detail.mockResolvedValue({ ...wallet(0), heldVnd: 50000 });
+    w = mount(AdminCustomerWalletsPage);
+    await flushPromises();
+    expect(w.get('[data-testid="wallet-row-held"]').text()).toMatch(/Đang giữ đảm bảo\s*50\.000/);
+    expect(w.get('[data-testid="wallets-total-held"]').text()).toContain('50.000');
+    await w.get('[data-testid="wallet-row-c1"]').trigger('click');
+    await flushPromises();
+    expect(w.get('[data-testid="wallet-held"]').text()).toContain('50.000');
+    w.unmount();
+  });
+
+  it('reads held money from the server, 0 on an older backend', async () => {
+    const { adminCustomerWalletsApi: api } = await vi.importActual<typeof import('../src/api/admin-customer-wallets.api')>('../src/api/admin-customer-wallets.api');
+    const get = vi.spyOn(apiClient, 'get');
+    get.mockResolvedValueOnce({ data: { data: [{ ...row, heldVnd: '50000' }, row], meta: { page: 1, limit: 20, total: 2, totalPages: 1, totalBalance: 0, totalHeldVnd: 50000 } } });
+    const read = await api.list({});
+    expect(read.data.map((r) => r.heldVnd)).toEqual([50000, 0]);
+    expect(read.meta.totalHeldVnd).toBe(50000);
+    get.mockResolvedValueOnce({ data: { data: { ...wallet(0), heldVnd: 50000 } } });
+    expect((await api.detail('c1')).heldVnd).toBe(50000);
+    get.mockResolvedValueOnce({ data: { data: wallet(0) } });
+    expect((await api.detail('c1')).heldVnd).toBe(0);
+    get.mockRestore();
   });
 
   it('opens the history with the direction of each change', async () => {
