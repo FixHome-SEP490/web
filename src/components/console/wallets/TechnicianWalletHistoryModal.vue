@@ -47,6 +47,25 @@ const props = withDefaults(defineProps<Props>(), {
 const walletRead = computed<WalletSummary | null>(() =>
   props.wallet && typeof props.wallet === 'object' && props.wallet.technicianId === props.technician?.id ? props.wallet : null);
 
+/** A figure the server did not send as a usable number is unknown, never 0. */
+function known(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+const summaryItems = computed(() => {
+  const w = walletRead.value;
+  if (!w) return [];
+  return [
+    { key: 'balance', label: 'Số dư', value: known(w.balance), testId: 'tx-wallet-balance' },
+    { key: 'available', label: 'Khả dụng', value: known(w.availableBalance), testId: 'tx-wallet-available' },
+    { key: 'withdrawable', label: 'Có thể rút', value: known(w.withdrawableBalance), testId: 'tx-wallet-withdrawable' },
+    { key: 'minimum', label: 'Ký quỹ tối thiểu', value: known(w.minimumBalance), testId: 'tx-wallet-minimum' },
+    { key: 'pending', label: 'Rút đang chờ duyệt', value: known(w.pendingWithdrawal), testId: 'tx-wallet-pending' },
+    { key: 'processing', label: 'Đang chuyển về ngân hàng', value: known(w.processingWithdrawal), testId: 'tx-wallet-processing' },
+    { key: 'reserve', label: 'Khoản bảo đảm đang giữ', value: known(w.securityReserveHeld), testId: 'tx-wallet-reserve' },
+  ];
+});
+
 const emit = defineEmits<{
   (e: 'close'): void;
   (e: 'update:page', value: number): void;
@@ -124,7 +143,10 @@ function txDetails(tx: WalletTransaction) {
           class="relative flex w-full max-w-[680px] max-h-[85vh] flex-col overflow-hidden rounded-2xl border border-ink-100 bg-white p-6 shadow-2xl transition-all"
         >
           <!-- Header (Fixed) -->
-          <div class="flex items-start justify-between gap-3 border-b border-ink-100/80 pb-4">
+          <div
+            class="flex items-start justify-between gap-3"
+            :class="walletRead ? 'pb-1' : 'border-b border-ink-100/80 pb-4'"
+          >
             <div class="flex items-center gap-3.5">
               <div class="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-blue-100/80 text-blue-600 shadow-2xs">
                 <Wallet :size="22" :stroke-width="2" aria-hidden="true" />
@@ -134,10 +156,7 @@ function txDetails(tx: WalletTransaction) {
                   Lịch sử ví: {{ technician.name }}
                 </h3>
                 <div class="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-ink-500">
-                  <template v-if="walletRead">
-                    <span data-testid="tx-wallet-balance">Số dư: <strong class="font-num text-ink-900 font-semibold">{{ formatCurrencyVND(walletRead.balance) }}</strong></span>
-                    <span class="text-ink-400" data-testid="tx-wallet-available">· Khả dụng: <strong class="font-num text-ink-800 font-semibold">{{ formatCurrencyVND(walletRead.availableBalance) }}</strong></span>
-                  </template>
+                  <span v-if="walletRead" class="text-ink-500">Số liệu ví hiện tại</span>
                   <span v-else-if="wallet === 'loading'" role="status" data-testid="tx-wallet-loading">Đang tải số dư…</span>
                   <span v-else data-testid="tx-wallet-unknown">Số dư: <strong class="font-semibold text-ink-700">Chưa tải được</strong></span>
                   <span v-if="technician.accountNumber" class="text-ink-400">· Số TK: <span class="font-num">{{ technician.accountNumber }}</span></span>
@@ -154,6 +173,28 @@ function txDetails(tx: WalletTransaction) {
               <X :size="18" aria-hidden="true" />
             </button>
           </div>
+
+          <!-- L08-7: each wallet figure on its own, as the server reports it; the reserve is never added into "Khả dụng". -->
+          <dl
+            v-if="walletRead"
+            class="grid grid-cols-2 gap-x-4 gap-y-2 border-b border-ink-100/80 py-3 text-xs sm:grid-cols-4"
+            data-testid="tx-wallet-summary"
+          >
+            <div
+              v-for="item in summaryItems"
+              :key="item.key"
+              class="min-w-0"
+              :data-testid="item.testId"
+            >
+              <dt class="truncate text-ink-500">{{ item.label }}</dt>
+              <dd
+                class="mt-0.5 font-semibold"
+                :class="item.value === null ? 'text-ink-500' : 'font-num text-ink-900'"
+              >
+                {{ item.value === null ? 'Chưa có dữ liệu' : formatCurrencyVND(item.value) }}
+              </dd>
+            </div>
+          </dl>
 
           <!-- L08-2: filter by transaction type -->
           <div
