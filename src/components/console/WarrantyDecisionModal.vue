@@ -14,6 +14,7 @@ import {
   notCoveredReasonLabels,
   type InspectionResult,
   declineReasonLabels,
+  declineReviewCopy,
   type DeclineReason,
   type NotCoveredReason,
 } from '../../utils/warranty-claim';
@@ -103,6 +104,8 @@ const finalNotCovered = computed(
 const customerAgreed = computed(
   () => props.claim?.status === 'awaiting_customer' && props.claim.customerResponse === 'agreed',
 );
+/** A technician's refusal is never titled "không phản hồi": same reason source as the queue (SM UAT L05). */
+const reviewCopy = computed(() => (props.claim ? declineReviewCopy(props.claim) : null));
 const title = computed(
   () =>
     ({
@@ -110,7 +113,7 @@ const title = computed(
       reject: 'Từ chối yêu cầu bảo hành',
       close: 'Đóng yêu cầu bảo hành',
       assign: 'Giao lại cho kỹ thuật viên khác',
-      review: props.claim?.noShowFlaggedAt ? 'Xét việc không đến kiểm tra' : 'Xét việc không phản hồi',
+      review: reviewCopy.value?.title ?? '',
     })[props.mode ?? 'approve'],
 );
 
@@ -529,8 +532,11 @@ async function submit() {
               Kỹ thuật viên báo không đến được: <span class="font-semibold">{{ declineReasonLabels[claim.declineReasonCode as DeclineReason] ?? claim.declineReasonCode }}</span><template v-if="claim.declineNote"> · {{ claim.declineNote }}</template>
             </p>
             <WarrantyPhotoStrip :urls="claim.declineEvidenceRefs" label="Bằng chứng của kỹ thuật viên" />
-            <p class="text-xs text-ink-700">
-              {{ claim.noShowFlaggedAt ? 'Kỹ thuật viên đã nhận nhưng chưa xác nhận đã đến đúng hạn.' : 'Kỹ thuật viên không phản hồi yêu cầu đúng hạn.' }}
+            <p v-if="reviewCopy?.kind !== 'declined'" class="text-xs text-ink-700">
+              {{ reviewCopy?.kind === 'no_show' ? 'Kỹ thuật viên đã nhận nhưng chưa xác nhận đã đến đúng hạn.' : 'Kỹ thuật viên không phản hồi yêu cầu đúng hạn.' }}
+            </p>
+            <p v-else-if="!claim.declineReasonCode" class="text-xs text-ink-700">
+              Kỹ thuật viên từ chối yêu cầu.
             </p>
             <fieldset class="space-y-1.5">
               <label class="flex items-center gap-2 p-2.5 rounded-[var(--radius-sm)] border text-xs transition-colors duration-150 cursor-pointer" :class="reviewValid ? 'border-brand-600 bg-brand-50/70' : 'border-ink-200 bg-white hover:bg-ink-50'">

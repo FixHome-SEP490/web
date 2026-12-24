@@ -126,8 +126,35 @@ describe('service manager warranty claim page', () => {
     const text = wrapper.text();
     expect(text).toContain('Thợ Chín');
     expect(text).toContain('Tuần này kẹt lịch');
-    expect(text).toContain('cần xét kỹ thuật viên không phản hồi');
-    expect(button(wrapper, 'Xét không phản hồi')).toBeTruthy();
+    // SM UAT L05: a busy technician refused; that is never "không phản hồi".
+    expect(text).toContain('cần xét kỹ thuật viên từ chối (bận)');
+    expect(text).not.toContain('không phản hồi');
+    expect(button(wrapper, 'Xét thợ từ chối')).toBeTruthy();
+  });
+
+  describe('SM UAT L05: the review button and banner use the queue reason source', () => {
+    it.each([
+      ['busy', 'declined', 'Xét thợ từ chối', 'cần xét kỹ thuật viên từ chối (bận)'],
+      ['on_leave', 'declined', 'Xét thợ từ chối', 'cần xét kỹ thuật viên từ chối (nghỉ phép)'],
+      ['out_of_area', 'declined', 'Xét thợ từ chối', 'cần xét kỹ thuật viên từ chối (ngoài khu vực)'],
+      ['other', 'declined', 'Xét thợ từ chối', 'cần xét kỹ thuật viên từ chối (lý do khác)'],
+      ['no_response', 'no_response', 'Xét không phản hồi', 'cần xét kỹ thuật viên không phản hồi'],
+      ['no_show', 'no_show', 'Xét không đến', 'cần xét kỹ thuật viên không đến'],
+    ])('%s (%s)', async (code, reason, label, banner) => {
+      const wrapper = await mountPage(claim({ status: code === 'no_show' ? 'accepted' : 'submitted', declineReview: 'pending', declineReasonCode: code, needsActionReason: reason }));
+      expect(button(wrapper, label)).toBeTruthy();
+      expect(wrapper.text()).toContain(banner);
+      if (reason === 'declined') expect(wrapper.text()).not.toContain('không phản hồi');
+    });
+
+    it('reads the reason code when the server sends no rule (older server), never the no-show flag alone', async () => {
+      const refusal = await mountPage(claim({ status: 'accepted', declineReview: 'pending', declineReasonCode: 'on_leave' }));
+      expect(button(refusal, 'Xét thợ từ chối')).toBeTruthy();
+      const missed = await mountPage(claim({ status: 'submitted', declineReview: 'pending', declineReasonCode: 'no_response' }));
+      expect(button(missed, 'Xét không phản hồi')).toBeTruthy();
+      const noShow = await mountPage(claim({ status: 'accepted', declineReview: 'pending', declineReasonCode: null, noShowFlaggedAt: '2026-11-03T00:00:00.000Z' }));
+      expect(button(noShow, 'Xét không đến')).toBeTruthy();
+    });
   });
 
   it('offers the next decision for the state of the claim, to a service manager only', async () => {

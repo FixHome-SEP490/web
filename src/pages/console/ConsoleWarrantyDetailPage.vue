@@ -50,6 +50,7 @@ import {
   managerClaimDisplayMeta,
   claimOutcomeLabels,
   declineReasonLabels,
+  declineReviewCopy,
   inspectionResultLabels,
   coverageStanding,
   invoiceLineTypeLabels,
@@ -115,11 +116,17 @@ const partSourceLabel = (source: string | null) => (source === 'fixhome' ? 'FixH
 const safePhotos = (urls: string[] | null | undefined) => (urls ?? []).filter(isSafeEvidenceLink);
 
 
+/** What a pending decline review judges, from the queue's reason source; the claim's code, else the recorded decline's. */
+const reviewCopy = computed(() => {
+  const c = claim.value;
+  return declineReviewCopy({ ...(c ?? { status: '' }), declineReasonCode: c?.declineReasonCode ?? detail.value?.declined?.reasonCode ?? null });
+});
+
 /** The one thing a manager is most likely to do next with this claim. */
 const primary = computed<{ mode: WarrantyDecisionMode; label: string } | null>(() => {
   const current = claim.value;
   if (!current || !canDecide.value || closed.value) return null;
-  if (current.declineReview === 'pending') return { mode: 'review', label: current.noShowFlaggedAt ? 'Xét không đến' : 'Xét không phản hồi' };
+  if (current.declineReview === 'pending') return { mode: 'review', label: reviewCopy.value.button };
   if ((current.technicianLocked || current.unfixableReportedAt) && canAssign.value) return { mode: 'assign', label: 'Giao lại kỹ thuật viên khác' };
   if (current.status === 'inspected') return { mode: 'approve', label: 'Duyệt kết luận' };
   if (['in_progress', 'awaiting_customer', 'disputed'].includes(current.status) && !closeBlocked.value) return { mode: 'close', label: 'Đóng yêu cầu' };
@@ -222,7 +229,7 @@ const nextStep = computed<{ title: string; text: string; tone: 'warning' | 'info
   }
   if (c.declineReview === 'pending') {
     return {
-      title: c.noShowFlaggedAt ? 'Quản lý dịch vụ cần xét kỹ thuật viên không đến' : 'Quản lý dịch vụ cần xét kỹ thuật viên không phản hồi',
+      title: reviewCopy.value.banner,
       text: 'Xét lý do để quyết định có tính vào uy tín của kỹ thuật viên hay không.',
       tone: 'warning',
       since: c.noShowFlaggedAt ?? '',
