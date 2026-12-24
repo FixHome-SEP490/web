@@ -410,8 +410,11 @@ const loadTechTransactions = (page: number, fresh = false) => {
     .catch(() => {
       if (!current()) return;
       techTxError.value = true;
-      techTxTotal.value = null;
-      techTxTotalPages.value = null;
+      // A failed new list has no known total; a failed other page keeps the pager so the SM can go back or try again.
+      if (fresh) {
+        techTxTotal.value = null;
+        techTxTotalPages.value = null;
+      }
     })
     .finally(() => { if (current()) techTxLoading.value = false; });
 };

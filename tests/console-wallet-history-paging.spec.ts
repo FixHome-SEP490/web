@@ -91,6 +91,26 @@ describe('L08-1 · SM wallet history paging', () => {
     expect(w.get('[role="dialog"] [data-testid="pagination-page-1"]').attributes('aria-current')).toBe('page');
   });
 
+  it('a failed later page keeps the pager so the SM can go back to another page', async () => {
+    walletApi.getWalletTransactions.mockImplementation((_id: string, q: { page: number }) =>
+      q.page === 3
+        ? Promise.reject(new Error('mất kết nối'))
+        : Promise.resolve({ data: pageOf(`p${q.page}`, 20), meta: { page: q.page, limit: 20, total: 57, totalPages: 3 } }));
+    const w = mount(ConsoleWalletsPage, { global: { stubs } });
+    await flushPromises();
+    await openHistory(w);
+    await w.get('[role="dialog"] [data-testid="pagination-page-3"]').trigger('click');
+    await flushPromises();
+    expect(rows(w)).toHaveLength(0);
+    expect(w.get('[data-testid="tx-total"]').text()).toContain('57');
+    const back = w.get('[role="dialog"] [data-testid="pagination-page-1"]');
+    expect(back.attributes('disabled')).toBeUndefined();
+    await back.trigger('click');
+    await flushPromises();
+    expect(walletApi.getWalletTransactions).toHaveBeenLastCalledWith('t-1', { page: 1, limit: 20 });
+    expect(rows(w)).toHaveLength(20);
+  });
+
   it('a failed read says "Chưa tải được", never a total of 0', async () => {
     walletApi.getWalletTransactions.mockRejectedValue(new Error('mất kết nối'));
     const w = mount(ConsoleWalletsPage, { global: { stubs } });
