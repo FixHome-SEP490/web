@@ -21,6 +21,7 @@ import {
   User,
 } from 'lucide-vue-next';
 import { ordersApi } from '../../api/orders.api';
+import { apiErrorCode } from '../../utils/api-error-code';
 import { getHttpStatus } from '../../api/client';
 import SupportWorkbenchPanel from '../../components/console/SupportWorkbenchPanel.vue';
 import SupportCaseContactPanel from '../../components/support/SupportCaseContactPanel.vue';
@@ -73,7 +74,6 @@ import {
   isSafeEvidenceLink,
   isResponseOverdue,
   liablePartyLabels,
-  REFUND_CASE_TYPES,
   resolutionCodeLabels,
   cashResolutionCodeLabels,
   CASH_CONFIRMED_BY_MANAGER,
@@ -153,8 +153,8 @@ const canEscalateIncident = computed(() => allowEscalation.value && incidentOnly
 const principal = computed(() => [auth.user?.id, auth.token, auth.userRole, [...auth.permissions].sort().join(',')].join('|'));
 
 /**
- * D3: the two-person refund of a warranty dispute. A live proposal locks the generic resolve; a case that ever had a
- * proposal is refunded only through one, so "Hoàn tiền vào ví" leaves the resolve choices (also while unknown).
+ * D3: the two-person refund of a warranty dispute. A live proposal locks the generic resolve. A refund runs only through
+ * a proposal an Admin approves (PO 24/12/2026), so the resolve form never offers "Hoàn tiền vào ví".
  */
 const refundPanel = useTemplateRef<{ load: () => Promise<void> }>('refund-panel');
 const refundState = ref<RefundPanelState>({ known: false, live: false, any: false });
@@ -163,7 +163,10 @@ const canReadRefunds = computed(() => ['SERVICE_MANAGER', 'ADMIN'].includes(Stri
 const refundEligible = computed(() => supportCase.value?.caseType === 'warranty_dispute'
   && !!supportCase.value.serviceOrderId && !!supportCase.value.customerId);
 const refundLocksResolve = computed(() => refundEligible.value && refundState.value.known && refundState.value.live);
-const REFUND_PENDING_HINT = 'Đang có đề xuất hoàn tiền chờ duyệt. Rút đề xuất hoặc chờ người duyệt trước khi kết luận.';
+const REFUND_PENDING_HINT = 'Đang có đề xuất hoàn tiền chờ duyệt. Rút đề xuất hoặc chờ Admin duyệt trước khi kết luận.';
+const REFUND_NEEDS_PROPOSAL = 'Hoàn tiền cho khách phải qua Đề xuất hoàn tiền và được Admin duyệt; không hoàn được ở bước kết luận.';
+const canDecideRefund = computed(() => isAdmin.value && auth.hasPermission('refund:approve'));
+const missingRefundGrant = computed(() => canManage.value && auth.userRole === 'SERVICE_MANAGER' && !auth.hasPermission('refund:propose'));
 const canProposeRefund = computed(() => canManage.value && writeReady.value && auth.userRole === 'SERVICE_MANAGER'
   && auth.hasPermission('refund:propose') && !!auth.user?.id && supportCase.value?.assignedManagerId === auth.user.id);
 watch(caseId, () => { refundState.value = { known: false, live: false, any: false }; });
@@ -270,7 +273,6 @@ const resolutionRetry = ref<SupportCaseResolvePayload | null>(null);
 const escalating = computed(() => resolutionCode.value === 'escalate_admin');
 const liableParty = ref<'' | 'technician' | 'customer' | 'platform' | 'shared'>('');
 const amountText = ref<string | number>('');
-const grossRefundText = ref<string | number>('');
 const actionBusy = ref(false);
 const responsibilityDecision = ref<'' | Exclude<TechnicianResponsibility, 'pending'>>('');
 const responsibilityReason = ref('');
@@ -309,8 +311,7 @@ const codeLabels = computed<Record<string, string>>(() => {
     return Object.fromEntries(
       Object.entries(resolutionCodeLabels).filter(([code]) => {
         if (code === 'escalate_admin' && workbench.value && !allowEscalation.value) return false;
-        if (code === 'refund_to_wallet' && !REFUND_CASE_TYPES.includes(supportCase.value!.caseType)) return false;
-        if (code === 'refund_to_wallet' && refundEligible.value && (!refundState.value.known || refundState.value.any)) return false;
+        if (code === 'refund_to_wallet') return false; // Kept as a label for older cases only.
         if (requiresInterruptionCommand.value && (code === 'worker_reassigned' || code === 'order_cancelled_no_fee')) {
           return false;
         }
@@ -320,12 +321,6 @@ const codeLabels = computed<Record<string, string>>(() => {
   }
   if (finalStatus.value === 'rejected') return { no_action: cashResolutionCodeLabels.no_action };
   return cashResolutionCodeLabels;
-});
-// Refunds go into the customer's wallet (PO 08/10/2026): an amount is required and the case is accepted.
-// FixHome bears the refund (PO 09/10/2026), so the liable party starts at the platform.
-const refundsToWallet = computed(() => usesStandardCodes.value && resolutionCode.value === 'refund_to_wallet');
-watch(refundsToWallet, (refunds) => {
-  if (refunds && !liableParty.value) liableParty.value = 'platform';
 });
 const settlesCash = computed(() => !usesStandardCodes.value && resolutionCode.value === CASH_CONFIRMED_BY_MANAGER);
 watch(codeLabels, (labels) => {
@@ -445,7 +440,6 @@ function resetActionForms() {
   evidenceRefsText.value = '';
   liableParty.value = '';
   amountText.value = '';
-  grossRefundText.value = '';
   formError.value = '';
   responsibilityDecision.value = '';
   responsibilityReason.value = '';
@@ -707,22 +701,8 @@ function buildResolvePayload(): SupportCaseResolvePayload | null {
   }
   const rawAmount = code === 'escalate_admin' || adminIncidentClosure.value ? '' : String(amountText.value ?? '').trim();
   const amount = rawAmount === '' ? undefined : Number(rawAmount);
-  const rawGross = code === 'escalate_admin' || adminIncidentClosure.value ? '' : String(grossRefundText.value ?? '').trim();
-  const grossRefundVnd = rawGross === '' ? undefined : Number(rawGross);
-  if (grossRefundVnd !== undefined && (!Number.isSafeInteger(grossRefundVnd) || grossRefundVnd <= 0 || grossRefundVnd > 2_000_000_000)) {
-    formError.value = 'Giá gốc được duyệt hoàn phải là số nguyên dương hợp lệ.';
-    return null;
-  }
   if (amount !== undefined && (!Number.isSafeInteger(amount) || amount < 0 || amount > 2_000_000_000)) {
     formError.value = 'Số tiền phải là số nguyên không âm.';
-    return null;
-  }
-  if (refundsToWallet.value && (amount === undefined || (amount === 0 && grossRefundVnd === undefined))) {
-    formError.value = 'Nhập số tiền hoàn vào ví khách (lớn hơn 0).';
-    return null;
-  }
-  if (refundsToWallet.value && finalStatus.value !== 'resolved') {
-    formError.value = 'Hoàn tiền vào ví chỉ dùng khi chấp nhận khiếu nại (Đã giải quyết).';
     return null;
   }
   if (reason.length < 10) {
@@ -763,7 +743,6 @@ function buildResolvePayload(): SupportCaseResolvePayload | null {
     reason,
   };
   if (evidenceRefs.length > 0) payload.evidenceRefs = evidenceRefs;
-  if (refundsToWallet.value && grossRefundVnd !== undefined) payload.grossRefundVnd = grossRefundVnd;
   if (usesStandardCodes.value && !adminIncidentClosure.value) {
     if (liableParty.value) payload.liableParty = liableParty.value;
     if (amount !== undefined) payload.amount = amount;
@@ -843,6 +822,7 @@ async function confirmResolution() {
     if (status === 409) {
       showConfirm.value = false;
       onWriteConflict(supportCase.value?.id);
+      if (apiErrorCode(reason) === 'REFUND_REQUIRES_APPROVAL') conflictNotice.value = REFUND_NEEDS_PROPOSAL;
       return;
     } else if (resolutionRetry.value) {
       if (status === 400 || status === 422) resolutionRetry.value = null;
@@ -1197,6 +1177,8 @@ watch([caseId, principal], ([id]) => {
         :support-case="supportCase"
         :current-user-id="auth.user?.id ?? null"
         :can-propose="canProposeRefund"
+        :can-decide="canDecideRefund"
+        :missing-propose-grant="missingRefundGrant"
         :owner-name="auth.hasPermission('user:read_all') ? workbench?.ownerName ?? null : null"
         :focus-on-load="route.hash === '#case-refund'"
         :disabled="resolutionNeedsReload || workbenchPending || actionBusy || responsibilitySubmitting || submitting || showConfirm || !!resolutionRetry"
@@ -1591,7 +1573,7 @@ watch([caseId, principal], ([id]) => {
         </div>
 
         <!-- A07: stored evidence ids open through the case reader; old https links keep opening as before. -->
-        <SupportEvidenceGallery :case-id="supportCase.id" :refs="supportCase.evidenceRefs ?? []" />
+        <SupportEvidenceGallery :case-id="supportCase.id" :refs="supportCase.evidenceRefs ?? []" :link-images="supportCase.scope === 'HISTORICAL_APPEAL'" />
       </div>
 
       <!-- Section F: Kết quả xử lý (nếu đã có kết luận) -->
@@ -1643,6 +1625,9 @@ watch([caseId, principal], ([id]) => {
           <p v-if="refundLocksResolve" class="rounded-lg border border-warning-200 bg-warning-50 px-3 py-2 text-sm text-warning-800" data-testid="resolve-refund-pending-hint">
             <a href="#case-refund" class="underline">{{ REFUND_PENDING_HINT }}</a>
           </p>
+          <p v-else-if="canReadRefunds && refundEligible" class="text-sm text-slate-600" data-testid="resolve-refund-proposal-hint">
+            Cần hoàn tiền cho khách? Dùng <a href="#case-refund" class="text-brand-700 underline">Đề xuất hoàn tiền</a>, Admin sẽ duyệt.
+          </p>
           <fieldset :disabled="submitting || !!resolutionRetry || resolutionNeedsReload || refundLocksResolve" class="space-y-4">
             <div class="grid gap-4 sm:grid-cols-2">
               <label :class="consoleLabel">
@@ -1658,13 +1643,6 @@ watch([caseId, principal], ([id]) => {
                   <option value="" disabled>Chọn kết quả</option>
                   <option v-for="(label, code) in codeLabels" :key="code" :value="code">{{ label }}</option>
                 </select>
-                <span
-                  v-if="refundsToWallet"
-                  class="rounded-lg border border-amber-200/80 bg-amber-50/70 px-3 py-2 text-pretty text-xs font-normal text-amber-800"
-                  data-testid="refund-wallet-hint"
-                >
-                  Tiền hoàn vào ví khách là phần thực trả; FixHome chịu khoản hoàn. Với hóa đơn có voucher, quản lý phải nhập thêm giá gốc được duyệt hoàn để Backend đối chiếu trợ giá FixHome. Tiền hoàn luôn được ghi có vào ví FixHome của khách, kể cả đơn đã thanh toán qua VNPay hoặc tiền mặt, sau khi xác nhận giao dịch gốc đã thanh toán thành công.
-                </span>
                 <span
                   v-if="settlesCash"
                   class="rounded-lg border border-amber-200/80 bg-amber-50/70 px-3 py-2 text-pretty text-xs font-normal text-amber-800"
@@ -1683,27 +1661,10 @@ watch([caseId, principal], ([id]) => {
                 </select>
               </label>
               <label :class="consoleLabel">
-                <template v-if="refundsToWallet">Số tiền hoàn vào ví khách (₫)</template>
-                <template v-else>Số tiền ghi nhận (₫, không bắt buộc)</template>
+                Số tiền ghi nhận (₫, không bắt buộc)
                 <input v-model="amountText" type="number" min="0" step="1" inputmode="numeric" :class="consoleField" class="h-10 font-num" />
               </label>
             </div>
-
-            <label v-if="refundsToWallet" :class="consoleLabel" data-testid="funded-gross-refund-field">
-              Giá gốc được duyệt hoàn (đơn có voucher, ₫)
-              <input
-                v-model="grossRefundText"
-                data-testid="funded-gross-refund-input"
-                type="number"
-                min="1"
-                max="2000000000"
-                step="1"
-                inputmode="numeric"
-                :class="consoleField"
-                class="h-10 font-num"
-              />
-              <span class="text-xs font-normal text-slate-500">Để trống với đơn không có voucher. Khác với tiền hoàn vào ví khách; Backend đối chiếu phần FixHome tài trợ.</span>
-            </label>
 
             <label :class="consoleLabel">
               {{ adminIncidentClosure ? 'Kết quả gửi khách (không sao chép ghi chú nội bộ)' : 'Lý do xử lý' }}

@@ -12,6 +12,7 @@ vi.mock('../src/api/client', async (importOriginal) => ({
 }));
 
 import { supportCasesApi, SupportCaseContractError } from '../src/api/support-cases.api';
+import { encodeSupportQueueQuery } from '../src/pages/console/support-cases.utils';
 import SupportQueuePage from '../src/pages/console/SupportQueuePage.vue';
 
 const envelope = (data: unknown, meta?: unknown) => ({
@@ -114,13 +115,14 @@ describe('SupportQueuePage · Hồ sơ cards', () => {
     expect(countCalls()).toHaveLength(1);
     await wrapper.get('[data-testid="support-card-closed"]').trigger('click');
     await flushPromises();
-    expect(router.currentRoute.value.query).toEqual({ status: 'resolved' });
-    expect(listCalls().at(-1)).toEqual(['/support/cases', { params: { page: 1, limit: 10, status: 'resolved', sort: 'priority' } }]);
+    expect(router.currentRoute.value.query).toEqual({ status: 'closed' });
+    expect(listCalls().at(-1)).toEqual(['/support/cases', { params: { page: 1, limit: 10, statusGroup: 'closed', sort: 'priority' } }]);
     expect(wrapper.get('[data-testid="support-card-closed"]').attributes('aria-pressed')).toBe('true');
-    // "Đã đóng" also covers the rejected status picked in the status box.
+    // One closed status alone is a smaller list than the card counts, so the card is not lit for it.
     await wrapper.findAll('select')[1].setValue('rejected');
     await flushPromises();
-    expect(wrapper.get('[data-testid="support-card-closed"]').attributes('aria-pressed')).toBe('true');
+    expect(listCalls().at(-1)![1].params).toEqual({ page: 1, limit: 10, status: 'rejected', sort: 'priority' });
+    expect(wrapper.get('[data-testid="support-card-closed"]').attributes('aria-pressed')).toBe('false');
     await wrapper.get('[data-testid="support-card-total"]').trigger('click');
     await flushPromises();
     expect(router.currentRoute.value.query).toEqual({});
@@ -136,6 +138,32 @@ describe('SupportQueuePage · Hồ sơ cards', () => {
     expect(countCalls()).toHaveLength(2);
     expect(countCalls().at(-1)).toEqual(['/support/cases/counts', { params: { unassigned: true } }]);
     wrapper.unmount();
+  });
+
+  it('filters by case scope and topic in the list and the cards, with its own address key', async () => {
+    routeGets(async () => envelope(COUNTS));
+    const { wrapper, router } = await mountQueue('/console/support?scope=mine');
+    expect(wrapper.find('[data-testid="support-category"]').exists()).toBe(false);
+    await wrapper.get('[data-testid="support-case-scope"]').setValue('GENERAL');
+    await flushPromises();
+    await wrapper.get('[data-testid="support-category"]').setValue('wallet_payment');
+    await flushPromises();
+    expect(router.currentRoute.value.query).toEqual({ scope: 'mine', caseScope: 'GENERAL', category: 'wallet_payment' });
+    const shared = { assignedManagerId: 'sm-1', scope: 'GENERAL', category: 'wallet_payment' };
+    expect(listCalls().at(-1)![1].params).toEqual({ ...shared, page: 1, limit: 10, sort: 'priority' });
+    expect(countCalls().at(-1)![1].params).toEqual(shared);
+    // Another scope has no topic: it is dropped, never sent along.
+    await wrapper.get('[data-testid="support-case-scope"]').setValue('HISTORICAL_APPEAL');
+    await flushPromises();
+    expect(router.currentRoute.value.query).toEqual({ scope: 'mine', caseScope: 'HISTORICAL_APPEAL' });
+    expect(listCalls().at(-1)![1].params).toEqual({ assignedManagerId: 'sm-1', scope: 'HISTORICAL_APPEAL', page: 1, limit: 10, sort: 'priority' });
+    wrapper.unmount();
+  });
+
+  it('the way back from a case keeps the closed group, scope and topic, and drops unknown values', () => {
+    expect(encodeSupportQueueQuery({ status: 'closed', caseScope: 'GENERAL', category: 'app_issue' })).toBe('status=closed&caseScope=GENERAL&category=app_issue');
+    expect(encodeSupportQueueQuery({ status: 'x', caseScope: 'ORDER', category: 'app_issue' })).toBe('caseScope=ORDER');
+    expect(encodeSupportQueueQuery({ caseScope: 'nope', category: 'app_issue' })).toBeUndefined();
   });
 
   it('"Đến lượt bạn" counts only when the server confirms the actionable scope', async () => {

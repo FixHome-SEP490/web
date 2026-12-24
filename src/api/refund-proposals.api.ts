@@ -1,5 +1,5 @@
 // D3 (Backend 56203c5, contract "D3 · Hoàn tiền hai người"): one service manager proposes a wallet refund on a support
-// case, another approves (the refund runs then) or rejects. Reads are strict: a row without its id, case or a known
+// case, an Admin approves (PO 24/12/2026) (the refund runs then) or rejects. Reads are strict: a row without its id, case or a known
 // status is refused; any other field that is missing or of the wrong type reads as null, never as a guess.
 import apiClient from './client';
 

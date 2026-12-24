@@ -9,7 +9,12 @@ import { getHttpStatus } from '../../api/client';
  * A07: evidence of one case for Console. A stored evidence id opens through the case's own reader (short-lived
  * private link, asked again on every open and never kept); an old public link keeps the former behaviour.
  */
-const props = defineProps<{ caseId: string; refs: readonly string[] }>();
+const props = defineProps<{
+  caseId: string;
+  refs: readonly string[];
+  /** Appeals of a cancelled order: the https links are photos the technician sent, so they show on the page. */
+  linkImages?: boolean;
+}>();
 
 const UUID = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
 type ItemState = 'idle' | 'loading' | 'missing' | 'failed';
@@ -17,6 +22,8 @@ type ItemState = 'idle' | 'loading' | 'missing' | 'failed';
 const states = ref<Record<string, ItemState>>({});
 /** 403: this account may not view case images; no view buttons at all. */
 const forbidden = ref(false);
+/** A photo link that does not load falls back to the plain link. */
+const brokenImages = ref<string[]>([]);
 const viewer = ref<{ src: string; label: string } | null>(null);
 let generation = 0;
 
@@ -76,6 +83,10 @@ async function view(evidenceId: string, label: string) {
   states.value = { ...states.value, [evidenceId]: outcome };
 }
 
+function viewImage(src: string, label: string) {
+  viewer.value = { src, label };
+}
+
 function closeViewer() {
   // The link is not kept after the image is closed; the next open asks again.
   viewer.value = null;
@@ -86,6 +97,7 @@ watch(() => props.caseId, () => {
   generation += 1;
   states.value = {};
   forbidden.value = false;
+  brokenImages.value = [];
   viewer.value = null;
 });
 </script>
@@ -99,12 +111,29 @@ watch(() => props.caseId, () => {
         class="flex min-w-0 items-center gap-3 rounded-xl border border-slate-100 bg-slate-50/60 p-3.5"
         data-testid="support-evidence-item"
       >
-        <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
+        <div v-if="!(item.kind === 'link' && linkImages && !brokenImages.includes(item.value))" class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
           <ImageIcon :size="16" aria-hidden="true" />
         </div>
         <div class="min-w-0 flex-1 text-sm">
+          <button
+            v-if="item.kind === 'link' && linkImages && !brokenImages.includes(item.value)"
+            type="button"
+            class="block w-full cursor-pointer rounded-lg focus-visible:ring-2 focus-visible:ring-brand-500"
+            :aria-label="`Phóng to ${item.label.toLowerCase()}`"
+            data-testid="support-evidence-image"
+            @click="viewImage(item.value, item.label)"
+          >
+            <img
+              :src="item.value"
+              :alt="item.label"
+              loading="lazy"
+              referrerpolicy="no-referrer"
+              class="h-40 w-full rounded-lg bg-white object-contain"
+              @error="brokenImages = [...brokenImages, item.value]"
+            />
+          </button>
           <a
-            v-if="item.kind === 'link'"
+            v-else-if="item.kind === 'link'"
             :href="item.value"
             target="_blank"
             rel="noopener noreferrer"

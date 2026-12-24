@@ -384,7 +384,7 @@ const hasFilters = computed(() => !!search.value.trim() || !!stateFilter.value |
     </p>
     <template v-else>
       <div class="flex flex-wrap items-center gap-2.5 rounded-[var(--radius-md)] border border-ink-200/90 bg-white p-3 shadow-(--shadow-e1)">
-        <ConsoleSearch v-model="search" :maxlength="100" placeholder="Tên, email hoặc số điện thoại" label="Tìm kỹ thuật viên" />
+        <ConsoleSearch v-model="search" :maxlength="100" :placeholder="auth.userRole === UserRole.ADMIN ? 'Tên, email hoặc số điện thoại' : 'Họ tên'" label="Tìm kỹ thuật viên" />
         <select v-model="stateFilter" :class="consoleField" aria-label="Trạng thái hợp tác" data-testid="cooperation-state-filter">
           <option value="">Tất cả lần dừng</option>
           <option value="EXITED">Đang dừng</option>

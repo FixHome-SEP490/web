@@ -13,12 +13,15 @@ import ConsoleStatCard from '../../components/console/ConsoleStatCard.vue';
 import RefundApprovalQueue from '../../components/console/RefundApprovalQueue.vue';
 import { consoleField } from '../../components/console/console-ui';
 import {
+  SUPPORT_CASE_SCOPES,
+  SUPPORT_GENERAL_CATEGORIES,
   supportCasesApi,
   SupportCaseContractError,
   type SupportCaseCounts,
-  type SupportCaseStatus,
+  type SupportCaseScope,
   type SupportCaseSummary,
   type SupportCaseType,
+  type SupportGeneralCategory,
 } from '../../api/support-cases.api';
 import {
   formatSupportDate,
@@ -33,11 +36,14 @@ import {
   CONTACT_SOURCE_LABELS,
   SUPPORT_QUEUE_CASE_TYPES,
   SUPPORT_QUEUE_SCOPES,
+  SUPPORT_CASE_SCOPE_LABELS,
   SUPPORT_QUEUE_STATUSES,
   encodeSupportQueueQuery,
   supportQueueSearchParams,
   stopOrReplaceTitle,
+  type SupportQueueStatus,
 } from './support-cases.utils';
+import { GENERAL_CATEGORY_LABELS } from '../../utils/my-support-case';
 import SupportCaseCode from '../../components/support/SupportCaseCode.vue';
 import { useRoute, useRouter } from 'vue-router';
 import { SEARCH_MAX_LENGTH, useQueryChoice, useQueryPage, useQueryState } from '../../composables/useQueryState';
@@ -52,9 +58,9 @@ const router = useRouter();
 const route = useRoute();
 const auth = useAuthStore();
 const isAdmin = computed(() => auth.userRole === 'ADMIN');
-// D3: "Chờ duyệt hoàn tiền" only for a service manager whose own account holds refund:approve (no new menu or route).
+// D3: "Chờ duyệt hoàn tiền" only for an Admin with refund:approve; a service manager proposes (PO 24/12/2026).
 type QueueView = 'cases' | 'refunds';
-const canApproveRefunds = computed(() => auth.userRole === 'SERVICE_MANAGER' && auth.hasPermission('refund:approve'));
+const canApproveRefunds = computed(() => isAdmin.value && auth.hasPermission('refund:approve'));
 const viewQuery = useQueryChoice<QueueView>('view', ['cases', 'refunds'], 'cases');
 const view = computed<QueueView>({
   get: () => (canApproveRefunds.value ? viewQuery.value : 'cases'),
@@ -97,7 +103,7 @@ const columns: ConsoleColumn[] = [
   { key: 'status', label: 'Trạng thái', hideBelow: 'lg' },
   { key: 'references', label: 'Đơn', hideBelow: 'xl' },
   { key: 'createdAt', label: 'Tạo lúc', hideBelow: 'xl' },
-  { key: 'action', label: '', align: 'right' },
+  { key: 'action', label: '', align: 'right', hideBelow: 'sm' },
 ];
 const isClosed = (row: SupportCaseSummary) => row.status === 'resolved' || row.status === 'rejected';
 const openLabel = (row: SupportCaseSummary) => isAdmin.value || isClosed(row) ? 'Xem hồ sơ' : 'Xử lý hồ sơ';
@@ -121,11 +127,22 @@ const caseTypeFilter = computed<SupportCaseType | typeof STOP_OR_REPLACE_FILTER 
     caseTypeQuery.value = value === STOP_OR_REPLACE_FILTER ? '' : value;
   },
 });
-const statusFilter = useQueryState<SupportCaseStatus | ''>(
+const statusFilter = useQueryState<SupportQueueStatus | ''>(
   'status',
-  raw => (statuses as readonly string[]).includes(raw ?? '') ? raw as SupportCaseStatus : '',
+  raw => raw === 'closed' || (statuses as readonly string[]).includes(raw ?? '') ? raw as SupportQueueStatus : '',
   value => value || undefined,
 );
+// What the case is about (?caseScope=; ?scope= already says who holds it). Only general cases have a topic.
+const caseScopeFilter = useQueryChoice<SupportCaseScope | ''>('caseScope', ['', ...SUPPORT_CASE_SCOPES], '');
+const categoryQuery = useQueryChoice<SupportGeneralCategory | ''>('category', ['', ...SUPPORT_GENERAL_CATEGORIES], '');
+const categoryFilter = computed<SupportGeneralCategory | ''>({
+  get: () => (caseScopeFilter.value === 'GENERAL' ? categoryQuery.value : ''),
+  set: value => { categoryQuery.value = value; },
+});
+function onCaseScopeChanged() {
+  if (caseScopeFilter.value !== 'GENERAL') categoryQuery.value = '';
+  onFilterChanged();
+}
 // The box shows what is typed; the search sent to the server changes only on "Tìm".
 const committedSearch = useQueryState<string>(
   'q',
@@ -148,7 +165,7 @@ const error = ref('');
 // V3 A03 (S03): a background refresh that fails keeps the rows already read for the same view, with a notice.
 const refreshError = ref('');
 let latestRequest = 0;
-const viewKey = () => [principal.value, scope.value, caseTypeFilter.value, statusFilter.value, committedSearch.value, serviceOrderIdFilter.value, page.value].join('|');
+const viewKey = () => [principal.value, scope.value, caseTypeFilter.value, statusFilter.value, caseScopeFilter.value, categoryFilter.value, committedSearch.value, serviceOrderIdFilter.value, page.value].join('|');
 let rowsKey = '';
 
 function displayCaseTypeLabel(row: SupportCaseSummary): string {
@@ -171,6 +188,8 @@ function sharedFilters() {
     unassigned: scope.value === 'unassigned' || undefined,
     overdue: scope.value === 'overdue' || undefined,
     actionable: scope.value === 'actionable' || undefined,
+    scope: caseScopeFilter.value || undefined,
+    category: categoryFilter.value || undefined,
     serviceOrderId: serviceOrderIdFilter.value || undefined,
     ...supportQueueSearchParams(committedSearch.value),
   };
@@ -179,19 +198,19 @@ function sharedFilters() {
 // Hồ sơ cards (Backend 5c30b4b GET /support/cases/counts): a number, a grey frame while reading, or "Chưa tải được".
 // A failed read never shows 0. A background refresh that fails keeps the last numbers for the same filters.
 type CountKey = 'total' | 'open' | 'inReview' | 'closed';
-const statusCards: ReadonlyArray<{ key: CountKey; label: string; status: SupportCaseStatus | '' }> = [
+const statusCards: ReadonlyArray<{ key: CountKey; label: string; status: SupportQueueStatus | '' }> = [
   { key: 'total', label: 'Tổng', status: '' },
   { key: 'open', label: 'Đang mở', status: 'open' },
   { key: 'inReview', label: 'Đang rà soát', status: 'in_review' },
-  // The list has no combined closed filter: the card opens the resolved cases, rejected stays in the status box.
-  { key: 'closed', label: 'Đã đóng', status: 'resolved' },
+  // Resolved and rejected together (statusGroup=closed), so the list holds exactly what the card counts.
+  { key: 'closed', label: 'Đã đóng', status: 'closed' },
 ];
 const counts = ref<SupportCaseCounts | null>(null);
 const countsFailed = ref(false);
 let latestCountsRequest = 0;
 let countsKey = '';
 let countsAskedKey = '';
-const countsViewKey = () => [principal.value, scope.value, caseTypeFilter.value, committedSearch.value, serviceOrderIdFilter.value].join('|');
+const countsViewKey = () => [principal.value, scope.value, caseTypeFilter.value, caseScopeFilter.value, categoryFilter.value, committedSearch.value, serviceOrderIdFilter.value].join('|');
 
 function failCounts() {
   counts.value = null;
@@ -229,12 +248,11 @@ async function loadCounts(options: { background?: boolean } = {}) {
   }
 }
 
-function cardActive(status: SupportCaseStatus | '') {
-  if (status === 'resolved') return statusFilter.value === 'resolved' || statusFilter.value === 'rejected';
+function cardActive(status: SupportQueueStatus | '') {
   return statusFilter.value === status;
 }
 
-function selectStatus(status: SupportCaseStatus | '') {
+function selectStatus(status: SupportQueueStatus | '') {
   statusFilter.value = status;
   page.value = 1;
 }
@@ -261,7 +279,7 @@ async function loadCases(options: { background?: boolean } = {}) {
       ...sharedFilters(),
       page: page.value,
       limit: pageSize,
-      status: statusFilter.value || undefined,
+      ...(statusFilter.value === 'closed' ? { statusGroup: 'closed' as const } : { status: statusFilter.value || undefined }),
       sort: 'priority',
     });
     if (requestId !== latestRequest) return;
@@ -364,7 +382,7 @@ function selectScope(key: string) {
 }
 
 const hasFilters = computed(
-  () => scope.value !== 'all' || !!(searchQuery.value.trim() || committedSearch.value || caseTypeFilter.value || statusFilter.value || serviceOrderIdFilter.value),
+  () => scope.value !== 'all' || !!(searchQuery.value.trim() || committedSearch.value || caseTypeFilter.value || statusFilter.value || caseScopeFilter.value || serviceOrderIdFilter.value),
 );
 
 function resetFilters() {
@@ -373,6 +391,8 @@ function resetFilters() {
   committedSearch.value = '';
   caseTypeFilter.value = '';
   statusFilter.value = '';
+  caseScopeFilter.value = '';
+  categoryQuery.value = '';
   page.value = 1;
   // The search box is not a watched filter, so a search-only reset must reload by itself.
   requestReload();
@@ -389,6 +409,8 @@ function currentQueueQuery(): Record<string, unknown> {
     caseType: caseTypeQuery.value,
     stopOrReplace: stopOrReplaceQuery.value ? '1' : undefined,
     status: statusFilter.value,
+    caseScope: caseScopeFilter.value,
+    category: categoryFilter.value,
     q: committedSearch.value,
     page: String(page.value),
     serviceOrderId: serviceOrderIdFilter.value,
@@ -412,7 +434,7 @@ watch(scope, () => { scopeUnconfirmed.value = false; });
 
 // Any change of what is asked (from the screen, back/forward or a link) reads the queue once.
 watch(
-  () => [scope.value, caseTypeFilter.value, statusFilter.value, committedSearch.value, serviceOrderIdFilter.value, page.value].join('|'),
+  () => [scope.value, caseTypeFilter.value, statusFilter.value, caseScopeFilter.value, categoryFilter.value, committedSearch.value, serviceOrderIdFilter.value, page.value].join('|'),
   () => requestReload(),
 );
 </script>
@@ -434,7 +456,7 @@ watch(
         ><Search :size="16" aria-hidden="true" />Tra cứu đơn</router-link>
       </template>
     </ConsolePageHeader>
-    <p v-if="isAdmin" class="animate-slide-up text-sm text-ink-600" role="status">Chỉ xem. Quản lý dịch vụ thực hiện các thao tác xử lý.</p>
+    <p v-if="isAdmin && view === 'cases'" class="animate-slide-up text-sm text-ink-600" role="status">Chỉ xem. Quản lý dịch vụ thực hiện các thao tác xử lý.</p>
     <p v-if="serviceOrderIdFilter" class="animate-slide-up text-sm text-ink-600" role="status">Đang xem yêu cầu hỗ trợ của một đơn. <router-link :to="`/console/orders/${encodeURIComponent(serviceOrderIdFilter)}`" class="font-medium text-brand-700 underline">Xem đơn sửa chữa</router-link> · <router-link to="/console/support" class="font-medium text-brand-700 underline">Xem tất cả yêu cầu</router-link></p>
 
     <ConsoleTabs v-if="canApproveRefunds" v-model="view" :tabs="viewTabs" variant="pill" aria-label="Hồ sơ hoặc đề xuất hoàn tiền" />
@@ -491,6 +513,15 @@ watch(
         <option v-for="status in statuses" :key="status" :value="status">
           {{ supportCaseStatusLabels[status] }}
         </option>
+        <option value="closed">Đã đóng (giải quyết và từ chối)</option>
+      </select>
+      <select v-model="caseScopeFilter" class="max-w-full" :class="consoleField" aria-label="Phạm vi hồ sơ" data-testid="support-case-scope" @change="onCaseScopeChanged">
+        <option value="">Tất cả phạm vi</option>
+        <option v-for="value in SUPPORT_CASE_SCOPES" :key="value" :value="value">{{ SUPPORT_CASE_SCOPE_LABELS[value] }}</option>
+      </select>
+      <select v-if="caseScopeFilter === 'GENERAL'" v-model="categoryFilter" class="max-w-full" :class="consoleField" aria-label="Chủ đề" data-testid="support-category" @change="onFilterChanged">
+        <option value="">Tất cả chủ đề</option>
+        <option v-for="value in SUPPORT_GENERAL_CATEGORIES" :key="value" :value="value">{{ GENERAL_CATEGORY_LABELS[value] }}</option>
       </select>
       <FhButton type="submit" variant="secondary" size="sm">Tìm</FhButton>
       <button
@@ -547,6 +578,9 @@ watch(
             data-testid="support-row-order-compact"
             class="mt-1 inline-flex min-h-11 items-center text-xs font-medium text-brand-700 hover:underline focus-visible:ring-2 focus-visible:ring-brand-500 xl:hidden"
           ><template v-if="row.serviceOrderCode">Đơn <span class="ml-1 font-num">{{ row.serviceOrderCode }}</span></template><template v-else>Xem đơn</template></router-link>
+          <!-- On phones the action column would sit past the edge; the same button goes under the row. -->
+          <span class="mt-1 block sm:hidden"><FhButton :variant="isAdmin || isClosed(row) ? 'secondary' : 'primary'" size="sm" data-testid="support-open-case-compact"
+            :aria-label="`${openLabel(row)}: ${displayCaseTypeLabel(row)}`" @click="openCase(row)">{{ openLabel(row) }}</FhButton></span>
         </template>
         <template #cell-waiting="{ row }">
           <span class="block font-medium text-ink-900" data-testid="support-row-waiting">{{ supportWaitingLabel(row, auth.user?.id) }}</span>

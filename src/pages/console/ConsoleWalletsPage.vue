@@ -238,13 +238,14 @@ async function exportWithdrawals() {
     downloadCsv(`fixhome-rut-tien-tho-${wdPeriod.value.from ?? 'all'}_${wdPeriod.value.to ?? 'all'}.csv`, [
       ['FixHome - Yêu cầu rút tiền của kỹ thuật viên', `Kỳ: ${shown}`],
       [],
-      ['Kỹ thuật viên', 'Số điện thoại', 'Số tiền (VNĐ)', 'Ngân hàng', 'Chủ tài khoản', 'Trạng thái', 'Yêu cầu lúc', 'Xử lý lúc', 'Mã chuyển khoản', 'Lý do'],
+      // D4: a service manager only gets masked phone numbers, so their file has no phone column.
+      ['Kỹ thuật viên', ...(isAdmin.value ? ['Số điện thoại'] : []), 'Số tiền (VNĐ)', 'Ngân hàng', 'Chủ tài khoản', 'Trạng thái', 'Yêu cầu lúc', 'Xử lý lúc', 'Mã chuyển khoản', 'Lý do'],
       ...rows.map((w) => [
-        w.technician?.fullName ?? '', w.technician?.phoneNumber ?? '', Number(w.amount), w.bankName ?? '', w.bankAccountName ?? '',
+        w.technician?.fullName ?? '', ...(isAdmin.value ? [w.technician?.phoneNumber ?? ''] : []), Number(w.amount), w.bankName ?? '', w.bankAccountName ?? '',
         formatWithdrawalStatus(w.status).label, formatDateTimeVN(w.requestedAt), w.processedAt ? formatDateTimeVN(w.processedAt) : '',
         w.payoutBankReference ?? '', w.rejectReason ?? w.failureReason ?? '',
       ]),
-      [`Tổng ${rows.length} yêu cầu`, '', rows.reduce((acc, w) => acc + Number(w.amount || 0), 0)],
+      [`Tổng ${rows.length} yêu cầu`, ...(isAdmin.value ? [''] : []), rows.reduce((acc, w) => acc + Number(w.amount || 0), 0)],
     ]);
     toast.success(rows.length < total ? `Đã xuất ${rows.length} trên ${total} yêu cầu. Thu hẹp kỳ để xuất phần còn lại.` : `Đã xuất ${rows.length} yêu cầu (CSV).`);
   } catch (reason) {
@@ -626,7 +627,7 @@ onMounted(() => {
             v-model="walletSearch"
             type="search"
             maxlength="100"
-            placeholder="Tìm theo tên, email, số điện thoại..."
+            :placeholder="isAdmin ? 'Tìm theo tên, email, số điện thoại...' : 'Tìm theo họ tên...'"
             aria-label="Tìm kiếm ví kỹ thuật viên"
             class="h-9 w-full rounded-xl border border-ink-200 bg-white pl-9 pr-3 text-xs text-ink-800 transition-colors focus:border-brand-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
             @input="walletsPage = 1; loadWallets()"
@@ -653,10 +654,10 @@ onMounted(() => {
             <thead>
               <tr class="border-b border-ink-100 bg-ink-50/70">
                 <th scope="col" class="whitespace-nowrap px-4 py-3.5 text-xs font-semibold text-ink-500">Kỹ thuật viên</th>
-                <th scope="col" class="whitespace-nowrap px-4 py-3.5 text-right text-xs font-semibold text-ink-500">Số dư ví</th>
-                <th scope="col" class="whitespace-nowrap px-4 py-3.5 text-xs font-semibold text-ink-500">Điều kiện nhận việc</th>
-                <th scope="col" class="whitespace-nowrap px-4 py-3.5 text-xs font-semibold text-ink-500">Thời gian cập nhật</th>
-                <th scope="col" class="whitespace-nowrap px-4 py-3.5 text-right text-xs font-semibold text-ink-500">Thao tác</th>
+                <th scope="col" class="hidden sm:table-cell whitespace-nowrap px-4 py-3.5 text-right text-xs font-semibold text-ink-500">Số dư ví</th>
+                <th scope="col" class="hidden sm:table-cell whitespace-nowrap px-4 py-3.5 text-xs font-semibold text-ink-500">Điều kiện nhận việc</th>
+                <th scope="col" class="hidden lg:table-cell whitespace-nowrap px-4 py-3.5 text-xs font-semibold text-ink-500">Thời gian cập nhật</th>
+                <th scope="col" class="whitespace-nowrap px-4 py-3.5 text-right text-xs font-semibold text-ink-500"><span class="max-sm:sr-only">Thao tác</span></th>
               </tr>
             </thead>
 
@@ -695,11 +696,11 @@ onMounted(() => {
                       v-if="row.technician.avatarUrl"
                       :src="row.technician.avatarUrl"
                       :alt="row.technician.fullName"
-                      class="h-9 w-9 rounded-full object-cover border border-ink-100"
+                      class="h-9 w-9 rounded-full object-cover max-sm:hidden border border-ink-100"
                     />
                     <div
                       v-else
-                      class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-blue-100/80 text-xs font-bold text-brand-700"
+                      class="flex h-9 w-9 shrink-0 items-center justify-center max-sm:hidden rounded-full bg-blue-100/80 text-xs font-bold text-brand-700"
                     >
                       {{ getInitials(row.technician.fullName) }}
                     </div>
@@ -708,17 +709,22 @@ onMounted(() => {
                       <div class="font-semibold text-ink-900 text-xs sm:text-sm">
                         {{ row.technician.fullName }}
                       </div>
-                      <div class="truncate text-[11px] text-ink-500" :title="row.technician.email">
-                        <span class="whitespace-nowrap font-num text-ink-600">{{ row.technician.phoneNumber }}</span>
+                      <div class="max-w-28 truncate text-[11px] text-ink-500 sm:max-w-none" :title="row.technician.email ?? undefined">
+                        <span class="whitespace-nowrap font-num text-ink-600">{{ row.technician.phoneNumber || '—' }}</span>
                         <span class="text-ink-300"> · </span>
-                        <span>{{ row.technician.email }}</span>
+                        <span>{{ row.technician.email || '—' }}</span>
+                      </div>
+                      <!-- On phones the balance and condition columns are hidden: both stay on the row. -->
+                      <div class="mt-1 text-xs sm:hidden" data-testid="wallet-row-compact">
+                        <span class="font-num font-bold" :class="row.balance < 0 ? 'text-danger-600' : 'text-ink-900'">{{ formatCurrencyVND(row.balance) }}</span>
+                        <span class="block" :class="row.eligibleForJobs ? 'text-emerald-700' : 'text-rose-700'">{{ row.eligibleForJobs ? 'Đủ điều kiện' : 'Dưới mức ký quỹ' }}</span>
                       </div>
                     </div>
                   </div>
                 </td>
 
                 <!-- 2. Số dư -->
-                <td class="px-4 py-3.5 text-right align-middle">
+                <td class="hidden sm:table-cell px-4 py-3.5 text-right align-middle">
                   <span
                     class="whitespace-nowrap font-num text-xs font-bold sm:text-sm"
                     :class="row.balance < 0 ? 'text-danger-600' : 'text-ink-900'"
@@ -728,7 +734,7 @@ onMounted(() => {
                 </td>
 
                 <!-- 3. Điều kiện nhận việc -->
-                <td class="px-4 py-3.5 align-middle">
+                <td class="hidden sm:table-cell px-4 py-3.5 align-middle">
                   <span
                     v-if="row.eligibleForJobs"
                     class="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-700"
@@ -746,22 +752,22 @@ onMounted(() => {
                 </td>
 
                 <!-- 4. Thời gian cập nhật -->
-                <td class="px-4 py-3.5 align-middle">
+                <td class="hidden lg:table-cell px-4 py-3.5 align-middle">
                   <span class="whitespace-nowrap font-num text-xs text-ink-500">
                     {{ formatDateTimeVN(row.updatedAt) }}
                   </span>
                 </td>
 
-                <!-- 5. Thao tác -->
-                <td class="px-4 py-3.5 text-right align-middle">
+                <!-- 5. Thao tác (icon only on phones, so it stays inside the screen) -->
+                <td class="px-4 py-3.5 text-right align-middle max-sm:pl-0">
                   <div class="flex items-center justify-end gap-2">
                     <button
                       type="button"
-                      class="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-ink-200 bg-white px-3 py-1.5 text-xs font-semibold text-ink-700 shadow-2xs transition-colors hover:bg-ink-50 active:bg-ink-100"
+                      class="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap max-sm:h-11 max-sm:w-11 max-sm:justify-center rounded-xl border border-ink-200 bg-white px-3 py-1.5 text-xs font-semibold text-ink-700 shadow-2xs transition-colors hover:bg-ink-50 active:bg-ink-100"
                       @click="viewTransactions(row)"
                     >
                       <History :size="13" class="text-ink-500" />
-                      <span>Lịch sử</span>
+                      <span class="max-sm:sr-only">Lịch sử</span>
                     </button>
 
                     <ConsoleMoreMenu v-if="isAdmin" label="Thao tác khác với ví">
@@ -1321,6 +1327,7 @@ onMounted(() => {
       :total-pages="techTxTotalPages"
       :tx-type="techTxType"
       :can-open-order="canOpenOrder"
+      :access-token="authStore.token ?? ''"
       :pick="techTxPick"
       :error-message="techTxErrorMessage"
       :ledger-summary="techLedgerSummary"

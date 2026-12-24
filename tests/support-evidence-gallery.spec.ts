@@ -50,6 +50,20 @@ describe('SupportEvidenceGallery (A07)', () => {
     wrapper.unmount();
   });
 
+  it('appeal photos show on the page and open in the viewer; a broken one falls back to its link', async () => {
+    const good = 'https://storage.test/appeal/a.jpg';
+    const bad = 'https://storage.test/appeal/b.jpg';
+    const wrapper = mount(SupportEvidenceGallery, { props: { caseId: CASE, refs: [good, bad, 'http://insecure.test/c.jpg'], linkImages: true }, attachTo: document.body });
+    expect(wrapper.findAll('[data-testid="support-evidence-image"] img').map((i) => i.attributes('src'))).toEqual([good, bad]);
+    await wrapper.findAll('[data-testid="support-evidence-image"] img')[1].trigger('error');
+    expect(wrapper.findAll('[data-testid="support-evidence-image"]')).toHaveLength(1);
+    expect(wrapper.get(`a[href="${bad}"]`).text()).toContain('Bằng chứng 2');
+    await wrapper.get('[data-testid="support-evidence-image"]').trigger('click');
+    expect(document.body.querySelectorAll(`img[src="${good}"]`).length).toBe(2);
+    expect(apiClientMock.get).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
   it('404: says there is no viewable image, without a retry', async () => {
     apiClientMock.get.mockRejectedValueOnce({ response: { status: 404 } });
     const wrapper = mountGallery();

@@ -241,7 +241,7 @@ describe('L08 · period summary and line links in the history', () => {
     expect(cell(mountModal({ ledgerSummary: summary({ technicianId: 't-2' }) }), 'tx-period-unknown')).toContain('Chưa có dữ liệu');
   });
 
-  it('links a warranty or voucher line to the order the server resolved, only with the permissions', () => {
+  it('groups warranty and voucher lines under the order the server resolved, only with the permissions', () => {
     const line = (id: string, link: Record<string, unknown>) => ({
       ...tx(id), type: 'ADJUSTMENT', referenceType: link.source, referenceId: 'raw-ref',
       link: { serviceOrderId: null, serviceOrderCode: null, warrantyClaimId: null, withdrawalRequestId: null, withdrawalStatus: null, voucherEntryKind: null, ...link },
@@ -254,10 +254,12 @@ describe('L08 · period summary and line links in the history', () => {
     ];
     const w = mountModal({ transactions, canOpenOrder: true });
     const links = w.findAll('[data-testid="tx-order-link"]');
-    expect(links).toHaveLength(2);
+    expect(links).toHaveLength(1);
     expect(links[0].attributes('href')).toBe(`/console/orders/${ORDER_ID}`);
-    expect(links[0].text()).toBe('Xem đơn FH-0012');
-    expect(w.findAll('li')[2].find('a').exists()).toBe(false);
+    expect(links[0].text()).toBe('FH-0012');
+    expect(w.findAll('li')).toHaveLength(3);
+    expect(w.findAll('li')[0].text()).toContain('2 bút toán trong trang này');
+    expect(w.findAll('li')[1].find('a').exists()).toBe(false);
     expect(w.get('[data-testid="tx-withdrawal-status"]').text()).toContain('đang chuyển về ngân hàng');
     expect(w.text()).not.toContain('raw-ref');
 
