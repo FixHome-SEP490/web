@@ -14,6 +14,7 @@ import { customerWalletApi, customerWalletTypeLabels, isIncomingWalletTransactio
 import { usePagedList } from '../../composables/usePagedList';
 import { pageCount, type PageResult } from '../../api/paging';
 import { queryKeys } from '../../lib/query-keys';
+import { forgetGuaranteeReturn, guaranteeReturnPath } from '../../utils/guarantee-return';
 import { userFacingError } from '../../utils/user-facing-error';
 import { vnDateTimeString } from '../../utils/vn-time';
 
@@ -37,7 +38,7 @@ const {
   result,
   changingPage,
   prefetch,
-} = usePagedList<CustomerWalletTransaction, PageResult<CustomerWalletTransaction> & { balance: number }>({
+} = usePagedList<CustomerWalletTransaction, PageResult<CustomerWalletTransaction> & { balance: number; heldVnd?: number }>({
   key: () => queryKeys.wallet.customer({}),
   pageSize: PAGE_SIZE,
   fetch: async (p, size) => {
@@ -48,10 +49,13 @@ const {
       page: result.meta.page || p,
       pageSize: size,
       balance: result.balance,
+      ...(result.heldVnd === undefined ? {} : { heldVnd: result.heldVnd }),
     };
   },
 });
 const balance = computed(() => result.value?.balance ?? 0);
+/** Held for booking guarantees; not part of the balance. */
+const held = computed(() => result.value?.heldVnd ?? 0);
 const balanceLoaded = computed(() => result.value !== null);
 const totalPages = computed(() => pageCount(total.value, PAGE_SIZE));
 const loadError = computed(() => (error.value ? userFacingError(error.value, 'Chưa tải được ví, vui lòng thử lại.') : ''));
@@ -102,6 +106,18 @@ const hasPaymentReturn = computed(() => {
   const status = route.query?.payment;
   return status === 'success' || status === 'failed';
 });
+
+// A top-up started from the booking screen: this tab leads back, it never books anything.
+const bookingReturn = ref(hasPaymentReturn.value ? guaranteeReturnPath() : null);
+function backToBooking() {
+  const path = bookingReturn.value;
+  if (!path) return;
+  forgetGuaranteeReturn();
+  bookingReturn.value = null;
+  // The booking tab is still open with its form; closing this one shows it again.
+  window.close();
+  if (!window.closed) window.location.assign(path);
+}
 
 const ACTIONS = [
   { key: 'topup' as const, label: 'Nạp tiền', icon: ArrowDownLeft },
@@ -166,6 +182,7 @@ async function topUp() {
         >
           Làm mới
         </FhButton>
+        <FhButton v-if="bookingReturn" size="sm" data-testid="wallet-back-to-booking" @click="backToBooking">Quay lại đặt lịch</FhButton>
       </div>
     </Transition>
 
@@ -191,6 +208,7 @@ async function topUp() {
             <FhMoney v-else-if="balanceLoaded" :amount="balance" emphasis />
             <span v-else>—</span>
           </p>
+          <p v-if="held > 0" class="text-sm text-ink-700" data-testid="wallet-held">Đang giữ đảm bảo đặt lịch: <span class="font-medium"><FhMoney :amount="held" /></span> (không nằm trong số dư)</p>
           <p class="text-sm text-ink-600 text-pretty">Dùng để trả đơn sửa chữa hoặc rút về tài khoản ngân hàng của bạn.</p>
         </div>
       </div>

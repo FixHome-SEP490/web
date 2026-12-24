@@ -267,6 +267,22 @@ describe('AssistedDraftCard (D2, card B)', () => {
     document.body.replaceChildren();
   });
 
+  it('only the customer chooses the optional guarantee, in the review', async () => {
+    customerGets(mine());
+    const drafts = apiClientMock.get.getMockImplementation()!;
+    const policy = { offered: true, amountVnd: 50000, policyVersion: 'G1', availableBalanceVnd: 90000, shortfallVnd: 0, minTopUpVnd: 0 };
+    apiClientMock.get.mockImplementation(async (url: string) => (url === '/booking-guarantee/policy' ? envelope(policy) : drafts(url)));
+    apiClientMock.post.mockRejectedValue(new Error('timeout'));
+    const wrapper = await mountCard();
+    await openReview(wrapper);
+    document.querySelector<HTMLInputElement>('[data-testid="guarantee-hold"]')!.click();
+    await flushPromises();
+    reviewButton('Xác nhận đặt lịch')!.click();
+    await flushPromises();
+    expect(apiClientMock.post.mock.calls[0][1]).toMatchObject({ guaranteeConsent: { policyVersion: 'G1' } });
+    wrapper.unmount();
+  });
+
   it('shows the proposal with the agreed wording and opens the new booking once confirmed', async () => {
     customerGets(mine());
     const wrapper = await mountCard();

@@ -20,6 +20,8 @@ import {
   type AssistedQuote,
   type MyAssistedDraft,
 } from '../../api/assisted-booking-drafts.api';
+import BookingGuaranteeChoice from '../booking/BookingGuaranteeChoice.vue';
+import { useBookingGuarantee } from '../../composables/useBookingGuarantee';
 import { useSupportCommand } from '../../composables/useSupportCommand';
 import { chatSocketService, type NotificationNewEvent } from '../../services/chat-socket.service';
 import { formatDateTimeVN } from '../../utils/formatters';
@@ -60,6 +62,8 @@ const reviewOpen = ref(false);
 const reviewLoading = ref(false);
 /** Lines whose price changed when an accept was refused for a new quote; null before any such refusal. */
 const changedLines = ref<{ name: string; from: string; to: string }[] | null>(null);
+/** Optional guarantee: only the customer chooses it, here in the review. */
+const guarantee = useBookingGuarantee({ returnPath: () => `/app/messages?tab=support&caseId=${encodeURIComponent(props.caseId)}` });
 let run = 0;
 
 async function load() {
@@ -116,6 +120,7 @@ watch(() => props.caseId, () => {
   declineOpen.value = false;
   reviewOpen.value = false;
   changedLines.value = null;
+  guarantee.reset();
   stale.value = false;
   state.value = 'loading';
   void load();
@@ -174,6 +179,8 @@ async function send<T>(key: string, fingerprint: string, action: (operationKey: 
     retryKey.value = null;
     return result.value;
   }
+  // Refused only because of the guarantee: nothing was booked, the notice is on the choice itself.
+  if (raw && guarantee.handleError(raw)) return null;
   const failure = raw ? assistedDraftFailure(raw) : { kind: 'invalid' as const };
   actionError.value = raw ? failureText(raw) : 'Chưa gửi được. Kiểm tra lại rồi thử lại.';
   retryKey.value = failure.kind === 'busy' || failure.kind === 'retryable' || failure.kind === 'rate_limited' ? key : null;
@@ -195,6 +202,8 @@ async function openReview() {
   changedLines.value = null;
   reviewOpen.value = true;
   reviewLoading.value = true;
+  guarantee.reset();
+  void guarantee.load();
   await load();
   reviewLoading.value = false;
   if (!pending.value) reviewOpen.value = false;
@@ -212,10 +221,11 @@ const reviewConfirmText = computed(() => {
 async function accept() {
   const row = draft.value;
   const quote = shownQuote.value;
-  if (!row || !quote || !canAccept.value || reviewLoading.value) return;
+  if (!row || !quote || !canAccept.value || reviewLoading.value || guarantee.blocksSubmit.value) return;
+  const consent = guarantee.payload();
   const expectedVersion = version.value;
-  const receipt = await send(`accept:${row.id}`, `accept:${row.id}:${expectedVersion}:${quote.fingerprint}`,
-    (operationKey) => assistedBookingDraftsApi.accept(row.id, { operationKey, expectedVersion, quoteFingerprint: quote.fingerprint }));
+  const receipt = await send(`accept:${row.id}`, `accept:${row.id}:${expectedVersion}:${quote.fingerprint}:${consent.guaranteeConsent?.policyVersion ?? ''}`,
+    (operationKey) => assistedBookingDraftsApi.accept(row.id, { operationKey, expectedVersion, quoteFingerprint: quote.fingerprint, ...consent }));
   if (!receipt) {
     if (!pending.value) reviewOpen.value = false;
     return;
@@ -324,7 +334,7 @@ const endedText = computed(() => {
       consequence="Chưa tạo đơn, chưa thu tiền, chưa giao thợ. Bấm “Xác nhận đặt lịch” để gửi yêu cầu đặt lịch theo nội dung trên."
       :confirm-text="reviewConfirmText"
       cancel-text="Quay lại"
-      :confirm-disabled="!canAccept || reviewLoading"
+      :confirm-disabled="!canAccept || reviewLoading || guarantee.blocksSubmit.value"
       @confirm="accept"
       @cancel="closeReview"
     >
@@ -348,6 +358,8 @@ const endedText = computed(() => {
           <p v-if="fullAddress(draft.address)" class="[overflow-wrap:anywhere]" data-testid="assisted-review-address">Địa chỉ: {{ fullAddress(draft.address) }}</p>
           <p v-if="draft.contextNote" class="[overflow-wrap:anywhere]">Ghi chú của FixHome: {{ draft.contextNote }}</p>
           <p v-if="draft.expiresAt" class="text-xs text-ink-600">Hết hạn lúc <time class="font-num" :datetime="draft.expiresAt">{{ formatDateTimeVN(draft.expiresAt) }}</time></p>
+          <p class="text-xs leading-relaxed text-ink-600" data-testid="booking-contact-note">Kỹ thuật viên được mời có thể gọi hoặc nhắn tin để xác nhận lịch với bạn.</p>
+          <BookingGuaranteeChoice :state="guarantee" :disabled="busy" />
         </template>
         <p v-if="stale" role="alert" class="text-danger-700">Chưa cập nhật được. Đang hiện nội dung lần đọc trước.</p>
         <p v-if="acceptBlock" class="text-danger-700">{{ acceptBlock }}</p>

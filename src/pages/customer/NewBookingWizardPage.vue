@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { tidyAddressText } from '../../utils/address-text';
+import { useBookingGuarantee } from '../../composables/useBookingGuarantee';
 import { toast } from 'vue-sonner';
 // src/pages/customer/NewBookingWizardPage.vue
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
@@ -27,6 +28,7 @@ import { FhButton, FhConfirmDialog, FhMoney, FhSkeleton } from '../../components
 import BookingDraftBanner from '../../components/booking/BookingDraftBanner.vue';
 import { describeBookingDraft, formatDraftExpiry, isBookingDraft } from '../../utils/booking-draft-summary';
 import BookingDeviceDetails from '../../components/booking/BookingDeviceDetails.vue';
+import BookingGuaranteeChoice from '../../components/booking/BookingGuaranteeChoice.vue';
 import BookingStepDock from '../../components/booking/BookingStepDock.vue';
 import BookingSummary, { type SummaryDevice } from '../../components/booking/BookingSummary.vue';
 import BookingNoticeBanner from '../../components/booking/BookingNoticeBanner.vue';
@@ -656,6 +658,21 @@ function handleInspectionFeeError(error: unknown): boolean {
     void loadInspectionPolicy();
   }
   toast.warning(inspectionNotice.value);
+  return true;
+}
+
+// ── Optional guarantee: read at the confirm step only; not offered or not readable means nothing is shown ──
+const guarantee = useBookingGuarantee({
+  returnPath: () => (isAiFlow ? '/app' : '/app/bookings/new?resumeDraft=1'),
+  // A saved draft the customer has not looked at yet is never overwritten.
+  beforeTopUp: () => (draftPromptVisible.value ? undefined : saveDraftQuietly()),
+});
+
+/** The server refused the guarantee: nothing was booked, the form stays and the customer decides again. */
+function handleGuaranteeError(error: unknown): boolean {
+  if (!guarantee.handleError(error)) return false;
+  submitOutcomeUnknown.value = false;
+  toast.warning(guarantee.notice.value);
   return true;
 }
 
@@ -1809,7 +1826,7 @@ async function retrySavedDraftSubmit() {
     }
   } catch (error: unknown) {
     if (isPhoneNotVerified(error)) { submitOutcomeUnknown.value = false; return; } // the global notice already tells them
-    if (handleInspectionFeeError(error)) {
+    if (handleInspectionFeeError(error) || handleGuaranteeError(error)) {
       // The saved request carried the old consent: the next submit builds a new one.
       pendingDraftSubmit.value = null;
       draftNotice.value = '';
@@ -1889,6 +1906,7 @@ onMounted(() => {
 // The policy is read when the customer reaches the final review, so the amount shown is current.
 watch(step, (current) => {
   if (current === 4 && !isFailedRepairEntry.value && !isInterruptionRebookEntry.value && !inspectionPolicyLoading.value) void loadInspectionPolicy();
+  if (current === 4 && !isFailedRepairEntry.value && !isInterruptionRebookEntry.value) void guarantee.load();
 }, { immediate: true });
 
 /** Once the catalogue and the visit switch are known, the assistant's first appliance goes into the editor. */
@@ -2424,6 +2442,7 @@ async function submitVisit(current: VisitDeviceInput[]) {
       // The conversation that suggested the visit; the first device keeps its summary for the technician.
       ...(aiVisitSession && aiVisitDevices.value.length ? { aiSessionId: aiVisitSession } : {}),
       ...inspectionConsentPayload(inspectionPolicy.value, showInspectionFee.value, inspectionConsentChecked.value),
+      ...guarantee.payload(),
       items,
     };
     if (await submitThroughSavedDraft({ kind: 'visit_group', data: request })) return;
@@ -2431,7 +2450,7 @@ async function submitVisit(current: VisitDeviceInput[]) {
     router.push(`/app/visits/${visit.id}`);
   } catch (error: unknown) {
     if (isPhoneNotVerified(error)) { submitOutcomeUnknown.value = false; return; } // the global notice already tells them
-    if (handleInspectionFeeError(error)) return;
+    if (handleInspectionFeeError(error) || handleGuaranteeError(error)) return;
     const pausedMessage = serviceAreaPausedMessage(error);
     if (pausedMessage) { showAreaPaused(pausedMessage); return; }
     const quotaCheck = isPendingVisitLimitError(error);
@@ -2515,6 +2534,7 @@ async function renewExpiredPhotosBeforeSend(): Promise<boolean> {
 }
 
 async function createAndFindTech() {
+  if (guarantee.blocksSubmit.value) return;
   if (inspectionBlocksSubmit.value) {
     toast.warning(inspectionPolicyFailed.value ? 'Chưa tải được phí kiểm tra. Bấm Thử lại rồi gửi yêu cầu.' : 'Vui lòng đọc và đồng ý phí kiểm tra trước khi gửi yêu cầu.');
     return;
@@ -2609,6 +2629,7 @@ async function createAndFindTech() {
       ...(Object.keys(deviceAttributes.value).length > 0 ? { deviceAttributes: { ...deviceAttributes.value } } : {}),
       ...(selectedVariantCode.value ? { selectedVariantCode: selectedVariantCode.value } : {}),
       ...inspectionConsentPayload(inspectionPolicy.value, showInspectionFee.value, inspectionConsentChecked.value),
+      ...guarantee.payload(),
     };
     if (await submitThroughSavedDraft({ kind: 'booking', data: request })) return;
     const booking = await bookingsApi.createBooking(request);
@@ -2616,7 +2637,7 @@ async function createAndFindTech() {
   } catch (error: unknown) {
     console.error('[NewBookingWizardPage] createBooking failed:', error);
     if (isPhoneNotVerified(error)) { submitOutcomeUnknown.value = false; return; } // the global notice already tells them
-    if (handleInspectionFeeError(error)) return;
+    if (handleInspectionFeeError(error) || handleGuaranteeError(error)) return;
     const pausedMessage = serviceAreaPausedMessage(error);
     if (pausedMessage) { showAreaPaused(pausedMessage); return; }
     const quotaCheck = isPendingVisitLimitError(error);
@@ -4003,6 +4024,10 @@ async function createAndFindTech() {
           </template>
         </section>
 
+        <p class="text-xs leading-relaxed text-ink-600" data-testid="booking-contact-note">Kỹ thuật viên được mời có thể gọi hoặc nhắn tin để xác nhận lịch với bạn.</p>
+
+        <BookingGuaranteeChoice :state="guarantee" :disabled="loading || submitOutcomeUnknown" />
+
         <div v-if="submitOutcomeUnknown" role="alert" class="flex items-start gap-3 rounded-xl border border-warning-200 bg-warning-50 p-4 text-sm text-warning-900" data-testid="booking-submit-unknown">
           <AlertTriangle :size="18" class="mt-0.5 shrink-0 text-warning-600" />
           <div class="min-w-0 flex-1">
@@ -4019,7 +4044,7 @@ async function createAndFindTech() {
             size="lg"
             class="w-full px-3 text-sm sm:w-auto sm:px-8 sm:text-base"
             :loading="loading"
-            :disabled="loading || submitOutcomeUnknown || inspectionBlocksSubmit || chatUploads.busy > 0 || chatUploads.failed > 0 || visitDeviceCount > visitDeviceLimit || (selectedServiceId ? !isCatalogV2PreviewReady : extraDevices.length < 2)"
+            :disabled="loading || submitOutcomeUnknown || inspectionBlocksSubmit || guarantee.blocksSubmit.value || chatUploads.busy > 0 || chatUploads.failed > 0 || visitDeviceCount > visitDeviceLimit || (selectedServiceId ? !isCatalogV2PreviewReady : extraDevices.length < 2)"
             data-testid="booking-submit"
             @click="createAndFindTech"
           >
