@@ -34,6 +34,8 @@ const totalPages = computed(() => (total.value === null ? page.value : Math.max(
 // BE 4f747c7: the proposer's display name when the server sends it; otherwise the role.
 const proposer = (row: RefundProposal) => row.proposedByName ?? (row.proposedBy ? 'Quản lý dịch vụ' : 'Chưa rõ');
 const amount = (row: RefundProposal) => (row.amountVnd === null ? '—' : formatCurrencyVND(row.amountVnd));
+/** A voucher invoice can give the customer 0 ₫ back: the gross refund is then the figure that matters. */
+const gross = (row: RefundProposal) => (row.grossRefundVnd === null ? '' : `Tổng hoàn trước voucher ${formatCurrencyVND(row.grossRefundVnd)}`);
 const casePath = (row: RefundProposal) => `/console/support/${encodeURIComponent(row.caseId)}#case-refund`;
 
 async function load() {
@@ -87,10 +89,11 @@ defineExpose({ load });
           :aria-label="`Mở hồ sơ ${supportCaseRef(row.caseId)} để duyệt hoàn tiền`" @click.stop>{{ supportCaseRef(row.caseId) }}</router-link>
         <!-- Below the wider columns the row keeps every fact, stacked. -->
         <span class="mt-1 block font-num text-sm text-ink-900 sm:hidden">{{ amount(row) }}</span>
+        <span v-if="gross(row)" class="mt-0.5 block font-num text-xs text-ink-600 sm:hidden">{{ gross(row) }}</span>
         <span class="mt-0.5 block text-xs text-ink-600 md:hidden">Bên chịu: {{ refundLiablePartyLabel(row.liableParty) }} · {{ refundTimeLeft(row.expiresAt, now) }}</span>
         <span class="mt-0.5 block text-xs text-ink-600 lg:hidden">Người đề xuất: {{ proposer(row) }}</span>
       </template>
-      <template #cell-amount="{ row }"><span class="whitespace-nowrap font-num text-ink-900">{{ amount(row) }}</span></template>
+      <template #cell-amount="{ row }"><span class="whitespace-nowrap font-num text-ink-900">{{ amount(row) }}</span><span v-if="gross(row)" class="mt-0.5 block font-num text-xs text-ink-600">{{ gross(row) }}</span></template>
       <template #cell-liable="{ row }">{{ refundLiablePartyLabel(row.liableParty) }}</template>
       <template #cell-proposer="{ row }">{{ proposer(row) }}</template>
       <template #cell-expires="{ row }"><span class="whitespace-nowrap font-num">{{ refundTimeLeft(row.expiresAt, now) }}</span></template>

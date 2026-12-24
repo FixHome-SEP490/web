@@ -103,7 +103,7 @@ const columns: ConsoleColumn[] = [
   { key: 'status', label: 'Trạng thái', hideBelow: 'lg' },
   { key: 'references', label: 'Đơn', hideBelow: 'xl' },
   { key: 'createdAt', label: 'Tạo lúc', hideBelow: 'xl' },
-  { key: 'action', label: '', align: 'right' },
+  { key: 'action', label: '', align: 'right', hideBelow: 'sm' },
 ];
 const isClosed = (row: SupportCaseSummary) => row.status === 'resolved' || row.status === 'rejected';
 const openLabel = (row: SupportCaseSummary) => isAdmin.value || isClosed(row) ? 'Xem hồ sơ' : 'Xử lý hồ sơ';
@@ -456,7 +456,7 @@ watch(
         ><Search :size="16" aria-hidden="true" />Tra cứu đơn</router-link>
       </template>
     </ConsolePageHeader>
-    <p v-if="isAdmin" class="animate-slide-up text-sm text-ink-600" role="status">Chỉ xem. Quản lý dịch vụ thực hiện các thao tác xử lý.</p>
+    <p v-if="isAdmin && view === 'cases'" class="animate-slide-up text-sm text-ink-600" role="status">Chỉ xem. Quản lý dịch vụ thực hiện các thao tác xử lý.</p>
     <p v-if="serviceOrderIdFilter" class="animate-slide-up text-sm text-ink-600" role="status">Đang xem yêu cầu hỗ trợ của một đơn. <router-link :to="`/console/orders/${encodeURIComponent(serviceOrderIdFilter)}`" class="font-medium text-brand-700 underline">Xem đơn sửa chữa</router-link> · <router-link to="/console/support" class="font-medium text-brand-700 underline">Xem tất cả yêu cầu</router-link></p>
 
     <ConsoleTabs v-if="canApproveRefunds" v-model="view" :tabs="viewTabs" variant="pill" aria-label="Hồ sơ hoặc đề xuất hoàn tiền" />
@@ -578,6 +578,9 @@ watch(
             data-testid="support-row-order-compact"
             class="mt-1 inline-flex min-h-11 items-center text-xs font-medium text-brand-700 hover:underline focus-visible:ring-2 focus-visible:ring-brand-500 xl:hidden"
           ><template v-if="row.serviceOrderCode">Đơn <span class="ml-1 font-num">{{ row.serviceOrderCode }}</span></template><template v-else>Xem đơn</template></router-link>
+          <!-- On phones the action column would sit past the edge; the same button goes under the row. -->
+          <span class="mt-1 block sm:hidden"><FhButton :variant="isAdmin || isClosed(row) ? 'secondary' : 'primary'" size="sm" data-testid="support-open-case-compact"
+            :aria-label="`${openLabel(row)}: ${displayCaseTypeLabel(row)}`" @click="openCase(row)">{{ openLabel(row) }}</FhButton></span>
         </template>
         <template #cell-waiting="{ row }">
           <span class="block font-medium text-ink-900" data-testid="support-row-waiting">{{ supportWaitingLabel(row, auth.user?.id) }}</span>
