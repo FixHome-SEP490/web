@@ -167,7 +167,8 @@ const showPhotos = computed(() => !needsApp.value && (
 const dirty = computed(() => !!session.value
   || !!note.value.trim()
   || !!findings.value.trim()
-  || evidence.photos.value.length > 0
+  // Shared photos hidden by the current choice are not sent, so they do not count as unsent input.
+  || (showPhotos.value && evidence.photos.value.length > 0)
   || [...Object.values(findingForms), ...Object.values(completionForms)].some((form) => !!form.reason.value.trim() || form.evidence.photos.value.length > 0)
   || Object.values(partForms).some((form) => !!form.seal.value || !!form.serial.value.trim() || form.photo.photos.value.length > 0));
 
@@ -362,7 +363,11 @@ const summary = computed(() => {
         };
       })
     : [];
-  return [...lines, ...parts];
+  // Without per-line forms (a "not covered" conclusion, or no labour line), the general finding and its photos are sent.
+  const general = lineMode.value
+    ? []
+    : [{ id: 'findings', name: 'Kết quả kiểm tra', text: findings.value.trim(), photos: showPhotos.value ? evidence.photos.value.length : 0 }];
+  return [...general, ...lines, ...parts];
 });
 const resultSummary = computed(() => (notCovered.value
   ? `Không bảo hành · ${notCoveredReasonLabels[notCoveredReason.value]}`
@@ -431,7 +436,10 @@ async function send() {
       'Chưa xác nhận được kết quả. Vui lòng tải lại danh sách trước khi thực hiện lại.',
     );
     error.value = message;
+    // Back on the form, whose "Đóng" now sits under the pointer: the same short guard as "Sửa lại" keeps a quick
+    // second click from closing it.
     confirming.value = false;
+    formShownAt = performance.now();
     const row = /hạng mục công thứ (\d+)/.exec(message);
     const rowId = row ? sentOrder[Number(row[1]) - 1] : undefined;
     if (rowId) serverRow.value = { id: rowId, text: message };

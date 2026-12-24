@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch, type Component } from 'vue';
+import { computed, getCurrentInstance, onMounted, onUnmounted, ref, watch, type Component } from 'vue';
+import type { Router } from 'vue-router';
 import {
   AlertCircle,
   BarChart3,
@@ -90,6 +91,19 @@ const technicianId = useQueryState<string>(
   },
   (value) => value || undefined,
 );
+// An unknown ?view or a malformed ?technicianId (typo, old link) is ignored above; drop it from the address too, so the
+// link the manager copies next is clean.
+const pageRouter = getCurrentInstance()?.appContext.config.globalProperties.$router as Router | undefined;
+onMounted(() => {
+  if (!pageRouter?.currentRoute) return;
+  const query = { ...pageRouter.currentRoute.value.query };
+  const rawView = typeof query.view === 'string' ? query.view : undefined;
+  const rawTech = typeof query.technicianId === 'string' ? query.technicianId : undefined;
+  let changed = false;
+  if (rawView !== undefined && !(WARRANTY_QUEUE_VIEWS as readonly string[]).includes(rawView)) { delete query.view; changed = true; }
+  if (rawTech !== undefined && !UUID_RE.test(rawTech.trim())) { delete query.technicianId; changed = true; }
+  if (changed) void pageRouter.replace({ query }).catch(() => undefined);
+});
 /** Names learnt from the rates tab, the rows and the stats; the address only carries the id. */
 const technicianNames = ref<Record<string, string>>({});
 const technicianFilter = computed<{ id: string; name: string | null } | null>(() => {
@@ -295,7 +309,8 @@ async function loadQueue(quiet = false) {
       // "Tất cả" is the server default and is left out: an older server rejects a parameter it does
       // not know (forbidNonWhitelisted), so the default queue still loads before the L05 backend ships.
       view: view.value === 'all' ? undefined : view.value,
-      // An older server knows only the flag: it still narrows "Cần SM xử lý" there.
+      // Same filter as view=needs_action on the L05 backend (which ships before this page). An older server would still
+      // refuse the request because view is sent too, so this is not a fallback.
       needsAction: view.value === 'needs_action' || undefined,
       status: statusFilter.value || undefined,
       declineReview: reviewOnly.value ? 'pending' : undefined,
@@ -385,12 +400,12 @@ const CLOSABLE_STATUSES = ['in_progress', 'awaiting_customer', 'disputed'];
 /**
  * SM UAT L05-S2: the primary "Đóng yêu cầu" follows the same rule as the label and the count. A claim
  * waiting for the customer is closed from the row only when the server says it waits for the manager
- * (legacy agreed); an older server sends no rule, so the row keeps the button it always had.
+ * (customer agreed, not yet closed); an older server sends no rule, so the row keeps the button it always had.
  */
 function closeIsPrimary(claim: StaffWarrantyClaim): boolean {
   if (!CLOSABLE_STATUSES.includes(claim.status)) return false;
   if (claim.status !== 'awaiting_customer' || claim.needsActionReason === undefined) return true;
-  return claim.needsAction === true || managerNeedsActionReason(claim) === 'legacy_agreed';
+  return claim.needsAction === true || managerNeedsActionReason(claim) === 'customer_agreed';
 }
 /** Closing stays possible from the more menu when it is not the row's main action. */
 const closeInMenu = (claim: StaffWarrantyClaim) => CLOSABLE_STATUSES.includes(claim.status) && !closeIsPrimary(claim);

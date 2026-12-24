@@ -106,10 +106,10 @@ export type WarrantyNeedsActionReason =
   | 'unfixable'
   | 'no_technician'
   | 'technician_locked'
-  | 'legacy_agreed';
+  | 'customer_agreed';
 
 const NEEDS_ACTION_REASONS: readonly WarrantyNeedsActionReason[] = [
-  'disputed', 'inspected', 'no_show', 'no_response', 'declined', 'unfixable', 'no_technician', 'technician_locked', 'legacy_agreed',
+  'disputed', 'inspected', 'no_show', 'no_response', 'declined', 'unfixable', 'no_technician', 'technician_locked', 'customer_agreed',
 ];
 
 export function isNeedsActionReason(value: unknown): value is WarrantyNeedsActionReason {
@@ -135,7 +135,7 @@ export const needsActionWaitLabels: Record<WarrantyNeedsActionReason, string> = 
   unfixable: 'Chờ giao thợ khác',
   no_technician: 'Chờ giao kỹ thuật viên',
   technician_locked: 'Chờ giao lại kỹ thuật viên',
-  legacy_agreed: 'Chờ đóng yêu cầu',
+  customer_agreed: 'Chờ đóng yêu cầu',
 };
 
 type ManagerClaimLike = {
@@ -220,7 +220,7 @@ export function managerClaimDisplayMeta(claim: ManagerClaimLike): { label: strin
     case 'declined': return { label: refusalLabel(claim.declineReasonCode), tone: 'warning' };
     case 'no_response': return { label: 'Chờ xét thợ không phản hồi', tone: 'warning' };
     case 'no_show': return { label: 'Chờ xét thợ không đến', tone: 'warning' };
-    case 'legacy_agreed': return { label: 'Khách đồng ý – chờ đóng', tone: 'warning' };
+    case 'customer_agreed': return { label: 'Khách đồng ý – chờ đóng', tone: 'warning' };
     case 'disputed': return { label: 'Khách phản đối – chờ xem xét', tone: 'warning' };
     case 'inspected': return { label: 'Chờ duyệt kết luận', tone: 'warning' };
     case 'unfixable': return { label: 'Thợ báo không sửa được – chờ giao thợ khác', tone: 'warning' };

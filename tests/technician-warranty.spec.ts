@@ -536,6 +536,57 @@ describe('TechnicianWarrantyActionModal', () => {
       await addPhoto(wrapper, `[data-testid="part-check-${id}"]`, `${id}.jpg`);
     };
 
+    it('after the server refuses, the form\'s "Đóng" now under the pointer ignores a quick second click', async () => {
+      mediaMock.upload.mockResolvedValue({ url: 'https://cdn.test/seal.jpg' });
+      apiClientMock.post.mockRejectedValueOnce({ isAxiosError: true, response: { status: 400, data: { message: 'Yêu cầu bảo hành đã được xử lý.' } } });
+      const wrapper = mountPropose(withParts([capacitor]));
+      await wrapper.get('#finding-reason-l1').setValue(reason);
+      await checkPart(wrapper, 'part-1', 'intact', 'SN-1');
+      await submit(wrapper);
+      const t0 = performance.now() + 100_000;
+      nowSpy.mockReturnValue(t0);
+      await confirmSend(wrapper);
+      await flushPromises();
+      expect(wrapper.find('[data-testid="warranty-confirm"]').exists()).toBe(false);
+      expect(wrapper.text()).toContain('Yêu cầu bảo hành đã được xử lý.');
+      nowSpy.mockReturnValue(t0 + 100);
+      await wrapper.get('[data-testid="warranty-close"]').trigger('click');
+      expect(wrapper.find('[data-testid="warranty-discard-prompt"]').exists()).toBe(false);
+      expect(wrapper.emitted('close')).toBeUndefined();
+      nowSpy.mockReturnValue(t0 + 1000);
+      await wrapper.get('[data-testid="warranty-close"]').trigger('click');
+      expect(wrapper.find('[data-testid="warranty-discard-prompt"]').exists()).toBe(true);
+      wrapper.unmount();
+    });
+
+    it('lists the general finding and its photos on the confirm step of a not-covered conclusion', async () => {
+      mediaMock.upload.mockResolvedValue({ url: 'https://cdn.test/x.jpg' });
+      const wrapper = mountPropose(withParts([capacitor]));
+      await wrapper.get('input[name="warranty-result"][value="not_covered"]').setValue();
+      await wrapper.get('#warranty-findings').setValue('Tem bị bóc, có dấu tháo lắp ở mặt sau');
+      await addPhoto(wrapper, '[data-testid="warranty-photos"]', 'reason.jpg');
+      await checkPart(wrapper, 'part-1', 'broken', 'SN-1');
+      await submit(wrapper);
+      const finding = wrapper.get('[data-testid="confirm-line-findings"]');
+      expect(finding.text()).toContain('Kết quả kiểm tra');
+      expect(finding.text()).toContain('Tem bị bóc, có dấu tháo lắp ở mặt sau');
+      expect(finding.text()).toContain('1 ảnh đính kèm');
+      wrapper.unmount();
+    });
+
+    it('does not count shared photos hidden by the current choice as unsent input', async () => {
+      mediaMock.upload.mockResolvedValue({ url: 'https://cdn.test/x.jpg' });
+      const wrapper = mountPropose(withLines(['l1']));
+      await wrapper.get('input[name="warranty-result"][value="not_covered"]').setValue();
+      await addPhoto(wrapper, '[data-testid="warranty-photos"]', 'reason.jpg');
+      await wrapper.get('input[name="warranty-result"][value="covered_workmanship"]').setValue();
+      expect(wrapper.find('[data-testid="warranty-photos"]').exists()).toBe(false);
+      await wrapper.get('[data-testid="warranty-close"]').trigger('click');
+      expect(wrapper.find('[data-testid="warranty-discard-prompt"]').exists()).toBe(false);
+      expect(wrapper.emitted('close')).toHaveLength(1);
+      wrapper.unmount();
+    });
+
     it('lets a labour-only conclusion on a job with installed parts go from the web with the seal and serial of each part', async () => {
       mediaMock.upload.mockResolvedValueOnce({ url: 'https://cdn.test/seal-1.jpg' }).mockResolvedValueOnce({ url: 'https://cdn.test/seal-2.jpg' });
       apiClientMock.post.mockResolvedValue({ data: { data: claim({ status: 'in_progress' }) } });

@@ -841,6 +841,9 @@ describe('ConsoleWarrantyPage', () => {
       expect(apiClientMock.get.mock.calls[0]![1].params.technicianId).toBeUndefined();
       expect(apiClientMock.get.mock.calls[0]![1].params).not.toHaveProperty('view');
       expect(ignored.find('[data-testid="warranty-technician-chip"]').exists()).toBe(false);
+      // The bad values are also dropped from the address.
+      expect(bad.currentRoute.value.query).not.toHaveProperty('view');
+      expect(bad.currentRoute.value.query).not.toHaveProperty('technicianId');
       ignored.unmount();
     });
 
@@ -850,7 +853,7 @@ describe('ConsoleWarrantyPage', () => {
         claim({ id: 'r1', status: 'accepted', declineReview: 'pending', declineReasonCode: 'on_leave', needsAction: true, needsActionReason: 'declined' }),
         claim({ id: 'r2', status: 'submitted', declineReview: 'pending', declineReasonCode: 'no_response', needsAction: true, needsActionReason: 'no_response' }),
         claim({ id: 'r3', status: 'accepted', declineReview: 'pending', declineReasonCode: 'no_show', needsAction: true, needsActionReason: 'no_show' }),
-        claim({ id: 'r4', status: 'awaiting_customer', customerResponse: 'agreed', needsAction: true, needsActionReason: 'legacy_agreed' }),
+        claim({ id: 'r4', status: 'awaiting_customer', customerResponse: 'agreed', needsAction: true, needsActionReason: 'customer_agreed' }),
       ], { all: 4, needs_action: 4, following: 0, closed: 0 }));
       const wrapper = mount(ConsoleWarrantyPage, { global: { stubs: routerStub } });
       await flushPromises();
@@ -868,7 +871,7 @@ describe('ConsoleWarrantyPage', () => {
     it('offers the main "Đóng yêu cầu" on a claim waiting for the customer only when the server says it waits for the manager', async () => {
       asRole('service_manager');
       apiClientMock.get.mockResolvedValue(countsResponse([
-        claim({ id: 'k1', status: 'awaiting_customer', customerResponse: 'agreed', needsAction: true, needsActionReason: 'legacy_agreed' }),
+        claim({ id: 'k1', status: 'awaiting_customer', customerResponse: 'agreed', needsAction: true, needsActionReason: 'customer_agreed' }),
         claim({ id: 'k2', status: 'awaiting_customer', customerResponse: 'agreed', awaitingPrompt: 'completion', needsAction: false, needsActionReason: null }),
         claim({ id: 'k3', status: 'awaiting_customer', customerResponse: null, needsAction: false, needsActionReason: null }),
         claim({ id: 'k4', status: 'disputed', customerResponse: 'disputed', needsAction: true, needsActionReason: 'disputed' }),
@@ -1080,13 +1083,13 @@ describe('SM UAT L05: manager labels', () => {
     expect(label({ needsActionReason: 'declined', declineReasonCode: 'other' })).toBe('Chờ xét thợ từ chối (lý do khác)');
     expect(label({ needsActionReason: 'no_response', declineReasonCode: 'no_response' })).toBe('Chờ xét thợ không phản hồi');
     expect(label({ needsActionReason: 'no_show', declineReasonCode: 'no_show' })).toBe('Chờ xét thợ không đến');
-    expect(label({ status: 'awaiting_customer', customerResponse: 'agreed', needsActionReason: 'legacy_agreed' })).toBe('Khách đồng ý – chờ đóng');
+    expect(label({ status: 'awaiting_customer', customerResponse: 'agreed', needsActionReason: 'customer_agreed' })).toBe('Khách đồng ý – chờ đóng');
     expect(label({ status: 'disputed', needsActionReason: 'disputed' })).toBe('Khách phản đối – chờ xem xét');
     expect(label({ status: 'inspected', needsActionReason: 'inspected' })).toBe('Chờ duyệt kết luận');
     expect(label({ status: 'in_progress', needsActionReason: 'unfixable' })).toBe('Thợ báo không sửa được – chờ giao thợ khác');
     expect(label({ technician: null, needsActionReason: 'no_technician' })).toBe('Chưa có kỹ thuật viên – chờ giao');
     expect(label({ status: 'accepted', needsActionReason: 'technician_locked' })).toBe('Kỹ thuật viên bị khóa – chờ giao lại');
-    const all = ['declined', 'no_response', 'no_show', 'legacy_agreed', 'disputed', 'inspected', 'unfixable', 'no_technician', 'technician_locked']
+    const all = ['declined', 'no_response', 'no_show', 'customer_agreed', 'disputed', 'inspected', 'unfixable', 'no_technician', 'technician_locked']
       .map((reason) => label({ needsActionReason: reason, declineReasonCode: null }));
     expect(new Set(all).size).toBe(all.length);
   });
@@ -1117,7 +1120,7 @@ describe('SM UAT L05: manager labels', () => {
     const hoursAgo = (h: number) => new Date(now - h * 3_600_000).toISOString();
     expect(managerWaitLabel({ status: 'submitted', needsAction: true, needsActionReason: 'declined', declineReasonCode: 'busy', needsActionSince: hoursAgo(3), submittedAt: hoursAgo(80) }, now)).toBe('Chờ xét thợ từ chối · 3 giờ');
     expect(managerWaitLabel({ status: 'inspected', needsAction: true, needsActionReason: 'inspected', needsActionSince: hoursAgo(72), submittedAt: hoursAgo(100) }, now)).toBe('Chờ duyệt kết luận · 3 ngày');
-    expect(managerWaitLabel({ status: 'awaiting_customer', needsAction: true, needsActionReason: 'legacy_agreed', needsActionSince: hoursAgo(0.2) }, now)).toBe('Chờ đóng yêu cầu · dưới 1 giờ');
+    expect(managerWaitLabel({ status: 'awaiting_customer', needsAction: true, needsActionReason: 'customer_agreed', needsActionSince: hoursAgo(0.2) }, now)).toBe('Chờ đóng yêu cầu · dưới 1 giờ');
     expect(managerWaitLabel({ status: 'inspected', needsAction: true, submittedAt: hoursAgo(5) }, now)).toBe('Gửi cách đây 5 giờ');
     // The server counts these two from the submission (no lock time is stored), and the chip says so.
     expect(managerWaitLabel({ status: 'accepted', needsAction: true, needsActionReason: 'technician_locked', needsActionSince: hoursAgo(50), submittedAt: hoursAgo(50) }, now)).toBe('Chờ giao lại kỹ thuật viên · gửi cách đây 2 ngày');
