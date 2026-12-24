@@ -148,8 +148,8 @@ export interface WithdrawalRequest {
   technician?: {
     id: string;
     fullName: string;
-    phoneNumber?: string;
-    email?: string;
+    phoneNumber?: string | null;
+    email?: string | null;
     avatarUrl?: string | null;
   } | null;
 }
@@ -195,8 +195,9 @@ export interface WalletListItem {
   technician: {
     id: string;
     fullName: string;
-    phoneNumber: string;
-    email: string;
+    /** D4: masked for a service manager, in full for an Admin; null when the account has none. */
+    phoneNumber: string | null;
+    email: string | null;
     avatarUrl?: string | null;
   };
 }

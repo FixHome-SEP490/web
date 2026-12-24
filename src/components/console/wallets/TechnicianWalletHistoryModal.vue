@@ -296,7 +296,7 @@ const historyRows = computed<HistoryRow[]>(() => {
 
           <!-- L08-2: filter by transaction type -->
           <div
-            class="-mx-6 flex items-center gap-2 overflow-x-auto px-6 pt-3 pb-1 sm:flex-wrap"
+            class="-mx-6 flex shrink-0 items-center gap-2 overflow-x-auto px-6 pt-3 pb-1 sm:flex-wrap"
             role="group"
             aria-label="Lọc theo loại giao dịch"
             data-testid="tx-type-filter"

@@ -238,13 +238,14 @@ async function exportWithdrawals() {
     downloadCsv(`fixhome-rut-tien-tho-${wdPeriod.value.from ?? 'all'}_${wdPeriod.value.to ?? 'all'}.csv`, [
       ['FixHome - Yêu cầu rút tiền của kỹ thuật viên', `Kỳ: ${shown}`],
       [],
-      ['Kỹ thuật viên', 'Số điện thoại', 'Số tiền (VNĐ)', 'Ngân hàng', 'Chủ tài khoản', 'Trạng thái', 'Yêu cầu lúc', 'Xử lý lúc', 'Mã chuyển khoản', 'Lý do'],
+      // D4: a service manager only gets masked phone numbers, so their file has no phone column.
+      ['Kỹ thuật viên', ...(isAdmin.value ? ['Số điện thoại'] : []), 'Số tiền (VNĐ)', 'Ngân hàng', 'Chủ tài khoản', 'Trạng thái', 'Yêu cầu lúc', 'Xử lý lúc', 'Mã chuyển khoản', 'Lý do'],
       ...rows.map((w) => [
-        w.technician?.fullName ?? '', w.technician?.phoneNumber ?? '', Number(w.amount), w.bankName ?? '', w.bankAccountName ?? '',
+        w.technician?.fullName ?? '', ...(isAdmin.value ? [w.technician?.phoneNumber ?? ''] : []), Number(w.amount), w.bankName ?? '', w.bankAccountName ?? '',
         formatWithdrawalStatus(w.status).label, formatDateTimeVN(w.requestedAt), w.processedAt ? formatDateTimeVN(w.processedAt) : '',
         w.payoutBankReference ?? '', w.rejectReason ?? w.failureReason ?? '',
       ]),
-      [`Tổng ${rows.length} yêu cầu`, '', rows.reduce((acc, w) => acc + Number(w.amount || 0), 0)],
+      [`Tổng ${rows.length} yêu cầu`, ...(isAdmin.value ? [''] : []), rows.reduce((acc, w) => acc + Number(w.amount || 0), 0)],
     ]);
     toast.success(rows.length < total ? `Đã xuất ${rows.length} trên ${total} yêu cầu. Thu hẹp kỳ để xuất phần còn lại.` : `Đã xuất ${rows.length} yêu cầu (CSV).`);
   } catch (reason) {
@@ -626,7 +627,7 @@ onMounted(() => {
             v-model="walletSearch"
             type="search"
             maxlength="100"
-            placeholder="Tìm theo tên, email, số điện thoại..."
+            :placeholder="isAdmin ? 'Tìm theo tên, email, số điện thoại...' : 'Tìm theo họ tên...'"
             aria-label="Tìm kiếm ví kỹ thuật viên"
             class="h-9 w-full rounded-xl border border-ink-200 bg-white pl-9 pr-3 text-xs text-ink-800 transition-colors focus:border-brand-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
             @input="walletsPage = 1; loadWallets()"
@@ -708,10 +709,10 @@ onMounted(() => {
                       <div class="font-semibold text-ink-900 text-xs sm:text-sm">
                         {{ row.technician.fullName }}
                       </div>
-                      <div class="truncate text-[11px] text-ink-500" :title="row.technician.email">
-                        <span class="whitespace-nowrap font-num text-ink-600">{{ row.technician.phoneNumber }}</span>
+                      <div class="truncate text-[11px] text-ink-500" :title="row.technician.email ?? undefined">
+                        <span class="whitespace-nowrap font-num text-ink-600">{{ row.technician.phoneNumber || '—' }}</span>
                         <span class="text-ink-300"> · </span>
-                        <span>{{ row.technician.email }}</span>
+                        <span>{{ row.technician.email || '—' }}</span>
                       </div>
                     </div>
                   </div>
