@@ -86,6 +86,8 @@ export const queryKeys = {
     profile: ['technician', 'profile'] as const,
     availability: ['technician', 'availability'] as const,
     onboarding: ['technician', 'onboarding'] as const,
+    /** L06: the technician's own cooperation state (header, Jobs banner). The cooperation page always reads it fresh. */
+    cooperation: ['technician', 'cooperation'] as const,
   },
   /** Warranty: the customer's covered orders and the technician's claims. */
   warranty: {

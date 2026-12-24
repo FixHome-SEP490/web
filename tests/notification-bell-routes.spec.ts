@@ -133,6 +133,18 @@ describe('Notification bell role-safe references', () => {
     await clickNotice('TECHNICIAN', notification({ type, referenceType: 'technician_profile', referenceId: 'ref-1' }), expected);
   });
 
+  // L06: a return decision carries the exit episode, never an order. REJECTED/NEEDS_INFO notices carry the manager's
+  // own note as the message, so a note that says "tin nhắn" must not send the technician to the messages page.
+  it.each([
+    ['TECHNICIAN_RETURN_DECIDED', 'TECHNICIAN_COOPERATION', 'Bạn có thể nhận việc mới với FixHome như trước.'],
+    ['TECHNICIAN_RETURN_DECIDED', 'TECHNICIAN_COOPERATION', 'Vui lòng gửi tin nhắn kèm lịch rảnh để FixHome xem lại.'],
+    ['TECHNICIAN_RETURN_DECIDED', 'TECHNICIAN_COOPERATION', 'Chưa duyệt. Bạn có tin nhắn mới từ quản lý dịch vụ.'],
+    ['TECHNICIAN_RETURN_DECIDED', null, 'Vui lòng bổ sung thông tin cho yêu cầu quay lại.'],
+    ['TECHNICIAN_COOPERATION_UPDATED', ' technician_cooperation ', 'Trạng thái hợp tác đã thay đổi.'],
+  ])('sends the technician %s (%s) notice to the cooperation page, never to a job or the chat', async (type, referenceType, message) => {
+    await clickNotice('TECHNICIAN', notification({ type, referenceType, referenceId: 'episode-1', title: 'Yêu cầu quay lại', message }), '/tech/cooperation');
+  });
+
   it('opens the skill review when a technician sends a refused skill back', async () => {
     await clickNotice('SERVICE_MANAGER', notification({ type: 'SKILL_VERIFICATION_RESUBMITTED', referenceType: 'technician_skill_verification', referenceId: 'rq-1' }), '/console/admin/skill-verifications');
   });

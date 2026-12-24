@@ -306,6 +306,13 @@ const routes: RouteRecordRaw[] = [
         component: () => import('../pages/technician/TechnicianKycPage.vue'),
         meta: { title: 'Xác minh danh tính' },
       },
+      {
+        // L06: stop cooperating, receipts and the return request (route approved 23/12/2026).
+        path: 'cooperation',
+        name: 'tech-cooperation',
+        component: () => import('../pages/technician/TechnicianCooperationPage.vue'),
+        meta: { title: 'Hợp tác với FixHome' },
+      },
     ],
   },
 
