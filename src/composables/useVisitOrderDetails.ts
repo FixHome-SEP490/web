@@ -2,7 +2,8 @@ import { ref } from 'vue';
 import { ordersApi, type AdditionalCostRecord, type OrderEvidenceRecord, type ServiceOrderItem } from '../api/orders.api';
 import { canDecideOfficialQuotation } from '../utils/quotation-decision';
 import { userFacingError } from '../utils/user-facing-error';
-import { inspectionFeeError } from '../utils/inspection-fee';
+import { bookingsApi } from '../api/bookings.api';
+import { agreedInspectionFeeAmount, inspectionFeeError } from '../utils/inspection-fee';
 
 export interface VisitOrderDetails {
   order: ServiceOrderItem;
@@ -104,6 +105,15 @@ export function useVisitOrderDetails(visitId: () => string, refresh: () => Promi
     if (!deciding.value) rejectPrompt.value = null;
   }
 
+  async function agreedFeeOfBooking(bookingId: string | null | undefined): Promise<number | null> {
+    if (!bookingId) return null;
+    try {
+      return agreedInspectionFeeAmount((await bookingsApi.getBooking(bookingId) as { inspectionFeeTerms?: unknown }).inspectionFeeTerms);
+    } catch {
+      return null;
+    }
+  }
+
   async function send(orderId: string, action: 'APPROVE' | 'REJECT', cost: AdditionalCostRecord | null, inspectionFeeAcknowledged = false) {
     const bundle = details.value[orderId]!;
     deciding.value = true;
@@ -119,9 +129,14 @@ export function useVisitOrderDetails(visitId: () => string, refresh: () => Promi
       if (groupId === visitId()) feedback.value = { orderId, error: false, text: action === 'APPROVE' ? 'Đã duyệt báo giá của máy này.' : 'Đã từ chối báo giá của máy này.' };
     } catch (error) {
       const fee = !cost && action === 'REJECT' ? inspectionFeeError(error) : null;
-      if (fee?.code === 'INSPECTION_FEE_ACK_REQUIRED' && fee.amountVnd && groupId === visitId()) {
+      // The amount comes with the 422; without it, the fee this device's booking froze (as on mobile),
+      // so the customer is never left unable to refuse the quotation.
+      const ackAmount = fee?.code === 'INSPECTION_FEE_ACK_REQUIRED'
+        ? fee.amountVnd ?? await agreedFeeOfBooking(bundle.order.bookingId)
+        : null;
+      if (ackAmount && groupId === visitId()) {
         // The booking agreed to the inspection fee: the dialog stays open with the acknowledgement.
-        rejectPrompt.value = { orderId, amountVnd: fee.amountVnd, acknowledged: false };
+        rejectPrompt.value = { orderId, amountVnd: ackAmount, acknowledged: false };
       } else {
         if (!cost && action === 'REJECT') rejectPrompt.value = null;
         if (groupId === visitId()) feedback.value = { orderId, error: true, text: userFacingError(error, 'Chưa gửi được lựa chọn. Vui lòng kiểm tra lại rồi thử lại.') };

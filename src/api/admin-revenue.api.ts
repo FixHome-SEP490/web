@@ -16,7 +16,15 @@ export interface AdminRevenueRow {
   platformFee: number;
   technicianNet: number;
   paid: boolean;
+  /**
+   * Only on an inspection fee row (backend 2b5c87f): a cancelled order whose customer paid the inspection fee;
+   * completedAt is when the fee was paid. Repair rows carry no kind.
+   */
+  kind?: 'INSPECTION';
 }
+
+/** Admin revenue row label of an inspection fee (cancelled order). */
+export const INSPECTION_REVENUE_LABEL = 'Phí kiểm tra (đơn đã hủy)';
 
 export interface AdminRevenueSummary {
   orders: number;
@@ -66,6 +74,7 @@ export const adminRevenueApi = {
         ...r,
         orderValue: num(r.orderValue), laborTotal: num(r.laborTotal), partsTotal: num(r.partsTotal), commission: num(r.commission),
         partsOpsFee: num(r.partsOpsFee), platformFee: num(r.platformFee), technicianNet: num(r.technicianNet), paid: r.paid === true,
+        kind: (r as { kind?: unknown }).kind === 'INSPECTION' ? 'INSPECTION' as const : undefined,
       })),
       page: num(meta.page) || 1,
       total: num(meta.total),

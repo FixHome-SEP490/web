@@ -69,6 +69,11 @@ export interface CancelPreview {
   /** Staff only: what the staff cancel must confirm. */
   snapshot: { expectedStatus: string; expectedAssignmentId: string | null } | null;
   previewToken: string;
+  /**
+   * Backend 2b5c87f: present only when the booking froze inspection-fee terms. A cancel never charges it;
+   * the fee applies only when the customer refuses the quotation after the technician checked.
+   */
+  inspectionFee?: { agreedAmountVnd: number };
 }
 
 const RULES = new Set<CancelPenaltyRule>([
@@ -159,7 +164,16 @@ export function readCancelPreview(value: unknown): CancelPreview | null {
       ? { expectedStatus, expectedAssignmentId: text(snapshot.expectedAssignmentId) }
       : null,
     previewToken,
+    ...readCancelInspectionFee(row.inspectionFee),
   };
+}
+
+/** The agreed fee a cancel does not charge; anything else (or a fee said to apply on cancel) shows nothing. */
+function readCancelInspectionFee(value: unknown): { inspectionFee: { agreedAmountVnd: number } } | Record<string, never> {
+  const fee = record(value);
+  const amount = int(fee?.agreedAmountVnd);
+  return fee && fee.appliesOnCancel !== true && amount !== null && amount > 0 && Number.isSafeInteger(amount)
+    ? { inspectionFee: { agreedAmountVnd: amount } } : {};
 }
 
 /** 409 CANCEL_PREVIEW_STALE: what the preview showed changed; nothing was written. */

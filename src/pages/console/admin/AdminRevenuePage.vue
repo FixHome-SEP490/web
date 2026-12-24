@@ -17,6 +17,7 @@ import {
   type AdminRevenueRow,
   type AdminRevenueSummary,
   type AdminRevenueTrendDay,
+  INSPECTION_REVENUE_LABEL,
 } from '../../../api/admin-revenue.api';
 import { useLiveReload } from '../../../composables/useLiveReload';
 import { toast } from 'vue-sonner';
@@ -128,7 +129,9 @@ async function exportFile() {
       [],
       ['Mã đơn', 'Hoàn thành lúc', 'Dịch vụ', 'Khách hàng', 'Kỹ thuật viên', 'Giá trị đơn (VNĐ)', 'Tiền công (VNĐ)', 'Linh kiện (VNĐ)', 'Hoa hồng (VNĐ)', 'Phí linh kiện (VNĐ)', 'Doanh thu sàn (VNĐ)', 'Thợ thực nhận (VNĐ)', 'Thanh toán'],
       ...all.map((r) => [
-        r.code ?? r.orderId, r.completedAt ? vnDateTimeString(r.completedAt) : '', r.serviceName, r.customerName, r.technicianName,
+        r.code ?? r.orderId, r.completedAt ? vnDateTimeString(r.completedAt) : '',
+        r.kind === 'INSPECTION' ? [r.serviceName, INSPECTION_REVENUE_LABEL].filter(Boolean).join(' · ') : r.serviceName,
+        r.customerName, r.technicianName,
         r.orderValue, r.laborTotal, r.partsTotal, r.commission, r.partsOpsFee, r.platformFee, r.technicianNet, r.paid ? 'Đã thanh toán' : 'Chưa thanh toán',
       ]),
       ['Tổng kỳ', '', '', '', `${s.orders} đơn`, s.orderValue, s.laborTotal, s.partsTotal, s.commission, s.partsOpsFee, s.platformFee, s.technicianNet, `${s.paidOrders} đã thanh toán`],
@@ -239,6 +242,7 @@ async function exportFile() {
           <template #cell-order="{ row }">
             <router-link :to="`/console/orders/${row.orderId}`" class="whitespace-nowrap font-num font-medium text-brand-700 hover:underline">{{ row.code || 'Xem đơn' }}</router-link>
             <div class="max-w-48 truncate text-xs text-ink-500">{{ row.serviceName || '—' }}</div>
+            <div v-if="row.kind === 'INSPECTION'" class="mt-0.5 text-xs font-medium text-warning-800" data-testid="revenue-row-inspection">{{ INSPECTION_REVENUE_LABEL }}</div>
           </template>
           <template #cell-completedAt="{ row }">
             <span class="whitespace-nowrap font-num text-ink-600">{{ row.completedAt ? vnDateTimeString(row.completedAt) : '—' }}</span>

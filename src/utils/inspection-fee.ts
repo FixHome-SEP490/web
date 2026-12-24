@@ -50,6 +50,13 @@ export function readInspectionFeePolicy(value: unknown): InspectionFeePolicy | n
   return { enabled: value.enabled, amountVnd, policyVersion };
 }
 
+/** The fee a booking froze when the customer agreed (booking.inspectionFeeTerms), or null when none applies. */
+export function agreedInspectionFeeAmount(terms: unknown): number | null {
+  if (!isRecord(terms) || terms.enabled !== true) return null;
+  const amountVnd = wholeVnd(terms.amountVnd);
+  return amountVnd && amountVnd > 0 ? amountVnd : null;
+}
+
 /** The inspection fee error carried by an Axios error (response.data.error), or null. */
 export function inspectionFeeError(error: unknown): InspectionFeeError | null {
   const body = (error as { response?: { data?: { error?: unknown } } } | null)?.response?.data?.error;

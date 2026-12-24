@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import type { CancelPreview } from '../../api/cancel-preview.api';
 import type { CancelPreviewStale, CancelPreviewState } from '../../composables/useCancelPreview';
+import { formatCurrencyVND } from '../../utils/formatters';
 
 // L02: what cancelling would do, in the words of the server's rule and consequence. A failed preview shows
 // nothing (the dialog keeps its old text); unknown points never read as 0.
@@ -76,6 +77,13 @@ const points = computed(() => {
 const waiverText = computed(() => (props.audience === 'customer' && props.preview?.allowed && props.preview.waivers.some((w) => w.available)
   ? 'Thợ đã báo trễ hẹn: bạn có thể trả lời thông báo đó để huỷ mà không bị trừ điểm.'
   : ''));
+// Inspection fee (backend 2b5c87f): only when the booking agreed to it; a cancel never charges it.
+const inspectionFeeText = computed(() => {
+  const fee = props.audience === 'customer' && props.preview?.allowed ? props.preview.inspectionFee : undefined;
+  return fee
+    ? `Hủy lịch không mất phí kiểm tra. Phí ${formatCurrencyVND(fee.agreedAmountVnd)} chỉ áp dụng khi bạn từ chối báo giá sau khi kỹ thuật viên đã kiểm tra.`
+    : '';
+});
 const boostText = computed(() => (props.audience === 'staff' && props.preview?.allowed && props.preview.priorityBoostIfOnBehalf === true
   ? 'Thợ đã check-in: nếu huỷ theo yêu cầu của khách, thợ được xét Priority Boost.'
   : ''));
@@ -106,6 +114,7 @@ const boostText = computed(() => (props.audience === 'staff' && props.preview?.a
         </template>
         <p v-if="waiverText" class="text-xs text-ink-600" data-testid="cancel-preview-waiver">{{ waiverText }}</p>
         <p v-if="boostText" class="text-xs text-ink-600" data-testid="cancel-preview-boost">{{ boostText }}</p>
+        <p v-if="inspectionFeeText" class="text-xs text-ink-600" data-testid="cancel-preview-inspection-fee">{{ inspectionFeeText }}</p>
       </div>
     </template>
   </div>
