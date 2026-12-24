@@ -369,7 +369,7 @@ const tabItems: TabNavItem[] = [
               <router-link
                 to="/tech/messages"
                 class="lg:hidden relative w-10 h-10 rounded-full text-ink-600 hover:text-ink-900 hover:bg-ink-100 flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
-                aria-label="Tin nhắn với khách hàng"
+                aria-label="Tin nhắn"
                 active-class="bg-brand-50 text-brand-700"
               >
                 <MessageSquare :size="19" :stroke-width="1.9" />

@@ -1,0 +1,227 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { flushPromises, mount } from '@vue/test-utils';
+import { createPinia, setActivePinia } from 'pinia';
+import { createMemoryHistory, createRouter, type Router } from 'vue-router';
+import { defineComponent, h } from 'vue';
+
+const cases = vi.hoisted(() => ({ listMine: vi.fn(), getMine: vi.fn() }));
+const chat = vi.hoisted(() => ({
+  channels: vi.fn(), messages: vi.fn(), send: vi.fn(), markRead: vi.fn(),
+  mineChannel: vi.fn(), mineMessages: vi.fn(), mineSend: vi.fn(), mineMarkRead: vi.fn(),
+}));
+vi.mock('../src/api/support-cases.api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/api/support-cases.api')>();
+  return { ...actual, supportCasesApi: cases };
+});
+vi.mock('../src/api/support-chat.api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/api/support-chat.api')>();
+  return { ...actual, supportChatApi: chat };
+});
+vi.mock('../src/services/chat-socket.service', () => ({
+  chatSocketService: { subscribe: () => () => undefined, connected: true },
+}));
+
+import MySupportCasesPanel from '../src/components/support/MySupportCasesPanel.vue';
+import { resetSupportChatSession } from '../src/composables/useSupportChat';
+import type { MySupportCase } from '../src/api/support-cases.api';
+import { readMySupportQuery, mySupportStatusLabel } from '../src/utils/my-support-case';
+
+const CASE = '7d0c1d0e-3f4a-4b5c-8d6e-0f1a2b3c4d5e';
+const ORDER = '9f3e21aa-0000-4000-8000-000000000001';
+
+function row(extra: Partial<MySupportCase> = {}): MySupportCase {
+  return {
+    id: CASE, caseType: 'quality', status: 'in_review', bookingId: null, serviceOrderId: ORDER, reason: 'Thợ sửa chưa xong',
+    description: null, resolutionReason: null, resolutionCode: null, evidenceRefs: null, isUrgent: false, respondBy: null,
+    holdCompletion: false, requestIntent: null, resolvedAt: null, waitingOn: 'fixhome', nextStep: 'BEING_HANDLED',
+    rebookBookingId: null, canFollowUp: false, parentCaseId: null, rebookProposal: null, rebookServiceOrderId: null,
+    createdAt: '2026-12-23T03:30:00.000Z', updatedAt: '2026-12-23T03:42:00.000Z', ...extra,
+  };
+}
+const page = (data: MySupportCase[], total = data.length, totalPages = 1) => ({ data, meta: { page: 1, limit: 20, total, totalPages } });
+const httpError = (status: number) => Object.assign(new Error(`HTTP ${status}`), { response: { status } });
+const channelState = (extra: Record<string, unknown> = {}) => ({
+  caseId: CASE, channel: 'customer', canSend: true, readOnlyReason: null, counterpart: null, unreadCount: 0,
+  lastMessage: null, lastReadAt: null, counterpartLastReadAt: null, ...extra,
+});
+const message = (id: string) => ({
+  id, caseId: CASE, channel: 'customer', senderRole: 'manager', senderId: 'sm-1', senderName: null, mine: false,
+  content: 'FixHome đã kiểm tra', clientMessageId: null, createdAt: '2026-12-23T03:42:00.000Z',
+});
+
+let router: Router;
+async function mountAt(query: Record<string, string>, role: 'customer' | 'technician' = 'customer') {
+  router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/app/messages', component: defineComponent({ render: () => h('div') }) },
+      { path: '/app/orders/:id', component: defineComponent({ render: () => h('div') }) },
+      { path: '/tech/jobs/:id', component: defineComponent({ render: () => h('div') }) },
+    ],
+  });
+  await router.push({ path: '/app/messages', query });
+  await router.isReady();
+  const wrapper = mount(MySupportCasesPanel, { props: { role }, global: { plugins: [router] }, attachTo: document.body });
+  await flushPromises();
+  return wrapper;
+}
+
+describe('N01 Hỗ trợ FixHome tab', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    Object.values(cases).forEach((fn) => fn.mockReset());
+    Object.values(chat).forEach((fn) => fn.mockReset());
+    resetSupportChatSession();
+    chat.mineChannel.mockResolvedValue(channelState());
+    chat.mineMessages.mockResolvedValue({ data: [], nextBefore: null });
+  });
+  afterEach(() => { document.body.innerHTML = ''; });
+
+  it('lists my cases from the server page with status and order context, and offers no form to send', async () => {
+    cases.listMine.mockResolvedValue(page([row()]));
+    const wrapper = await mountAt({ tab: 'support' });
+    expect(cases.listMine).toHaveBeenCalledWith({ page: 1, limit: 20 });
+    const item = wrapper.get('[data-testid="my-support-row"]');
+    expect(item.text()).toContain('Đơn #9F3E21AA · Chất lượng sửa chữa chưa đạt');
+    expect(item.text()).toContain('#7D0C1D0E');
+    expect(item.text()).toContain('Đang xử lý');
+    // No general-case endpoint yet: nothing here may send a request that would fail.
+    expect(wrapper.text()).not.toContain('Liên hệ hỗ trợ');
+    expect(wrapper.find('form').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it('filters by one server status, back to page 1, and keeps it in the query', async () => {
+    cases.listMine.mockResolvedValue(page([row()], 45, 3));
+    const wrapper = await mountAt({ tab: 'support', page: '2' });
+    expect(cases.listMine).toHaveBeenLastCalledWith({ page: 2, limit: 20 });
+    const resolved = wrapper.findAll('[data-testid="my-support-filters"] button').find((b) => b.text() === 'Đã giải quyết')!;
+    await resolved.trigger('click');
+    await flushPromises();
+    expect(router.currentRoute.value.query).toEqual({ tab: 'support', status: 'resolved' });
+    expect(cases.listMine).toHaveBeenLastCalledWith({ page: 1, limit: 20, status: 'resolved' });
+    expect(resolved.attributes('aria-pressed')).toBe('true');
+    wrapper.unmount();
+  });
+
+  it('shows the empty, filtered-empty, 429 and 403 states', async () => {
+    cases.listMine.mockResolvedValueOnce(page([]));
+    let wrapper = await mountAt({ tab: 'support' });
+    expect(wrapper.find('[data-testid="my-support-empty"]').text()).toContain('Bạn chưa có yêu cầu hỗ trợ nào.');
+    wrapper.unmount();
+
+    cases.listMine.mockResolvedValueOnce(page([]));
+    wrapper = await mountAt({ tab: 'support', status: 'rejected' });
+    expect(wrapper.find('[data-testid="my-support-empty-filter"]').text()).toContain('Không có yêu cầu ở trạng thái này.');
+    wrapper.unmount();
+
+    cases.listMine.mockRejectedValueOnce(httpError(429)).mockResolvedValueOnce(page([row()]));
+    wrapper = await mountAt({ tab: 'support' });
+    const alert = wrapper.get('[data-testid="my-support-error"]');
+    expect(alert.attributes('role')).toBe('alert');
+    expect(alert.text()).toContain('Bạn thao tác hơi nhanh');
+    expect(cases.listMine).toHaveBeenCalledTimes(3);
+    await alert.get('button').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[data-testid="my-support-row"]').exists()).toBe(true);
+    wrapper.unmount();
+
+    cases.listMine.mockRejectedValueOnce(httpError(403));
+    wrapper = await mountAt({ tab: 'support' });
+    expect(wrapper.get('[data-testid="my-support-error"]').text()).toContain('không xem được mục hỗ trợ');
+    expect(wrapper.get('[data-testid="my-support-error"]').find('button').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it('opens a case from the list into the query and shows it with its chat and a link to the order', async () => {
+    cases.listMine.mockResolvedValue(page([row()]));
+    cases.getMine.mockResolvedValue(row());
+    const wrapper = await mountAt({ tab: 'support' });
+    await wrapper.get('[data-testid="my-support-row"]').trigger('click');
+    await flushPromises();
+    expect(router.currentRoute.value.query).toEqual({ tab: 'support', caseId: CASE });
+    expect(cases.getMine).toHaveBeenCalledWith(CASE);
+    const detail = wrapper.get('[data-testid="my-support-detail"]');
+    expect(detail.get('h2').text()).toBe('Đơn #9F3E21AA · Chất lượng sửa chữa chưa đạt');
+    expect(document.activeElement).toBe(detail.get('h2').element);
+    expect(detail.get('[data-testid="my-support-order-link"]').attributes('href')).toBe(`/app/orders/${ORDER}?supportCaseId=${CASE}#order-support`);
+    expect(chat.mineChannel).toHaveBeenCalledWith(CASE);
+    expect(detail.find('[data-testid="support-chat-input"]').exists()).toBe(true);
+    expect(detail.find('[data-testid="my-support-closed"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it('marks read only once the newest message is on screen, never for an empty thread', async () => {
+    cases.listMine.mockResolvedValue(page([row()]));
+    cases.getMine.mockResolvedValue(row());
+    chat.mineChannel.mockResolvedValue(channelState({ unreadCount: 2 }));
+    chat.mineMessages.mockResolvedValue({ data: [], nextBefore: null });
+    let wrapper = await mountAt({ tab: 'support', caseId: CASE });
+    expect(chat.mineMarkRead).not.toHaveBeenCalled();
+    wrapper.unmount();
+
+    resetSupportChatSession();
+    chat.mineMessages.mockResolvedValue({ data: [message('m-1'), { ...message('m-2'), createdAt: '2026-12-23T03:43:00.000Z' }], nextBefore: null });
+    chat.mineMarkRead.mockResolvedValue(undefined);
+    wrapper = await mountAt({ tab: 'support', caseId: CASE });
+    expect(wrapper.findAll('[data-testid="support-chat-message"]')).toHaveLength(2);
+    expect(chat.mineMarkRead).toHaveBeenCalledWith(CASE, 'm-2');
+    wrapper.unmount();
+  });
+
+  it('closed case: read only, its result, and the follow-up stays on the order', async () => {
+    const closed = row({ status: 'rejected', resolutionReason: 'Không đủ căn cứ', canFollowUp: true });
+    cases.listMine.mockResolvedValue(page([closed]));
+    cases.getMine.mockResolvedValue(closed);
+    chat.mineChannel.mockResolvedValue(channelState({ canSend: false, readOnlyReason: 'case_closed' }));
+    const wrapper = await mountAt({ tab: 'support', caseId: CASE });
+    expect(wrapper.get('[data-testid="my-support-row"]').text()).toContain('Đã đóng, không chấp nhận yêu cầu');
+    const detail = wrapper.get('[data-testid="my-support-detail"]');
+    expect(detail.find('[data-testid="support-chat-input"]').exists()).toBe(false);
+    expect(detail.get('[data-testid="my-support-resolution"]').text()).toContain('Không đủ căn cứ');
+    expect(detail.get('[data-testid="my-support-closed"]').text()).toContain('mở đơn hàng để gửi yêu cầu tiếp nối');
+    expect(detail.text()).not.toContain('Mở yêu cầu mới');
+    wrapper.unmount();
+  });
+
+  it('detail errors: 404 hides the case, 429 offers a retry', async () => {
+    cases.listMine.mockResolvedValue(page([]));
+    cases.getMine.mockRejectedValueOnce(httpError(404));
+    let wrapper = await mountAt({ tab: 'support', caseId: CASE });
+    expect(wrapper.get('[data-testid="my-support-detail-error"]').text()).toContain('Không tìm thấy yêu cầu này');
+    expect(wrapper.find('[data-testid="my-support-detail-retry"]').exists()).toBe(false);
+    expect(chat.mineChannel).not.toHaveBeenCalled();
+    wrapper.unmount();
+
+    cases.getMine.mockRejectedValueOnce(httpError(429)).mockResolvedValueOnce(row());
+    wrapper = await mountAt({ tab: 'support', caseId: CASE });
+    expect(wrapper.get('[data-testid="my-support-detail-error"]').text()).toContain('Bạn thao tác hơi nhanh');
+    await wrapper.get('[data-testid="my-support-detail-retry"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[data-testid="my-support-detail"] h2').text()).toContain('Đơn #9F3E21AA');
+    wrapper.unmount();
+  });
+
+  it('technician: the job link, and the technician wording of the case type', async () => {
+    const own = row({ caseType: 'arrival_abnormal' });
+    cases.listMine.mockResolvedValue(page([own]));
+    cases.getMine.mockResolvedValue(own);
+    const wrapper = await mountAt({ tab: 'support', caseId: CASE }, 'technician');
+    const detail = wrapper.get('[data-testid="my-support-detail"]');
+    expect(detail.get('h2').text()).toContain('Khách hàng vắng mặt');
+    expect(detail.get('[data-testid="my-support-order-link"]').attributes('href')).toBe(`/tech/jobs/${ORDER}?supportCaseId=${CASE}#order-support`);
+    wrapper.unmount();
+  });
+});
+
+describe('N01 helpers', () => {
+  it('reads only well-formed query values', () => {
+    expect(readMySupportQuery({ caseId: CASE, page: '3', status: 'open' })).toEqual({ caseId: CASE, page: 3, status: 'open' });
+    expect(readMySupportQuery({ caseId: '../x', page: '-1', status: 'closed' })).toEqual({ caseId: null, page: 1, status: null });
+  });
+
+  it('says "Đã đóng" only for a rejected case about no order', () => {
+    expect(mySupportStatusLabel({ status: 'rejected', serviceOrderId: null, bookingId: null })).toBe('Đã đóng');
+    expect(mySupportStatusLabel({ status: 'rejected', serviceOrderId: ORDER, bookingId: null })).toBe('Đã đóng, không chấp nhận yêu cầu');
+  });
+});

@@ -328,21 +328,31 @@ export async function resolveCustomerNotificationPath(item: NotificationItem): P
     if (found.id !== item.referenceId) return null;
     // Opens "Hỗ trợ đơn này" on the order at this exact case (A04, see useOrderSupportAnchor).
     if (found.serviceOrderId) return orderSupportPath(`/app/orders/${encodeURIComponent(found.serviceOrderId)}`, found.id);
-    return found.bookingId ? orderSupportPath(`/app/bookings/${encodeURIComponent(found.bookingId)}`, found.id) : null;
+    if (found.bookingId) return orderSupportPath(`/app/bookings/${encodeURIComponent(found.bookingId)}`, found.id);
+    // N01: a case about no order opens in the "Hỗ trợ FixHome" tab of Messages.
+    return mySupportTabPath('/app', found.id);
   } catch {
     return null;
   }
 }
 
+/** N01: one case in the "Hỗ trợ FixHome" tab of the Messages page. */
+function mySupportTabPath(base: '/app' | '/tech', caseId: string): string {
+  return `${base}/messages?tab=support&caseId=${encodeURIComponent(caseId)}`;
+}
+
 /**
- * A technician's support notification opens the job at "Hỗ trợ đơn này". Null when the case cannot be read
- * (404/403: not, or no longer, this technician's) or has no order: the caller keeps the job list.
+ * A technician's support notification opens the job at "Hỗ trợ đơn này", or the "Hỗ trợ FixHome" tab for a case
+ * about no job. Null when the case cannot be read (404/403: not, or no longer, this technician's): the caller keeps
+ * the job list.
  */
 export async function resolveTechnicianSupportPath(item: NotificationItem): Promise<string | null> {
   if ((item.referenceType || '').toUpperCase() !== 'SUPPORT_CASE' || !item.referenceId) return null;
   try {
     const found = await supportCasesApi.getMine(item.referenceId);
-    if (found.id !== item.referenceId || !found.serviceOrderId) return null;
+    if (found.id !== item.referenceId) return null;
+    // N01: a case about no job opens in the "Hỗ trợ FixHome" tab of Messages.
+    if (!found.serviceOrderId) return mySupportTabPath('/tech', found.id);
     return orderSupportPath(`/tech/jobs/${encodeURIComponent(found.serviceOrderId)}`, found.id);
   } catch {
     return null;
