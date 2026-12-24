@@ -24,7 +24,8 @@ const props = defineProps<{
 }>();
 
 const auth = useAuthStore();
-const canReveal = computed(() => auth.hasPermission(CONTACT_REVEAL_PERMISSION[props.kind]));
+// The server answers a service manager only; hasPermission is always true for an Admin, who would get a 403.
+const canReveal = computed(() => auth.userRole === 'SERVICE_MANAGER' && auth.hasPermission(CONTACT_REVEAL_PERMISSION[props.kind]));
 
 const revealed = ref<Record<ContactRevealField, string | null>>({ phone: null, email: null });
 const dialogField = ref<ContactRevealField | null>(null);
@@ -85,7 +86,7 @@ async function submit() {
     const value = await revealContact(props.kind, props.personId, { requestId: pending.id, field, reason: text },
       { accessToken, signal: controller.signal });
     if (current !== run) return;
-    revealed.value = { ...revealed.value, [field]: value };
+    revealed.value = { ...revealed.value, [field]: value ?? 'Chưa có dữ liệu' };
     pending = null;
     saving.value = false;
     closeDialog();
@@ -106,16 +107,16 @@ onBeforeUnmount(reset);
   <div class="mt-1 text-xs text-ink-600">
     <p>
       {{ 'Liên hệ: ' }}<template v-for="(field, index) in fields" :key="field.key">{{ index ? ' · ' : '' }}<!--
-     --><span class="break-all" :class="[field.key === 'phone' && 'font-num', revealed[field.key] && 'font-semibold text-ink-900']"
+     --><span class="inline-flex max-w-full flex-wrap items-center gap-x-1.5 align-middle"><span class="min-w-0 break-all" :class="[field.key === 'phone' && 'font-num', revealed[field.key] && 'font-semibold text-ink-900']"
           :data-testid="`contact-${field.key}`">{{ revealed[field.key] ?? field.masked ?? '—' }}</span>
         <button
           v-if="canReveal && field.masked && !revealed[field.key]"
           type="button"
-          class="ml-1.5 inline-flex min-h-11 cursor-pointer items-center font-medium text-brand-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+          class="inline-flex min-h-11 shrink-0 cursor-pointer items-center font-medium text-brand-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
           :aria-label="`Xem đầy đủ ${field.name}`"
           :data-testid="`contact-reveal-${field.key}`"
           @click="openDialog(field.key)"
-        >Xem đầy đủ</button>
+        >Xem đầy đủ</button></span>
       </template>
     </p>
 

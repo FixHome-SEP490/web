@@ -85,7 +85,7 @@ describe('contact reveal (D4)', () => {
     apiClientMock.post.mockRejectedValue(httpError(503));
     await ask(wrapper, 'email');
     await flushPromises();
-    expect(inDialog('contact-reveal-error')?.textContent).toContain('Chưa lấy được liên hệ');
+    expect(inDialog('contact-reveal-error')?.textContent).toContain('Chưa ghi được nhật ký');
     confirmButton().click();
     await flushPromises();
     const box = inDialog('contact-reveal-reason') as HTMLTextAreaElement;
@@ -111,6 +111,33 @@ describe('contact reveal (D4)', () => {
     confirmButton().click();
     await flushPromises();
     expect(document.body.textContent).not.toContain('full@example.test');
+  });
+
+  it('offers nothing to an Admin, whom the server refuses', () => {
+    useAuthStore().setAuth('token-ad', { id: 'ad', email: 'admin@example.test', fullName: 'Admin', role: UserRole.ADMIN, status: 'active', permissions: ['user:reveal_customer_contact'] });
+    const wrapper = mountLine();
+    expect(wrapper.find('button').exists()).toBe(false);
+    expect(wrapper.text()).toContain('09****123');
+  });
+
+  it('a null value reads "Chưa có dữ liệu"; 422, 429 and 503 each say why, and nothing is sent again by itself', async () => {
+    signIn(['user:reveal_customer_contact']);
+    const wrapper = mountLine();
+    const refused = Object.assign(new Error('x'), { response: { status: 422, data: { error: { code: 'VALIDATION_FAILED', message: 'Lý do không được chứa số điện thoại hoặc email.' } } } });
+    for (const [failure, words] of [[refused, 'không được chứa số điện thoại'], [httpError(429), 'quá 10 lần trong 10 phút'], [httpError(503), 'Chưa ghi được nhật ký']] as const) {
+      apiClientMock.post.mockRejectedValueOnce(failure);
+      if (inDialog('contact-reveal-reason')) confirmButton().click();
+      else await ask(wrapper, 'email');
+      await flushPromises();
+      expect(inDialog('contact-reveal-error')?.textContent).toContain(words);
+      expect(wrapper.get('[data-testid="contact-email"]').text()).toBe('a***@example.test');
+    }
+    expect(apiClientMock.post).toHaveBeenCalledTimes(3);
+    apiClientMock.post.mockResolvedValueOnce({ data: { data: { field: 'email', value: null, revealedAt: '2026-12-24T03:00:00Z' } } });
+    confirmButton().click();
+    await flushPromises();
+    expect(wrapper.get('[data-testid="contact-email"]').text()).toBe('Chưa có dữ liệu');
+    expect(wrapper.find('[data-testid="contact-reveal-email"]').exists()).toBe(false);
   });
 
   it('drops the value on another person or account, and ignores a late answer', async () => {
