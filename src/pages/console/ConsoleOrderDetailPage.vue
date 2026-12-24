@@ -39,6 +39,7 @@ import GroupStopIncidentsPanel from '../../components/console/GroupStopIncidents
 import StoppedWorkFinancePanel from '../../components/console/StoppedWorkFinancePanel.vue';
 import SmPartDeclarationsPanel from '../../components/console/SmPartDeclarationsPanel.vue';
 import SmFinanceTracePanel from '../../components/console/SmFinanceTracePanel.vue';
+import OrderAssignmentHistoryPanel from '../../components/console/OrderAssignmentHistoryPanel.vue';
 import ConsoleMoreMenu from '../../components/console/ConsoleMoreMenu.vue';
 import ConsoleMenuItem from '../../components/console/ConsoleMenuItem.vue';
 import { orderStatusLabel, paymentStatusLabel, roleLabel } from '../../components/console/console-labels';
@@ -69,6 +70,10 @@ const isAdminOrSm = computed(() => ['ADMIN', 'SERVICE_MANAGER'].includes(String(
 const canReadPartDeclarations = computed(() => isAdminOrSm.value
   && typeof authStore.hasPermission === 'function'
   && authStore.hasPermission('order:read_related'));
+// L02: GET /service-orders/:id/assignment-history is SM/Admin with order:read_related.
+const canReadAssignmentHistory = canReadPartDeclarations;
+const isOrderCancelled = computed(() => String(order.value?.status ?? '').toLowerCase() === 'cancelled');
+const assignmentHistoryRefreshKey = computed(() => `${String(order.value?.status ?? '')}:${String(order.value?.activeAssignmentId ?? '')}`);
 const canReadFinanceTrace = computed(() => isAdminOrSm.value
   && typeof authStore.hasPermission === 'function'
   && authStore.hasPermission('order:read_related')
@@ -1038,6 +1043,17 @@ function scrollToAudit() {
             </a>
           </div>
 
+          <!-- L02: a cancelled order has no current technician and is no longer being dispatched -->
+          <div v-else-if="isOrderCancelled" class="flex flex-col items-center justify-center py-2 text-center space-y-1" data-testid="technician-card-cancelled">
+            <div class="flex h-9 w-9 items-center justify-center rounded-full bg-ink-100 text-ink-400">
+              <User :size="18" aria-hidden="true" />
+            </div>
+            <p class="text-xs font-semibold text-ink-800">Đơn đã huỷ</p>
+            <p class="text-[11px] text-ink-500">
+              {{ isAdminOrSm && canReadAssignmentHistory ? 'Không còn thợ phụ trách. Xem khối Thợ từng phụ trách bên dưới.' : 'Không còn thợ phụ trách.' }}
+            </p>
+          </div>
+
           <!-- When technician is NOT assigned -->
           <div v-else class="flex flex-col items-center justify-center py-2 text-center space-y-1">
             <div class="flex h-9 w-9 items-center justify-center rounded-full bg-ink-100 text-ink-400">
@@ -1077,6 +1093,16 @@ function scrollToAudit() {
           </dl>
         </div>
       </section>
+
+      <OrderAssignmentHistoryPanel
+        v-if="isAdminOrSm && canReadAssignmentHistory"
+        class="animate-slide-up-delay-1"
+        :order-id="order.id"
+        :access-token="authStore.token"
+        :session-key="staffSessionKey"
+        :can-read="canReadAssignmentHistory"
+        :refresh-key="assignmentHistoryRefreshKey"
+      />
 
       <!-- Cancel Dialog Modal -->
       <Transition name="fh-modal">
