@@ -892,6 +892,70 @@ function warrantyGroup(order: ServiceOrderItem, coverages: WarrantyCoverageRecor
   };
 }
 
+/** One part of the order as "Hồ sơ linh kiện" shows it (same fields as the app's record). */
+export interface PartRecordView {
+  id: string;
+  name: string;
+  brandModel: string | null;
+  quantity: number;
+  source: string;
+  status: string;
+  note: string | null;
+  warrantyDays: number | null;
+  serial: string | null;
+  noSerial: boolean;
+  noOldPart: boolean;
+  oldPartDisposition: 'customer_kept' | 'technician_took' | null;
+  installedAt: string | null;
+  warrantyClaimId: string | null;
+  photos: { partOld: string[]; partNew: string[]; partInstalled: string[]; partReceipt: string[] };
+}
+
+function partText(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value.trim() : null;
+}
+
+function partPhotoUrls(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) => {
+    const url = item && typeof item === 'object' ? (item as { mediaUrl?: unknown }).mediaUrl : null;
+    return typeof url === 'string' && /^https?:\/\//i.test(url) ? [url] : [];
+  });
+}
+
+/** Reads one row of `/part-declarations`; a row without id or name is dropped. */
+export function toPartRecordView(value: unknown): PartRecordView | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const row = value as Record<string, unknown>;
+  const id = partText(row.id);
+  const name = partText(row.name);
+  if (!id || !name) return null;
+  const photos = (row.photos && typeof row.photos === 'object' ? row.photos : {}) as Record<string, unknown>;
+  const disposition = row.oldPartDisposition === 'customer_kept' || row.oldPartDisposition === 'technician_took' ? row.oldPartDisposition : null;
+  return {
+    id,
+    name,
+    brandModel: partText(row.brandModel),
+    quantity: typeof row.quantity === 'number' && row.quantity > 0 ? row.quantity : 1,
+    source: partText(row.source) ?? '',
+    status: partText(row.status) ?? '',
+    note: partText(row.note),
+    warrantyDays: typeof row.warrantyDays === 'number' && Number.isFinite(row.warrantyDays) ? row.warrantyDays : null,
+    serial: partText(row.serial),
+    noSerial: row.noSerial === true,
+    noOldPart: row.noOldPart === true,
+    oldPartDisposition: disposition,
+    installedAt: partText(row.installedAt),
+    warrantyClaimId: partText(row.warrantyClaimId),
+    photos: {
+      partOld: partPhotoUrls(photos.partOld),
+      partNew: partPhotoUrls(photos.partNew),
+      partInstalled: partPhotoUrls(photos.partInstalled),
+      partReceipt: partPhotoUrls(photos.partReceipt),
+    },
+  };
+}
+
 export const ordersApi = {
   // ── Queries ──
 
@@ -1271,6 +1335,11 @@ export const ordersApi = {
   async getPartDeclarations(orderId: string): Promise<{ id: string; name: string; quantity: number; source: string; status: string; warrantyDays?: number | null }[]> {
     const res = await apiClient.get<{ data: { id: string; name: string; quantity: number; source: string; status: string; warrantyDays?: number | null }[] }>(`/service-orders/${orderId}/part-declarations`);
     return Array.isArray(res.data.data) ? res.data.data : [];
+  },
+  /** The order's part records with serial and photos, read-only: "Hồ sơ linh kiện" opened from a warranty claim (customer and technician). */
+  async getPartRecords(orderId: string): Promise<PartRecordView[]> {
+    const res = await apiClient.get<{ data: unknown }>(`/service-orders/${orderId}/part-declarations`);
+    return Array.isArray(res.data?.data) ? res.data.data.flatMap((row) => { const part = toPartRecordView(row); return part ? [part] : []; }) : [];
   },
   async getInvoice(orderId: string): Promise<Record<string, unknown>> { const res = await apiClient.get<{data: Record<string,unknown>}>(`/service-orders/${orderId}/invoice`); return res.data.data; },
 

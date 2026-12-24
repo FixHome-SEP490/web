@@ -138,6 +138,22 @@ describe('technician warranty page, same as the app', () => {
     expect(wrapper.find('[data-testid="warranty-report-actions"]').exists()).toBe(false);
   });
 
+  it('opens "Hồ sơ linh kiện" of the order from the side column only when it has parts', async () => {
+    const none = await mountTech(techClaim());
+    expect(none.find('[data-testid="warranty-part-records-link"]').exists()).toBe(false);
+    const wrapper = await mountTech(techClaim({
+      originalPartRecords: [{ id: 'p-1', name: 'Van xả', brandModel: null, quantity: 1, status: 'installed', serial: null, noSerial: true }],
+      replacedPartRecords: [{ id: 'p-0', name: 'Van xả cũ', status: 'replaced' }],
+    }));
+    const link = wrapper.get('[data-testid="warranty-part-records-link"]');
+    expect(link.text()).toContain('Hồ sơ linh kiện (2)');
+    expect(link.text()).toContain('1 đã lắp · 1 đã thay');
+    await link.trigger('click');
+    await flushPromises();
+    expect(apiClientMock.get).toHaveBeenCalledWith('/service-orders/order-1/part-declarations');
+    expect(wrapper.find('[data-testid="warranty-part-records"]').exists()).toBe(true);
+  });
+
   it('offers "cannot fix" while re-servicing and "cannot come" before setting out, once each', async () => {
     const fixing = await mountTech(techClaim({ status: 'in_progress', customerResponse: null }));
     expect(fixing.find('[data-testid="warranty-report-unfixable"]').exists()).toBe(true);

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { ArrowLeft, CalendarClock, Camera, Check, ClipboardCheck, CircleCheck, MapPin, MapPinCheck, Navigation, Trash2, User, X } from 'lucide-vue-next';
+import { ArrowLeft, CalendarClock, Camera, Check, ChevronRight, ClipboardCheck, CircleCheck, MapPin, MapPinCheck, Navigation, Package, Trash2, User, X } from 'lucide-vue-next';
 import { FhButton, FhSkeleton, FhStatusPill } from '../../components';
 import TechnicianWarrantyActionModal, {
   type WarrantyActionMode,
@@ -10,6 +10,7 @@ import TechnicianJobStepper, { type JobStepperStep } from '../../components/tech
 import CameraCapture from '../../components/technician/CameraCapture.vue';
 import WarrantyContactActions from '../../components/technician/WarrantyContactActions.vue';
 import TechnicianWarrantyReportModal, { type WarrantyReportMode } from '../../components/technician/TechnicianWarrantyReportModal.vue';
+import WarrantyPartRecordsModal from '../../components/WarrantyPartRecordsModal.vue';
 import { warrantyClaimsApi, type StaffWarrantyClaim, type WarrantyEvidenceItem, type WarrantyFaceChallenge } from '../../api/warranty-claims.api';
 import { ordersApi, coverageKindLabel, describeCoverage, type WarrantyCoverageRecord } from '../../api/orders.api';
 import { getHttpStatus } from '../../api/client';
@@ -121,6 +122,15 @@ const waitingText = computed(() => {
   return 'Đang chờ phản hồi.';
 });
 // Names for the lines and parts named in the conclusion: the order's warranty lines, then the coverages, then the part records.
+// "Hồ sơ linh kiện" of the order: counted from the claim, the records load when it opens (same as the app).
+const partRecordsOpen = ref(false);
+const partRecordCounts = computed(() => {
+  const unique = [...new Map([...(claim.value?.originalPartRecords ?? []), ...(claim.value?.replacedPartRecords ?? [])].map((part) => [part.id, part])).values()];
+  const installed = unique.filter((part) => part.status === 'installed').length;
+  const replaced = unique.filter((part) => part.status === 'replaced').length;
+  const sub = [installed ? `${installed} đã lắp` : '', replaced ? `${replaced} đã thay` : ''].filter(Boolean).join(' · ');
+  return { total: installed + replaced, sub };
+});
 const partsOfJob = computed(() => [...(claim.value?.originalPartRecords ?? []), ...(claim.value?.replacedPartRecords ?? [])]);
 function laborLineName(id: string): string {
   return claim.value?.order.warrantyLines?.find((line) => line.id === id)?.name
@@ -827,6 +837,21 @@ onBeforeUnmount(() => {
               <h2 class="text-sm font-semibold text-ink-900">Liên hệ khách hàng</h2>
               <WarrantyContactActions :claim="claim" />
             </div>
+
+            <button
+              v-if="partRecordCounts.total"
+              type="button"
+              class="flex w-full items-center gap-3 rounded-xl border border-ink-100 bg-white px-3.5 py-3 text-left hover:border-brand-300 hover:bg-brand-50/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600"
+              data-testid="warranty-part-records-link"
+              @click="partRecordsOpen = true"
+            >
+              <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-700" aria-hidden="true"><Package :size="18" /></span>
+              <span class="min-w-0 flex-1">
+                <span class="block text-sm font-semibold text-ink-900">Hồ sơ linh kiện ({{ partRecordCounts.total }})</span>
+                <span class="block text-xs text-ink-600">{{ partRecordCounts.sub }}</span>
+              </span>
+              <ChevronRight :size="16" class="shrink-0 text-ink-400" aria-hidden="true" />
+            </button>
           </section>
 
         </aside>
@@ -879,6 +904,7 @@ onBeforeUnmount(() => {
     </div>
 
     <TechnicianWarrantyActionModal :claim="claim" :mode="modalMode" @close="modalMode = null" @done="onDone" />
+    <WarrantyPartRecordsModal v-if="claim" :order-id="claim.serviceOrderId" :open="partRecordsOpen" @close="partRecordsOpen = false" />
     <TechnicianWarrantyReportModal v-if="claim" :claim-id="claim.id" :mode="reportMode" @close="reportMode = null" @done="onReportDone" />
     <CameraCapture
       v-if="cameraOpen"

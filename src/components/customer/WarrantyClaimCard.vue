@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import { X } from 'lucide-vue-next';
+import { ChevronRight, Package, X } from 'lucide-vue-next';
 import FhButton from '../FhButton.vue';
 import FhStatusPill from '../FhStatusPill.vue';
 import MapTilerMap, { type MapMarker } from '../common/MapTilerMap.vue';
 import WarrantyNextStep from '../WarrantyNextStep.vue';
+import WarrantyPartRecordsModal from '../WarrantyPartRecordsModal.vue';
 import { coverageKindLabel, describeCoverage, ordersApi, type WarrantyClaimView, type WarrantyCoverageRecord } from '../../api/orders.api';
 import { warrantyClaimsApi, type WarrantyTrackingResponse } from '../../api/warranty-claims.api';
 import { onWarrantyLocation, whileOffline } from '../../services/live-updates';
@@ -106,6 +107,15 @@ const techPartRows = computed(() => allParts.value
     faulty: !!props.claim.inspection?.faultyPartIds?.some((id) => id === part.id || id === part.replacesId),
   })));
 // What was redone on each faulty line with its after photos: the default per-line flow saves them here, not in the shared photos.
+// "Hồ sơ linh kiện": counted from the claim, the records themselves load when it opens.
+const partRecordsOpen = ref(false);
+const partRecordCounts = computed(() => {
+  const unique = [...new Map(allParts.value.map((part) => [part.id, part])).values()];
+  const installed = unique.filter((part) => part.status === 'installed').length;
+  const replaced = unique.filter((part) => part.status === 'replaced').length;
+  const sub = [installed ? `${installed} đã lắp` : '', replaced ? `${replaced} đã thay` : ''].filter(Boolean).join(' · ');
+  return { total: installed + replaced, sub };
+});
 const lineCompletionRows = computed(() => (props.claim.inspection?.lineCompletions ?? [])
   .filter((line) => !!line && (!!line.notes?.trim() || (line.evidenceRefs?.length ?? 0) > 0))
   .map((line, index) => {
@@ -490,6 +500,22 @@ async function respond(decision: 'agree' | 'dispute') {
         <p class="text-xs text-ink-500">Linh kiện do thợ bảo hành riêng. FixHome ghi lại để theo dõi.</p>
       </div>
     </section>
+
+    <button
+      v-if="partRecordCounts.total"
+      type="button"
+      class="flex w-full items-center gap-3 rounded-xl border border-ink-100 bg-white px-3.5 py-3 text-left hover:border-brand-300 hover:bg-brand-50/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600"
+      data-testid="claim-part-records-link"
+      @click="partRecordsOpen = true"
+    >
+      <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-700" aria-hidden="true"><Package :size="18" /></span>
+      <span class="min-w-0 flex-1">
+        <span class="block text-sm font-semibold text-ink-900">Hồ sơ linh kiện ({{ partRecordCounts.total }})</span>
+        <span class="block text-xs text-ink-600">{{ partRecordCounts.sub }}</span>
+      </span>
+      <ChevronRight :size="16" class="shrink-0 text-ink-400" aria-hidden="true" />
+    </button>
+    <WarrantyPartRecordsModal :order-id="claim.serviceOrderId" :open="partRecordsOpen" @close="partRecordsOpen = false" />
 
     <section
       v-if="hasProofContent && proof"
