@@ -546,6 +546,20 @@ export interface SupportCaseQuery {
   actionable?: boolean;
 }
 
+/** Hồ sơ tab cards (Backend 5c30b4b): counts for the same filters as the list; status, page, limit and sort are ignored. */
+export interface SupportCaseCounts {
+  total: number;
+  open: number;
+  inReview: number;
+  resolved: number;
+  rejected: number;
+  /** resolved + rejected, as the server sent it. */
+  closed: number;
+  appliedScope: 'actionable' | null;
+}
+
+export type SupportCaseCountsQuery = Omit<SupportCaseQuery, 'status' | 'page' | 'limit' | 'sort'>;
+
 export interface SupportCaseResolvePayload {
   commandId?: string;
   expectedVersion?: number;
@@ -1380,6 +1394,31 @@ export const supportCasesApi = {
       data: envelope.data.map(normalizeSummary),
       meta: normalizePagination(envelope.meta),
       appliedScope: isRecord(envelope.meta) && envelope.meta.appliedScope === 'actionable' ? 'actionable' : null,
+    };
+  },
+
+  async countCases(query: SupportCaseCountsQuery = {}): Promise<SupportCaseCounts> {
+    // The counts ignore status, page, limit and sort: never send them, even if a caller passes them.
+    const params = normalizeQuery(query);
+    for (const key of ['status', 'page', 'limit', 'sort']) delete params[key];
+    const response = await apiClient.get<unknown>('/support/cases/counts', { params });
+    const data = unwrapEnvelope(response.data, 'Backend returned an invalid support case counts response.').data;
+    if (!isRecord(data)) invalid('Backend returned an invalid support case counts response.');
+    const count = (key: string): number => {
+      const value = data[key];
+      if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
+        invalid('Backend returned an invalid support case counts response.');
+      }
+      return value;
+    };
+    return {
+      total: count('total'),
+      open: count('open'),
+      inReview: count('inReview'),
+      resolved: count('resolved'),
+      rejected: count('rejected'),
+      closed: count('closed'),
+      appliedScope: data.appliedScope === 'actionable' ? 'actionable' : null,
     };
   },
 
