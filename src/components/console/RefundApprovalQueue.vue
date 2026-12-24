@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// D3 approver queue (GET /support/refund-proposals, oldest first, 20 a page). Each row opens the case at its refund
+// D3 approver queue, Admin only (PO 24/12/2026) (GET /support/refund-proposals, oldest first, 20 a page). Each row opens the case at its refund
 // block (#case-refund); nothing is decided from the list.
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
@@ -8,14 +8,12 @@ import ConsolePagination from './ConsolePagination.vue';
 import ConsoleTable, { type ConsoleColumn } from './ConsoleTable.vue';
 import { refundProposalsApi, type RefundProposal } from '../../api/refund-proposals.api';
 import { useQueryPage } from '../../composables/useQueryState';
-import { useAuthStore } from '../../stores/auth';
 import { formatCurrencyVND } from '../../utils/formatters';
 import { userFacingError } from '../../utils/user-facing-error';
 import { refundLiablePartyLabel, refundTimeLeft, supportCaseRef } from '../../pages/console/support-cases.utils';
 
 const emit = defineEmits<{ total: [total: number | null] }>();
 const router = useRouter();
-const auth = useAuthStore();
 const PAGE_SIZE = 20;
 const page = useQueryPage('rpage');
 const rows = ref<RefundProposal[]>([]);
@@ -33,9 +31,8 @@ const columns: ConsoleColumn[] = [
   { key: 'expires', label: 'Hết hạn', hideBelow: 'md' },
 ];
 const totalPages = computed(() => (total.value === null ? page.value : Math.max(1, Math.ceil(total.value / PAGE_SIZE))));
-const mine = (row: RefundProposal) => !!auth.user?.id && row.proposedBy === auth.user.id;
-// BE 4f747c7: the proposer's display name when the server sends it; otherwise the old wording.
-const proposer = (row: RefundProposal) => row.proposedByName ?? (mine(row) ? 'Bạn' : row.proposedBy ? 'Quản lý khác' : 'Chưa rõ');
+// BE 4f747c7: the proposer's display name when the server sends it; otherwise the role.
+const proposer = (row: RefundProposal) => row.proposedByName ?? (row.proposedBy ? 'Quản lý dịch vụ' : 'Chưa rõ');
 const amount = (row: RefundProposal) => (row.amountVnd === null ? '—' : formatCurrencyVND(row.amountVnd));
 const casePath = (row: RefundProposal) => `/console/support/${encodeURIComponent(row.caseId)}#case-refund`;
 
@@ -88,7 +85,6 @@ defineExpose({ load });
       <template #cell-case="{ row }">
         <router-link :to="casePath(row)" class="inline-flex min-h-11 items-center font-num font-medium text-brand-700 hover:underline focus-visible:ring-2 focus-visible:ring-brand-500"
           :aria-label="`Mở hồ sơ ${supportCaseRef(row.caseId)} để duyệt hoàn tiền`" @click.stop>{{ supportCaseRef(row.caseId) }}</router-link>
-        <span v-if="mine(row)" class="block text-xs text-ink-600">Đề xuất của bạn, người khác duyệt</span>
         <!-- Below the wider columns the row keeps every fact, stacked. -->
         <span class="mt-1 block font-num text-sm text-ink-900 sm:hidden">{{ amount(row) }}</span>
         <span class="mt-0.5 block text-xs text-ink-600 md:hidden">Bên chịu: {{ refundLiablePartyLabel(row.liableParty) }} · {{ refundTimeLeft(row.expiresAt, now) }}</span>

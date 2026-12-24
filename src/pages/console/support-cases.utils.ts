@@ -82,9 +82,6 @@ export const cashResolutionCodeLabels: Record<string, string> = {
   no_action: 'Đóng hồ sơ, không chốt tiền mặt',
 };
 
-// Money goes back into the customer's wallet only for a faulty part or a warranty failure (PO 09/10/2026).
-export const REFUND_CASE_TYPES: readonly SupportCaseType[] = ['parts_dispute', 'warranty_dispute'];
-
 const delayReasonLabels: Record<string, string> = {
   new_fault_found: 'Phát hiện thêm lỗi', waiting_parts: 'Chờ linh kiện', repair_longer: 'Sửa lâu hơn dự kiến', other: 'Lý do khác',
 };

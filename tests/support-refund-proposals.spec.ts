@@ -158,7 +158,7 @@ describe('RefundProposalPanel (D3, block A)', () => {
       if (url === CONTEXT_URL) return envelope(refundContext());
       throw new Error(url);
     });
-    const wrapper = mountPanel({ currentUserId: 'sm-b' });
+    const wrapper = mountPanel({ currentUserId: 'admin-1', canDecide: true });
     await flushPromises();
     expect(apiClientMock.get).not.toHaveBeenCalledWith('/support/refund-proposals', expect.anything());
     expect(wrapper.get('[data-testid="refund-live"]').text()).toContain('Đề xuất: Quản lý A');
@@ -194,7 +194,7 @@ describe('RefundProposalPanel (D3, block A)', () => {
       // The case list recomputes the capabilities from a fresh permission read.
       return envelope([proposal({ capabilities: { canWithdraw: false, canApprove: approver, canReject: approver } })]);
     });
-    const wrapper = mountPanel({ currentUserId: 'sm-b' });
+    const wrapper = mountPanel({ currentUserId: 'admin-1', canDecide: true });
     await flushPromises();
     await wrapper.get('[data-testid="refund-reject-open"]').trigger('click');
     await wrapper.get('[data-testid="refund-reject-note"]').setValue('Ngắn');
@@ -283,11 +283,62 @@ describe('RefundProposalPanel (D3, block A)', () => {
     expect(wrapper.get('[data-testid="refund-propose-open"]').attributes('disabled')).toBeUndefined();
     wrapper.unmount();
   });
+
+  const approveFromDialog = async (wrapper: ReturnType<typeof mountPanel>) => {
+    await wrapper.get('[data-testid="refund-approve"]').trigger('click');
+    Array.from(document.body.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Duyệt và hoàn tiền'
+      && b.closest('[role="dialog"], [role="alertdialog"]'))!.click();
+    await flushPromises();
+  };
+
+  it('PO 24/12: without canDecide nobody approves or rejects, whatever the list returns; withdraw stays', async () => {
+    apiClientMock.get.mockImplementation(async (url: string) => envelope(url === CONTEXT_URL ? refundContext()
+      : [proposal({ capabilities: { canWithdraw: true, canApprove: true, canReject: true } })]));
+    const wrapper = mountPanel({ currentUserId: 'sm-b' });
+    await flushPromises();
+    expect(wrapper.find('[data-testid="refund-approve"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="refund-reject-open"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="refund-withdraw"]').exists()).toBe(true);
+    expect(wrapper.get('[data-testid="refund-live"]').text()).toContain('Admin sẽ duyệt');
+    wrapper.unmount();
+  });
+
+  it('says the money went back only when the receipt is EXECUTED', async () => {
+    apiClientMock.get.mockImplementation(async (url: string) => envelope(url === CONTEXT_URL ? refundContext()
+      : [proposal({ capabilities: { canWithdraw: false, canApprove: true, canReject: true } })]));
+    const wrapper = mountPanel({ currentUserId: 'admin-1', canDecide: true });
+    await flushPromises();
+    apiClientMock.post.mockImplementationOnce((_u: string, body: { commandId: string }) => Promise.resolve(receipt(body, 'REFUND_EXECUTED', 'PENDING')));
+    await approveFromDialog(wrapper);
+    expect(wrapper.get('[data-testid="refund-notice"]').text()).toContain('chưa xác nhận đã hoàn tiền');
+    expect(wrapper.text()).not.toContain('Đã hoàn tiền vào ví khách');
+    apiClientMock.post.mockImplementationOnce((_u: string, body: { commandId: string }) => Promise.resolve(receipt(body, 'REFUND_EXECUTED', 'EXECUTED')));
+    await approveFromDialog(wrapper);
+    expect(wrapper.get('[data-testid="refund-notice"]').text()).toBe('Đã hoàn tiền vào ví khách và đóng hồ sơ.');
+    wrapper.unmount();
+  });
+
+  it('a lost approve answer keeps the same commandId for "Gửi lại" and never claims a refund', async () => {
+    apiClientMock.get.mockImplementation(async (url: string) => envelope(url === CONTEXT_URL ? refundContext()
+      : [proposal({ capabilities: { canWithdraw: false, canApprove: true, canReject: true } })]));
+    const wrapper = mountPanel({ currentUserId: 'admin-1', canDecide: true });
+    await flushPromises();
+    apiClientMock.post.mockRejectedValueOnce(new Error('offline'));
+    await approveFromDialog(wrapper);
+    expect(wrapper.find('[data-testid="refund-notice"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="refund-approve"]').text()).toBe('Gửi lại');
+    apiClientMock.post.mockImplementationOnce((_u: string, body: { commandId: string }) => Promise.resolve(receipt(body, 'REFUND_EXECUTED', 'EXECUTED')));
+    await wrapper.get('[data-testid="refund-approve"]').trigger('click');
+    await flushPromises();
+    expect(apiClientMock.post.mock.calls[1][1].commandId).toBe(apiClientMock.post.mock.calls[0][1].commandId);
+    wrapper.unmount();
+  });
 });
 
-const signIn = (permissions: string[], id = 'sm-b') => useAuthStore().setAuth('test-token', {
-  id, fullName: 'Quản lý', email: 'sm@example.test', status: 'ACTIVE', role: UserRole.SERVICE_MANAGER, permissions,
+const signIn = (permissions: string[], id = 'sm-b', role = UserRole.SERVICE_MANAGER) => useAuthStore().setAuth('test-token', {
+  id, fullName: 'Quản lý', email: 'sm@example.test', status: 'ACTIVE', role, permissions,
 });
+const signInAdmin = () => signIn(['support:read_all', 'refund:approve'], 'admin-1', UserRole.ADMIN);
 
 describe('Approver queue (D3, tab B)', () => {
   beforeEach(() => {
@@ -300,8 +351,8 @@ describe('Approver queue (D3, tab B)', () => {
     { path: '/console/support/:id', component: { template: '<div />' } },
   ] });
 
-  it('the tab shows only with refund:approve, its badge only from meta.total, and a row opens the case at #case-refund', async () => {
-    signIn(['support:read_all', 'support:resolve', 'refund:approve']);
+  it('the tab shows for an Admin (PO 24/12/2026), its badge only from meta.total, and a row opens the case at #case-refund', async () => {
+    signInAdmin();
     apiClientMock.get.mockImplementation(async (url: string) => {
       if (url === '/support/refund-proposals') return envelope([proposal({ proposedByName: 'Quản lý A' })], { page: 1, limit: 20, total: 3, totalPages: 1 });
       return envelope([], { page: 1, limit: 10, total: 0, totalPages: 0 });
@@ -324,8 +375,8 @@ describe('Approver queue (D3, tab B)', () => {
     wrapper.unmount();
   });
 
-  it('no badge without a server total, the empty sentence, and no tab without the permission', async () => {
-    signIn(['support:read_all', 'support:resolve', 'refund:approve']);
+  it('no badge without a server total, the empty sentence, and no tab for a service manager even with an old refund:approve', async () => {
+    signInAdmin();
     apiClientMock.get.mockImplementation(async (url: string) => {
       if (url === '/support/refund-proposals') return envelope([]);
       return envelope([], { page: 1, limit: 10, total: 0, totalPages: 0 });
@@ -338,7 +389,7 @@ describe('Approver queue (D3, tab B)', () => {
     expect(wrapper.get('[data-testid="refund-approval-queue"]').text()).toContain('Không có đề xuất nào chờ duyệt.');
     wrapper.unmount();
 
-    signIn(['support:read_all', 'support:resolve']);
+    signIn(['support:read_all', 'support:resolve', 'refund:approve']);
     vi.resetAllMocks();
     apiClientMock.get.mockResolvedValue(envelope([], { page: 1, limit: 10, total: 0, totalPages: 0 }));
     const plain = mount(SupportQueuePage, { global: { plugins: [r] } });
@@ -349,7 +400,7 @@ describe('Approver queue (D3, tab B)', () => {
   });
 
   it('a failed read shows the load error with a retry', async () => {
-    signIn(['support:read_all', 'refund:approve']);
+    signInAdmin();
     apiClientMock.get.mockRejectedValue(new Error('offline'));
     const r = router();
     await r.push('/console/support');
@@ -378,8 +429,8 @@ describe('SupportDetailPage with refund proposals (D3, resolve)', () => {
     rebook: { state: 'NOT_APPLICABLE', targetServiceOrderId: null, bookingId: null, visitGroupId: null, status: null },
   } as SupportWorkbench);
 
-  const mountPage = async (rows: unknown[]) => {
-    signIn(['support:read_all', 'support:resolve', 'refund:propose'], 'sm-a');
+  const mountPage = async (rows: unknown[], login = () => signIn(['support:read_all', 'support:resolve', 'refund:propose'], 'sm-a')) => {
+    login();
     vi.spyOn(supportCasesApi, 'getWorkbench').mockImplementation(async (row) => advice(row));
     apiClientMock.get.mockImplementation(async (url: string) => {
       if (url === `/support/cases/${CASE}`) {
@@ -408,14 +459,14 @@ describe('SupportDetailPage with refund proposals (D3, resolve)', () => {
   it('a live proposal locks the resolve form with the reason and a link to the block', async () => {
     const wrapper = await mountPage([proposal({ proposedBy: 'sm-a', capabilities: { canWithdraw: true, canApprove: false, canReject: false } })]);
     expect(wrapper.get('[data-testid="resolve-refund-pending-hint"]').text()).toBe(
-      'Đang có đề xuất hoàn tiền chờ duyệt. Rút đề xuất hoặc chờ người duyệt trước khi kết luận.');
+      'Đang có đề xuất hoàn tiền chờ duyệt. Rút đề xuất hoặc chờ Admin duyệt trước khi kết luận.');
     expect(wrapper.get('#case-resolve fieldset').attributes('disabled')).toBeDefined();
     expect(wrapper.get('#case-resolve a').attributes('href')).toBe('#case-refund');
     expect(wrapper.find('[data-testid="refund-propose-open"]').exists()).toBe(false);
     wrapper.unmount();
   });
 
-  it('a case that ever had a proposal loses "Hoàn tiền vào ví"; none at all keeps it and offers to propose', async () => {
+  it('the resolve form never offers "Hoàn tiền vào ví" and points to the proposal block (PO 24/12)', async () => {
     const had = await mountPage([proposal({ status: 'REJECTED', decisionNote: 'Thiếu ảnh hiện trạng.' })]);
     expect(had.find('[data-testid="resolve-refund-pending-hint"]').exists()).toBe(false);
     expect(codes(had)).not.toContain('refund_to_wallet');
@@ -423,8 +474,45 @@ describe('SupportDetailPage with refund proposals (D3, resolve)', () => {
     had.unmount();
 
     const none = await mountPage([]);
-    expect(codes(none)).toContain('refund_to_wallet');
+    expect(codes(none)).not.toContain('refund_to_wallet');
+    expect(none.get('[data-testid="resolve-refund-proposal-hint"] a').attributes('href')).toBe('#case-refund');
     expect(none.find('[data-testid="refund-propose-open"]').exists()).toBe(true);
+    expect(none.find('[data-testid="refund-grant-hint"]').exists()).toBe(false);
     none.unmount();
+  });
+
+  it('a service manager without refund:propose reads that an Admin must grant it', async () => {
+    const wrapper = await mountPage([], () => signIn(['support:read_all', 'support:resolve'], 'sm-a'));
+    expect(wrapper.find('[data-testid="refund-propose-open"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="refund-grant-hint"]').text()).toContain('Cần Admin cấp quyền');
+    wrapper.unmount();
+  });
+
+  it('an Admin decides on the case page; a service manager with the same list does not', async () => {
+    const rows = [proposal({ capabilities: { canWithdraw: false, canApprove: true, canReject: true } })];
+    const admin = await mountPage(rows, signInAdmin);
+    expect(admin.find('[data-testid="refund-approve"]').exists()).toBe(true);
+    expect(admin.get('[data-testid="refund-approve"]').attributes('disabled')).toBeUndefined();
+    expect(admin.find('[data-testid="refund-propose-open"]').exists()).toBe(false);
+    admin.unmount();
+    const sm = await mountPage(rows, () => signIn(['support:read_all', 'support:resolve', 'refund:propose', 'refund:approve'], 'sm-b'));
+    expect(sm.find('[data-testid="refund-approve"]').exists()).toBe(false);
+    sm.unmount();
+  });
+
+  it('409 REFUND_REQUIRES_APPROVAL on resolve reads the case again and points to the proposal', async () => {
+    const wrapper = await mountPage([]);
+    const form = wrapper.get('#case-resolve');
+    await form.findAll('select')[1].setValue('no_action');
+    await form.get('textarea').setValue('Khách đồng ý đóng hồ sơ sau khi trao đổi.');
+    await form.get('form').trigger('submit');
+    await flushPromises();
+    apiClientMock.post.mockRejectedValueOnce(httpError(409, 'REFUND_REQUIRES_APPROVAL'));
+    Array.from(document.body.querySelectorAll('button')).find((b) => b.textContent?.includes('Gửi kết quả'))!.click();
+    await flushPromises();
+    expect(wrapper.get('[data-testid="case-conflict-notice"]').text()).toContain('phải qua Đề xuất hoàn tiền');
+    expect(apiClientMock.post).toHaveBeenCalledTimes(1);
+    expect(apiClientMock.get.mock.calls.filter(([url]) => url === `/support/cases/${CASE}`)).toHaveLength(2);
+    wrapper.unmount();
   });
 });

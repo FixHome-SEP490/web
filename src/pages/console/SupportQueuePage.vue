@@ -52,9 +52,9 @@ const router = useRouter();
 const route = useRoute();
 const auth = useAuthStore();
 const isAdmin = computed(() => auth.userRole === 'ADMIN');
-// D3: "Chờ duyệt hoàn tiền" only for a service manager whose own account holds refund:approve (no new menu or route).
+// D3: "Chờ duyệt hoàn tiền" only for an Admin with refund:approve; a service manager proposes (PO 24/12/2026).
 type QueueView = 'cases' | 'refunds';
-const canApproveRefunds = computed(() => auth.userRole === 'SERVICE_MANAGER' && auth.hasPermission('refund:approve'));
+const canApproveRefunds = computed(() => isAdmin.value && auth.hasPermission('refund:approve'));
 const viewQuery = useQueryChoice<QueueView>('view', ['cases', 'refunds'], 'cases');
 const view = computed<QueueView>({
   get: () => (canApproveRefunds.value ? viewQuery.value : 'cases'),

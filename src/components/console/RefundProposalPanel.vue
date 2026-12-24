@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // D3 (Backend 56203c5, 4f747c7): two-person wallet refund on a warranty dispute. The case owner proposes (no money
-// moves); another manager approves, which refunds and closes the case, or rejects. Approve, reject and withdraw follow
-// only the capabilities the case list returns for this account; nothing here infers them from the status or the people.
+// moves); an Admin approves, which refunds and closes the case, or rejects (PO 24/12/2026). Approve and reject need both
+// `canDecide` and the capability the case list returns for this account; withdraw follows its capability only.
 // The form reads the invoice figures first (GET …/refund-proposals/context): voucher or not, and what is still refundable.
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue';
 import FhButton from '../FhButton.vue';
@@ -20,6 +20,7 @@ import {
   type RefundProposal,
   type RefundContext,
   type RefundPanelState,
+  type RefundReceipt,
 } from '../../api/refund-proposals.api';
 import { useSupportCommand } from '../../composables/useSupportCommand';
 import { formatCurrencyVND } from '../../utils/formatters';
@@ -37,6 +38,10 @@ const props = defineProps<{
   currentUserId: string | null;
   /** SM owner with refund:propose who may write on this case now; the server decides again. */
   canPropose: boolean;
+  /** Admin with refund:approve. A service manager never decides a refund, whatever the list returns. */
+  canDecide?: boolean;
+  /** A service manager without refund:propose: say who grants it instead of showing nothing. */
+  missingProposeGrant?: boolean;
   ownerName?: string | null;
   disabled?: boolean;
   /** Opened from the approver queue (#case-refund): bring the block into view once it is read. */
@@ -93,14 +98,22 @@ const formBlock = computed(() => {
   return '';
 });
 
-const liveCaps = computed(() => live.value?.capabilities ?? { canWithdraw: false, canApprove: false, canReject: false });
+const liveCaps = computed(() => {
+  const caps = live.value?.capabilities;
+  return {
+    canWithdraw: !!caps?.canWithdraw,
+    canApprove: !!props.canDecide && !!caps?.canApprove,
+    canReject: !!props.canDecide && !!caps?.canReject,
+  };
+});
+const showGrantHint = computed(() => !!props.missingProposeGrant && open.value && !live.value && !executed.value);
 
 function proposerLabel(row: RefundProposal): string {
   if (row.proposedByName) return row.proposedByName;
   if (!row.proposedBy) return 'Chưa rõ';
   if (props.currentUserId && row.proposedBy === props.currentUserId) return 'Bạn';
   if (props.ownerName && row.proposedBy === props.supportCase.assignedManagerId) return props.ownerName;
-  return 'Quản lý khác';
+  return props.canDecide ? 'Quản lý dịch vụ' : 'Quản lý khác';
 }
 const money = (value: number | null) => (value === null ? '—' : formatCurrencyVND(value));
 
@@ -195,9 +208,11 @@ function failureText(failure: unknown, kind: ReturnType<typeof refundCommandFail
 
 /**
  * One refund command. The same content keeps its commandId (useSupportCommand), so "Gửi lại" after a 503 or a lost
- * answer is the same command. After every answer the case and its proposals are read again.
+ * answer is the same command. After every answer the case and its proposals are read again. `success` reads the receipt,
+ * so a refund is announced only when the server says it ran.
  */
-async function send(key: string, fingerprint: string, action: (commandId: string) => Promise<unknown>, success: string) {
+async function send(key: string, fingerprint: string, action: (commandId: string) => Promise<RefundReceipt>,
+  success: (receipt: RefundReceipt) => string) {
   if (locked.value) return;
   actionError.value = '';
   actionNotice.value = '';
@@ -219,7 +234,7 @@ async function send(key: string, fingerprint: string, action: (commandId: string
   retryKey.value = kind === 'busy' || kind === 'retryable' ? key : null;
   if (result.ok) {
     resetForms();
-    actionNotice.value = success;
+    actionNotice.value = success(result.value);
   } else {
     actionError.value = raw ? failureText(raw, kind!) : 'Nội dung chưa hợp lệ. Kiểm tra lại rồi gửi.';
   }
@@ -230,7 +245,7 @@ async function send(key: string, fingerprint: string, action: (commandId: string
     actionError.value = `Không hoàn được: ${row?.failureCode ? `mã ${row.failureCode}` : 'hệ thống từ chối lệnh hoàn tiền'}. `
       + 'Đề xuất đã chuyển sang Thất bại, chưa có tiền nào được chuyển.';
   }
-  emit('refresh', result.ok ? success : '');
+  emit('refresh', result.ok ? success(result.value) : '');
 }
 
 function propose() {
@@ -290,21 +305,24 @@ function propose() {
       commandId, expectedVersion: version, amount, liableParty: party, reason: text,
       ...(gross !== undefined ? { grossRefundVnd: gross } : {}),
     }),
-    'Đã gửi đề xuất hoàn tiền. Chưa có tiền nào được chuyển; người khác sẽ duyệt.');
+    () => 'Đã gửi đề xuất hoàn tiền. Chưa có tiền nào được chuyển; Admin sẽ duyệt.');
 }
 
 function withdraw() {
   const row = live.value;
   if (!row || !liveCaps.value.canWithdraw) return;
   void send(`withdraw:${row.id}`, `withdraw:${row.id}`,
-    (commandId) => refundProposalsApi.withdraw(row.caseId, row.id, commandId), 'Đã rút đề xuất hoàn tiền.');
+    (commandId) => refundProposalsApi.withdraw(row.caseId, row.id, commandId), () => 'Đã rút đề xuất hoàn tiền.');
 }
 
 function approve() {
   const row = live.value;
   if (!row || !liveCaps.value.canApprove) return;
   void send(`approve:${row.id}`, `approve:${row.id}`,
-    (commandId) => refundProposalsApi.approve(row.caseId, row.id, commandId), 'Đã hoàn tiền vào ví khách và đóng hồ sơ.');
+    (commandId) => refundProposalsApi.approve(row.caseId, row.id, commandId),
+    (receipt) => (receipt.status === 'EXECUTED'
+      ? 'Đã hoàn tiền vào ví khách và đóng hồ sơ.'
+      : 'Đã gửi lệnh duyệt. Hệ thống chưa xác nhận đã hoàn tiền; xem trạng thái đề xuất ở trên.'));
 }
 
 function reject() {
@@ -316,7 +334,7 @@ function reject() {
     return;
   }
   void send(`reject:${row.id}`, `reject:${row.id}:${note}`,
-    (commandId) => refundProposalsApi.reject(row.caseId, row.id, commandId, note), 'Đã từ chối đề xuất hoàn tiền.');
+    (commandId) => refundProposalsApi.reject(row.caseId, row.id, commandId, note), () => 'Đã từ chối đề xuất hoàn tiền.');
 }
 
 function onApproveClick() {
@@ -371,7 +389,7 @@ const approveTitle = computed(() => `Hoàn ${money(live.value?.amountVnd ?? null
         <p v-if="live.grossRefundVnd !== null" class="font-num">Tổng hoàn (trước voucher): {{ money(live.grossRefundVnd) }}</p>
         <p class="[overflow-wrap:anywhere]">Lý do: {{ live.reason ?? '—' }}</p>
         <p class="text-ink-600">Đề xuất: {{ proposerLabel(live) }}, {{ formatSupportDate(live.proposedAt) }}</p>
-        <p class="text-xs text-ink-600">Đề xuất chưa chuyển tiền; người khác sẽ duyệt.</p>
+        <p class="text-xs text-ink-600">Đề xuất chưa chuyển tiền; Admin sẽ duyệt.</p>
 
         <div v-if="liveCaps.canWithdraw || liveCaps.canApprove || liveCaps.canReject" class="flex flex-col gap-2 pt-1 sm:flex-row sm:flex-wrap">
           <FhButton v-if="liveCaps.canApprove" class="w-full sm:w-auto" :loading="busy && retryKey === `approve:${live.id}`"
@@ -398,6 +416,10 @@ const approveTitle = computed(() => `Hoàn ${money(live.value?.amountVnd ?? null
       </div>
 
       <p v-else-if="!proposals.length && !canProposeNow" class="text-sm text-ink-600" data-testid="refund-empty">Chưa có đề xuất hoàn tiền.</p>
+
+      <p v-if="showGrantHint" class="text-sm text-ink-700" data-testid="refund-grant-hint">
+        Tài khoản của bạn chưa có quyền đề xuất hoàn tiền. Cần Admin cấp quyền này trước khi đề xuất.
+      </p>
 
       <div v-if="canProposeNow">
         <p v-if="formBlock && !(!context && !contextFailed)" class="mb-2 text-sm text-ink-700" role="status" data-testid="refund-form-block">
