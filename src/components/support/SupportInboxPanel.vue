@@ -40,6 +40,7 @@ import {
   stopOrReplaceTitle,
   supportCaseStatusLabels,
   supportCaseTypeLabels,
+  supportExecutionLabel,
   supportOwnerLabel,
   supportWaitingLabel,
 } from '../../pages/console/support-cases.utils';
@@ -187,6 +188,8 @@ const selectedRow = computed<SupportInboxRow | null>(() => {
   return kept && kept.caseId === selectedCaseId.value && kept.channel === selectedChannel.value ? kept : null;
 });
 const detail = ref<SupportCaseDetail | null>(null);
+const hasConclusion = (value: SupportCaseDetail) =>
+  !!value.resolutionCode || (!!value.resolutionExecutionKind && value.resolutionExecutionKind !== 'NOT_RECORDED');
 const workbench = ref<SupportWorkbench | null>(null);
 /** Why there is no next step: still reading, a failed read, or advice that did not match the case twice. */
 const workbenchState = ref<'idle' | 'loading' | 'ready' | 'failed' | 'mismatch'>('idle');
@@ -923,6 +926,8 @@ function trapFocus(event: KeyboardEvent) {
               <dt class="text-ink-500">Trạng thái</dt><dd>{{ supportCaseStatusLabels[detail.status] }}</dd>
               <dt class="text-ink-500">Đang chờ</dt><dd>{{ supportWaitingLabel(detail, auth.user?.id) }}</dd>
               <dt class="text-ink-500">Phụ trách</dt><dd>{{ supportOwnerLabel(detail, auth.user?.id) }}</dd>
+              <!-- N02-b: once a conclusion exists, say whether it was only recorded or actually carried out. -->
+              <template v-if="hasConclusion(detail)"><dt class="text-ink-500">Kết quả</dt><dd data-testid="inbox-details-execution">{{ supportExecutionLabel(detail) }}</dd></template>
               <template v-if="detail.respondBy && !isClosed"><dt class="text-ink-500">Hạn phản hồi</dt><dd class="font-num">{{ formatSupportDate(detail.respondBy) }}</dd></template>
             </dl>
             <details v-if="detail.reason" class="mt-2">

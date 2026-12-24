@@ -187,6 +187,19 @@ describe('SupportDetailPage for a complaint', () => {
   });
   const allowRead = () => useAuthStore().user!.permissions!.push('booking:read_all', 'order:read_related', 'user:read_all');
 
+  it('N02: the responsibility conclusion is confirmed in plain words, without a technical term', async () => {
+    const pending = claimedCase({ caseType: 'quality', reasonClass: 'technician_skill_gap', reasonCode: 'skill_gap', responsibility: 'pending', workflowVersion: 2 });
+    apiClientMock.post.mockResolvedValueOnce(envelope({ ...pending, responsibility: 'inconclusive', workflowVersion: 3 }));
+    const wrapper = await mountPage(pending);
+    await wrapper.get('[data-testid="responsibility-decision"]').setValue('inconclusive');
+    await wrapper.get('[data-testid="responsibility-reason"]').setValue('Chưa đủ ảnh trước và sau khi sửa để kết luận.');
+    await wrapper.get('[data-testid="responsibility-form"]').trigger('submit');
+    await flushPromises();
+    expect(apiClientMock.post).toHaveBeenCalledWith('/support/cases/case-1/responsibility', expect.objectContaining({ decision: 'inconclusive', workflowVersion: 2 }));
+    expect(wrapper.text()).toContain('Đã ghi nhận kết luận trách nhiệm.');
+    expect(wrapper.text()).not.toContain('Backend');
+  });
+
   it('shows verified scope, actor, evidence and only versioned escalation after a recorded stop', async () => {
     allowRead();
     apiClientMock.get.mockImplementation(async () => envelope(workbench()));

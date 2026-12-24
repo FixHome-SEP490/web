@@ -587,7 +587,7 @@ async function submitResponsibilityDecision() {
     if (detail.id !== current.id) throw new Error('Unexpected support case');
     supportCase.value = detail;
     responsibilityCommandId.value = null;
-    successMessage.value = 'Đã ghi nhận kết luận trách nhiệm từ Backend.';
+    successMessage.value = 'Đã ghi nhận kết luận trách nhiệm.';
   } catch (reasonError) {
     if (requestId !== latestRequest || !canManage.value) return;
     if (getHttpStatus(reasonError) === 409) {
