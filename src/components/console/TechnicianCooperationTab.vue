@@ -22,6 +22,7 @@ import {
   type Obligations,
   type ReturnDecision,
   type ReturnStatus,
+  type SecurityHold,
 } from '../../api/technician-cooperation.api';
 import { getHttpStatus } from '../../api/client';
 import { pageCount } from '../../api/paging';
@@ -76,6 +77,34 @@ function reserveText(state: string | null, amount: number | null, quoteStatus?: 
   if (quoteStatus === 'UNKNOWN') return 'Chưa xác minh';
   // NONE: display only with the current flags.
   return amount ? `Chưa áp dụng · ${amount.toLocaleString('vi-VN')}đ` : 'Chưa áp dụng';
+}
+// L06: the security holds block. Read only, from the cooperation detail; the Admin ledger is never called here.
+const NO_DATA = 'Chưa có dữ liệu';
+const HOLD_STATE_LABELS: Record<string, string> = { HELD: 'Đang giữ', RELEASED: 'Đã trả lại' };
+const PENDING_LABELS: Record<string, string> = {
+  ACTIVE_ORDERS: 'Còn đơn đang làm',
+  ACTIVE_WARRANTIES: 'Còn bảo hành đang hiệu lực',
+  OPEN_CLAIMS: 'Còn yêu cầu bảo hành đang mở',
+  READ_FAILED: 'Chưa đọc được việc còn lại',
+};
+const holdLedgerLabel = (hold: SecurityHold) => (hold.ledger === 'SANDBOX' ? 'Sổ thử nghiệm' : 'Thật');
+function holdPendingText(hold: SecurityHold): string {
+  if (hold.state === 'RELEASED') return hold.releasedAt ? `Đã trả lại ${vnDateTimeString(hold.releasedAt)}` : 'Đã trả lại';
+  return hold.pendingReason ? PENDING_LABELS[hold.pendingReason] ?? NO_DATA : NO_DATA;
+}
+function holdReviewText(hold: SecurityHold): string {
+  if (!hold.reviewRequired) return 'Không';
+  return hold.reviewReason === 'AMOUNT_BELOW_POLICY' ? 'Cần xem xét · số tiền thấp hơn mức quy định' : 'Cần xem xét';
+}
+/** The exits sharing a hold, by receipt number; an exit not in this detail is counted, never named. */
+function holdEpisodesText(hold: SecurityHold, detailValue: CooperationDetail): string {
+  if (!hold.episodeIds.length) return NO_DATA;
+  const known = hold.episodeIds.flatMap((id) => {
+    const receiptNo = detailValue.episodes.find((episode) => episode.episodeId === id)?.receiptNo;
+    return receiptNo ? [receiptNo] : [];
+  });
+  const unknown = hold.episodeIds.length - known.length;
+  return [...known, ...(unknown > 0 ? [`${unknown} lần dừng khác`] : [])].join(', ');
 }
 const episodeReserveText = (reserve: ExitReserve | null) =>
   reserve ? reserveText(reserve.state, reserve.amountVnd, reserve.quoteStatus) : 'Chưa áp dụng';
@@ -437,6 +466,24 @@ const hasFilters = computed(() => !!search.value.trim() || !!stateFilter.value |
                   <h3 class="font-semibold text-ink-900">Hiện tại</h3>
                   <p data-testid="cooperation-state">{{ detail.state === 'EXITED' ? 'Đang dừng hợp tác' : detail.state === 'ACTIVE' ? 'Đang hợp tác' : 'Đang đồng bộ' }}</p>
                   <p class="text-ink-700">Nghĩa vụ đang mở: {{ obligationsText(detail.currentObligations, null) }}</p>
+                </section>
+
+                <section class="space-y-2" data-testid="cooperation-holds">
+                  <h3 class="font-semibold text-ink-900">Khoản bảo đảm</h3>
+                  <p v-if="!detail.securityHolds?.length" class="text-ink-600" data-testid="cooperation-holds-empty">{{ NO_DATA }}</p>
+                  <article v-for="hold in detail.securityHolds ?? []" :key="hold.id" class="space-y-1 rounded-xl border border-ink-200 p-4" data-testid="cooperation-hold">
+                    <p class="flex flex-wrap items-center justify-between gap-2">
+                      <span class="font-num font-semibold text-ink-900">{{ hold.amountVnd.toLocaleString('vi-VN') }}đ</span>
+                      <span class="text-xs font-medium text-ink-700">{{ HOLD_STATE_LABELS[hold.state] ?? NO_DATA }} · {{ holdLedgerLabel(hold) }}</span>
+                    </p>
+                    <dl class="grid gap-1 text-xs text-ink-700 sm:grid-cols-2">
+                      <div><dt class="inline text-ink-500">Loại sổ: </dt><dd class="inline" data-testid="cooperation-hold-ledger">{{ holdLedgerLabel(hold) }}</dd></div>
+                      <div><dt class="inline text-ink-500">Còn giữ vì: </dt><dd class="inline" data-testid="cooperation-hold-pending">{{ holdPendingText(hold) }}</dd></div>
+                      <div><dt class="inline text-ink-500">Kiểm tra gần nhất: </dt><dd class="inline" data-testid="cooperation-hold-checked">{{ hold.lastCheckedAt ? vnDateTimeString(hold.lastCheckedAt) : NO_DATA }}</dd></div>
+                      <div><dt class="inline text-ink-500">Xem xét: </dt><dd class="inline" data-testid="cooperation-hold-review">{{ holdReviewText(hold) }}</dd></div>
+                      <div class="sm:col-span-2"><dt class="inline text-ink-500">Các lần dừng dùng chung: </dt><dd class="inline" data-testid="cooperation-hold-episodes">{{ holdEpisodesText(hold, detail) }}</dd></div>
+                    </dl>
+                  </article>
                 </section>
 
                 <section v-if="openRequest" class="space-y-3 rounded-xl border border-brand-100 bg-brand-50/60 p-4" data-testid="cooperation-open-request">

@@ -165,6 +165,15 @@ const bankError = ref<string | null>(null);
 /** Set when the technician tried to withdraw before saving an account. */
 const bankNeededForWithdraw = ref(false);
 
+/**
+ * L06: the security reserve held on the live wallet (already taken out of withdrawableBalance). Shown only when the
+ * server says a positive amount; unknown (null) and 0 show nothing. The test ledger never reaches the wallet.
+ */
+const securityReserveHeld = computed(() => {
+  const held = wallet.value?.securityReserveHeld;
+  return typeof held === 'number' && held > 0 ? held : null;
+});
+
 /** Falls back to the PO's 10.000 ₫ if an older backend omits the field. */
 const minimumWithdrawal = computed(() => wallet.value?.minimumWithdrawal ?? 10000);
 
@@ -494,7 +503,7 @@ const handleWithdraw = async () => {
       >
         <AlertCircle :size="18" class="shrink-0 mt-0.5 text-warning-600" />
         <p class="text-sm text-pretty">
-          Số dư dưới mức ký quỹ
+          Số dư dưới ngưỡng nhận việc (ký quỹ)
           <strong class="font-num whitespace-nowrap">{{ formatCurrencyVND(wallet.minimumBalance) }}</strong>,
           bạn tạm không nhận lời mời mới. Nạp thêm để nhận việc lại.
         </p>
@@ -546,14 +555,21 @@ const handleWithdraw = async () => {
           </div>
         </div>
 
-        <dl class="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-6 pt-5 border-t border-white/20 text-sm">
+        <dl
+          class="grid grid-cols-1 gap-3 sm:gap-6 pt-5 border-t border-white/20 text-sm"
+          :class="securityReserveHeld !== null ? 'sm:grid-cols-2 xl:grid-cols-4' : 'sm:grid-cols-3'"
+        >
           <div class="flex sm:block items-baseline justify-between gap-3">
             <dt class="text-brand-100 whitespace-nowrap">Có thể rút</dt>
             <dd class="font-semibold font-num whitespace-nowrap sm:text-lg">{{ formatCurrencyVND(wallet.withdrawableBalance) }}</dd>
           </div>
           <div class="flex sm:block items-baseline justify-between gap-3">
-            <dt class="text-brand-100 whitespace-nowrap">Ký quỹ tối thiểu</dt>
+            <dt class="text-brand-100 whitespace-nowrap">Ngưỡng nhận việc (ký quỹ)</dt>
             <dd class="font-semibold font-num whitespace-nowrap sm:text-lg">{{ formatCurrencyVND(wallet.minimumBalance) }}</dd>
+          </div>
+          <div v-if="securityReserveHeld !== null" class="flex sm:block items-baseline justify-between gap-3" data-testid="wallet-security-reserve">
+            <dt class="text-brand-100 whitespace-nowrap">Khoản bảo đảm đang giữ</dt>
+            <dd class="font-semibold font-num whitespace-nowrap sm:text-lg">{{ formatCurrencyVND(securityReserveHeld) }}</dd>
           </div>
           <div class="flex sm:block items-baseline justify-between gap-3">
             <dt class="text-brand-100 whitespace-nowrap">Đang chuyển về ngân hàng</dt>
@@ -905,7 +921,9 @@ const handleWithdraw = async () => {
             <span class="text-sm text-ink-500">Có thể rút</span>
             <span class="text-right">
               <span class="block font-num font-semibold text-ink-900 whitespace-nowrap">{{ formatCurrencyVND(wallet?.withdrawableBalance) }}</span>
-              <span class="block text-xs text-ink-400 whitespace-nowrap">Đã trừ ký quỹ {{ formatCurrencyVND(wallet?.minimumBalance) }}</span>
+              <span class="block text-xs text-ink-400 text-pretty" data-testid="withdraw-caption">
+                Đã trừ ngưỡng nhận việc (ký quỹ) {{ formatCurrencyVND(wallet?.minimumBalance) }}<template v-if="securityReserveHeld !== null"> và khoản bảo đảm đang giữ {{ formatCurrencyVND(securityReserveHeld) }}</template>
+              </span>
             </span>
           </div>
 

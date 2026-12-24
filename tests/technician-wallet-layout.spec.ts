@@ -28,6 +28,7 @@ vi.mock('vue-router', () => ({
 }));
 
 import TechnicianWalletPage from '../src/pages/technician/TechnicianWalletPage.vue';
+import { createTestQueryClient, installQueryClient } from './support/query-client';
 
 const WALLET = {
   id: 'w-1',
@@ -101,7 +102,7 @@ describe('Ví kỹ thuật viên: bố cục gọn', () => {
     const wrapper = await mountPage();
 
     expect(wrapper.text()).toContain('Số dư đang âm');
-    expect(wrapper.text()).not.toContain('Số dư dưới mức ký quỹ');
+    expect(wrapper.text()).not.toContain('Số dư dưới ngưỡng nhận việc (ký quỹ)');
     // The ledger filter chip "Nạp tiền" is a filter, not a top-up action.
     expect(buttonsWith(wrapper, 'Nạp tiền vào ví')).toHaveLength(1);
     expect(buttonsWith(wrapper, 'Nạp tiền ngay')).toHaveLength(0);
@@ -112,7 +113,7 @@ describe('Ví kỹ thuật viên: bố cục gọn', () => {
     walletApi.getMyWallet.mockResolvedValue({ ...WALLET, balance: 100_000, eligibleForJobs: false, withdrawableBalance: 0 });
     const wrapper = await mountPage();
 
-    expect(wrapper.text()).toContain('Số dư dưới mức ký quỹ');
+    expect(wrapper.text()).toContain('Số dư dưới ngưỡng nhận việc (ký quỹ)');
     expect(wrapper.text()).toContain('bạn tạm không nhận lời mời mới');
     // The ledger filter chip "Nạp tiền" is a filter, not a top-up action.
     expect(buttonsWith(wrapper, 'Nạp tiền vào ví')).toHaveLength(1);
@@ -124,7 +125,7 @@ describe('Ví kỹ thuật viên: bố cục gọn', () => {
     const text = wrapper.text();
 
     expect(text.split('Có thể rút').length - 1).toBe(1);
-    expect(text.split('Ký quỹ tối thiểu').length - 1).toBe(1);
+    expect(text.split('Ngưỡng nhận việc (ký quỹ)').length - 1).toBe(1);
     expect(text.split('Đang chuyển về ngân hàng').length - 1).toBe(1);
   });
 
@@ -184,5 +185,37 @@ describe('Ví kỹ thuật viên: bố cục gọn', () => {
 
     expect(row).toHaveLength(1);
     expect(row[0].text()).toContain('Số dư sau');
+  });
+
+  // L06: the security reserve shows only when the server says a positive amount; the caption says what was taken out.
+  it('shows "Khoản bảo đảm đang giữ" only when securityReserveHeld > 0', async () => {
+    for (const securityReserveHeld of [undefined, null, 0]) {
+      walletApi.getMyWallet.mockResolvedValue({ ...WALLET, securityReserveHeld });
+      const wrapper = await mountPage();
+      expect(wrapper.find('[data-testid="wallet-security-reserve"]').exists()).toBe(false);
+      expect(wrapper.text()).not.toContain('Khoản bảo đảm đang giữ');
+      wrapper.unmount();
+      // Each case reads its own wallet, not the previous answer from the cache.
+      installQueryClient(createTestQueryClient());
+    }
+    walletApi.getMyWallet.mockResolvedValue({ ...WALLET, securityReserveHeld: 300_000 });
+    const wrapper = await mountPage();
+    const row = wrapper.get('[data-testid="wallet-security-reserve"]');
+    expect(row.text()).toContain('Khoản bảo đảm đang giữ');
+    expect(row.text()).toContain('300.000');
+    expect(wrapper.text()).toContain('Ngưỡng nhận việc (ký quỹ)');
+    wrapper.unmount();
+  });
+
+  it('the withdraw caption names the threshold and, when held, the security reserve', async () => {
+    walletApi.getMyBankAccount.mockResolvedValue({ bankBin: '970436', bankName: 'VCB', accountNumber: '0123456789', accountName: 'NGUYEN VAN A' });
+    walletApi.getMyWallet.mockResolvedValue({ ...WALLET, securityReserveHeld: 300_000 });
+    const wrapper = await mountPage();
+    await buttonsWith(wrapper, 'Rút tiền về ngân hàng')[0].trigger('click');
+    await flushPromises();
+    const caption = document.body.querySelector('[data-testid="withdraw-caption"]') ?? wrapper.find('[data-testid="withdraw-caption"]').element;
+    expect(caption?.textContent).toContain('Đã trừ ngưỡng nhận việc (ký quỹ) 200.000');
+    expect(caption?.textContent).toContain('khoản bảo đảm đang giữ 300.000');
+    wrapper.unmount();
   });
 });

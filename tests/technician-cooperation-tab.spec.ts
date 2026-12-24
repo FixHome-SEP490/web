@@ -285,3 +285,52 @@ describe('TechnicianCooperationTab', () => {
     wrapper.unmount();
   });
 });
+
+// L06: the security holds block in the drawer, read only from the cooperation detail (never the Admin ledger).
+describe('TechnicianCooperationTab: security holds', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    setActivePinia(createPinia());
+    signIn(UserRole.SERVICE_MANAGER, ['technician_cooperation:read']);
+  });
+  afterEach(() => { document.body.innerHTML = ''; });
+  const text = (id: string) => document.body.querySelector(`[data-testid="${id}"]`)?.textContent?.trim();
+
+  it('shows amount, state, ledger, pending reason, last check, review and the exits sharing it', async () => {
+    const OTHER_EPISODE = '00000000-0000-4000-8000-0000000000e9';
+    routeGets(() => detail({ securityHolds: [{ ...hold, reviewRequired: true, reviewReason: 'AMOUNT_BELOW_POLICY', episodeIds: [EPISODE, OTHER_EPISODE] }] }));
+    const wrapper = await mountTab();
+    await openDrawer(wrapper);
+    const block = text('cooperation-hold') ?? '';
+    expect(block).toContain('300.000đ');
+    expect(block).toContain('Đang giữ');
+    expect(text('cooperation-hold-ledger')).toBe('Sổ thử nghiệm');
+    expect(text('cooperation-hold-pending')).toBe('Còn bảo hành đang hiệu lực');
+    expect(text('cooperation-hold-checked')).toBe('09:00 22/12/2026');
+    expect(text('cooperation-hold-review')).toContain('số tiền thấp hơn mức quy định');
+    expect(text('cooperation-hold-episodes')).toBe('EXIT-2026-000012, 1 lần dừng khác');
+    // Only the cooperation endpoints are read: no Admin ledger.
+    expect(apiClientMock.get.mock.calls.every(([url]) => String(url).startsWith('/service-manager/technician-cooperation'))).toBe(true);
+    wrapper.unmount();
+  });
+
+  it('missing data reads "Chưa có dữ liệu"; a live hold reads "Thật"; no holds at all reads "Chưa có dữ liệu"', async () => {
+    routeGets(() => detail({ securityHolds: [{ ...hold, ledger: 'LIVE', pendingReason: null, lastCheckedAt: null, episodeIds: [] }] }));
+    let wrapper = await mountTab();
+    await openDrawer(wrapper);
+    expect(text('cooperation-hold-ledger')).toBe('Thật');
+    expect(text('cooperation-hold-pending')).toBe('Chưa có dữ liệu');
+    expect(text('cooperation-hold-checked')).toBe('Chưa có dữ liệu');
+    expect(text('cooperation-hold-review')).toBe('Không');
+    expect(text('cooperation-hold-episodes')).toBe('Chưa có dữ liệu');
+    wrapper.unmount();
+    document.body.innerHTML = '';
+
+    routeGets(() => detail());
+    wrapper = await mountTab();
+    await openDrawer(wrapper);
+    expect(text('cooperation-holds-empty')).toBe('Chưa có dữ liệu');
+    expect(document.body.querySelector('[data-testid="cooperation-hold"]')).toBeNull();
+    wrapper.unmount();
+  });
+});
