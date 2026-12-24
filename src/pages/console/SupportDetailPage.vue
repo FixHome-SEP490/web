@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useSupportCaseRefresh } from '../../composables/useSupportCaseRefresh';
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue';
 import {
   AlertTriangle,
   Banknote,
@@ -28,6 +28,8 @@ import SupportCaseCode from '../../components/support/SupportCaseCode.vue';
 import SupportEvidenceGallery from '../../components/support/SupportEvidenceGallery.vue';
 import TechnicianReplacementPanel from '../../components/console/TechnicianReplacementPanel.vue';
 import RebookProposalPanel from '../../components/console/RebookProposalPanel.vue';
+import RefundProposalPanel from '../../components/console/RefundProposalPanel.vue';
+import type { RefundPanelState } from '../../api/refund-proposals.api';
 import ContactAttemptsPanel from '../../components/console/ContactAttemptsPanel.vue';
 import SafetyPausePanel from '../../components/console/SafetyPausePanel.vue';
 import AdminResponsePanel from '../../components/console/AdminResponsePanel.vue';
@@ -148,6 +150,23 @@ const canClaim = computed(() => canWrite.value && supportCase.value?.status === 
   && workbench.value?.nextAction === 'CLAIM');
 const canEscalateIncident = computed(() => allowEscalation.value && incidentOnly.value);
 const principal = computed(() => [auth.user?.id, auth.token, auth.userRole, [...auth.permissions].sort().join(',')].join('|'));
+
+/**
+ * D3: the two-person refund of a warranty dispute. A live proposal locks the generic resolve; a case that ever had a
+ * proposal is refunded only through one, so "Hoàn tiền vào ví" leaves the resolve choices (also while unknown).
+ */
+const refundPanel = useTemplateRef<{ load: () => Promise<void> }>('refund-panel');
+const refundState = ref<RefundPanelState>({ known: false, live: false, any: false });
+const canReadRefunds = computed(() => ['SERVICE_MANAGER', 'ADMIN'].includes(String(auth.userRole ?? ''))
+  && auth.hasPermission('support:read_all'));
+const refundEligible = computed(() => supportCase.value?.caseType === 'warranty_dispute'
+  && !!supportCase.value.serviceOrderId && !!supportCase.value.customerId);
+const refundLocksResolve = computed(() => refundEligible.value && refundState.value.known && refundState.value.live);
+const REFUND_PENDING_HINT = 'Đang có đề xuất hoàn tiền chờ duyệt. Rút đề xuất hoặc chờ người duyệt trước khi kết luận.';
+const canProposeRefund = computed(() => canManage.value && writeReady.value && auth.userRole === 'SERVICE_MANAGER'
+  && auth.hasPermission('refund:propose') && !!auth.user?.id && supportCase.value?.assignedManagerId === auth.user.id);
+const refundApprover = computed(() => auth.userRole === 'SERVICE_MANAGER' && auth.hasPermission('refund:approve'));
+watch(caseId, () => { refundState.value = { known: false, live: false, any: false }; });
 
 let workbenchRequest = 0;
 // quiet keeps the current advice visible while the same case is re-read; a failure still fails closed.
@@ -279,6 +298,7 @@ const codeLabels = computed<Record<string, string>>(() => {
       Object.entries(resolutionCodeLabels).filter(([code]) => {
         if (code === 'escalate_admin' && workbench.value && !allowEscalation.value) return false;
         if (code === 'refund_to_wallet' && !REFUND_CASE_TYPES.includes(supportCase.value!.caseType)) return false;
+        if (code === 'refund_to_wallet' && refundEligible.value && (!refundState.value.known || refundState.value.any)) return false;
         if (requiresInterruptionCommand.value && (code === 'worker_reassigned' || code === 'order_cancelled_no_fee')) {
           return false;
         }
@@ -344,6 +364,8 @@ function statusDotClasses(status: string): string {
 function onWriteConflict(id: string | undefined) {
   resolutionNeedsReload.value = true;
   conflictNotice.value = 'Hồ sơ vừa được cập nhật. Xem lại trước khi tiếp tục.';
+  // D3: a 409 may come from a refund proposal sent meanwhile; read its list again too.
+  void refundPanel.value?.load();
   // Read again only while the same case is open; the person then chooses the next step on the fresh data.
   if (id && id === caseId.value) void loadCase(id, false, true);
 }
@@ -511,6 +533,14 @@ async function onContactRecorded(message: string) {
   if (!row) return;
   await loadWorkbench(row, true);
   if (supportCase.value === row) successMessage.value = message;
+}
+
+/** D3: after every refund command the case is read again; the panel shows its own result and reads its list. */
+async function onRefundRefresh() {
+  const id = supportCase.value?.id;
+  if (!id) return;
+  conflictNotice.value = '';
+  await loadCase(id, false, true);
 }
 
 /** B01/B03, D01: the command wrote; read the case again on screen, then say what happened. */
@@ -746,6 +776,10 @@ function submitResolution() {
     formError.value = SAFETY_PAUSE_CLOSE_HINT;
     return;
   }
+  if (refundLocksResolve.value) {
+    formError.value = REFUND_PENDING_HINT;
+    return;
+  }
   if (!writeReady.value || !supportCase.value || isTerminal.value || submitting.value || resolutionNeedsReload.value
     || awaitingAdmin.value || replacementLocked.value || workbenchPending.value || workbench.value?.nextAction === 'CLAIM') return;
   formError.value = '';
@@ -763,6 +797,11 @@ function cancelResolution() {
 
 async function confirmResolution() {
   if (!writeReady.value || !supportCase.value || !pendingPayload.value || submitting.value || isTerminal.value) return;
+  if (refundLocksResolve.value) {
+    showConfirm.value = false;
+    formError.value = REFUND_PENDING_HINT;
+    return;
+  }
   if (awaitingAdmin.value || resolutionNeedsReload.value || replacementLocked.value || workbench.value?.nextAction === 'CLAIM'
     || (incidentOnly.value && !adminIncidentClosure.value && (!allowEscalation.value || pendingPayload.value.resolutionCode !== 'escalate_admin'))) return;
   if (pendingPayload.value.expectedVersion !== supportCase.value.workflowVersion) {
@@ -1138,6 +1177,20 @@ watch([caseId, principal], ([id]) => {
         :disabled="!writeReady || resolutionNeedsReload || workbenchPending || actionBusy || responsibilitySubmitting || submitting || showConfirm || !!resolutionRetry || replacementLocked"
         @conflict="onWriteConflict(supportCase.id)"
         @done="onCaseCommandDone"
+      />
+
+      <RefundProposalPanel
+        v-if="canReadRefunds && refundEligible"
+        ref="refund-panel"
+        :support-case="supportCase"
+        :current-user-id="auth.user?.id ?? null"
+        :can-propose="canProposeRefund"
+        :approver="refundApprover"
+        :owner-name="auth.hasPermission('user:read_all') ? workbench?.ownerName ?? null : null"
+        :focus-on-load="route.hash === '#case-refund'"
+        :disabled="resolutionNeedsReload || workbenchPending || actionBusy || responsibilitySubmitting || submitting || showConfirm || !!resolutionRetry"
+        @state="refundState = $event"
+        @refresh="onRefundRefresh"
       />
 
       <form v-if="canEscalateIncident" id="case-escalate" tabindex="-1" class="scroll-mt-24 space-y-3 rounded-2xl border border-ink-100 bg-white p-4 shadow-xs sm:p-6"
@@ -1567,7 +1620,10 @@ watch([caseId, principal], ([id]) => {
         </div>
 
         <form class="space-y-4" @submit.prevent="submitResolution">
-          <fieldset :disabled="submitting || !!resolutionRetry || resolutionNeedsReload" class="space-y-4">
+          <p v-if="refundLocksResolve" class="rounded-lg border border-warning-200 bg-warning-50 px-3 py-2 text-sm text-warning-800" data-testid="resolve-refund-pending-hint">
+            <a href="#case-refund" class="underline">{{ REFUND_PENDING_HINT }}</a>
+          </p>
+          <fieldset :disabled="submitting || !!resolutionRetry || resolutionNeedsReload || refundLocksResolve" class="space-y-4">
             <div class="grid gap-4 sm:grid-cols-2">
               <label :class="consoleLabel">
                 Trạng thái cuối
@@ -1648,7 +1704,7 @@ watch([caseId, principal], ([id]) => {
 
           <div class="flex justify-end">
             <FhButton v-if="resolutionNeedsReload" type="button" variant="secondary" @click="loadCase(caseId)">Tải lại hồ sơ</FhButton>
-            <FhButton v-else type="submit" :disabled="!writeReady || submitting || resolutionBlockedByPause">{{ resolutionRetry ? 'Thử lại cùng lệnh' : 'Kiểm tra và xác nhận' }}</FhButton>
+            <FhButton v-else type="submit" :disabled="!writeReady || submitting || resolutionBlockedByPause || refundLocksResolve">{{ resolutionRetry ? 'Thử lại cùng lệnh' : 'Kiểm tra và xác nhận' }}</FhButton>
           </div>
           <p v-if="resolutionBlockedByPause" class="text-right text-sm text-warning-800" data-testid="resolve-safety-pause-hint">
             <a href="#case-safety-pause" class="underline">{{ SAFETY_PAUSE_CLOSE_HINT }}</a>
