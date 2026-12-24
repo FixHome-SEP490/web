@@ -121,6 +121,8 @@ export interface StaffWarrantyClaim extends WarrantyClaimView {
   handoverCount?: number;
   /** A manager accepted the reason: the customer is choosing a new session with the same technician. */
   customerSlotRequired?: boolean;
+  /** The technician reported they cannot come and a manager has not judged the reason yet. */
+  unavailableReview?: boolean;
   /** A workmanship fault without parts, approved by the system instead of a manager. */
   autoApproved?: boolean;
   originalPartRecords?: {
@@ -230,6 +232,9 @@ async function post(claimId: string, action: string, body: object): Promise<Staf
   return res.data.data;
 }
 
+/** Why a technician cannot come to a warranty visit (same list as the app). */
+export type WarrantyUnavailableReason = 'busy' | 'sick' | 'on_leave' | 'other';
+
 export const warrantyClaimsApi = {
   /** One page of the claims assigned to me, optionally in one state. */
   async listMine(
@@ -269,6 +274,16 @@ export const warrantyClaimsApi = {
 
   /** Moves the inspection time until check-in; the customer is told. */
   reschedule: (claimId: string, payload: { scheduledAt: string }) => post(claimId, 'reschedule', payload),
+
+  /** The technician cannot come (before setting out): a manager judges the reason. A repeat answers 409. */
+  async reportUnavailable(claimId: string, payload: { reason: WarrantyUnavailableReason; note: string; evidenceRefs: string[] }): Promise<void> {
+    await apiClient.post(`/warranty-claims/${encodeURIComponent(claimId)}/report-unavailable`, { reason: payload.reason, note: payload.note.trim(), evidenceRefs: payload.evidenceRefs });
+  },
+
+  /** The item cannot be fixed: a manager hands the claim to another technician before any refund. A repeat answers 409. */
+  async reportUnfixable(claimId: string, payload: { note: string; evidenceRefs: string[] }): Promise<void> {
+    await apiClient.post(`/warranty-claims/${encodeURIComponent(claimId)}/report-unfixable`, { note: payload.note.trim(), evidenceRefs: payload.evidenceRefs });
+  },
 
   async depart(claimId: string): Promise<{ enRouteAt: string }> {
     const res = await apiClient.post<{ data: { enRouteAt: string } }>(
