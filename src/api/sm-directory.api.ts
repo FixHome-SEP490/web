@@ -206,6 +206,8 @@ export interface CustomerDirectoryRow {
   activeOrdersCount: number | null;
   latestOrderAt: string | null;
   createdAt: string;
+  /** Part A: present (true) only when technicians currently see the "high risk" label for this customer. */
+  highRisk?: true;
 }
 
 export interface CustomerDirectoryDetail extends CustomerDirectoryRow {
@@ -546,6 +548,7 @@ function mapCustomerRow(value: unknown): CustomerDirectoryRow {
     activeOrdersCount: optionalNumber(row.activeOrdersCount),
     latestOrderAt: optionalString(row.latestOrderAt),
     createdAt: requiredString(row.createdAt, 'Customer without a creation date.'),
+    ...(row.highRisk === true ? { highRisk: true as const } : {}),
   };
 }
 

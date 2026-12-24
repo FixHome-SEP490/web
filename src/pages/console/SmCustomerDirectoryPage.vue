@@ -20,11 +20,12 @@ import {
 } from '../../api/sm-directory.api';
 import { getHttpStatus } from '../../api/client';
 import { useAuthStore } from '../../stores/auth';
-import { useQueryChoice, useQueryPage } from '../../composables/useQueryState';
+import { useQueryChoice, useQueryPage, useQueryState } from '../../composables/useQueryState';
 import { looksLikeContactSearch, useDirectorySearch } from '../../composables/useDirectorySearch';
 import { bookingRowText, contactLookupErrorText, contactMatchText, DIRECTORY_ROWS_SHOWN, orderRowText, supportCodesText, supportRowText, warrantyRowText } from './sm-directory-rows';
 import DirectorySection from '../../components/console/DirectorySection.vue';
 import DirectoryContextLine from '../../components/console/DirectoryContextLine.vue';
+import CustomerRiskSection from '../../components/console/CustomerRiskSection.vue';
 import { useDialogFocus } from '../../composables/useDialogFocus';
 import { userFacingError } from '../../utils/user-facing-error';
 import { vnDateString, vnDateTimeString } from '../../utils/vn-time';
@@ -62,6 +63,8 @@ const canRead = computed(() => auth.hasPermission('user:read_all'));
 // The customer identity filter hits a stricter endpoint permission than the
 // base list; without it the control must stay hidden and never be sent.
 const canFilterIdentity = computed(() => auth.hasPermission('technician:verify'));
+// Part A: the risk part of the drawer (customer_risk:read, granted to SM and Admin by default).
+const canReadRisk = computed(() => auth.hasPermission('customer_risk:read'));
 // Token, account, role and permissions together: another principal's rows must
 // never stay on screen, even when the same filter is fetched again.
 const principal = computed(() =>
@@ -86,6 +89,11 @@ const showIdentityFilter = computed(
 );
 const page = useQueryPage();
 const pageSize = 20;
+// Part A: "Mở khách ›" from the matching queue lands here with ?q=<code>&customer=<id>; the drawer opens once the
+// customer is in the fresh list, then the id leaves the address (closing the drawer must not reopen it).
+const linkedCustomer = useQueryState<string>('customer',
+  value => value && /^[a-zA-Z0-9_-]{1,96}$/.test(value) ? value : '',
+  value => value || undefined);
 const rows = ref<CustomerDirectoryRow[]>([]);
 const total = ref(0);
 const state = ref<LoadState>('idle');
@@ -244,6 +252,7 @@ async function loadList() {
     rows.value = result.items;
     total.value = result.total;
     state.value = 'ready';
+    openLinkedCustomer();
   } catch (reason) {
     if (!isCurrent()) return;
     rows.value = [];
@@ -295,6 +304,14 @@ async function openDetail(row: CustomerDirectoryRow) {
     if (run === detailGeneration) detailLoading.value = false;
     if (detailController === controller) detailController = null;
   }
+}
+
+function openLinkedCustomer() {
+  const id = linkedCustomer.value;
+  if (!id) return;
+  linkedCustomer.value = '';
+  const row = rows.value.find((item) => item.id === id);
+  if (row) void openDetail(row);
 }
 
 function closeDrawer() {
@@ -472,6 +489,11 @@ onBeforeUnmount(() => {
               {{ row.fullName }}
             </button>
             <span class="block truncate font-num text-xs text-ink-500">{{ row.code }}</span>
+            <span
+              v-if="row.highRisk"
+              class="mt-1 inline-flex items-center gap-1 rounded-full border border-warning-200 bg-warning-50 px-2 py-0.5 text-xs font-medium text-warning-800"
+              data-testid="customer-row-high-risk"
+            ><span aria-hidden="true">⚠</span> Rủi ro cao</span>
           </template>
           <template #cell-contact="{ row }">
             <span class="block truncate font-num text-ink-700">{{ row.maskedPhone ?? '—' }}</span>
@@ -616,6 +638,8 @@ onBeforeUnmount(() => {
                     <p v-else class="pb-2 text-xs text-ink-500">Chưa có phiếu bảo hành.</p>
                     <button v-if="(detail.warrantyClaims?.length ?? 0) > DIRECTORY_ROWS_SHOWN" type="button" class="mb-2 inline-flex min-h-11 cursor-pointer items-center text-xs font-medium text-brand-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500" :aria-expanded="expandedLists.includes('warranty')" data-testid="directory-more-warranty" @click="toggleRows('warranty')">{{ expandedLists.includes('warranty') ? 'Thu gọn' : `Xem thêm ${(detail.warrantyClaims?.length ?? 0) - DIRECTORY_ROWS_SHOWN} phiếu` }}</button>
                   </DirectorySection>
+
+                  <CustomerRiskSection v-if="canReadRisk" :customer-id="detail.id" />
 
                   <DirectorySection v-if="detail.availableSections.reputation" title="Điểm uy tín" :summary="`${detail.reputationPoints} điểm`" data-testid="directory-section-reputation">
                     <template #action>
