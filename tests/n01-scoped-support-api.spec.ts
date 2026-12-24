@@ -70,6 +70,25 @@ describe('N01 general case and L03 appeal API', () => {
     await expect(supportCasesApi.mineUnreadThreads()).rejects.toThrow();
   });
 
+  it('lists my threads with the newest message and unread count of each, and refuses a malformed row', async () => {
+    const thread = {
+      caseId: CASE, caseType: 'cancellation_review', scope: 'HISTORICAL_APPEAL', category: 'app_issue', caseStatus: 'open', channel: 'technician',
+      context: { serviceOrderId: ORDER, orderCode: 'FH-1', bookingId: null },
+      lastMessage: { id: 'm-1', preview: 'FixHome đã nhận', createdAt: '2026-12-24T03:00:00.000Z', senderRole: 'manager', mine: false },
+      unreadCount: 2, activityAt: '2026-12-24T03:00:00.000Z',
+    };
+    apiClientMock.get.mockResolvedValueOnce(envelope([thread], { page: 1, limit: 20, total: 1, totalPages: 1, unreadThreads: 1 }));
+    const result = await supportCasesApi.listMineThreads({ page: 1, limit: 20 });
+    expect(apiClientMock.get).toHaveBeenCalledWith('/support/cases/mine/threads', { params: { page: 1, limit: 20 } });
+    expect(result.meta).toMatchObject({ total: 1, unreadThreads: 1 });
+    expect(result.data[0]).toMatchObject({
+      caseId: CASE, scope: 'HISTORICAL_APPEAL', category: null, caseStatus: 'open', serviceOrderId: ORDER, unreadCount: 2,
+      lastMessage: { preview: 'FixHome đã nhận', fromFixHome: true, mine: false },
+    });
+    apiClientMock.get.mockResolvedValueOnce(envelope([{ ...thread, unreadCount: -1 }], { page: 1, limit: 20, total: 1, totalPages: 1, unreadThreads: 0 }));
+    await expect(supportCasesApi.listMineThreads()).rejects.toThrow();
+  });
+
   it('inbox rows carry the subject of a general case or an appeal', async () => {
     const row = (subject: unknown) => ({
       caseId: CASE, channel: 'customer', caseStatus: 'open', assignment: null,

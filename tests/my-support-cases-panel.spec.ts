@@ -4,7 +4,7 @@ import { createPinia, setActivePinia } from 'pinia';
 import { createMemoryHistory, createRouter, type Router } from 'vue-router';
 import { defineComponent, h } from 'vue';
 
-const cases = vi.hoisted(() => ({ listMine: vi.fn(), getMine: vi.fn(), createGeneral: vi.fn(), createHistoricalAppeal: vi.fn() }));
+const cases = vi.hoisted(() => ({ listMine: vi.fn(), listMineThreads: vi.fn(), getMine: vi.fn(), createGeneral: vi.fn(), createHistoricalAppeal: vi.fn() }));
 const chat = vi.hoisted(() => ({
   channels: vi.fn(), messages: vi.fn(), send: vi.fn(), markRead: vi.fn(),
   mineChannel: vi.fn(), mineMessages: vi.fn(), mineSend: vi.fn(), mineMarkRead: vi.fn(),
@@ -23,7 +23,7 @@ vi.mock('../src/services/chat-socket.service', () => ({
 
 import MySupportCasesPanel from '../src/components/support/MySupportCasesPanel.vue';
 import { resetSupportChatSession } from '../src/composables/useSupportChat';
-import type { MySupportCase } from '../src/api/support-cases.api';
+import type { MySupportCase, MySupportThread } from '../src/api/support-cases.api';
 import {
   generalCategoryOptions, mySupportContextLabel, mySupportOrderPath, mySupportStatusLabel, readMySupportQuery, scopedCaseFailure,
 } from '../src/utils/my-support-case';
@@ -41,6 +41,18 @@ function row(extra: Partial<MySupportCase> = {}): MySupportCase {
   };
 }
 const page = (data: MySupportCase[], total = data.length, totalPages = 1) => ({ data, meta: { page: 1, limit: 20, total, totalPages } });
+/** "Tất cả" reads GET mine/threads (N01 + L03): the same case as a thread row with its newest message and unread count. */
+function thread(item: MySupportCase, extra: Partial<MySupportThread> = {}): MySupportThread {
+  return {
+    caseId: item.id, caseType: item.caseType, scope: item.scope ?? 'ORDER', category: item.category ?? null, caseStatus: item.status,
+    serviceOrderId: item.serviceOrderId, orderCode: null, bookingId: item.bookingId,
+    lastMessage: { id: 'm-1', preview: item.reason, createdAt: item.updatedAt, mine: true, fromFixHome: false },
+    unreadCount: 0, activityAt: item.updatedAt, ...extra,
+  };
+}
+const threads = (data: MySupportThread[], total = data.length, totalPages = 1, unreadThreads = 0) => ({
+  data, meta: { page: 1, limit: 20, total, totalPages, unreadThreads },
+});
 const httpError = (status: number) => Object.assign(new Error(`HTTP ${status}`), { response: { status } });
 const channelState = (extra: Record<string, unknown> = {}) => ({
   caseId: CASE, channel: 'customer', canSend: true, readOnlyReason: null, counterpart: null, unreadCount: 0,
@@ -80,9 +92,11 @@ describe('N01 Hỗ trợ FixHome tab', () => {
   afterEach(() => { document.body.innerHTML = ''; });
 
   it('lists my cases from the server page with status and order context, and offers the contact form', async () => {
-    cases.listMine.mockResolvedValue(page([row()]));
+    cases.listMineThreads.mockResolvedValue(threads([thread(row())]));
     const wrapper = await mountAt({ tab: 'support' });
-    expect(cases.listMine).toHaveBeenCalledWith({ page: 1, limit: 20 });
+    // Behaviour changed (N01 + L03): "Tất cả" reads mine/threads, never the plain case list.
+    expect(cases.listMineThreads).toHaveBeenCalledWith({ page: 1, limit: 20 });
+    expect(cases.listMine).not.toHaveBeenCalled();
     const item = wrapper.get('[data-testid="my-support-row"]');
     expect(item.text()).toContain('Đơn #9F3E21AA · Chất lượng sửa chữa chưa đạt');
     expect(item.text()).toContain('#7D0C1D0E');
@@ -97,9 +111,10 @@ describe('N01 Hỗ trợ FixHome tab', () => {
   });
 
   it('filters by one server status, back to page 1, and keeps it in the query', async () => {
+    cases.listMineThreads.mockResolvedValue(threads([thread(row())], 45, 3));
     cases.listMine.mockResolvedValue(page([row()], 45, 3));
     const wrapper = await mountAt({ tab: 'support', page: '2' });
-    expect(cases.listMine).toHaveBeenLastCalledWith({ page: 2, limit: 20 });
+    expect(cases.listMineThreads).toHaveBeenLastCalledWith({ page: 2, limit: 20 });
     const resolved = wrapper.findAll('[data-testid="my-support-filters"] button').find((b) => b.text() === 'Đã giải quyết')!;
     await resolved.trigger('click');
     await flushPromises();
@@ -110,7 +125,7 @@ describe('N01 Hỗ trợ FixHome tab', () => {
   });
 
   it('shows the empty, filtered-empty, 429 and 403 states', async () => {
-    cases.listMine.mockResolvedValueOnce(page([]));
+    cases.listMineThreads.mockResolvedValueOnce(threads([]));
     let wrapper = await mountAt({ tab: 'support' });
     expect(wrapper.find('[data-testid="my-support-empty"]').text()).toContain('Bạn chưa có yêu cầu hỗ trợ nào.');
     wrapper.unmount();
@@ -120,18 +135,20 @@ describe('N01 Hỗ trợ FixHome tab', () => {
     expect(wrapper.find('[data-testid="my-support-empty-filter"]').text()).toContain('Không có yêu cầu ở trạng thái này.');
     wrapper.unmount();
 
-    cases.listMine.mockRejectedValueOnce(httpError(429)).mockResolvedValueOnce(page([row()]));
+    cases.listMineThreads.mockRejectedValueOnce(httpError(429)).mockResolvedValueOnce(threads([thread(row())]));
     wrapper = await mountAt({ tab: 'support' });
     const alert = wrapper.get('[data-testid="my-support-error"]');
     expect(alert.attributes('role')).toBe('alert');
     expect(alert.text()).toContain('Bạn thao tác hơi nhanh');
-    expect(cases.listMine).toHaveBeenCalledTimes(3);
+    // Two "Tất cả" mounts read threads; the status mount between them read the case list.
+    expect(cases.listMineThreads).toHaveBeenCalledTimes(2);
+    expect(cases.listMine).toHaveBeenCalledTimes(1);
     await alert.get('button').trigger('click');
     await flushPromises();
     expect(wrapper.find('[data-testid="my-support-row"]').exists()).toBe(true);
     wrapper.unmount();
 
-    cases.listMine.mockRejectedValueOnce(httpError(403));
+    cases.listMineThreads.mockRejectedValueOnce(httpError(403));
     wrapper = await mountAt({ tab: 'support' });
     expect(wrapper.get('[data-testid="my-support-error"]').text()).toContain('không xem được mục hỗ trợ');
     expect(wrapper.get('[data-testid="my-support-error"]').find('button').exists()).toBe(false);
@@ -139,7 +156,7 @@ describe('N01 Hỗ trợ FixHome tab', () => {
   });
 
   it('opens a case from the list into the query and shows it with its chat and a link to the order', async () => {
-    cases.listMine.mockResolvedValue(page([row()]));
+    cases.listMineThreads.mockResolvedValue(threads([thread(row())]));
     cases.getMine.mockResolvedValue(row());
     const wrapper = await mountAt({ tab: 'support' });
     await wrapper.get('[data-testid="my-support-row"]').trigger('click');
@@ -157,7 +174,7 @@ describe('N01 Hỗ trợ FixHome tab', () => {
   });
 
   it('marks read only once the newest message is on screen, never for an empty thread', async () => {
-    cases.listMine.mockResolvedValue(page([row()]));
+    cases.listMineThreads.mockResolvedValue(threads([thread(row())]));
     cases.getMine.mockResolvedValue(row());
     chat.mineChannel.mockResolvedValue(channelState({ unreadCount: 2 }));
     chat.mineMessages.mockResolvedValue({ data: [], nextBefore: null });
@@ -176,7 +193,7 @@ describe('N01 Hỗ trợ FixHome tab', () => {
 
   it('closed case: read only, its result, and the follow-up stays on the order', async () => {
     const closed = row({ status: 'rejected', resolutionReason: 'Không đủ căn cứ', canFollowUp: true });
-    cases.listMine.mockResolvedValue(page([closed]));
+    cases.listMineThreads.mockResolvedValue(threads([thread(closed)]));
     cases.getMine.mockResolvedValue(closed);
     chat.mineChannel.mockResolvedValue(channelState({ canSend: false, readOnlyReason: 'case_closed' }));
     const wrapper = await mountAt({ tab: 'support', caseId: CASE });
@@ -190,7 +207,7 @@ describe('N01 Hỗ trợ FixHome tab', () => {
   });
 
   it('detail errors: 404 hides the case, 429 offers a retry', async () => {
-    cases.listMine.mockResolvedValue(page([]));
+    cases.listMineThreads.mockResolvedValue(threads([]));
     cases.getMine.mockRejectedValueOnce(httpError(404));
     let wrapper = await mountAt({ tab: 'support', caseId: CASE });
     expect(wrapper.get('[data-testid="my-support-detail-error"]').text()).toContain('Không tìm thấy yêu cầu này');
@@ -207,9 +224,39 @@ describe('N01 Hỗ trợ FixHome tab', () => {
     wrapper.unmount();
   });
 
+  it('"Tất cả" shows the newest message and the server unread count on each row, in the server order', async () => {
+    const general = row({ id: '11111111-2222-4333-8444-555555555555', scope: 'GENERAL', category: 'app_issue', serviceOrderId: null });
+    cases.listMineThreads.mockResolvedValue(threads([
+      thread(general, { unreadCount: 3, lastMessage: { id: 'm-9', preview: 'Bạn thử cập nhật ứng dụng', createdAt: '2026-12-24T02:00:00.000Z', mine: false, fromFixHome: true }, activityAt: '2026-12-24T02:00:00.000Z' }),
+      thread(row()),
+    ], 2, 1, 1));
+    const wrapper = await mountAt({ tab: 'support' });
+    const items = wrapper.findAll('[data-testid="my-support-row"]');
+    expect(items).toHaveLength(2);
+    expect(items[0].text()).toContain('Hỗ trợ chung · Ứng dụng');
+    expect(items[0].text()).toContain('FixHome: Bạn thử cập nhật ứng dụng');
+    expect(items[0].get('[data-testid="my-support-row-unread"]').text()).toBe('3');
+    expect(items[0].attributes('aria-label')).toContain('3 tin chưa đọc');
+    expect(items[1].find('[data-testid="my-support-row-unread"]').exists()).toBe(false);
+    expect(items[1].text()).toContain('Bạn: Thợ sửa chưa xong');
+    expect(wrapper.find('[data-testid="my-support-filter-note"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it('a status chip reads the case list with the server status (threads has no status filter) and says so', async () => {
+    cases.listMine.mockResolvedValue(page([row({ status: 'open' })]));
+    const wrapper = await mountAt({ tab: 'support', status: 'open' });
+    expect(cases.listMine).toHaveBeenCalledWith({ page: 1, limit: 20, status: 'open' });
+    expect(cases.listMineThreads).not.toHaveBeenCalled();
+    expect(wrapper.get('[data-testid="my-support-row"]').text()).toContain('Thợ sửa chưa xong');
+    expect(wrapper.find('[data-testid="my-support-row-unread"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="my-support-filter-note"]').text()).toContain('chỉ hiện ở mục Tất cả');
+    wrapper.unmount();
+  });
+
   it('technician: the job link, and the technician wording of the case type', async () => {
     const own = row({ caseType: 'arrival_abnormal' });
-    cases.listMine.mockResolvedValue(page([own]));
+    cases.listMineThreads.mockResolvedValue(threads([thread(own)]));
     cases.getMine.mockResolvedValue(own);
     const wrapper = await mountAt({ tab: 'support', caseId: CASE }, 'technician');
     const detail = wrapper.get('[data-testid="my-support-detail"]');

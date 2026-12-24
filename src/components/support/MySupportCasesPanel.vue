@@ -3,6 +3,8 @@
 // filter at a time, server paging, and the chosen case beside the list (one column below lg). Its state lives in the
 // query (caseId, page, status, new) so Back/Forward returns to the same place. `new=1` opens the "Liên hệ hỗ trợ" form
 // (POST /support/cases/general) in place of the detail; there is no route of its own (PO default 0.2.5).
+// "Tất cả" reads GET mine/threads: newest activity first and the server's unread count on each row. Threads has no
+// status filter, so a status chip reads GET mine?status= (rows without an unread count) rather than filtering a page here.
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue';
 import { useRoute, useRouter, type LocationQueryRaw } from 'vue-router';
 import { Inbox, LifeBuoy, Plus } from 'lucide-vue-next';
@@ -23,10 +25,13 @@ import {
   mySupportLoadFailure,
   mySupportStatusLabel,
   mySupportNoticeText,
+  mySupportRowFromCase,
+  mySupportRowFromThread,
   mySupportStatusTone,
   pendingMySupportNotice,
   readMySupportQuery,
   shortRef,
+  type MySupportListRow,
   type MySupportLoadFailure,
   type MySupportNotice,
 } from '../../utils/my-support-case';
@@ -38,7 +43,7 @@ const route = useRoute();
 const router = useRouter();
 const query = computed(() => readMySupportQuery(route.query));
 
-const rows = ref<MySupportCase[]>([]);
+const rows = ref<MySupportListRow[]>([]);
 const total = ref(0);
 const totalPages = ref(0);
 const loading = ref(false);
@@ -55,7 +60,11 @@ async function load() {
   loading.value = true;
   failure.value = null;
   try {
-    const result = await supportCasesApi.listMine({ page, limit: MY_SUPPORT_PAGE_SIZE, ...(status ? { status } : {}) });
+    const result = status
+      ? await supportCasesApi.listMine({ page, limit: MY_SUPPORT_PAGE_SIZE, status })
+        .then((found) => ({ data: found.data.map(mySupportRowFromCase), meta: found.meta }))
+      : await supportCasesApi.listMineThreads({ page, limit: MY_SUPPORT_PAGE_SIZE })
+        .then((found) => ({ data: found.data.map(mySupportRowFromThread), meta: found.meta }));
     if (run !== generation) return;
     rows.value = result.data;
     total.value = result.meta.total;
@@ -71,6 +80,10 @@ async function load() {
 }
 
 watch(() => [query.value.page, query.value.status] as const, () => void load(), { immediate: true });
+// Back from a case (or to another one): its unread count and place in "Tất cả" may have changed, so read the page again.
+watch(() => query.value.caseId, (next, previous) => {
+  if (next !== previous && !query.value.status && loaded.value) void load();
+});
 
 type Change = Partial<{ caseId: string | null; page: number; status: SupportCaseStatus | null; new: 1 | null; category: SupportGeneralCategory | null }>;
 function go(change: Change) {
@@ -133,9 +146,10 @@ async function backToList() {
   target?.focus();
 }
 
+/** A fresher read of the open case: its status follows on the row (the unread count stays the server's). */
 function onLoaded(found: MySupportCase) {
   const at = rows.value.findIndex((row) => row.id === found.id);
-  if (at >= 0) rows.value = rows.value.map((row, index) => (index === at ? found : row));
+  if (at >= 0) rows.value = rows.value.map((row, index) => (index === at ? { ...row, status: found.status, scope: found.scope ?? row.scope, category: found.category ?? row.category } : row));
 }
 
 function formatTime(iso: string): string {
@@ -156,8 +170,9 @@ const failureText = computed(() => {
 const filteredEmpty = computed(() => query.value.status !== null || query.value.page > 1);
 const pageLabel = computed(() => (totalPages.value > 1 ? `Trang ${Math.min(query.value.page, totalPages.value)}/${totalPages.value}` : ''));
 
-function rowName(row: MySupportCase): string {
-  return `${mySupportContextLabel(row, props.role)}, ${mySupportStatusLabel(row)}, cập nhật ${formatTime(row.updatedAt)}`;
+function rowName(row: MySupportListRow): string {
+  const unread = row.unreadCount ? `, ${row.unreadCount} tin chưa đọc` : '';
+  return `${mySupportContextLabel(row, props.role)}, ${mySupportStatusLabel(row)}${unread}, cập nhật ${formatTime(row.time)}`;
 }
 </script>
 
@@ -187,6 +202,7 @@ function rowName(row: MySupportCase): string {
             @click="selectFilter(filter.value)"
           >{{ filter.label }}</button>
         </div>
+        <p v-if="query.status" class="text-xs text-ink-500" data-testid="my-support-filter-note">Số tin chưa đọc chỉ hiện ở mục Tất cả.</p>
       </div>
 
       <div ref="list-el" class="min-h-0 flex-1 overflow-y-auto p-2">
@@ -242,12 +258,20 @@ function rowName(row: MySupportCase): string {
               data-testid="my-support-row"
               @click="openCase(row.id)"
             >
-              <span class="block truncate text-sm font-semibold text-ink-900" :title="mySupportContextLabel(row, role)">{{ mySupportContextLabel(row, role) }}</span>
-              <span class="block truncate text-xs text-ink-600">{{ row.reason }}</span>
+              <span class="flex items-center gap-2">
+                <span class="min-w-0 flex-1 truncate text-sm text-ink-900" :class="row.unreadCount ? 'font-bold' : 'font-semibold'" :title="mySupportContextLabel(row, role)">{{ mySupportContextLabel(row, role) }}</span>
+                <span
+                  v-if="row.unreadCount"
+                  class="font-num inline-flex min-w-5 shrink-0 items-center justify-center rounded-full bg-brand-600 px-1.5 text-[11px] font-bold leading-5 text-white"
+                  aria-hidden="true"
+                  data-testid="my-support-row-unread"
+                >{{ row.unreadCount > 99 ? '99+' : row.unreadCount }}</span>
+              </span>
+              <span class="block truncate text-xs" :class="row.unreadCount ? 'font-medium text-ink-800' : 'text-ink-600'">{{ row.summary }}</span>
               <span class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-500">
                 <span class="font-num">{{ shortRef(row.id) }}</span>
                 <FhStatusPill :status="mySupportStatusTone(row.status)" :label="mySupportStatusLabel(row)" />
-                <time class="font-num" :datetime="row.updatedAt">{{ formatTime(row.updatedAt) }}</time>
+                <time class="font-num" :datetime="row.time">{{ formatTime(row.time) }}</time>
               </span>
             </button>
           </li>
