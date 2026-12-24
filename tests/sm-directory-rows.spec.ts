@@ -23,11 +23,15 @@ import SmTechnicianDirectoryPage from '../src/pages/console/SmTechnicianDirector
 import SmCustomerDirectoryPage from '../src/pages/console/SmCustomerDirectoryPage.vue';
 import {
   bookingRowText,
+  directoryCountLabel,
   orderRowText,
   scheduleTimeZoneLabel,
+  serviceAreaSummary,
   supportRowText,
   warrantyRowText,
+  workingHoursOn,
 } from '../src/pages/console/sm-directory-rows';
+import { vnDayKey, weekdayOfKey } from '../src/utils/vn-time';
 import { looksLikeContactSearch } from '../src/composables/useDirectorySearch';
 
 const allSections = { orders: true, bookings: true, support: true, warranty: true, reputation: false, kyc: false };
@@ -300,6 +304,152 @@ describe('L07 directory search and the address bar', () => {
     await flushPromises();
     expect(listTechnicians.mock.calls.at(-1)?.[0]).toMatchObject({ search: '+84901234567' });
     expect(router.currentRoute.value.query.q).toBeUndefined();
+    wrapper.unmount();
+  });
+});
+
+describe('L07e compact drawer helpers', () => {
+  it('shows the rows received, "10+" at the server cap, never a made-up total', () => {
+    expect(directoryCountLabel(0)).toBe('0');
+    expect(directoryCountLabel(3)).toBe('3');
+    expect(directoryCountLabel(9)).toBe('9');
+    expect(directoryCountLabel(10)).toBe('10+');
+  });
+
+  it('sums areas by province and reads one weekday of the weekly schedule', () => {
+    expect(serviceAreaSummary([
+      { provinceCode: '79', provinceName: 'TP. Hồ Chí Minh', districtCode: '760' },
+      { provinceCode: '79', provinceName: 'TP. Hồ Chí Minh', districtCode: '761' },
+      { provinceCode: '74', provinceName: 'Bình Dương', districtCode: '718' },
+      { provinceCode: '79', provinceName: 'TP. Hồ Chí Minh', districtCode: '760' },
+    ])).toBe('TP. Hồ Chí Minh (2 quận) · Bình Dương (1 quận)');
+    expect(serviceAreaSummary([])).toBe('');
+    const slots = [
+      { dayOfWeek: 1, startTime: '08:00', endTime: '12:00' },
+      { dayOfWeek: 1, startTime: '13:00', endTime: '18:00' },
+      { dayOfWeek: 2, startTime: '09:00', endTime: '17:00' },
+    ];
+    expect(workingHoursOn(slots, 1)).toBe('08:00–12:00, 13:00–18:00');
+    expect(workingHoursOn(slots, 0)).toBe('');
+  });
+});
+
+describe('L07e compact drawers', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    setActivePinia(createPinia());
+    signIn();
+  });
+  const ten = <T>(make: (index: number) => T) => Array.from({ length: 10 }, (_, index) => make(index));
+  const section = (wrapper: ReturnType<typeof mount>, key: string) => wrapper.get(`[data-testid="directory-section-${key}"]`);
+  const isOpen = (wrapper: ReturnType<typeof mount>, key: string) => {
+    const toggle = section(wrapper, key).get('[data-testid="directory-section-toggle"]');
+    const body = section(wrapper, key).get('[data-testid="directory-section-body"]');
+    expect(body.attributes('id')).toBe(toggle.attributes('aria-controls'));
+    return toggle.attributes('aria-expanded') === 'true' && (body.element as HTMLElement).style.display !== 'none';
+  };
+
+  it('technician: header with badges and contact, folded parts, "10+", five rows then "Xem thêm", "Xem tất cả" only for warranty', async () => {
+    const today = vnDayKey();
+    listTechnicians.mockResolvedValue(pageOf([techRow]));
+    getTechnician.mockResolvedValue({
+      ...techDetail,
+      maskedEmail: 't***@fixhome.vn',
+      serviceAreas: [
+        { provinceCode: '79', provinceName: 'TP. Hồ Chí Minh', districtCode: '760', districtName: 'Quận 1' },
+        { provinceCode: '79', provinceName: 'TP. Hồ Chí Minh', districtCode: '761', districtName: 'Quận 3' },
+      ],
+      skills: [{ id: 's-1', serviceId: 'sv', serviceCode: 'AC', serviceName: 'Máy lạnh', categoryCode: 'c', categoryName: 'Điện lạnh', level: 'expert', verificationStatus: 'verified', isActive: true }],
+      schedules: [{ dayOfWeek: weekdayOfKey(today), startTime: '08:00', endTime: '18:00' }],
+      recentOrders: ten((index) => ({ id: `o-${index}`, code: `FH-${100 + index}`, status: 'completed', serviceName: `Dịch vụ ${index}`, scheduledAt: null, createdAt: null })),
+      supportCases: ten((index) => ({ id: `case-${index}`, code: null, status: 'open', type: 'quality', createdAt: null })),
+      warrantyClaims: [{ id: 'claim-1', code: null, status: 'accepted', scheduledAt: null, createdAt: null }],
+    });
+    getTechnicianSchedule.mockResolvedValue({
+      ...schedule,
+      scheduledOrders: [
+        { id: 'o-t', code: 'FH-200', status: 'accepted', serviceName: 'Hôm nay', scheduledAt: new Date().toISOString(), createdAt: null },
+        { id: 'o-x', code: 'FH-201', status: 'accepted', serviceName: 'Hôm khác', scheduledAt: '2020-01-01T02:00:00Z', createdAt: null },
+      ],
+    });
+    const wrapper = mount(SmTechnicianDirectoryPage, { global: { stubs: { RouterLink: RouterLinkStub, Teleport: true } } });
+    await flushPromises();
+    await wrapper.get('[data-testid="technician-row-tech-1"] button').trigger('click');
+    await flushPromises();
+
+    const badges = wrapper.get('[data-testid="technician-drawer-badges"]').text();
+    expect(badges).toContain('KTV-0001');
+    expect(badges).toContain('Đã xác minh');
+    expect(badges).toContain('Đang nhận việc');
+    expect(wrapper.get('[data-testid="technician-drawer-contact"]').text()).toBe('Liên hệ: 090••••000 · t***@fixhome.vn');
+
+    // Orders, warranty and today open; support, areas and skills folded with a one-line summary.
+    expect(isOpen(wrapper, 'orders')).toBe(true);
+    expect(isOpen(wrapper, 'warranty')).toBe(true);
+    expect(isOpen(wrapper, 'today')).toBe(true);
+    expect(isOpen(wrapper, 'support')).toBe(false);
+    expect(isOpen(wrapper, 'areas')).toBe(false);
+    expect(isOpen(wrapper, 'skills')).toBe(false);
+    expect(section(wrapper, 'areas').get('[data-testid="directory-section-toggle"]').text()).toContain('TP. Hồ Chí Minh (2 quận)');
+    expect(section(wrapper, 'skills').get('[data-testid="directory-section-toggle"]').text()).toContain('Máy lạnh');
+    expect(section(wrapper, 'today').get('[data-testid="directory-section-toggle"]').text()).toContain('08:00–18:00 · 1 đơn');
+
+    expect(section(wrapper, 'orders').get('[data-testid="directory-section-count"]').text()).toBe('(10+)');
+    expect(section(wrapper, 'support').get('[data-testid="directory-section-count"]').text()).toBe('(10+)');
+    expect(section(wrapper, 'warranty').get('[data-testid="directory-section-count"]').text()).toBe('(1)');
+    expect(section(wrapper, 'orders').text()).toContain('chỉ hiện 10 mục gần nhất');
+
+    expect(wrapper.findAll('[data-testid="directory-order-row"]')).toHaveLength(5);
+    const more = wrapper.get('[data-testid="directory-more-orders"]');
+    expect(more.text()).toBe('Xem thêm 5 đơn');
+    expect(more.attributes('aria-expanded')).toBe('false');
+    await more.trigger('click');
+    expect(wrapper.findAll('[data-testid="directory-order-row"]')).toHaveLength(10);
+    expect(wrapper.get('[data-testid="directory-more-orders"]').text()).toBe('Thu gọn');
+
+    await section(wrapper, 'support').get('[data-testid="directory-section-toggle"]').trigger('click');
+    expect(isOpen(wrapper, 'support')).toBe(true);
+    expect(wrapper.findAll('[data-testid="directory-support-row"]')).toHaveLength(5);
+
+    expect(wrapper.findAll('[data-testid="directory-warranty-all"]')).toHaveLength(1);
+    expect(section(wrapper, 'orders').text()).not.toContain('Xem tất cả');
+    expect(section(wrapper, 'support').text()).not.toContain('Xem tất cả');
+    wrapper.unmount();
+  });
+
+  it('customer: focus moves into the drawer, Tab stays inside, Esc closes and gives focus back to the row', async () => {
+    listCustomers.mockResolvedValue(pageOf([customerRow]));
+    getCustomer.mockResolvedValue({
+      ...customerDetail,
+      recentOrders: ten((index) => ({ id: `o-${index}`, code: `FH-${100 + index}`, status: 'completed', serviceName: null, scheduledAt: null, createdAt: null })).slice(0, 7),
+    });
+    const wrapper = mount(SmCustomerDirectoryPage, { global: { stubs: { RouterLink: RouterLinkStub, Teleport: true } }, attachTo: document.body });
+    await flushPromises();
+    const rowButton = wrapper.get('[data-testid="customer-row-cus-1"] button');
+    (rowButton.element as HTMLElement).focus();
+    await rowButton.trigger('click');
+    await flushPromises();
+
+    const drawer = wrapper.get('[data-testid="customer-drawer"]');
+    expect(drawer.element.contains(document.activeElement)).toBe(true);
+    expect(wrapper.get('[data-testid="customer-drawer-badges"]').text()).toContain('KH-0001');
+    expect(wrapper.get('[data-testid="customer-drawer-contact"]').text()).toContain('••••0000');
+    expect(section(wrapper, 'orders').get('[data-testid="directory-section-count"]').text()).toBe('(7)');
+    expect(wrapper.findAll('[data-testid="directory-order-row"]')).toHaveLength(5);
+    expect(wrapper.get('[data-testid="directory-more-orders"]').text()).toBe('Xem thêm 2 đơn');
+    expect(drawer.text()).not.toContain('Xem tất cả');
+
+    // Tab from the last control goes back to the first one.
+    const focusables = [...drawer.element.querySelectorAll<HTMLElement>('a[href], button:not([disabled])')];
+    focusables[focusables.length - 1]!.focus();
+    await drawer.trigger('keydown', { key: 'Tab' });
+    expect(document.activeElement).toBe(focusables[0]);
+
+    await drawer.trigger('keydown', { key: 'Escape' });
+    await flushPromises();
+    expect(wrapper.find('[data-testid="customer-drawer"]').exists()).toBe(false);
+    expect(document.activeElement).toBe(rowButton.element);
     wrapper.unmount();
   });
 });

@@ -78,3 +78,35 @@ export function warrantyRowText(claim: DirectoryWarrantyRef): DirectoryRowText {
 export function scheduleTimeZoneLabel(timeZone: string | null | undefined): string | null {
   return timeZone === 'Asia/Ho_Chi_Minh' ? 'Giờ Việt Nam' : null;
 }
+
+// ---- L07e: the compact drawers
+
+/** The server sends at most this many rows per drawer list; a full list may hide more. */
+export const DIRECTORY_LIST_CAP = 10;
+/** Rows a drawer list shows before "Xem thêm". */
+export const DIRECTORY_ROWS_SHOWN = 5;
+
+/** The number next to a drawer heading: the rows received, "10+" when the server's cap is reached (never a total). */
+export function directoryCountLabel(count: number): string {
+  return count >= DIRECTORY_LIST_CAP ? `${DIRECTORY_LIST_CAP}+` : String(count);
+}
+
+/** "TP. Hồ Chí Minh (3 quận) · Bình Dương (1 quận)", provinces in the order received. */
+export function serviceAreaSummary(areas: ReadonlyArray<{ provinceCode: string; provinceName: string; districtCode: string }>): string {
+  const provinces = new Map<string, { name: string; districts: Set<string> }>();
+  for (const area of areas) {
+    const key = area.provinceCode || area.provinceName;
+    const entry = provinces.get(key) ?? { name: area.provinceName, districts: new Set<string>() };
+    entry.districts.add(area.districtCode);
+    provinces.set(key, entry);
+  }
+  return [...provinces.values()].map((entry) => `${entry.name} (${entry.districts.size} quận)`).join(' · ');
+}
+
+/** Working hours of one weekday (0 = Sunday), "08:00–12:00, 13:00–18:00"; empty when there is none. */
+export function workingHoursOn(slots: ReadonlyArray<{ dayOfWeek: number; startTime: string; endTime: string }>, weekday: number): string {
+  return slots
+    .filter((slot) => slot.dayOfWeek === weekday)
+    .map((slot) => `${slot.startTime}–${slot.endTime}`)
+    .join(', ');
+}
