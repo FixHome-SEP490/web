@@ -1,0 +1,414 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { flushPromises, mount } from '@vue/test-utils';
+import { createMemoryHistory, createRouter, type Router } from 'vue-router';
+import { createPinia, setActivePinia } from 'pinia';
+import { defineComponent, h } from 'vue';
+
+// D2 (Backend cf443ad, contract "D2 · Bản nháp đặt lịch do SM soạn cho khách").
+const apiClientMock = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn() }));
+vi.mock('../src/api/client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/api/client')>()),
+  default: apiClientMock,
+}));
+
+import {
+  AssistedDraftContractError,
+  assistedBookingDraftsApi,
+  assistedDraftFailure,
+} from '../src/api/assisted-booking-drafts.api';
+import { supportCasesApi, type SupportCaseDetail, type SupportWorkbench } from '../src/api/support-cases.api';
+import { supportChatApi } from '../src/api/support-chat.api';
+import SupportDetailPage from '../src/pages/console/SupportDetailPage.vue';
+import { useAuthStore } from '../src/stores/auth';
+import { UserRole } from '../src/types';
+import AssistedBookingDraftPanel from '../src/components/console/AssistedBookingDraftPanel.vue';
+import AssistedDraftCard from '../src/components/support/AssistedDraftCard.vue';
+import BookingSessionPicker from '../src/components/customer/BookingSessionPicker.vue';
+import { resolveCustomerNotificationPath, staffSupportNotificationPath, type NotificationItem } from '../src/api/notifications.api';
+
+const CASE = '11111111-1111-4111-8111-111111111111';
+const DRAFT = '22222222-2222-4222-8222-222222222222';
+const SERVICE = '33333333-3333-4333-8333-333333333333';
+const ADDRESS = '44444444-4444-4444-8444-444444444444';
+const PAUSED = '55555555-5555-4555-8555-555555555555';
+const BOOKING = '66666666-6666-4666-8666-666666666666';
+const FP1 = 'a'.repeat(64);
+const FP2 = 'b'.repeat(64);
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const FUTURE = '2099-12-26T01:00:00.000Z';
+
+const envelope = (data: unknown, meta?: unknown) => ({ data: { success: true, statusCode: 200, message: 'OK', data, ...(meta ? { meta } : {}) } });
+const httpError = (status: number, code?: string, details?: unknown) => ({ response: { status, data: code ? { error: { code, message: 'x', details } } : {} } });
+const quote = (fingerprint = FP1, price = 250000) => ({
+  lines: [{ serviceId: SERVICE, serviceName: 'Vệ sinh máy lạnh', pricingMode: 'fixed_price', unitPriceVnd: price, quantity: 1, variantCode: null, scope: 'Gói tiêu chuẩn' }],
+  computedAt: '2026-12-24T02:00:00.000Z', fingerprint,
+});
+const okAvailability = { slotValid: true, areaPaused: false, pendingVisitQuotaOk: true, customerSuspended: false };
+const draftRow = (over: Record<string, unknown> = {}) => ({
+  id: DRAFT, caseId: CASE, status: 'PENDING', version: 1, kind: 'booking',
+  schedule: { mode: 'scheduled', date: '2099-12-26', slot: 'morning' },
+  request: { kind: 'booking', data: { serviceId: SERVICE, addressId: ADDRESS, mode: 'scheduled', date: '2099-12-26', slot: 'morning', description: 'Máy chảy nước' } },
+  quote: quote(), contextNote: 'Đã hẹn qua điện thoại', proposedBy: 'sm-a', expiresAt: FUTURE, createdAt: '2026-12-24T02:00:00.000Z',
+  decidedAt: null, declineNote: null, invalidatedReason: null, bookingId: null, visitGroupId: null,
+  capabilities: { canRevise: false, canWithdraw: false, canAccept: false, canDecline: false }, ...over,
+});
+const receipt = (kind: string, over: Record<string, unknown> = {}) => envelope({
+  receipt: { kind, draftId: DRAFT, caseId: CASE, status: 'PENDING', version: 1, bookingId: null, visitGroupId: null, at: '2026-12-24T02:10:00.000Z', ...over },
+  draft: draftRow(),
+}, { replayed: false });
+const context = (over: Record<string, unknown> = {}) => ({
+  caseId: CASE, workflowVersion: 3, pendingVisitQuotaOk: true, customerSuspended: false, visitGroupEnabled: false, ttlHours: 48,
+  addresses: [
+    { id: ADDRESS, label: 'Nhà', text: '12 Lê Lợi, Phường Bến Nghé, Quận 1', isDefault: true, areaPaused: false },
+    { id: PAUSED, label: 'Văn phòng', text: '1 Nguyễn Huệ', isDefault: false, areaPaused: true },
+  ],
+  ...over,
+});
+
+describe('assistedBookingDraftsApi (D2)', () => {
+  beforeEach(() => vi.resetAllMocks());
+
+  it('propose sends only the contract fields: scheduled single-device request, note, fingerprint, UUID v4 commandId', async () => {
+    apiClientMock.post.mockResolvedValueOnce(receipt('ASSISTED_DRAFT_PROPOSED'));
+    const commandId = crypto.randomUUID();
+    const result = await assistedBookingDraftsApi.propose({
+      caseId: CASE, commandId, expectedQuoteFingerprint: FP1, contextNote: '  Thợ gọi trước 30 phút  ',
+      request: { kind: 'booking', data: { serviceId: SERVICE, addressId: ADDRESS, mode: 'scheduled', date: '2099-12-26', slot: 'morning', description: '  ' } },
+    });
+    expect(apiClientMock.post).toHaveBeenCalledWith('/assisted-booking-drafts', {
+      caseId: CASE, commandId, expectedQuoteFingerprint: FP1, contextNote: 'Thợ gọi trước 30 phút',
+      request: { kind: 'booking', data: { serviceId: SERVICE, addressId: ADDRESS, mode: 'scheduled', date: '2099-12-26', slot: 'morning' } },
+    });
+    expect(result).toMatchObject({ kind: 'ASSISTED_DRAFT_PROPOSED', draftId: DRAFT, replayed: false });
+    await expect(assistedBookingDraftsApi.propose({ caseId: CASE, commandId: 'nope', expectedQuoteFingerprint: FP1,
+      request: { kind: 'booking', data: { serviceId: SERVICE, addressId: ADDRESS, mode: 'scheduled', date: '2099-12-26', slot: 'morning' } } }))
+      .rejects.toBeInstanceOf(AssistedDraftContractError);
+    expect(apiClientMock.post).toHaveBeenCalledTimes(1);
+  });
+
+  it('customer accept and decline send operationKey, expectedVersion and the seen fingerprint or the optional note', async () => {
+    apiClientMock.post.mockResolvedValue(receipt('ASSISTED_DRAFT_ACCEPTED', { status: 'ACCEPTED', bookingId: BOOKING }));
+    const operationKey = crypto.randomUUID();
+    const accepted = await assistedBookingDraftsApi.accept(DRAFT, { operationKey, expectedVersion: 2, quoteFingerprint: FP2 });
+    expect(apiClientMock.post).toHaveBeenLastCalledWith(`/assisted-booking-drafts/mine/${DRAFT}/accept`, { operationKey, expectedVersion: 2, quoteFingerprint: FP2 });
+    expect(accepted.bookingId).toBe(BOOKING);
+    await assistedBookingDraftsApi.decline(DRAFT, { operationKey, expectedVersion: 2, note: '   ' });
+    expect(apiClientMock.post).toHaveBeenLastCalledWith(`/assisted-booking-drafts/mine/${DRAFT}/decline`, { operationKey, expectedVersion: 2 });
+  });
+
+  it('reads a draft strictly and classifies failures by code (quote changed carries the new quote)', async () => {
+    apiClientMock.get.mockResolvedValueOnce(envelope([draftRow({ status: 'SENT' })]));
+    await expect(assistedBookingDraftsApi.listForCase(CASE)).rejects.toBeInstanceOf(AssistedDraftContractError);
+    const changed = assistedDraftFailure(httpError(409, 'ASSISTED_DRAFT_QUOTE_CHANGED', { version: 2, quote: quote(FP2, 300000) }));
+    expect(changed).toMatchObject({ kind: 'quote_changed', version: 2, quote: { fingerprint: FP2 } });
+    expect(assistedDraftFailure(httpError(409, 'SUPPORT_ACTION_UNAVAILABLE')).kind).toBe('unavailable');
+    expect(assistedDraftFailure(httpError(409, 'SUPPORT_COMMAND_REUSED')).kind).toBe('command_reused');
+    expect(assistedDraftFailure(httpError(403)).kind).toBe('forbidden');
+    expect(assistedDraftFailure(httpError(429)).kind).toBe('rate_limited');
+  });
+});
+
+const caseRow = (over: Record<string, unknown> = {}) => ({
+  id: CASE, caseType: 'other', status: 'in_review', scope: 'GENERAL', category: 'booking_help', customerId: 'customer-1',
+  assignedManagerId: 'sm-a', workflowVersion: 3, reason: 'Nhờ đặt lịch', createdAt: '2026-12-24T01:00:00.000Z', updatedAt: '2026-12-24T01:00:00.000Z', ...over,
+}) as unknown as SupportCaseDetail;
+
+function smGets(drafts: unknown[], ctx: unknown = context()) {
+  apiClientMock.get.mockImplementation(async (url: string) => {
+    if (url === '/assisted-booking-drafts/context') return envelope(ctx);
+    if (url === '/assisted-booking-drafts') return envelope(drafts);
+    if (url === '/services') return envelope([{ id: SERVICE, name: 'Vệ sinh máy lạnh', code: 'AC', categoryId: 'c', estimatedMinutes: 60, isActive: true }],
+      { page: 1, limit: 100, total: 1, totalPages: 1 });
+    if (url.endsWith('/catalog-v2-pricing')) throw httpError(404);
+    throw new Error(`unexpected GET ${url}`);
+  });
+}
+
+describe('AssistedBookingDraftPanel (D2, block A)', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    document.body.replaceChildren();
+  });
+  const mountPanel = async () => {
+    const wrapper = mount(AssistedBookingDraftPanel, { props: { supportCase: caseRow(), currentUserId: 'sm-a' }, attachTo: document.body });
+    await flushPromises();
+    return wrapper;
+  };
+  const fill = async (wrapper: Awaited<ReturnType<typeof mountPanel>>) => {
+    await wrapper.get('[data-testid="assisted-draft-service"]').setValue(SERVICE);
+    wrapper.findComponent(BookingSessionPicker).vm.$emit('update:modelValue', { date: '2099-12-26', slot: 'morning' });
+    await flushPromises();
+  };
+
+  it('Gửi stays locked until Xem giá; any change after it drops the preview; the send carries the seen fingerprint', async () => {
+    smGets([]);
+    const wrapper = await mountPanel();
+    expect(wrapper.get('#case-draft').exists()).toBe(true);
+    // The full address shows in this block only; the paused one cannot be picked.
+    expect(wrapper.text()).toContain('12 Lê Lợi, Phường Bến Nghé, Quận 1');
+    expect((wrapper.find(`input[value="${PAUSED}"]`).element as HTMLInputElement).disabled).toBe(true);
+    await fill(wrapper);
+    expect(wrapper.get('[data-testid="assisted-draft-send"]').attributes('disabled')).toBeDefined();
+
+    apiClientMock.post.mockResolvedValueOnce(envelope({ quote: quote(), availability: okAvailability }));
+    await wrapper.get('[data-testid="assisted-draft-preview"]').trigger('click');
+    await flushPromises();
+    expect(apiClientMock.post).toHaveBeenLastCalledWith('/assisted-booking-drafts/preview', {
+      caseId: CASE, request: { kind: 'booking', data: { serviceId: SERVICE, addressId: ADDRESS, mode: 'scheduled', date: '2099-12-26', slot: 'morning' } },
+    });
+    expect(wrapper.get('[data-testid="assisted-draft-quote"]').text()).toContain('Vệ sinh máy lạnh · 1 ×');
+    expect(wrapper.get('[data-testid="assisted-draft-quote"]').text()).toContain('không phải lịch rảnh của thợ');
+    expect(wrapper.get('[data-testid="assisted-draft-send"]').attributes('disabled')).toBeUndefined();
+
+    await wrapper.get('[data-testid="assisted-draft-note"]').setValue('Thợ gọi trước');
+    expect(wrapper.find('[data-testid="assisted-draft-quote"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="assisted-draft-send"]').attributes('disabled')).toBeDefined();
+
+    apiClientMock.post.mockResolvedValueOnce(envelope({ quote: quote(), availability: okAvailability }));
+    await wrapper.get('[data-testid="assisted-draft-preview"]').trigger('click');
+    await flushPromises();
+    apiClientMock.post.mockResolvedValueOnce(receipt('ASSISTED_DRAFT_PROPOSED'));
+    smGets([draftRow({ capabilities: { canRevise: true, canWithdraw: true, canAccept: false, canDecline: false } })]);
+    await wrapper.get('[data-testid="assisted-draft-form"]').trigger('submit');
+    await flushPromises();
+    const [url, body] = apiClientMock.post.mock.calls.at(-1)!;
+    expect(url).toBe('/assisted-booking-drafts');
+    expect(body).toMatchObject({ caseId: CASE, expectedQuoteFingerprint: FP1, contextNote: 'Thợ gọi trước' });
+    expect(body.commandId).toMatch(UUID);
+    expect(Object.keys(body).sort()).toEqual(['caseId', 'commandId', 'contextNote', 'expectedQuoteFingerprint', 'request']);
+    expect(wrapper.get('[data-testid="assisted-draft-notice"]').text()).toContain('Chưa có lịch nào được tạo');
+    // The pending draft replaces the form, with Sửa and Rút from its capabilities.
+    expect(wrapper.find('[data-testid="assisted-draft-form"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="assisted-draft-pending"]').text()).toContain('Sáng 26/12');
+    expect(wrapper.find('[data-testid="assisted-draft-revise"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="assisted-draft-withdraw"]').exists()).toBe(true);
+    wrapper.unmount();
+  });
+
+  it('a failed check keeps Gửi locked with the reason; a changed price at send asks for Xem giá again', async () => {
+    smGets([]);
+    const wrapper = await mountPanel();
+    await fill(wrapper);
+    apiClientMock.post.mockResolvedValueOnce(envelope({ quote: quote(), availability: { ...okAvailability, pendingVisitQuotaOk: false } }));
+    await wrapper.get('[data-testid="assisted-draft-preview"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.get('[data-testid="assisted-draft-quote"]').text()).toContain('Khách đã có đủ 2 lịch đang chờ thợ.');
+    expect(wrapper.get('[data-testid="assisted-draft-send"]').attributes('disabled')).toBeDefined();
+
+    apiClientMock.post.mockResolvedValueOnce(envelope({ quote: quote(), availability: okAvailability }));
+    await wrapper.get('[data-testid="assisted-draft-preview"]').trigger('click');
+    await flushPromises();
+    apiClientMock.post.mockRejectedValueOnce(httpError(409, 'ASSISTED_DRAFT_QUOTE_CHANGED', { version: null, quote: quote(FP2) }));
+    await wrapper.get('[data-testid="assisted-draft-form"]').trigger('submit');
+    await flushPromises();
+    expect(wrapper.get('[data-testid="assisted-draft-error"]').text()).toContain('Bấm Xem giá lại');
+    expect(wrapper.find('[data-testid="assisted-draft-quote"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="assisted-draft-send"]').attributes('disabled')).toBeDefined();
+    wrapper.unmount();
+  });
+
+  it('a suspended customer locks sending; history shows the decline note and the invalidation reason; 403 hides the block', async () => {
+    smGets([
+      draftRow({ status: 'DECLINED', declineNote: 'Tôi muốn buổi chiều', decidedAt: '2026-12-24T03:00:00.000Z' }),
+      draftRow({ id: 'd-2', status: 'INVALIDATED', invalidatedReason: 'CASE_REASSIGNED' }),
+    ], context({ customerSuspended: true }));
+    let wrapper = await mountPanel();
+    expect(wrapper.get('[data-testid="assisted-draft-blocked"]').text()).toContain('tạm bị khoá đặt lịch');
+    const rows = wrapper.findAll('[data-testid="assisted-draft-history-row"]');
+    expect(rows[0].text()).toContain('Khách từ chối');
+    expect(rows[0].text()).toContain('Tôi muốn buổi chiều');
+    expect(rows[1].text()).toContain('Đổi người phụ trách');
+    wrapper.unmount();
+
+    apiClientMock.get.mockRejectedValue(httpError(403));
+    wrapper = await mountPanel();
+    expect(wrapper.find('[data-testid="assisted-draft-panel"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
+});
+
+let router: Router;
+async function mountCard() {
+  router = createRouter({ history: createMemoryHistory(), routes: [
+    { path: '/app/messages', component: defineComponent({ render: () => h('div') }) },
+    { path: '/app/bookings/:id', component: defineComponent({ render: () => h('div') }) },
+  ] });
+  await router.push('/app/messages?tab=support');
+  await router.isReady();
+  const wrapper = mount(AssistedDraftCard, { props: { caseId: CASE }, global: { plugins: [router] }, attachTo: document.body });
+  await flushPromises();
+  return wrapper;
+}
+function customerGets(detail: Record<string, unknown> | null) {
+  apiClientMock.get.mockImplementation(async (url: string) => {
+    if (url === '/assisted-booking-drafts/mine') return envelope(detail ? [detail] : [], { page: 1, limit: 1, total: detail ? 1 : 0, totalPages: 1 });
+    if (url === `/assisted-booking-drafts/mine/${DRAFT}`) return envelope(detail);
+    throw new Error(`unexpected GET ${url}`);
+  });
+}
+const mine = (over: Record<string, unknown> = {}) => draftRow({
+  capabilities: { canRevise: false, canWithdraw: false, canAccept: true, canDecline: true },
+  address: { id: ADDRESS, label: 'Nhà', text: '12 Lê Lợi, Phường Bến Nghé, Quận 1', areaPaused: false },
+  proposedByName: 'Nguyễn A', currentQuote: quote(), availability: okAvailability, quoteChanged: false, ...over,
+});
+
+describe('AssistedDraftCard (D2, card B)', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    setActivePinia(createPinia());
+    document.body.replaceChildren();
+  });
+
+  it('shows the proposal with the agreed wording and opens the new booking once confirmed', async () => {
+    customerGets(mine());
+    const wrapper = await mountCard();
+    expect(apiClientMock.get).toHaveBeenCalledWith('/assisted-booking-drafts/mine', { params: { caseId: CASE, page: 1, limit: 1 } });
+    const card = wrapper.get('[data-testid="assisted-card"]');
+    expect(card.text()).toContain('Đề xuất đặt dịch vụ từ FixHome');
+    expect(card.text()).toContain('Chờ bạn xác nhận');
+    expect(card.text()).toContain('Soạn bởi: Nguyễn A');
+    expect(card.text()).not.toContain('Phường Bến Nghé, Quận 1');
+    expect(wrapper.get('[data-testid="assisted-card-decline"]').text()).toBe('Từ chối kèm ghi chú');
+    apiClientMock.post.mockResolvedValueOnce(receipt('ASSISTED_DRAFT_ACCEPTED', { status: 'ACCEPTED', version: 2, bookingId: BOOKING }));
+    await wrapper.get('[data-testid="assisted-card-accept"]').trigger('click');
+    await flushPromises();
+    const [url, body] = apiClientMock.post.mock.calls[0];
+    expect(url).toBe(`/assisted-booking-drafts/mine/${DRAFT}/accept`);
+    expect(body).toMatchObject({ expectedVersion: 1, quoteFingerprint: FP1 });
+    expect(body.operationKey).toMatch(UUID);
+    expect(router.currentRoute.value.fullPath).toBe(`/app/bookings/${BOOKING}`);
+    wrapper.unmount();
+  });
+
+  it('a changed price shows the new one and must be confirmed again on its fingerprint', async () => {
+    customerGets(mine());
+    const wrapper = await mountCard();
+    apiClientMock.post.mockRejectedValueOnce(httpError(409, 'ASSISTED_DRAFT_QUOTE_CHANGED', { version: 1, quote: quote(FP2, 300000) }));
+    await wrapper.get('[data-testid="assisted-card-accept"]').trigger('click');
+    await flushPromises();
+    expect(router.currentRoute.value.path).toBe('/app/messages');
+    expect(wrapper.get('[data-testid="assisted-card-price-changed"]').exists()).toBe(true);
+    expect(wrapper.get('[data-testid="assisted-card-lines"]').text()).toContain('300.000');
+    expect(wrapper.get('[data-testid="assisted-card-error-text"]').text()).toContain('Xác nhận đặt lịch lần nữa');
+    apiClientMock.post.mockResolvedValueOnce(receipt('ASSISTED_DRAFT_ACCEPTED', { status: 'ACCEPTED', version: 2, bookingId: BOOKING }));
+    await wrapper.get('[data-testid="assisted-card-accept"]').trigger('click');
+    await flushPromises();
+    expect(apiClientMock.post.mock.calls[1][1]).toMatchObject({ quoteFingerprint: FP2, expectedVersion: 1 });
+    expect(apiClientMock.post.mock.calls[1][1].operationKey).not.toBe(apiClientMock.post.mock.calls[0][1].operationKey);
+    wrapper.unmount();
+  });
+
+  it('declines with an optional note; an expired draft turns read only; a paused area locks Xác nhận with the reason', async () => {
+    customerGets(mine());
+    let wrapper = await mountCard();
+    await wrapper.get('[data-testid="assisted-card-decline"]').trigger('click');
+    await flushPromises();
+    // The dialog is teleported to the body.
+    const note = document.querySelector<HTMLTextAreaElement>('[data-testid="assisted-card-decline-note"]')!;
+    note.value = 'Tôi muốn buổi chiều';
+    note.dispatchEvent(new Event('input'));
+    await flushPromises();
+    apiClientMock.post.mockResolvedValueOnce(receipt('ASSISTED_DRAFT_DECLINED', { status: 'DECLINED', version: 2 }));
+    customerGets(mine({ status: 'DECLINED', version: 2, declineNote: 'Tôi muốn buổi chiều', capabilities: { canRevise: false, canWithdraw: false, canAccept: false, canDecline: false } }));
+    const confirm = Array.from(document.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Gửi từ chối')!;
+    confirm.click();
+    await flushPromises();
+    expect(apiClientMock.post.mock.calls[0][0]).toBe(`/assisted-booking-drafts/mine/${DRAFT}/decline`);
+    expect(apiClientMock.post.mock.calls[0][1]).toMatchObject({ expectedVersion: 1, note: 'Tôi muốn buổi chiều' });
+    expect(wrapper.get('[data-testid="assisted-card-ended"]').text()).toContain('Tôi muốn buổi chiều');
+    expect(wrapper.find('[data-testid="assisted-card-accept"]').exists()).toBe(false);
+    wrapper.unmount();
+
+    customerGets(mine());
+    wrapper = await mountCard();
+    apiClientMock.post.mockRejectedValueOnce(httpError(409, 'SUPPORT_ACTION_UNAVAILABLE'));
+    customerGets(mine({ status: 'EXPIRED', capabilities: { canRevise: false, canWithdraw: false, canAccept: false, canDecline: false } }));
+    await wrapper.get('[data-testid="assisted-card-accept"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.get('[data-testid="assisted-card-ended"]').text()).toContain('hết hạn');
+    expect(wrapper.find('[data-testid="assisted-card-accept"]').exists()).toBe(false);
+    wrapper.unmount();
+
+    customerGets(mine({ availability: { ...okAvailability, areaPaused: true } }));
+    wrapper = await mountCard();
+    expect(wrapper.get('[data-testid="assisted-card-blocked"]').text()).toContain('tạm dừng nhận đơn mới');
+    expect(wrapper.get('[data-testid="assisted-card-accept"]').attributes('disabled')).toBeDefined();
+    wrapper.unmount();
+  });
+
+  it('shows nothing when the case has no draft', async () => {
+    customerGets(null);
+    const wrapper = await mountCard();
+    expect(wrapper.find('[data-testid="assisted-card"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="assisted-card-error"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
+});
+
+describe('D2 notifications', () => {
+  beforeEach(() => vi.resetAllMocks());
+  const item = (type: string) => ({ id: 'n-1', type, referenceType: 'SUPPORT_CASE', referenceId: CASE, isRead: false, title: '', message: '', createdAt: '' }) as unknown as NotificationItem;
+
+  it('customer drafts open the case in the support tab; the manager lands on #case-draft for an answer', async () => {
+    await expect(resolveCustomerNotificationPath(item('ASSISTED_BOOKING_DRAFT_PROPOSED'))).resolves.toBe(`/app/messages?tab=support&caseId=${CASE}`);
+    expect(apiClientMock.get).not.toHaveBeenCalled();
+    expect(staffSupportNotificationPath(item('ASSISTED_BOOKING_DRAFT_ACCEPTED'))).toBe(`/console/support/${CASE}#case-draft`);
+    expect(staffSupportNotificationPath(item('ASSISTED_BOOKING_DRAFT_DECLINED'))).toBe(`/console/support/${CASE}#case-draft`);
+    expect(staffSupportNotificationPath(item('SUPPORT_CASE_CREATED'))).toBe(`/console/support/${CASE}`);
+  });
+});
+
+describe('SupportDetailPage with block A (D2)', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    localStorage.clear();
+    setActivePinia(createPinia());
+    document.body.replaceChildren();
+    vi.spyOn(supportChatApi, 'channels').mockRejectedValue({ response: { status: 404, data: {} } });
+  });
+
+  const mountPage = async (over: Record<string, unknown>, permissions: string[]) => {
+    useAuthStore().setAuth('test-token', { id: 'sm-a', fullName: 'Quản lý', email: 'sm@example.test', status: 'ACTIVE', role: UserRole.SERVICE_MANAGER, permissions });
+    vi.spyOn(supportCasesApi, 'getWorkbench').mockImplementation(async (row) => ({
+      caseId: row.id, workflowVersion: 3, assignedManagerId: 'sm-a', ownerName: null, customerName: null, technicianName: null,
+      serviceName: null, scheduledAt: null, etaUpdatedAt: null, etaSeconds: null, evidenceCount: 0, stopState: 'NONE', verifiedStop: false,
+      nextAction: 'REVIEW', reason: 'Theo máy chủ.', canEscalate: false,
+      rebook: { state: 'NOT_APPLICABLE', targetServiceOrderId: null, bookingId: null, visitGroupId: null, status: null },
+    } as unknown as SupportWorkbench));
+    const row = { ...caseRow(), bookingId: null, serviceOrderId: null, technicianId: null, description: null, resolutionCode: null,
+      resolutionReason: null, evidenceRefs: null, resolvedAt: null, isUrgent: false, respondBy: null, holdCompletion: false, ...over };
+    smGets([]);
+    const lists = apiClientMock.get.getMockImplementation()!;
+    apiClientMock.get.mockImplementation(async (url: string, config?: unknown) => (url === `/support/cases/${CASE}` ? envelope(row) : lists(url, config)));
+    const r = createRouter({ history: createMemoryHistory(), routes: [
+      { path: '/console/support/:id', component: SupportDetailPage },
+      { path: '/console/support', component: { template: '<div />' } },
+    ] });
+    await r.push(`/console/support/${CASE}#case-draft`);
+    const wrapper = mount({ template: '<router-view />' }, { global: { plugins: [r] }, attachTo: document.body });
+    await r.isReady();
+    await flushPromises();
+    return wrapper;
+  };
+
+  it('shows #case-draft only to the owner with booking:draft_assist on an open booking_help case', async () => {
+    const perms = ['support:read_all', 'support:resolve', 'booking:draft_assist'];
+    let wrapper = await mountPage({}, perms);
+    expect(wrapper.find('#case-draft').exists()).toBe(true);
+    // The D3 block stays its own thing and is not shown for this case type.
+    expect(wrapper.find('#case-refund').exists()).toBe(false);
+    wrapper.unmount();
+
+    for (const [over, permissions] of [
+      [{}, ['support:read_all', 'support:resolve']],
+      [{ assignedManagerId: 'sm-b' }, perms],
+      [{ category: 'app_issue' }, perms],
+      [{ scope: 'HISTORICAL_APPEAL', category: null }, perms],
+      [{ status: 'resolved' }, perms],
+    ] as const) {
+      wrapper = await mountPage(over, [...permissions]);
+      expect(wrapper.find('#case-draft').exists()).toBe(false);
+      wrapper.unmount();
+    }
+  });
+});

@@ -10,6 +10,7 @@ import FhButton from '../FhButton.vue';
 import FhSkeleton from '../FhSkeleton.vue';
 import FhStatusPill from '../FhStatusPill.vue';
 import SupportChatThread from './SupportChatThread.vue';
+import AssistedDraftCard from './AssistedDraftCard.vue';
 import { supportCasesApi, type MySupportCase, type SupportGeneralCategory } from '../../api/support-cases.api';
 import { useSupportChatThread } from '../../composables/useSupportChat';
 import { useAuthStore } from '../../stores/auth';
@@ -159,6 +160,8 @@ const failureText = computed(() => {
       </header>
 
       <div class="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-3">
+        <!-- D2: a booking FixHome prepared on this case for the customer to confirm or decline. -->
+        <AssistedDraftCard v-if="role === 'customer'" :case-id="item.id" />
         <p v-if="thread.notFound.value" class="text-sm text-ink-600" data-testid="my-support-chat-unavailable">
           Yêu cầu này chưa có trao đổi với FixHome.
         </p>

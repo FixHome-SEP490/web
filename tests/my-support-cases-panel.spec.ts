@@ -13,6 +13,12 @@ vi.mock('../src/api/support-cases.api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/api/support-cases.api')>();
   return { ...actual, supportCasesApi: cases };
 });
+// D2: the customer's case detail also reads its booking drafts; these cases have none.
+const drafts = vi.hoisted(() => ({ listMine: vi.fn(async () => []), getMine: vi.fn() }));
+vi.mock('../src/api/assisted-booking-drafts.api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/api/assisted-booking-drafts.api')>();
+  return { ...actual, assistedBookingDraftsApi: drafts };
+});
 vi.mock('../src/api/support-chat.api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/api/support-chat.api')>();
   return { ...actual, supportChatApi: chat };

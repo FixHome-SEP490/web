@@ -14,7 +14,7 @@ import NotificationSemanticIcon from './NotificationSemanticIcon.vue';
 import { useAuthStore } from '../../stores/auth';
 import { useNotificationsStore } from '../../stores/notifications.store';
 import { useNotificationClickGuard } from '../../composables/useNotificationClickGuard';
-import { resolveCustomerNotificationPath, resolveTechnicianSupportPath, getNotificationCategory, type NotificationItem } from '../../api/notifications.api';
+import { resolveCustomerNotificationPath, resolveTechnicianSupportPath, staffSupportNotificationPath, getNotificationCategory, type NotificationItem } from '../../api/notifications.api';
 import { vnRelativeTime } from '../../utils/vn-time';
 
 const router = useRouter();
@@ -107,7 +107,7 @@ const handleItemClick = async (item: NotificationItem) => {
   // Customers and technicians have no console access; do not fetch private staff context.
   if (refType === 'SUPPORT_CASE') {
     if (role === 'SERVICE_MANAGER' || role === 'ADMIN') {
-      router.push(item.referenceId ? `/console/support/${encodeURIComponent(item.referenceId)}` : '/console/support');
+      router.push(staffSupportNotificationPath(item));
     } else if (role === 'TECHNICIAN') {
       // A case the technician can no longer read keeps the job list, never a blank page.
       const path = await resolveTechnicianSupportPath(item);
@@ -176,7 +176,7 @@ const handleItemClick = async (item: NotificationItem) => {
       return;
     }
     if (refType === 'SUPPORT_CASE') {
-      router.push(item.referenceId ? `/console/support/${encodeURIComponent(item.referenceId)}` : '/console/support');
+      router.push(staffSupportNotificationPath(item));
       return;
     }
     if (itemType === 'OFFICE_VISIT_BOOKED') {

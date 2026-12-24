@@ -104,6 +104,10 @@ export interface SupportCaseSummary {
   amount?: number | null;
   voucherGrossRefundVnd?: number | null;
   contactSource?: SupportCaseContactSource | null;
+  /** N01/L03 on staff reads: GENERAL, HISTORICAL_APPEAL or ORDER; missing on an older server. */
+  scope?: SupportCaseScope;
+  /** N01: topic of a general case; null otherwise. */
+  category?: SupportGeneralCategory | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -780,6 +784,7 @@ function normalizeSummary(payload: unknown): SupportCaseSummary {
     voucherGrossRefundVnd: optionalNumber(payload, 'voucherGrossRefundVnd', 'Invalid voucher refund source.'),
     contactSource: optionalEnum(payload, 'contactSource', SUPPORT_CASE_CONTACT_SOURCES, 'Backend returned an unsupported support case contact source.'),
     serviceOrderCode: typeof payload.serviceOrderCode === 'string' && payload.serviceOrderCode.trim() ? payload.serviceOrderCode.trim() : null,
+    ...readScope(payload),
     createdAt: requiredString(payload.createdAt, 'Backend returned an invalid support case response.'),
     updatedAt: requiredString(payload.updatedAt, 'Backend returned an invalid support case response.'),
   };
