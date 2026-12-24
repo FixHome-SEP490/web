@@ -6,6 +6,7 @@ import { useChatStore } from '../../stores/chat.store';
 import { useAuthStore } from '../../stores/auth';
 import ChatThread from '../../components/chat/ChatThread.vue';
 import MySupportCasesPanel from '../../components/support/MySupportCasesPanel.vue';
+import { supportCasesApi } from '../../api/support-cases.api';
 import { FhButton, FhSkeleton } from '../../components';
 import {
   MessageSquare,
@@ -142,6 +143,24 @@ const pageTabs: { key: PageTab; label: string }[] = [
 ];
 const pageTabRefs = ref<Partial<Record<PageTab, HTMLElement | null>>>({});
 
+// N01: my support cases with a message from FixHome I have not read (GET mine/threads, meta.unreadThreads). Shown only
+// when the server gave a number; a failed read shows nothing rather than a guess. Read again when the open case changes.
+const supportUnread = ref<number | null>(null);
+let supportUnreadRun = 0;
+async function loadSupportUnread() {
+  const run = ++supportUnreadRun;
+  try {
+    const count = await supportCasesApi.mineUnreadThreads();
+    if (run === supportUnreadRun) supportUnread.value = count;
+  } catch {
+    if (run === supportUnreadRun) supportUnread.value = null;
+  }
+}
+watch(() => [pageTab.value, route.query.caseId], () => void loadSupportUnread(), { immediate: true });
+function pageTabName(key: PageTab): string | undefined {
+  return key === 'support' && supportUnread.value ? `Hỗ trợ FixHome, ${supportUnread.value} yêu cầu có tin chưa đọc` : undefined;
+}
+
 function selectPageTab(key: PageTab) {
   if (key === pageTab.value) return;
   // The support tab's own query (caseId, page, status) belongs to it; the order chat keeps none of it.
@@ -229,8 +248,14 @@ watch(
         :class="pageTab === tab.key ? 'bg-white font-semibold text-ink-900 shadow-xs' : 'text-ink-600 hover:text-ink-900'"
         :data-testid="`messages-tab-${tab.key}`"
         @click="selectPageTab(tab.key)"
+        :aria-label="pageTabName(tab.key)"
         @keydown="onPageTabKeydown"
-      >{{ tab.label }}</button>
+      >{{ tab.label }}<span
+        v-if="tab.key === 'support' && supportUnread"
+        class="ml-1.5 inline-flex min-w-5 items-center justify-center rounded-full bg-brand-600 px-1.5 font-num text-[11px] font-semibold text-white"
+        aria-hidden="true"
+        data-testid="messages-tab-support-unread"
+      >{{ supportUnread > 99 ? '99+' : supportUnread }}</span></button>
     </div>
     <!-- Main Messenger Interface Surface -->
     <div

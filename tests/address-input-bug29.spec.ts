@@ -98,7 +98,7 @@ const pinned: UserAddress = {
 const legacy: UserAddress = { ...pinned, id: 'legacy-id', label: 'Nhà cũ', lat: null, lng: null, isDefault: false };
 
 async function render() {
-  const wrapper = mount(CustomerProfilePage, { global: { stubs: { MapTilerMap: MapStub, FhConfirmDialog: true } } });
+  const wrapper = mount(CustomerProfilePage, { global: { stubs: { MapTilerMap: MapStub, FhConfirmDialog: true, SupportContactCard: true } } });
   await flushPromises();
   return wrapper;
 }

@@ -18,6 +18,7 @@ import {
   Loader2,
   ShieldAlert,
   BadgeCheck,
+  LifeBuoy,
   ChevronRight,
   Handshake,
 } from 'lucide-vue-next';
@@ -443,6 +444,14 @@ const tabItems: TabNavItem[] = [
                     <router-link to="/tech/cooperation" class="mx-1.5 flex items-center gap-3 rounded-xl px-3 py-2 hover:bg-ink-50">
                       <Handshake :size="16" class="text-ink-500" />
                       Hợp tác với FixHome
+                    </router-link>
+                  </div>
+
+                  <!-- N01: the "Liên hệ hỗ trợ" form on the Messages page (a query, not a route of its own). -->
+                  <div class="py-1.5 text-ink-700">
+                    <router-link to="/tech/messages?tab=support&new=1" class="mx-1.5 flex items-center gap-3 rounded-xl px-3 py-2 hover:bg-ink-50" data-testid="tech-menu-support">
+                      <LifeBuoy :size="16" class="text-ink-500" />
+                      Liên hệ hỗ trợ
                     </router-link>
                   </div>
 

@@ -5,6 +5,7 @@ import {
   Bell,
   History,
   LayoutGrid,
+  LifeBuoy,
   LogOut,
   ShieldCheck,
   User,
@@ -43,6 +44,7 @@ const icons: Record<AccountMenuIcon, Component> = {
   notifications: Bell,
   profile: User,
   area: LayoutGrid,
+  support: LifeBuoy,
 };
 
 const links = computed(() => accountMenuLinks(authStore.userRole, props.context));

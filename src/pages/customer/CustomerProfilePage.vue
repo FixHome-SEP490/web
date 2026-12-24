@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SupportContactCard from '../../components/support/SupportContactCard.vue';
 import { tidyAddressText } from '../../utils/address-text';
 import { addressFieldError, addressLocationError, normalizeAddressText } from '../../utils/address-input';
 import AvatarDialog from '../../components/account/AvatarDialog.vue';
@@ -718,6 +719,8 @@ const handleSetDefaultAddress = async (addr: UserAddress) => {
         </div>
       </section>
     </div>
+
+    <SupportContactCard role="customer" />
 
     <!-- Modals -->
 

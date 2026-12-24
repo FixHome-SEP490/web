@@ -1,17 +1,19 @@
 <script setup lang="ts">
 // N01 "Hỗ trợ FixHome" tab of the Messages page (customer and technician): my own support cases, one server status
 // filter at a time, server paging, and the chosen case beside the list (one column below lg). Its state lives in the
-// query (caseId, page, status) so Back/Forward returns to the same place. There is no "Liên hệ hỗ trợ" form yet:
-// the general-case endpoint is not on the server, and nothing here may send a request that would fail.
+// query (caseId, page, status, new) so Back/Forward returns to the same place. `new=1` opens the "Liên hệ hỗ trợ" form
+// (POST /support/cases/general) in place of the detail; there is no route of its own (PO default 0.2.5).
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue';
 import { useRoute, useRouter, type LocationQueryRaw } from 'vue-router';
-import { Inbox, LifeBuoy } from 'lucide-vue-next';
+import { Inbox, LifeBuoy, Plus } from 'lucide-vue-next';
+import FhButton from '../FhButton.vue';
 import FhEmptyState from '../FhEmptyState.vue';
 import FhPagination from '../FhPagination.vue';
 import FhSkeleton from '../FhSkeleton.vue';
 import FhStatusPill from '../FhStatusPill.vue';
 import MySupportCaseDetail from './MySupportCaseDetail.vue';
-import { supportCasesApi, type MySupportCase, type SupportCaseStatus } from '../../api/support-cases.api';
+import MySupportGeneralForm from './MySupportGeneralForm.vue';
+import { supportCasesApi, type MySupportCase, type ScopedCaseResult, type SupportCaseStatus, type SupportGeneralCategory } from '../../api/support-cases.api';
 import { isSameVnDay, vnDateString, vnTimeString } from '../../utils/vn-time';
 import {
   MY_SUPPORT_FILTERS,
@@ -20,10 +22,13 @@ import {
   mySupportContextLabel,
   mySupportLoadFailure,
   mySupportStatusLabel,
+  mySupportNoticeText,
   mySupportStatusTone,
+  pendingMySupportNotice,
   readMySupportQuery,
   shortRef,
   type MySupportLoadFailure,
+  type MySupportNotice,
 } from '../../utils/my-support-case';
 import type { ComplaintRole } from '../../utils/order-complaint';
 
@@ -67,8 +72,11 @@ async function load() {
 
 watch(() => [query.value.page, query.value.status] as const, () => void load(), { immediate: true });
 
-function go(change: Partial<{ caseId: string | null; page: number; status: SupportCaseStatus | null }>) {
+type Change = Partial<{ caseId: string | null; page: number; status: SupportCaseStatus | null; new: 1 | null; category: SupportGeneralCategory | null }>;
+function go(change: Change) {
   const next: LocationQueryRaw = { ...route.query, tab: 'support' };
+  // The form and a case never share the query.
+  if (change.caseId) { delete next.new; delete next.category; }
   for (const [key, value] of Object.entries(change)) {
     if (value === null || value === undefined || (key === 'page' && value === 1)) delete next[key];
     else next[key] = String(value);
@@ -84,6 +92,37 @@ function selectFilter(status: SupportCaseStatus | null) {
 function openCase(id: string) {
   lastOpened = id;
   go({ caseId: id });
+}
+
+/** Shown once above the case just sent (or the appeal opened from a cancelled job). */
+const notice = ref<MySupportNotice | null>(null);
+watch(() => query.value.caseId, (caseId) => {
+  const pending = pendingMySupportNotice.value;
+  if (pending && pending.caseId === caseId) {
+    notice.value = pending;
+    pendingMySupportNotice.value = null;
+  } else if (notice.value && notice.value.caseId !== caseId) {
+    notice.value = null;
+  }
+}, { immediate: true });
+
+function compose(category: SupportGeneralCategory | null = null) {
+  go({ caseId: null, new: 1, category });
+}
+
+function onCreated(result: ScopedCaseResult) {
+  pendingMySupportNotice.value = { caseId: result.case.id, kind: result.replayed ? 'replayed' : 'created' };
+  lastOpened = result.case.id;
+  // The list starts again from page 1 with every status, where the new case is (the query change reads it again).
+  void router.push({ query: { tab: 'support', caseId: result.case.id } });
+}
+
+function closeForm() {
+  go({ new: null, category: null });
+}
+
+function showAll() {
+  void router.push({ query: { tab: 'support' } });
 }
 
 async function backToList() {
@@ -126,7 +165,7 @@ function rowName(row: MySupportCase): string {
   <div class="flex h-full min-h-0 flex-col lg:flex-row" data-testid="my-support-panel">
     <aside
       class="h-full min-h-0 w-full shrink-0 flex-col border-ink-200/80 bg-ink-25/50 lg:w-[340px] lg:border-r xl:w-[380px]"
-      :class="query.caseId ? 'hidden lg:flex' : 'flex'"
+      :class="query.caseId || query.compose ? 'hidden lg:flex' : 'flex'"
       aria-label="Yêu cầu hỗ trợ của tôi"
     >
       <div class="shrink-0 space-y-3 border-b border-ink-200/80 bg-white p-3.5 sm:p-4">
@@ -134,6 +173,9 @@ function rowName(row: MySupportCase): string {
           <LifeBuoy :size="20" class="shrink-0 text-brand-600" aria-hidden="true" />
           Hỗ trợ FixHome
         </h1>
+        <FhButton block :variant="query.compose ? 'secondary' : 'primary'" :aria-pressed="query.compose" data-testid="my-support-compose" @click="compose()">
+          <Plus :size="16" aria-hidden="true" />Liên hệ hỗ trợ
+        </FhButton>
         <div class="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-0.5" role="group" aria-label="Lọc theo trạng thái" data-testid="my-support-filters">
           <button
             v-for="filter in MY_SUPPORT_FILTERS"
@@ -180,8 +222,12 @@ function rowName(row: MySupportCase): string {
           v-else-if="loaded && rows.length === 0"
           :icon="LifeBuoy"
           title="Bạn chưa có yêu cầu hỗ trợ nào."
-          description="Yêu cầu hỗ trợ bạn gửi từ đơn hàng sẽ hiện tại đây."
+          :description="role === 'customer'
+            ? 'Khi cần FixHome giúp về tài khoản, hồ sơ, ứng dụng, tiền nạp/rút hay đặt dịch vụ, gửi yêu cầu tại đây.'
+            : 'Khi cần FixHome giúp về tài khoản, hồ sơ, ứng dụng hay tiền nạp/rút, gửi yêu cầu tại đây.'"
+          :action-text="query.compose ? '' : 'Liên hệ hỗ trợ'"
           data-testid="my-support-empty"
+          @action="compose()"
         />
 
         <ul v-else class="space-y-1" :aria-busy="loading" data-testid="my-support-list">
@@ -214,8 +260,31 @@ function rowName(row: MySupportCase): string {
       </div>
     </aside>
 
-    <main class="h-full min-h-0 flex-1 flex-col bg-white" :class="query.caseId ? 'flex' : 'hidden lg:flex'">
-      <MySupportCaseDetail v-if="query.caseId" :key="query.caseId" :case-id="query.caseId" :role="role" @back="backToList" @loaded="onLoaded" />
+    <main class="h-full min-h-0 flex-1 flex-col bg-white" :class="query.caseId || query.compose ? 'flex' : 'hidden lg:flex'">
+      <p
+        v-if="notice && notice.caseId === query.caseId"
+        role="status"
+        class="mx-4 mt-3 shrink-0 rounded-[var(--radius-sm)] bg-success-50 px-3 py-2 text-sm text-success-800"
+        data-testid="my-support-notice"
+      >{{ mySupportNoticeText(notice) }}</p>
+      <MySupportCaseDetail
+        v-if="query.caseId"
+        :key="query.caseId"
+        :case-id="query.caseId"
+        :role="role"
+        @back="backToList"
+        @loaded="onLoaded"
+        @compose="compose"
+      />
+      <MySupportGeneralForm
+        v-else-if="query.compose"
+        :key="query.category ?? 'new'"
+        :role="role"
+        :initial-category="query.category"
+        @created="onCreated"
+        @cancel="closeForm"
+        @show-open="showAll"
+      />
       <div v-else class="flex h-full flex-col items-center justify-center p-8 text-center" data-testid="my-support-placeholder">
         <p class="max-w-sm text-sm text-ink-600">Chọn một yêu cầu để xem trao đổi với FixHome.</p>
       </div>

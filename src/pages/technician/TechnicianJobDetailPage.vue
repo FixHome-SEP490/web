@@ -80,6 +80,7 @@ import { useChatStore } from '../../stores/chat.store';
 import OrderComplaintPanel from '../../components/customer/OrderComplaintPanel.vue';
 import PartySupportChat from '../../components/support/PartySupportChat.vue';
 import AiSummaryDialog from '../../components/technician/AiSummaryDialog.vue';
+import TechnicianHistoricalAppeal from '../../components/technician/TechnicianHistoricalAppeal.vue';
 import CameraCapture from '../../components/technician/CameraCapture.vue';
 import TechnicianVisitDeviceNavigator from '../../components/technician/TechnicianVisitDeviceNavigator.vue';
 import RoutePreviewCard from '../../components/technician/RoutePreviewCard.vue';
@@ -2330,6 +2331,8 @@ const toggleMore = async () => {
         :error="inspectionCollectError"
         @declare="declareInspectionCash"
       />
+      <!-- L03: the only way in to an appeal of the cancellation (PO default 0.2.2). -->
+      <TechnicianHistoricalAppeal v-if="historicalJob.status === 'CANCELLED'" :key="historicalJob.id" :order-id="historicalJob.id" />
       <nav class="flex flex-wrap gap-2" aria-label="Tiếp tục công việc">
         <FhButton v-for="sibling in historicalSiblingLinks" :key="sibling.id" size="md" :data-testid="`historical-sibling-${sibling.sequence}`" @click="router.push({ path: `/tech/jobs/${sibling.id}` })">Tiếp tục máy {{ sibling.sequence }}</FhButton>
         <FhButton variant="secondary" size="md" data-testid="historical-jobs" @click="router.push({ path: '/tech/jobs' })">Danh sách công việc</FhButton>

@@ -47,6 +47,7 @@ import {
   supportWaitingLabel,
 } from '../../pages/console/support-cases.utils';
 import { formatDateTimeVN } from '../../utils/formatters';
+import { GENERAL_CATEGORY_LABELS } from '../../utils/my-support-case';
 
 const PAGE_SIZE = 20;
 const POLL_MS = 30_000;
@@ -654,6 +655,12 @@ function initial(row: SupportInboxRow): string {
 function rowCode(row: SupportInboxRow): string {
   return row.context.orderCode ?? `#${row.caseId.replace(/-/g, '').slice(0, 8).toUpperCase()}`;
 }
+/** N01/L03: a general case (no order) shows its topic; an appeal says so. Order cases keep the line as it was. */
+function rowSubject(row: SupportInboxRow): string {
+  if (row.subject?.scope === 'GENERAL') return row.subject.category ? `Hỗ trợ chung · ${GENERAL_CATEGORY_LABELS[row.subject.category]}` : 'Hỗ trợ chung';
+  if (row.subject?.scope === 'HISTORICAL_APPEAL') return 'Khiếu nại sau hủy';
+  return '';
+}
 
 // ---- details: a column only when the content area (not the window) has room; otherwise a sheet with focus kept in
 const root = ref<HTMLElement | null>(null);
@@ -849,6 +856,7 @@ function trapFocus(event: KeyboardEvent) {
                 <span v-if="row.lastMessage?.preview" class="block truncate text-sm text-ink-700">{{ row.lastMessage.preview }}</span>
                 <span class="block truncate text-xs text-ink-500">
                   <span class="font-num">{{ rowCode(row) }}</span>
+                  <template v-if="rowSubject(row)"> · <span data-testid="inbox-row-subject">{{ rowSubject(row) }}</span></template>
                   <template v-if="row.lastMessage"> · <time class="font-num" :datetime="row.lastMessage.createdAt">{{ formatDateTimeVN(row.lastMessage.createdAt) }}</time></template>
                 </span>
               </span>

@@ -37,7 +37,7 @@ const MapStub = defineComponent({
 
 async function render() {
   const wrapper = mount(CustomerProfilePage, {
-    global: { stubs: { MapTilerMap: MapStub, FhConfirmDialog: true }, },
+    global: { stubs: { MapTilerMap: MapStub, FhConfirmDialog: true, SupportContactCard: true }, },
   });
   await flushPromises();
   return wrapper;
