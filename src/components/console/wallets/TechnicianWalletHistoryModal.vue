@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import { RouterLink } from 'vue-router';
 import {
   X,
   Wallet,
@@ -31,6 +32,8 @@ interface Props {
   totalPages?: number | null;
   /** L08-2: the transaction type the list is filtered on; 'ALL' is no filter. */
   txType?: string;
+  /** L08-9: the viewer may open the order and its invoice (order:read_related and invoice:read_related). */
+  canOpenOrder?: boolean;
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -42,6 +45,7 @@ const props = withDefaults(defineProps<Props>(), {
   total: null,
   totalPages: null,
   txType: 'ALL',
+  canOpenOrder: false,
 });
 /** Only a wallet read for the technician on screen counts. */
 const walletRead = computed<WalletSummary | null>(() =>
@@ -85,6 +89,18 @@ const TX_FILTERS = [
 const filterLabel = computed(() =>
   props.txType === 'ALL' ? null : TX_FILTERS.find((f) => f.id === props.txType)?.label ?? null);
 
+/**
+ * L08-10: where a line comes from, read only from its stored reference type (the description is never parsed).
+ * Unknown types show nothing rather than a guess.
+ */
+const SOURCE_LABELS: Record<string, string> = {
+  SERVICE_ORDER: 'Đơn sửa chữa',
+  WARRANTY_CLAIM: 'Bảo hành',
+  VOUCHER_FUNDING: 'Voucher',
+  VOUCHER_REFUND: 'Voucher',
+  WITHDRAWAL_REQUEST: 'Yêu cầu rút tiền',
+};
+
 // Map transaction details to clear Vietnamese user-friendly format
 function txDetails(tx: WalletTransaction) {
   const meta = formatWalletTxType(tx.type, tx);
@@ -96,7 +112,8 @@ function txDetails(tx: WalletTransaction) {
   } else if (tx.type === 'PLATFORM_FEE') {
     title = 'Khấu trừ phí nền tảng (Đơn offline)';
   } else if (tx.type === 'ADJUSTMENT') {
-    title = isCredit ? 'Điều chỉnh thu Admin' : 'Điều chỉnh khấu trừ Admin';
+    // Who made an adjustment is not stored on the line, so it is never credited to anyone.
+    title = isCredit ? 'Điều chỉnh tăng số dư' : 'Điều chỉnh giảm số dư';
   } else if (tx.type === 'WITHDRAW') {
     title = 'Rút tiền về ngân hàng';
   } else if (tx.type === 'TOP_UP') {
@@ -105,24 +122,16 @@ function txDetails(tx: WalletTransaction) {
     title = 'Hoàn tiền rút không thành công';
   }
 
-  // Subtext description
-  let desc = tx.description || '';
-  if (tx.referenceId) {
-    const code = tx.referenceId.startsWith('#') ? tx.referenceId : `#${tx.referenceId}`;
-    desc = desc ? `${desc} (${code})` : `Mã liên quan: ${code}`;
-  }
-
-  // Status tag
-  let statusBadge = { label: 'Thành công', class: 'bg-emerald-50 text-emerald-700 border-emerald-200' };
-  if (!isCredit) {
-    statusBadge = { label: 'Đã trừ', class: 'bg-rose-50 text-rose-700 border-rose-200' };
-  }
+  const source = tx.referenceType ? SOURCE_LABELS[tx.referenceType] ?? null : null;
+  // Only a line stored against a repair order links to it, and only for a viewer who may read it.
+  const orderId = tx.referenceType === 'SERVICE_ORDER' && tx.referenceId ? tx.referenceId : null;
 
   return {
     title,
-    desc,
+    desc: tx.description || '',
+    source,
+    orderLink: orderId && props.canOpenOrder ? `/console/orders/${encodeURIComponent(orderId)}` : null,
     isCredit,
-    statusBadge,
   };
 }
 </script>
@@ -272,6 +281,16 @@ function txDetails(tx: WalletTransaction) {
                     </div>
                     <div class="flex flex-wrap items-center gap-x-1.5 text-[11px] text-ink-500">
                       <span class="font-num text-ink-600">{{ formatDateTimeVN(tx.createdAt) }}</span>
+                      <span v-if="txDetails(tx).source" class="text-ink-500" data-testid="tx-source">
+                        ·
+                        <RouterLink
+                          v-if="txDetails(tx).orderLink"
+                          :to="txDetails(tx).orderLink!"
+                          class="font-medium text-brand-700 underline-offset-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 rounded-sm"
+                          data-testid="tx-order-link"
+                        >Xem đơn sửa chữa</RouterLink>
+                        <template v-else>{{ txDetails(tx).source }}</template>
+                      </span>
                       <span v-if="txDetails(tx).desc" class="text-ink-400">· {{ txDetails(tx).desc }}</span>
                     </div>
                     <div class="mt-0.5 text-[11px] text-ink-400">
@@ -288,11 +307,12 @@ function txDetails(tx: WalletTransaction) {
                   >
                     {{ txDetails(tx).isCredit ? '+' : '-' }}{{ formatCurrencyVND(tx.amount) }}
                   </div>
+                  <!-- A ledger line is recorded, not a bank transfer: payout status lives on the withdrawal request. -->
                   <span
-                    class="inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-medium"
-                    :class="txDetails(tx).statusBadge.class"
+                    class="inline-flex items-center rounded-full border border-ink-200 bg-ink-50 px-2 py-0.5 text-[10px] font-medium text-ink-600"
+                    data-testid="tx-recorded"
                   >
-                    {{ txDetails(tx).statusBadge.label }}
+                    Đã ghi sổ
                   </span>
                 </div>
               </li>

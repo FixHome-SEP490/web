@@ -52,6 +52,10 @@ import { queryKeys } from '../../lib/query-keys';
 
 const authStore = useAuthStore();
 const isAdmin = computed(() => authStore.userRole === 'ADMIN');
+/** L08-9: a wallet line opens its order only for a viewer who may read both the order and its invoice. */
+const canOpenOrder = computed(() => typeof authStore.hasPermission === 'function'
+  && authStore.hasPermission('order:read_related')
+  && authStore.hasPermission('invoice:read_related'));
 
 // Withdrawals of technicians and of customers (PO 16/10/2026) are two lists
 // with their own totals, never mixed; only the payOS source balance is shared
@@ -1237,6 +1241,7 @@ onMounted(() => {
       :total="techTxTotal"
       :total-pages="techTxTotalPages"
       :tx-type="techTxType"
+      :can-open-order="canOpenOrder"
       @update:page="(page: number) => loadTechTransactions(page)"
       @update:tx-type="changeTechTxType"
       @close="closeTechHistory"

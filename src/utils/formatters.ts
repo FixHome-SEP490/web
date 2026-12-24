@@ -56,7 +56,7 @@ export function formatDateVN(dateInput: string | number | Date | null | undefine
 }
 
 /**
- * Pure Vietnamese friendly label for wallet transaction types. An admin
+ * Pure Vietnamese friendly label for wallet transaction types. An
  * adjustment can go either way, so its direction comes from the balances.
  */
 export function formatWalletTxType(
@@ -76,7 +76,8 @@ export function formatWalletTxType(
       return { label: 'Hoàn tiền rút không thành công', isCredit: true };
     case 'ADJUSTMENT':
       return {
-        label: 'Điều chỉnh bởi Admin',
+        // Who adjusted is not stored on the line (L08-10), so the label names no one.
+        label: 'Điều chỉnh số dư',
         isCredit: balances ? Number(balances.balanceAfter) >= Number(balances.balanceBefore) : false,
       };
     default:

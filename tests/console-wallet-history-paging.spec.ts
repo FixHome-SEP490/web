@@ -161,3 +161,39 @@ describe('L08-2 · SM wallet history type filter', () => {
     expect(chip(w, 'Tất cả').attributes('aria-pressed')).toBe('true');
   });
 });
+
+// L08-9: the page decides the link from fresh permissions: both order:read_related and invoice:read_related.
+describe('L08-9 · order link permission on the wallets page', () => {
+  const orderLine = { ...tx('o-1', 30_000), type: 'ONLINE_EARNING', referenceType: 'SERVICE_ORDER', referenceId: 'order-1' };
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    vi.clearAllMocks();
+    walletApi.listWallets.mockResolvedValue({ data: [walletRow], meta: { total: 1, totalPages: 1 } });
+    walletApi.listWithdrawals.mockResolvedValue({ data: [], meta: { total: 0, totalPages: 1 } });
+    walletApi.getPayoutOverview.mockResolvedValue({ provider: 'disabled', sourceBalance: null, paidOut: { count: 0, amount: 0 }, processing: { count: 0, amount: 0 }, pending: { count: 0, amount: 0 }, failed: { count: 0, amount: 0 } });
+    walletApi.getWalletDetail.mockRejectedValue(new Error('không cần cho phần này'));
+    walletApi.getWalletTransactions.mockResolvedValue({ data: [orderLine], meta: { page: 1, limit: 20, total: 1, totalPages: 1 } });
+  });
+
+  const asSm = async (permissions: string[]) => {
+    const { useAuthStore } = await import('../src/stores/auth');
+    useAuthStore().user = { id: 'sm-1', role: 'SERVICE_MANAGER', permissions } as never;
+  };
+
+  it('links with both permissions', async () => {
+    await asSm(['order:read_related', 'invoice:read_related']);
+    const w = mount(ConsoleWalletsPage, { global: { stubs } });
+    await flushPromises();
+    await openHistory(w);
+    expect(w.get('[data-testid="tx-order-link"]').attributes('href')).toBe('/console/orders/order-1');
+  });
+
+  it('does not link with only the order permission', async () => {
+    await asSm(['order:read_related']);
+    const w = mount(ConsoleWalletsPage, { global: { stubs } });
+    await flushPromises();
+    await openHistory(w);
+    expect(w.find('[data-testid="tx-order-link"]').exists()).toBe(false);
+    expect(w.get('[data-testid="tx-source"]').text()).toContain('Đơn sửa chữa');
+  });
+});
