@@ -34,7 +34,8 @@ const columns: ConsoleColumn[] = [
 ];
 const totalPages = computed(() => (total.value === null ? page.value : Math.max(1, Math.ceil(total.value / PAGE_SIZE))));
 const mine = (row: RefundProposal) => !!auth.user?.id && row.proposedBy === auth.user.id;
-const proposer = (row: RefundProposal) => (mine(row) ? 'Bạn' : row.proposedBy ? 'Quản lý khác' : 'Chưa rõ');
+// BE 4f747c7: the proposer's display name when the server sends it; otherwise the old wording.
+const proposer = (row: RefundProposal) => row.proposedByName ?? (mine(row) ? 'Bạn' : row.proposedBy ? 'Quản lý khác' : 'Chưa rõ');
 const amount = (row: RefundProposal) => (row.amountVnd === null ? '—' : formatCurrencyVND(row.amountVnd));
 const casePath = (row: RefundProposal) => `/console/support/${encodeURIComponent(row.caseId)}#case-refund`;
 

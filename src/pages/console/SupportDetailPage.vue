@@ -166,7 +166,6 @@ const refundLocksResolve = computed(() => refundEligible.value && refundState.va
 const REFUND_PENDING_HINT = 'Đang có đề xuất hoàn tiền chờ duyệt. Rút đề xuất hoặc chờ người duyệt trước khi kết luận.';
 const canProposeRefund = computed(() => canManage.value && writeReady.value && auth.userRole === 'SERVICE_MANAGER'
   && auth.hasPermission('refund:propose') && !!auth.user?.id && supportCase.value?.assignedManagerId === auth.user.id);
-const refundApprover = computed(() => auth.userRole === 'SERVICE_MANAGER' && auth.hasPermission('refund:approve'));
 watch(caseId, () => { refundState.value = { known: false, live: false, any: false }; });
 
 /**
@@ -1198,7 +1197,6 @@ watch([caseId, principal], ([id]) => {
         :support-case="supportCase"
         :current-user-id="auth.user?.id ?? null"
         :can-propose="canProposeRefund"
-        :approver="refundApprover"
         :owner-name="auth.hasPermission('user:read_all') ? workbench?.ownerName ?? null : null"
         :focus-on-load="route.hash === '#case-refund'"
         :disabled="resolutionNeedsReload || workbenchPending || actionBusy || responsibilitySubmitting || submitting || showConfirm || !!resolutionRetry"

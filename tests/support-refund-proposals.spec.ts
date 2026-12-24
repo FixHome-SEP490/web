@@ -42,6 +42,12 @@ const proposal = (over: Record<string, unknown> = {}) => ({
 const receipt = (body: { commandId: string }, kind: string, status = 'PENDING') => envelope(
   { receipt: { kind, commandId: body.commandId, proposalId: PID, caseId: CASE, status, amountVnd: 150000, grossRefundVnd: null,
     customerWalletTransactionId: null, caseWorkflowVersion: 5, at: '2026-12-23T03:20:00.000Z' } }, { replayed: false });
+const CONTEXT_URL = `${LIST_URL}/context`;
+/** BE 4f747c7: the propose form's invoice figures. */
+const refundContext = (over: Record<string, unknown> = {}) => ({
+  caseId: CASE, invoiceId: 'inv-1', invoicePaid: true, hasVoucher: false, invoiceGrandTotalVnd: 400000, refundedBeforeVnd: 100000,
+  pendingProposedVnd: 0, remainingRefundableVnd: 300000, grossRefund: null, ...over,
+});
 const caseRow = (over: Record<string, unknown> = {}) => ({
   id: CASE, caseType: 'warranty_dispute', status: 'in_review', serviceOrderId: 'order-1', customerId: 'customer-1',
   assignedManagerId: 'sm-a', workflowVersion: 4, invoice: { id: 'inv-1', laborTotal: 300000, partsTotal: 100000, grandTotal: 400000,
@@ -95,15 +101,24 @@ describe('refundProposalsApi (D3)', () => {
 describe('RefundProposalPanel (D3, block A)', () => {
   beforeEach(() => vi.resetAllMocks());
   const mountPanel = (props: Record<string, unknown> = {}) => mount(RefundProposalPanel, {
-    props: { supportCase: caseRow(), currentUserId: 'sm-a', canPropose: false, approver: false, ...props },
+    props: { supportCase: caseRow(), currentUserId: 'sm-a', canPropose: false, ...props },
     attachTo: document.body,
   });
 
   it('owner proposes with expectedVersion and a UUID; a 503 keeps the same commandId for "Gửi lại"; then reads again', async () => {
-    apiClientMock.get.mockResolvedValue(envelope([]));
+    apiClientMock.get.mockImplementation(async (url: string) => envelope(url === CONTEXT_URL ? refundContext() : []));
     const wrapper = mountPanel({ canPropose: true });
     await flushPromises();
+    // BE 4f747c7: the figures show before any proposal, from the context read.
+    expect(wrapper.get('[data-testid="refund-summary"]').text()).toMatch(/Hoá đơn 400\.000 ₫ · Đã hoàn 100\.000 ₫ ·\s+Còn hoàn được 300\.000 ₫/);
     await wrapper.get('[data-testid="refund-propose-open"]').trigger('click');
+    // No voucher: no gross field, and the amount is capped by what is still refundable.
+    expect(wrapper.find('[data-testid="refund-gross"]').exists()).toBe(false);
+    await wrapper.get('[data-testid="refund-amount"]').setValue('350000');
+    await wrapper.get('[data-testid="refund-reason"]').setValue('Bảo hành không khắc phục được');
+    await wrapper.get('[data-testid="refund-propose-form"]').trigger('submit');
+    expect(wrapper.get('[data-testid="refund-error"]').text()).toBe('Số tiền không vượt 300.000 ₫.');
+    expect(apiClientMock.post).not.toHaveBeenCalled();
     await wrapper.get('[data-testid="refund-amount"]').setValue('150000');
     await wrapper.get('[data-testid="refund-reason"]').setValue('Bảo hành không khắc phục được');
     apiClientMock.post.mockRejectedValueOnce(httpError(503));
@@ -118,12 +133,14 @@ describe('RefundProposalPanel (D3, block A)', () => {
     expect(first[1].commandId).toMatch(UUID);
 
     apiClientMock.post.mockImplementationOnce((_u: string, body: { commandId: string }) => Promise.resolve(receipt(body, 'REFUND_PROPOSED')));
-    apiClientMock.get.mockResolvedValue(envelope([proposal({ proposedBy: 'sm-a', capabilities: { canWithdraw: true, canApprove: false, canReject: false } })]));
+    apiClientMock.get.mockImplementation(async (url: string) => envelope(url === CONTEXT_URL ? refundContext({ pendingProposedVnd: 150000, remainingRefundableVnd: 150000 })
+      : [proposal({ proposedBy: 'sm-a', capabilities: { canWithdraw: true, canApprove: false, canReject: false } })]));
     await wrapper.get('[data-testid="refund-propose-form"]').trigger('submit');
     await flushPromises();
     expect(apiClientMock.post.mock.calls[1][1].commandId).toBe(first[1].commandId);
     expect(wrapper.emitted('refresh')?.at(-1)?.[0]).toContain('Đã gửi đề xuất hoàn tiền');
-    expect(apiClientMock.get).toHaveBeenLastCalledWith(LIST_URL);
+    // Read again after the answer: the list and (BE 4f747c7) the form's invoice figures.
+    expect(apiClientMock.get.mock.calls.slice(-2).map((call) => call[0]).sort()).toEqual([LIST_URL, CONTEXT_URL].sort());
     // The proposer only withdraws: no approve or reject on their own proposal, and the party is in Vietnamese.
     expect(wrapper.find('[data-testid="refund-withdraw"]').exists()).toBe(true);
     expect(wrapper.find('[data-testid="refund-approve"]').exists()).toBe(false);
@@ -134,16 +151,18 @@ describe('RefundProposalPanel (D3, block A)', () => {
     wrapper.unmount();
   });
 
-  it('an approver sees approve only from the queue capabilities; execution failure reads the FAILED row again', async () => {
+  it('an approver sees approve from the case list capabilities and the proposer by name; execution failure reads the FAILED row again', async () => {
+    // Behaviour changed (BE 4f747c7): the case list computes canApprove/canReject, so the queue is never read here.
     apiClientMock.get.mockImplementation(async (url: string) => {
-      if (url === LIST_URL) return envelope([proposal()]);
-      if (url === '/support/refund-proposals') {
-        return envelope([proposal({ capabilities: { canWithdraw: false, canApprove: true, canReject: true } })], { page: 1, limit: 50, total: 1 });
-      }
+      if (url === LIST_URL) return envelope([proposal({ proposedByName: 'Quản lý A', capabilities: { canWithdraw: false, canApprove: true, canReject: true } })]);
+      if (url === CONTEXT_URL) return envelope(refundContext());
       throw new Error(url);
     });
-    const wrapper = mountPanel({ currentUserId: 'sm-b', approver: true });
+    const wrapper = mountPanel({ currentUserId: 'sm-b' });
     await flushPromises();
+    expect(apiClientMock.get).not.toHaveBeenCalledWith('/support/refund-proposals', expect.anything());
+    expect(wrapper.get('[data-testid="refund-live"]').text()).toContain('Đề xuất: Quản lý A');
+    expect(wrapper.get('[data-testid="refund-live"]').text()).not.toContain('Quản lý khác');
     expect(wrapper.find('[data-testid="refund-withdraw"]').exists()).toBe(false);
     await wrapper.get('[data-testid="refund-approve"]').trigger('click');
     await flushPromises();
@@ -152,8 +171,8 @@ describe('RefundProposalPanel (D3, block A)', () => {
 
     apiClientMock.post.mockRejectedValueOnce(httpError(409, 'REFUND_EXECUTION_FAILED'));
     apiClientMock.get.mockImplementation(async (url: string) => {
-      if (url === LIST_URL) return envelope([proposal({ status: 'FAILED', failureCode: 'REFUND_EXCEEDS_PAID' })]);
-      return envelope([], { page: 1, limit: 50, total: 0 });
+      if (url === LIST_URL) return envelope([proposal({ status: 'FAILED', failureCode: 'REFUND_EXCEEDS_PAID', decidedBy: 'sm-b', decidedByName: 'Quản lý B', decidedAt: '2026-12-23T04:00:00.000Z' })]);
+      return envelope(refundContext());
     });
     const confirm = Array.from(document.body.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Duyệt và hoàn tiền'
       && b.closest('[role="dialog"], [role="alertdialog"]'));
@@ -163,18 +182,19 @@ describe('RefundProposalPanel (D3, block A)', () => {
     expect(wrapper.get('[data-testid="refund-error"]').text()).toContain('Không hoàn được: mã REFUND_EXCEEDS_PAID');
     expect(wrapper.get('[data-testid="refund-history-row"]').attributes('data-status')).toBe('FAILED');
     expect(wrapper.get('[data-testid="refund-history-row"]').text()).toContain('Thất bại');
+    expect(wrapper.get('[data-testid="refund-decided-by"]').text()).toBe('Người quyết định: Quản lý B');
     expect(wrapper.find('[data-testid="refund-approve"]').exists()).toBe(false);
     wrapper.unmount();
   });
 
   it('a 403 reads again and hides the buttons; a stale proposal says to withdraw and propose again', async () => {
-    let queueAllowed = true;
+    let approver = true;
     apiClientMock.get.mockImplementation(async (url: string) => {
-      if (url === LIST_URL) return envelope([proposal()]);
-      if (!queueAllowed) throw httpError(403);
-      return envelope([proposal({ capabilities: { canWithdraw: false, canApprove: true, canReject: true } })], { page: 1, limit: 50, total: 1 });
+      if (url === CONTEXT_URL) return envelope(refundContext());
+      // The case list recomputes the capabilities from a fresh permission read.
+      return envelope([proposal({ capabilities: { canWithdraw: false, canApprove: approver, canReject: approver } })]);
     });
-    const wrapper = mountPanel({ currentUserId: 'sm-b', approver: true });
+    const wrapper = mountPanel({ currentUserId: 'sm-b' });
     await flushPromises();
     await wrapper.get('[data-testid="refund-reject-open"]').trigger('click');
     await wrapper.get('[data-testid="refund-reject-note"]').setValue('Ngắn');
@@ -188,7 +208,7 @@ describe('RefundProposalPanel (D3, block A)', () => {
     await flushPromises();
     expect(wrapper.get('[data-testid="refund-error"]').text()).toBe('Hồ sơ hoặc hoá đơn đã đổi sau khi đề xuất. Hãy rút và đề xuất lại.');
 
-    queueAllowed = false;
+    approver = false;
     apiClientMock.post.mockRejectedValueOnce(httpError(403, 'RBAC_FORBIDDEN'));
     await wrapper.get('[data-testid="refund-approve"]').trigger('click');
     const confirm = Array.from(document.body.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Duyệt và hoàn tiền'
@@ -207,11 +227,61 @@ describe('RefundProposalPanel (D3, block A)', () => {
     await flushPromises();
     expect(forbidden.find('[data-testid="refund-proposal-panel"]').exists()).toBe(false);
     forbidden.unmount();
+    // The list and the context are read together for an eligible case; another case type reads nothing.
+    const before = apiClientMock.get.mock.calls.length;
     const other = mountPanel({ supportCase: caseRow({ caseType: 'quality' }) });
     await flushPromises();
     expect(other.find('[data-testid="refund-proposal-panel"]').exists()).toBe(false);
-    expect(apiClientMock.get).toHaveBeenCalledTimes(1);
+    expect(apiClientMock.get).toHaveBeenCalledTimes(before);
     other.unmount();
+  });
+
+  it('a voucher invoice requires the gross amount within its limit and allows 0 for the customer', async () => {
+    apiClientMock.get.mockImplementation(async (url: string) => envelope(url === CONTEXT_URL
+      ? refundContext({ hasVoucher: true, remainingRefundableVnd: null, grossRefund: { originalGrossVnd: 400000, refundedGrossVnd: 100000, maxGrossRefundVnd: 300000 } })
+      : []));
+    const wrapper = mountPanel({ canPropose: true });
+    await flushPromises();
+    expect(wrapper.get('[data-testid="refund-summary"]').text()).toContain('Còn hoàn được (trước voucher) 300.000 ₫');
+    await wrapper.get('[data-testid="refund-propose-open"]').trigger('click');
+    await wrapper.get('[data-testid="refund-amount"]').setValue('0');
+    await wrapper.get('[data-testid="refund-reason"]').setValue('Bảo hành không khắc phục được');
+    await wrapper.get('[data-testid="refund-propose-form"]').trigger('submit');
+    expect(wrapper.get('[data-testid="refund-error"]').text()).toBe('Hoá đơn có voucher: nhập tổng hoàn (trước voucher).');
+    await wrapper.get('[data-testid="refund-gross"]').setValue('350000');
+    await wrapper.get('[data-testid="refund-propose-form"]').trigger('submit');
+    expect(wrapper.get('[data-testid="refund-error"]').text()).toBe('Tổng hoàn (trước voucher) không vượt 300.000 ₫.');
+    expect(apiClientMock.post).not.toHaveBeenCalled();
+    apiClientMock.post.mockImplementationOnce((_u: string, body: { commandId: string }) => Promise.resolve(receipt(body, 'REFUND_PROPOSED')));
+    await wrapper.get('[data-testid="refund-gross"]').setValue('200000');
+    await wrapper.get('[data-testid="refund-propose-form"]').trigger('submit');
+    await flushPromises();
+    expect(apiClientMock.post.mock.calls[0][1]).toMatchObject({ amount: 0, grossRefundVnd: 200000 });
+    wrapper.unmount();
+  });
+
+  it('an unpaid invoice locks the form with the reason; a failed context read offers a retry', async () => {
+    apiClientMock.get.mockImplementation(async (url: string) => envelope(url === CONTEXT_URL ? refundContext({ invoicePaid: false }) : []));
+    let wrapper = mountPanel({ canPropose: true });
+    await flushPromises();
+    expect(wrapper.get('[data-testid="refund-form-block"]').text()).toContain('Hoá đơn chưa thanh toán');
+    expect(wrapper.get('[data-testid="refund-propose-open"]').attributes('disabled')).toBeDefined();
+    wrapper.unmount();
+
+    apiClientMock.get.mockImplementation(async (url: string) => {
+      if (url === CONTEXT_URL) throw httpError(500);
+      return envelope([]);
+    });
+    wrapper = mountPanel({ canPropose: true });
+    await flushPromises();
+    expect(wrapper.get('[data-testid="refund-form-block"]').text()).toContain('Chưa đọc được hoá đơn');
+    expect(wrapper.get('[data-testid="refund-propose-open"]').attributes('disabled')).toBeDefined();
+    apiClientMock.get.mockImplementation(async (url: string) => envelope(url === CONTEXT_URL ? refundContext() : []));
+    await wrapper.get('[data-testid="refund-context-retry"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[data-testid="refund-form-block"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="refund-propose-open"]').attributes('disabled')).toBeUndefined();
+    wrapper.unmount();
   });
 });
 
@@ -233,7 +303,7 @@ describe('Approver queue (D3, tab B)', () => {
   it('the tab shows only with refund:approve, its badge only from meta.total, and a row opens the case at #case-refund', async () => {
     signIn(['support:read_all', 'support:resolve', 'refund:approve']);
     apiClientMock.get.mockImplementation(async (url: string) => {
-      if (url === '/support/refund-proposals') return envelope([proposal()], { page: 1, limit: 20, total: 3, totalPages: 1 });
+      if (url === '/support/refund-proposals') return envelope([proposal({ proposedByName: 'Quản lý A' })], { page: 1, limit: 20, total: 3, totalPages: 1 });
       return envelope([], { page: 1, limit: 10, total: 0, totalPages: 0 });
     });
     const r = router();
@@ -245,6 +315,9 @@ describe('Approver queue (D3, tab B)', () => {
     const row = wrapper.get('[data-testid="refund-queue-row"]');
     expect(row.text()).toContain('Nền tảng');
     expect(row.text()).not.toContain('platform');
+    // BE 4f747c7: the proposer's name, in place of "Quản lý khác".
+    expect(row.text()).toContain('Quản lý A');
+    expect(row.text()).not.toContain('Quản lý khác');
     await row.trigger('click');
     await flushPromises();
     expect(r.currentRoute.value.fullPath).toBe(`/console/support/${CASE}#case-refund`);
@@ -316,6 +389,7 @@ describe('SupportDetailPage with refund proposals (D3, resolve)', () => {
           updatedAt: '2026-12-20T03:00:00.000Z' });
       }
       if (url === LIST_URL) return envelope(rows);
+      if (url === CONTEXT_URL) return envelope(refundContext());
       throw new Error(url);
     });
     const r = createRouter({ history: createMemoryHistory(), routes: [
