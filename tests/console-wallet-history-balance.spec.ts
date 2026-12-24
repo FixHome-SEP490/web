@@ -49,6 +49,7 @@ describe('F01 · technician wallet history balance', () => {
     await historyButtons(w)[0].trigger('click');
     await flushPromises();
     const fromList = header(w);
+    const summaryFromList = w.get('[data-testid="tx-wallet-summary"]').text();
     expect(w.get('[data-testid="tx-wallet-balance"]').text()).toMatch(/1\.250\.000/);
     expect(w.get('[data-testid="tx-wallet-available"]').text()).toMatch(/750\.000/);
     await w.get('button[aria-label="Đóng"]').trigger('click');
@@ -60,6 +61,8 @@ describe('F01 · technician wallet history balance', () => {
     expect(w.get('[data-testid="tx-wallet-balance"]').text()).toMatch(/1\.250\.000/);
     expect(w.get('[data-testid="tx-wallet-balance"]').text()).not.toMatch(/300\.000/);
     expect(header(w).replace(/· Số TK.*/, '')).toBe(fromList.replace(/· Số TK.*/, ''));
+    // Every wallet figure (reserve, withdrawable, minimum, …) matches between the two ways in, not only the balance.
+    expect(w.get('[data-testid="tx-wallet-summary"]').text()).toBe(summaryFromList);
     expect(walletApi.getWalletDetail).toHaveBeenCalledWith('t-1');
   });
 
