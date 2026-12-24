@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
+import { createMemoryHistory, createRouter } from 'vue-router';
 
 const apiClientMock = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
 vi.mock('../src/api/client', async (importOriginal) => ({
@@ -13,6 +14,7 @@ import WarrantyDecisionModal from '../src/components/console/WarrantyDecisionMod
 import ConsoleWarrantyPage from '../src/pages/console/ConsoleWarrantyPage.vue';
 import { isResponseOverdue, resolutionCodeLabels, RESOLUTION_CODES } from '../src/pages/console/support-cases.utils';
 import { useAuthStore } from '../src/stores/auth.store';
+import { managerClaimDisplayMeta, managerWaitLabel } from '../src/utils/warranty-claim';
 
 const claim = (overrides: Partial<StaffWarrantyClaim> = {}): StaffWarrantyClaim => ({
   id: 'claim-1',
@@ -57,6 +59,9 @@ const listResponse = (claims: StaffWarrantyClaim[]) => ({
   data: { data: claims, meta: { page: 1, limit: 10, total: claims.length, totalPages: 1 } },
 });
 const routerStub = { 'router-link': { template: '<a><slot /></a>' } };
+const countsResponse = (claims: StaffWarrantyClaim[], counts: unknown, total = claims.length) => ({
+  data: { data: claims, meta: { page: 1, limit: 10, total, totalPages: Math.max(1, Math.ceil(total / 10)), counts } },
+});
 
 describe('warrantyManagerApi', () => {
   beforeEach(() => vi.clearAllMocks());
@@ -68,6 +73,18 @@ describe('warrantyManagerApi', () => {
       params: { page: 1, limit: 10, technicianId: 'tech-1' },
     });
     expect(result.meta.total).toBe(1);
+  });
+
+  it('SM UAT L05: sends the view and reads the four counts; missing or broken counts are unknown, not 0', async () => {
+    apiClientMock.get.mockResolvedValueOnce(countsResponse([claim()], { all: 12, needs_action: 3, following: 5, closed: 4 }));
+    const known = await warrantyManagerApi.listQueue({ page: 1, limit: 10, view: 'needs_action' });
+    expect(apiClientMock.get).toHaveBeenLastCalledWith('/service-manager/warranty-claims', { params: { page: 1, limit: 10, view: 'needs_action' } });
+    expect(known.meta.counts).toEqual({ all: 12, needs_action: 3, following: 5, closed: 4 });
+
+    apiClientMock.get.mockResolvedValueOnce(listResponse([claim()]));
+    expect((await warrantyManagerApi.listQueue({ view: 'all' })).meta.counts).toBeNull();
+    apiClientMock.get.mockResolvedValueOnce(countsResponse([], { all: 2, needs_action: '1', following: 1 }));
+    expect((await warrantyManagerApi.listQueue({ view: 'all' })).meta.counts).toBeNull();
   });
 
   it('posts each decision to its own route', async () => {
@@ -306,7 +323,9 @@ describe('WarrantyDecisionModal', () => {
 
   it('judges a decline: a note is required and "not justified" is sent as valid false', async () => {
     const wrapper = mountModal('review', claim({ status: 'submitted', technician: null, declineReview: 'pending', declineReasonCode: 'busy' }));
-    expect(wrapper.text()).toContain('Xét việc không phản hồi');
+    // SM UAT L05: a technician who says they are busy refused; that is never "không phản hồi".
+    expect(wrapper.get('#warranty-decision-title').text()).toBe('Xét việc thợ từ chối (bận)');
+    expect(wrapper.text()).not.toContain('không phản hồi');
     await submit(wrapper).trigger('click');
     expect(apiClientMock.post).not.toHaveBeenCalled();
     expect(wrapper.text()).toContain('nhận xét');
@@ -404,6 +423,44 @@ describe('WarrantyDecisionModal', () => {
     expect(wrapper.text()).toContain('Ốm sốt cao');
     expect(wrapper.find('button[aria-label^="Bằng chứng của kỹ thuật viên 1/1"]').exists()).toBe(true);
     wrapper.unmount();
+  });
+
+  describe('SM UAT L05: the review title says what is judged, from the same reason source as the queue', () => {
+    const title = (c: StaffWarrantyClaim) => {
+      const wrapper = mountModal('review', c);
+      const text = wrapper.get('#warranty-decision-title').text();
+      const body = wrapper.text();
+      wrapper.unmount();
+      return { text, body };
+    };
+
+    it.each([
+      ['busy', 'Xét việc thợ từ chối (bận)'],
+      ['on_leave', 'Xét việc thợ từ chối (nghỉ phép)'],
+      ['out_of_area', 'Xét việc thợ từ chối (ngoài khu vực)'],
+      ['other', 'Xét việc thợ từ chối (lý do khác)'],
+    ])('a refusal for %s is a refusal with its reason', (code, expected) => {
+      const { text, body } = title(claim({ status: 'submitted', declineReview: 'pending', declineReasonCode: code, needsActionReason: 'declined' }));
+      expect(text).toBe(expected);
+      expect(body).not.toContain('không phản hồi');
+    });
+
+    it('a missed response is "không phản hồi"', () => {
+      const { text, body } = title(claim({ status: 'submitted', declineReview: 'pending', declineReasonCode: 'no_response', needsActionReason: 'no_response' }));
+      expect(text).toBe('Xét việc không phản hồi');
+      expect(body).toContain('Kỹ thuật viên không phản hồi yêu cầu đúng hạn.');
+    });
+
+    it('a no-show is "không đến", even without the flag time', () => {
+      const { text } = title(claim({ status: 'accepted', declineReview: 'pending', declineReasonCode: 'no_show', needsActionReason: 'no_show' }));
+      expect(text).toBe('Xét việc không đến kiểm tra');
+    });
+
+    it('falls back to the reason code when the server names another wait first or sends no rule', () => {
+      expect(title(claim({ status: 'disputed', declineReview: 'pending', declineReasonCode: 'on_leave', needsActionReason: 'disputed' })).text).toBe('Xét việc thợ từ chối (nghỉ phép)');
+      expect(title(claim({ status: 'submitted', declineReview: 'pending', declineReasonCode: 'no_response' })).text).toBe('Xét việc không phản hồi');
+      expect(title(claim({ status: 'accepted', declineReview: 'pending', declineReasonCode: 'busy', noShowFlaggedAt: null })).text).toBe('Xét việc thợ từ chối (bận)');
+    });
   });
 
   it('titles a no-show review differently from a decline review', () => {
@@ -579,12 +636,15 @@ describe('ConsoleWarrantyPage', () => {
     const wrapper = mount(ConsoleWarrantyPage, { global: { stubs: routerStub } });
     await flushPromises();
 
-    expect(wrapper.text()).toContain('Chờ xét không phản hồi');
-    expect(wrapper.text()).toContain('Chờ xét không đến');
+    // SM UAT L05: a technician who refused because busy is a refusal, never "no response".
+    expect(wrapper.text()).toContain('Chờ xét thợ từ chối (bận)');
+    expect(wrapper.get('tbody').text()).not.toContain('không phản hồi');
+    expect(wrapper.text()).toContain('Chờ xét thợ không đến');
     expect(wrapper.text()).toContain('Không khắc phục được, đã hoàn tiền');
     const buttons = wrapper.findAll('button').map((b) => b.text());
-    expect(buttons).toContain('Xét không phản hồi');
+    expect(buttons).toContain('Xét thợ từ chối');
     expect(buttons).toContain('Xét không đến');
+    expect(buttons).not.toContain('Xét không phản hồi');
   });
 
   it('filters the queue to the claims waiting for a decline review', async () => {
@@ -593,7 +653,7 @@ describe('ConsoleWarrantyPage', () => {
     const wrapper = mount(ConsoleWarrantyPage, { global: { stubs: routerStub } });
     await flushPromises();
 
-    await wrapper.findAll('input[type="checkbox"]')[1].setValue(true);
+    await wrapper.get('[data-testid="decline-review-filter"]').setValue(true);
     await flushPromises();
     expect(apiClientMock.get).toHaveBeenLastCalledWith('/service-manager/warranty-claims', {
       params: { page: 1, limit: 10, declineReview: 'pending' },
@@ -603,22 +663,246 @@ describe('ConsoleWarrantyPage', () => {
     });
   });
 
-  it('filters the queue to what needs the manager', async () => {
+  it('filters the queue to what needs the manager through the "Cần SM xử lý" view', async () => {
     asRole('service_manager');
     apiClientMock.get.mockResolvedValue(listResponse([]));
     const wrapper = mount(ConsoleWarrantyPage, { global: { stubs: routerStub } });
     await flushPromises();
-    await wrapper.get('[data-testid="needs-action-filter"]').setValue(true);
+    await wrapper.get('[data-testid="warranty-view-needs_action"]').trigger('click');
     await flushPromises();
-    expect(apiClientMock.get.mock.calls.at(-1)![1].params).toMatchObject({ needsAction: true });
+    // The old flag goes along so an older server still narrows the list.
+    expect(apiClientMock.get.mock.calls.at(-1)![1].params).toMatchObject({ view: 'needs_action', needsAction: true });
   });
 
-  it('shows how long a claim that needs the manager has waited', async () => {
+  it('counts the wait from when it began and says what it is for', async () => {
+    asRole('service_manager');
+    apiClientMock.get.mockResolvedValue(listResponse([claim({
+      id: 'w', status: 'accepted', needsAction: true, needsActionReason: 'no_show', declineReview: 'pending', declineReasonCode: 'no_show',
+      submittedAt: new Date(Date.now() - 50 * 3_600_000).toISOString(),
+      needsActionSince: new Date(Date.now() - 3 * 3_600_000).toISOString(),
+    })]));
+    const wrapper = mount(ConsoleWarrantyPage, { global: { stubs: routerStub } });
+    await flushPromises();
+    expect(wrapper.get('[data-testid="wait-chip"]').text()).toBe('Chờ xét thợ không đến · 3 giờ');
+  });
+
+  it('says the wait counts from the submission when an older server sends no start of the wait', async () => {
     asRole('service_manager');
     apiClientMock.get.mockResolvedValue(listResponse([claim({ id: 'w', needsAction: true, submittedAt: new Date(Date.now() - 5 * 3_600_000).toISOString() })]));
     const wrapper = mount(ConsoleWarrantyPage, { global: { stubs: routerStub } });
     await flushPromises();
-    expect(wrapper.get('[data-testid="wait-chip"]').text()).toBe('Chờ 5 giờ');
+    expect(wrapper.get('[data-testid="wait-chip"]').text()).toBe('Gửi cách đây 5 giờ');
+  });
+
+  describe('SM UAT L05: four views with server counts', () => {
+    const TECH = '3f2b8c1e-5d4a-4b6f-9a2e-7c1d0e9f8a6b';
+    const makeRouter = async (url: string) => {
+      const router = createRouter({
+        history: createMemoryHistory(),
+        routes: [
+          { path: '/console/warranty', component: { template: '<div />' } },
+          { path: '/console/warranty/:id', component: { template: '<div />' } },
+        ],
+      });
+      await router.push(url);
+      await router.isReady();
+      return router;
+    };
+    const cardText = (wrapper: ReturnType<typeof mount>, key: string) => wrapper.get(`[data-testid="warranty-view-${key}"]`).text();
+
+    it('shows the four cards with the server counts, the default view being "Tất cả" newest first', async () => {
+      asRole('service_manager');
+      apiClientMock.get.mockResolvedValue(countsResponse([claim()], { all: 12, needs_action: 3, following: 5, closed: 4 }, 12));
+      const wrapper = mount(ConsoleWarrantyPage, { global: { stubs: routerStub } });
+      await flushPromises();
+      // "Tất cả" is the server default: left out, so an older server (forbidNonWhitelisted) still answers.
+      expect(apiClientMock.get.mock.calls[0]![1].params).toEqual({ page: 1, limit: 10 });
+      expect(apiClientMock.get.mock.calls[0]![1].params).not.toHaveProperty('view');
+      expect(cardText(wrapper, 'all')).toContain('Tất cả');
+      expect(cardText(wrapper, 'all')).toContain('12');
+      expect(cardText(wrapper, 'needs_action')).toContain('Cần SM xử lý');
+      expect(cardText(wrapper, 'needs_action')).toContain('3');
+      expect(cardText(wrapper, 'following')).toContain('Đang theo dõi');
+      expect(cardText(wrapper, 'following')).toContain('5');
+      expect(cardText(wrapper, 'closed')).toContain('Đã kết thúc');
+      expect(cardText(wrapper, 'closed')).toContain('4');
+      expect(wrapper.get('[data-testid="warranty-view-all"]').attributes('aria-pressed')).toBe('true');
+      // The checkbox "Cần tôi xử lý" is replaced by the view.
+      expect(wrapper.find('[data-testid="needs-action-filter"]').exists()).toBe(false);
+    });
+
+    it('shows a placeholder while loading and "—" when the server sends no counts, never a made-up 0', async () => {
+      asRole('service_manager');
+      apiClientMock.get.mockImplementationOnce(() => new Promise(() => {}));
+      const pending = mount(ConsoleWarrantyPage, { global: { stubs: routerStub } });
+      for (const key of ['all', 'needs_action', 'following', 'closed']) {
+        expect(cardText(pending, key)).not.toMatch(/\d/u);
+      }
+      pending.unmount();
+
+      apiClientMock.get.mockResolvedValueOnce(listResponse([claim()]));
+      const unknown = mount(ConsoleWarrantyPage, { global: { stubs: routerStub } });
+      await flushPromises();
+      for (const key of ['all', 'needs_action', 'following', 'closed']) {
+        expect(cardText(unknown, key)).toContain('—');
+        expect(cardText(unknown, key)).toContain('Chưa có số liệu');
+        expect(cardText(unknown, key)).not.toMatch(/\d/u);
+      }
+
+      apiClientMock.get.mockRejectedValueOnce({ response: { status: 500, data: { message: 'Lỗi máy chủ.' } } });
+      const failed = mount(ConsoleWarrantyPage, { global: { stubs: routerStub } });
+      await flushPromises();
+      expect(cardText(failed, 'all')).toContain('—');
+      expect(cardText(failed, 'all')).not.toMatch(/\d/u);
+    });
+
+    it('selecting a card asks the server for that view from page 1, and keeps the counts of the same scope', async () => {
+      asRole('service_manager');
+      apiClientMock.get.mockResolvedValue(countsResponse(Array.from({ length: 10 }, (_, i) => claim({ id: `c${i}` })), { all: 25, needs_action: 4, following: 15, closed: 6 }, 25));
+      const wrapper = mount(ConsoleWarrantyPage, { global: { stubs: routerStub } });
+      await flushPromises();
+      await wrapper.get('[data-testid="pagination-page-2"]').trigger('click');
+      await flushPromises();
+      expect(apiClientMock.get.mock.calls.at(-1)![1].params).toEqual({ page: 2, limit: 10 });
+
+      await wrapper.get('[data-testid="warranty-view-following"]').trigger('click');
+      await flushPromises();
+      const calls = apiClientMock.get.mock.calls.slice(2);
+      expect(calls).toHaveLength(1); // one read, straight at page 1
+      expect(calls[0]![1].params).toMatchObject({ page: 1, view: 'following' });
+      expect(calls[0]![1].params.needsAction).toBeUndefined();
+      expect(wrapper.get('[data-testid="warranty-view-following"]').attributes('aria-pressed')).toBe('true');
+      expect(cardText(wrapper, 'all')).toContain('25');
+
+      await wrapper.get('[data-testid="warranty-view-closed"]').trigger('click');
+      await flushPromises();
+      expect(apiClientMock.get.mock.calls.at(-1)![1].params).toMatchObject({ page: 1, view: 'closed' });
+    });
+
+    it('reads ?view and ?technicianId from the address, keeps them there and restores them on back', async () => {
+      asRole('service_manager');
+      const router = await makeRouter(`/console/warranty?view=needs_action&technicianId=${TECH}`);
+      apiClientMock.get.mockResolvedValue(countsResponse([], { all: 0, needs_action: 0, following: 0, closed: 0 }));
+      const wrapper = mount(ConsoleWarrantyPage, { global: { plugins: [router], stubs: routerStub } });
+      await flushPromises();
+      expect(apiClientMock.get.mock.calls[0]![1].params).toMatchObject({ page: 1, view: 'needs_action', needsAction: true, technicianId: TECH });
+      expect(wrapper.get('[data-testid="warranty-view-needs_action"]').attributes('aria-pressed')).toBe('true');
+      // A count of 0 from the server is a real 0.
+      expect(cardText(wrapper, 'needs_action')).toContain('0');
+      // The name is not known yet: a neutral label, never the raw id.
+      const chip = wrapper.get('[data-testid="warranty-technician-chip"]');
+      expect(chip.text()).toContain('Kỹ thuật viên đã chọn');
+      expect(chip.text()).not.toContain(TECH);
+
+      await wrapper.get('[data-testid="warranty-view-closed"]').trigger('click');
+      await flushPromises();
+      expect(router.currentRoute.value.query).toMatchObject({ view: 'closed', technicianId: TECH });
+      expect(apiClientMock.get.mock.calls.at(-1)![1].params).toMatchObject({ page: 1, view: 'closed', technicianId: TECH });
+
+      await wrapper.get('[data-testid="warranty-technician-chip"]').trigger('click');
+      await flushPromises();
+      expect(router.currentRoute.value.query.technicianId).toBeUndefined();
+      expect(router.currentRoute.value.query.view).toBe('closed');
+      expect(apiClientMock.get.mock.calls.at(-1)![1].params.technicianId).toBeUndefined();
+
+      // "Tất cả" is the default: left out of the address.
+      await wrapper.get('[data-testid="warranty-view-all"]').trigger('click');
+      await flushPromises();
+      expect(router.currentRoute.value.query.view).toBeUndefined();
+
+      // Open a claim, then come back: the list is the one that was left.
+      await router.push('/console/warranty?view=following');
+      await flushPromises();
+      expect(apiClientMock.get.mock.calls.at(-1)![1].params).toMatchObject({ page: 1, view: 'following' });
+      router.back();
+      await flushPromises();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await flushPromises();
+      expect(router.currentRoute.value.query.view).toBeUndefined();
+      expect(apiClientMock.get.mock.calls.at(-1)![1].params).toMatchObject({ page: 1 });
+      expect(apiClientMock.get.mock.calls.at(-1)![1].params).not.toHaveProperty('view');
+      wrapper.unmount();
+    });
+
+    it('names the technician of a deep link once a loaded row tells who it is, and ignores an id that is not one', async () => {
+      asRole('service_manager');
+      const router = await makeRouter(`/console/warranty?technicianId=${TECH}`);
+      apiClientMock.get.mockResolvedValue(countsResponse([claim({ technician: { id: TECH, fullName: 'Nguyễn Văn Bình' } })], { all: 1, needs_action: 1, following: 0, closed: 0 }));
+      const wrapper = mount(ConsoleWarrantyPage, { global: { plugins: [router], stubs: routerStub } });
+      await flushPromises();
+      expect(wrapper.get('[data-testid="warranty-technician-chip"]').text()).toContain('Nguyễn Văn Bình');
+      wrapper.unmount();
+
+      vi.clearAllMocks();
+      const bad = await makeRouter('/console/warranty?technicianId=not-an-id&view=bogus');
+      apiClientMock.get.mockResolvedValue(countsResponse([], { all: 0, needs_action: 0, following: 0, closed: 0 }));
+      const ignored = mount(ConsoleWarrantyPage, { global: { plugins: [bad], stubs: routerStub } });
+      await flushPromises();
+      expect(apiClientMock.get.mock.calls[0]![1].params.technicianId).toBeUndefined();
+      expect(apiClientMock.get.mock.calls[0]![1].params).not.toHaveProperty('view');
+      expect(ignored.find('[data-testid="warranty-technician-chip"]').exists()).toBe(false);
+      ignored.unmount();
+    });
+
+    it('shows distinct labels for every reason the server gives, and the matching review button', async () => {
+      asRole('service_manager');
+      apiClientMock.get.mockResolvedValue(countsResponse([
+        claim({ id: 'r1', status: 'accepted', declineReview: 'pending', declineReasonCode: 'on_leave', needsAction: true, needsActionReason: 'declined' }),
+        claim({ id: 'r2', status: 'submitted', declineReview: 'pending', declineReasonCode: 'no_response', needsAction: true, needsActionReason: 'no_response' }),
+        claim({ id: 'r3', status: 'accepted', declineReview: 'pending', declineReasonCode: 'no_show', needsAction: true, needsActionReason: 'no_show' }),
+        claim({ id: 'r4', status: 'awaiting_customer', customerResponse: 'agreed', needsAction: true, needsActionReason: 'legacy_agreed' }),
+      ], { all: 4, needs_action: 4, following: 0, closed: 0 }));
+      const wrapper = mount(ConsoleWarrantyPage, { global: { stubs: routerStub } });
+      await flushPromises();
+      const rows = wrapper.findAll('tbody tr').map((row) => row.text());
+      expect(rows[0]).toContain('Chờ xét thợ từ chối (nghỉ phép)');
+      expect(rows[0]).toContain('Xét thợ từ chối');
+      expect(rows[1]).toContain('Chờ xét thợ không phản hồi');
+      expect(rows[1]).toContain('Xét không phản hồi');
+      expect(rows[2]).toContain('Chờ xét thợ không đến');
+      expect(rows[2]).toContain('Xét không đến');
+      expect(rows[3]).toContain('Khách đồng ý – chờ đóng');
+      expect(rows[3]).toContain('Đóng yêu cầu');
+    });
+
+    it('offers the main "Đóng yêu cầu" on a claim waiting for the customer only when the server says it waits for the manager', async () => {
+      asRole('service_manager');
+      apiClientMock.get.mockResolvedValue(countsResponse([
+        claim({ id: 'k1', status: 'awaiting_customer', customerResponse: 'agreed', needsAction: true, needsActionReason: 'legacy_agreed' }),
+        claim({ id: 'k2', status: 'awaiting_customer', customerResponse: 'agreed', awaitingPrompt: 'completion', needsAction: false, needsActionReason: null }),
+        claim({ id: 'k3', status: 'awaiting_customer', customerResponse: null, needsAction: false, needsActionReason: null }),
+        claim({ id: 'k4', status: 'disputed', customerResponse: 'disputed', needsAction: true, needsActionReason: 'disputed' }),
+      ], { all: 4, needs_action: 2, following: 2, closed: 0 }));
+      const wrapper = mount(ConsoleWarrantyPage, { global: { stubs: routerStub }, attachTo: document.body });
+      await flushPromises();
+      const rows = wrapper.findAll('tbody tr');
+      const primaryClose = (index: number) => rows[index]!.findAll('button').some((b) => b.text() === 'Đóng yêu cầu');
+      expect(primaryClose(0)).toBe(true);
+      expect(rows[1]!.text()).toContain('Khách đã đồng ý');
+      expect(primaryClose(1)).toBe(false);
+      expect(primaryClose(2)).toBe(false);
+      expect(primaryClose(3)).toBe(true);
+
+      // The manager keeps the option: closing a followed claim is a secondary action in the more menu.
+      const menuClose = () => [...document.body.querySelectorAll('[data-testid="warranty-menu-close"]')];
+      expect(menuClose()).toHaveLength(2);
+      await rows[1]!.get('button[aria-label="Thao tác khác"]').trigger('click');
+      (menuClose()[0] as HTMLButtonElement).click();
+      await flushPromises();
+      expect(wrapper.findComponent({ name: 'WarrantyDecisionModal' }).props('mode')).toBe('close');
+      expect(wrapper.findComponent({ name: 'WarrantyDecisionModal' }).props('claim')).toMatchObject({ id: 'k2' });
+      wrapper.unmount();
+    });
+
+    it('keeps the main "Đóng yêu cầu" on every claim waiting for the customer when an older server sends no rule', async () => {
+      asRole('service_manager');
+      apiClientMock.get.mockResolvedValue(listResponse([claim({ id: 'o1', status: 'awaiting_customer', customerResponse: null })]));
+      const wrapper = mount(ConsoleWarrantyPage, { global: { stubs: routerStub } });
+      await flushPromises();
+      expect(wrapper.get('tbody tr').findAll('button').some((b) => b.text() === 'Đóng yêu cầu')).toBe(true);
+      expect(document.body.querySelector('[data-testid="warranty-menu-close"]')).toBeNull();
+      wrapper.unmount();
+    });
   });
 
   it('sends trimmed search to the server without filtering the current page', async () => {
@@ -783,6 +1067,62 @@ describe('ConsoleWarrantyPage', () => {
     expect(skeletonRows.length).toBe(6);
     expect(skeletonRows[0].findAll('td').length).toBe(7);
     expect(wrapper.text()).not.toContain('Hiển thị 0 – 0 trong 0 yêu cầu');
+  });
+});
+
+describe('SM UAT L05: manager labels', () => {
+  const base = { status: 'submitted', technician: { id: 't' } };
+  it('gives each reason the server sends its own Vietnamese label', () => {
+    const label = (extra: Record<string, unknown>) => managerClaimDisplayMeta({ ...base, ...extra } as never).label;
+    expect(label({ needsActionReason: 'declined', declineReasonCode: 'busy' })).toBe('Chờ xét thợ từ chối (bận)');
+    expect(label({ needsActionReason: 'declined', declineReasonCode: 'on_leave' })).toBe('Chờ xét thợ từ chối (nghỉ phép)');
+    expect(label({ needsActionReason: 'declined', declineReasonCode: 'out_of_area' })).toBe('Chờ xét thợ từ chối (ngoài khu vực)');
+    expect(label({ needsActionReason: 'declined', declineReasonCode: 'other' })).toBe('Chờ xét thợ từ chối (lý do khác)');
+    expect(label({ needsActionReason: 'no_response', declineReasonCode: 'no_response' })).toBe('Chờ xét thợ không phản hồi');
+    expect(label({ needsActionReason: 'no_show', declineReasonCode: 'no_show' })).toBe('Chờ xét thợ không đến');
+    expect(label({ status: 'awaiting_customer', customerResponse: 'agreed', needsActionReason: 'legacy_agreed' })).toBe('Khách đồng ý – chờ đóng');
+    expect(label({ status: 'disputed', needsActionReason: 'disputed' })).toBe('Khách phản đối – chờ xem xét');
+    expect(label({ status: 'inspected', needsActionReason: 'inspected' })).toBe('Chờ duyệt kết luận');
+    expect(label({ status: 'in_progress', needsActionReason: 'unfixable' })).toBe('Thợ báo không sửa được – chờ giao thợ khác');
+    expect(label({ technician: null, needsActionReason: 'no_technician' })).toBe('Chưa có kỹ thuật viên – chờ giao');
+    expect(label({ status: 'accepted', needsActionReason: 'technician_locked' })).toBe('Kỹ thuật viên bị khóa – chờ giao lại');
+    const all = ['declined', 'no_response', 'no_show', 'legacy_agreed', 'disputed', 'inspected', 'unfixable', 'no_technician', 'technician_locked']
+      .map((reason) => label({ needsActionReason: reason, declineReasonCode: null }));
+    expect(new Set(all).size).toBe(all.length);
+  });
+
+  it('tells where a claim is when nothing waits for the manager', () => {
+    const label = (extra: Record<string, unknown>) => managerClaimDisplayMeta({ ...base, needsActionReason: null, ...extra } as never).label;
+    expect(label({ status: 'accepted', visit: { status: 'scheduled' } })).toBe('Kỹ thuật viên đã nhận');
+    expect(label({ status: 'accepted', visit: { status: 'checked_in' } })).toBe('Đã đến nơi – đang kiểm tra');
+    // The customer agreed and the claim closes by itself: not "chờ đóng".
+    expect(label({ status: 'awaiting_customer', customerResponse: 'agreed', awaitingPrompt: 'completion' })).toBe('Khách đã đồng ý');
+    expect(label({ status: 'resolved', declineReview: 'pending' })).toBe('Đã hoàn tất bảo hành');
+  });
+
+  it('on an older server without the reason, reads the review from its code: a refusal is never "không phản hồi"', () => {
+    const label = (extra: Record<string, unknown>) => managerClaimDisplayMeta({ ...base, declineReview: 'pending', ...extra } as never).label;
+    expect(label({ declineReasonCode: 'busy' })).toBe('Chờ xét thợ từ chối (bận)');
+    expect(label({ declineReasonCode: 'out_of_area' })).toBe('Chờ xét thợ từ chối (ngoài khu vực)');
+    expect(label({ declineReasonCode: 'no_response' })).toBe('Chờ xét thợ không phản hồi');
+    expect(label({ declineReasonCode: 'no_show' })).toBe('Chờ xét thợ không đến');
+    expect(label({ declineReasonCode: null, noShowFlaggedAt: '2026-11-03T00:00:00.000Z' })).toBe('Chờ xét thợ không đến');
+    for (const code of ['busy', 'sick', 'on_leave', 'out_of_area', 'other', null]) {
+      expect(label({ declineReasonCode: code })).not.toContain('không phản hồi');
+    }
+  });
+
+  it('builds the wait chip from the start of the wait, or says it counts from the submission', () => {
+    const now = Date.parse('2026-12-24T10:00:00.000Z');
+    const hoursAgo = (h: number) => new Date(now - h * 3_600_000).toISOString();
+    expect(managerWaitLabel({ status: 'submitted', needsAction: true, needsActionReason: 'declined', declineReasonCode: 'busy', needsActionSince: hoursAgo(3), submittedAt: hoursAgo(80) }, now)).toBe('Chờ xét thợ từ chối · 3 giờ');
+    expect(managerWaitLabel({ status: 'inspected', needsAction: true, needsActionReason: 'inspected', needsActionSince: hoursAgo(72), submittedAt: hoursAgo(100) }, now)).toBe('Chờ duyệt kết luận · 3 ngày');
+    expect(managerWaitLabel({ status: 'awaiting_customer', needsAction: true, needsActionReason: 'legacy_agreed', needsActionSince: hoursAgo(0.2) }, now)).toBe('Chờ đóng yêu cầu · dưới 1 giờ');
+    expect(managerWaitLabel({ status: 'inspected', needsAction: true, submittedAt: hoursAgo(5) }, now)).toBe('Gửi cách đây 5 giờ');
+    // The server counts these two from the submission (no lock time is stored), and the chip says so.
+    expect(managerWaitLabel({ status: 'accepted', needsAction: true, needsActionReason: 'technician_locked', needsActionSince: hoursAgo(50), submittedAt: hoursAgo(50) }, now)).toBe('Chờ giao lại kỹ thuật viên · gửi cách đây 2 ngày');
+    expect(managerWaitLabel({ status: 'submitted', needsAction: true, needsActionReason: 'no_technician', needsActionSince: hoursAgo(4), submittedAt: hoursAgo(4) }, now)).toBe('Chờ giao kỹ thuật viên · gửi cách đây 4 giờ');
+    expect(managerWaitLabel({ status: 'inspected', needsAction: false, needsActionSince: hoursAgo(5) }, now)).toBe('');
   });
 });
 

@@ -54,6 +54,52 @@ describe('customer warranty claim card', () => {
     expect(wrapper.find('img[alt="Ảnh sau xử lý"]').exists()).toBe(true);
   });
 
+  describe('W3: the after photos of each line in the default per-line flow', () => {
+    const coverages = [
+      { id: 'cov-a', itemType: 'labor', itemDescription: 'Công vệ sinh dàn lạnh', warrantyDaysSnapshot: 30, expiresAt: '2099-01-01T00:00:00.000Z', status: 'active' },
+    ] as unknown as WarrantyCoverageRecord[];
+    const perLine = {
+      ...inspection,
+      reServiceNotes: 'Đã vệ sinh lại dàn lạnh\nĐã thay ống thoát nước',
+      reServiceEvidenceRefs: null,
+      lineCompletions: [
+        { id: 'cov-a', notes: 'Đã vệ sinh lại dàn lạnh', evidenceRefs: ['https://cdn.test/a1.jpg', 'https://cdn.test/a2.jpg'] },
+        { id: 'cov-unknown', notes: 'Đã thay ống thoát nước', evidenceRefs: ['https://cdn.test/u1.jpg'] },
+      ],
+    };
+
+    it('shows each line with its name (or a neutral "Hạng mục N"), its note and its photos, saying the joined note only once', async () => {
+      const wrapper = mount(WarrantyClaimCard, { props: { claim: claim({ inspection: perLine, outcomeCode: 'fixed' }), coverages }, attachTo: document.body });
+      const rows = wrapper.findAll('[data-testid="claim-line-completion"]');
+      expect(rows).toHaveLength(2);
+      expect(rows[0].text()).toContain('Công vệ sinh dàn lạnh');
+      expect(rows[0].text()).toContain('Đã vệ sinh lại dàn lạnh');
+      expect(rows[0].findAll('img').map((img) => img.attributes('src'))).toEqual(['https://cdn.test/a1.jpg', 'https://cdn.test/a2.jpg']);
+      expect(rows[1].text()).toContain('Hạng mục 2');
+      expect(rows[1].findAll('img').map((img) => img.attributes('src'))).toEqual(['https://cdn.test/u1.jpg']);
+      const section = wrapper.get('[data-testid="claim-after-service"]').text();
+      expect(section.split('Đã vệ sinh lại dàn lạnh')).toHaveLength(2);
+      await rows[0].get('button').trigger('click');
+      expect(document.body.querySelector('[role="dialog"]')?.getAttribute('aria-label')).toBe('Ảnh sau xử lý Công vệ sinh dàn lạnh (1)');
+      wrapper.unmount();
+    });
+
+    it('keeps the shared note and photos next to the per-line ones', () => {
+      const wrapper = mount(WarrantyClaimCard, { props: { claim: claim({ inspection: { ...perLine, reServiceNotes: 'Đã kiểm tra lại toàn bộ', reServiceEvidenceRefs: ['https://cdn.test/shared.jpg'] }, outcomeCode: 'fixed' }), coverages } });
+      const section = wrapper.get('[data-testid="claim-after-service"]');
+      expect(section.text()).toContain('Đã kiểm tra lại toàn bộ');
+      expect(section.find('img[alt="Ảnh sau xử lý"]').attributes('src')).toBe('https://cdn.test/shared.jpg');
+      expect(section.findAll('[data-testid="claim-line-completion"]')).toHaveLength(2);
+    });
+
+    it('shows the section from the per-line photos alone, and nothing when an older visit has none', () => {
+      const only = mount(WarrantyClaimCard, { props: { claim: claim({ inspection: { ...perLine, reServiceNotes: null }, outcomeCode: 'fixed' }) } });
+      expect(only.findAll('[data-testid="claim-line-completion"]').map((row) => row.find('p').text())).toEqual(['Hạng mục 1', 'Hạng mục 2']);
+      const older = mount(WarrantyClaimCard, { props: { claim: claim({ inspection: { ...inspection, reServiceNotes: null, reServiceEvidenceRefs: null, lineCompletions: null }, outcomeCode: 'fixed' }) } });
+      expect(older.find('[data-testid="claim-after-service"]').exists()).toBe(false);
+    });
+  });
+
   it('names the faulty lines and the standing of every line of the order, in the customer\'s words', () => {
     const FUTURE = new Date(Date.now() + 90 * 86_400_000).toISOString();
     const PAST = new Date(Date.now() - 86_400_000).toISOString();

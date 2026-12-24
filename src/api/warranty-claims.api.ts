@@ -8,6 +8,7 @@ import type {
   InspectionResult,
   NotCoveredReason,
   WarrantyClaimStatus,
+  WarrantyNeedsActionReason,
 } from '../utils/warranty-claim';
 
 export interface WarrantyVisitProof {
@@ -101,8 +102,12 @@ export interface StaffWarrantyClaim extends WarrantyClaimView {
   unfixableReportedAt?: string | null;
   unfixableNote?: string | null;
   unfixableEvidenceRefs?: string[] | null;
-  /** The claim waits for a manager now (server rule behind the "needs me" filter). */
+  /** The claim waits for a manager now (server rule behind the "Cần SM xử lý" view, its count and the badge). */
   needsAction?: boolean;
+  /** Why it waits (first matching server rule); null when nothing waits; absent on an older server. */
+  needsActionReason?: WarrantyNeedsActionReason | null;
+  /** When that wait began (ISO); null when nothing waits; absent on an older server. */
+  needsActionSince?: string | null;
   /** What closing as "unfixed" would refund and cost (open claims after a handover, from the server). */
   refundPreview?: { paid: number; refunded: number; maxRefund: number; technicianDebitIfAll: number } | null;
   /** Whole VND charged to the technician who did the order when the claim ended unfixed. */
@@ -123,6 +128,8 @@ export interface StaffWarrantyClaim extends WarrantyClaimView {
     serial: string | null; noSerial: boolean;
     source?: string; warrantyDays?: number | null;
   }[];
+  /** Parts swapped during warranty visits (status replaced); originalPartRecords lists only the installed ones. Absent on an older server. */
+  replacedPartRecords?: { id: string; name: string; status: string }[];
   partChecks?: { declarationId: string; sealStatus: 'intact' | 'broken' | 'missing'; observedSerial: string | null; serialMatches: boolean | null; photoRef: string }[] | null;
   partSuggestion?: { result: 'not_covered'; reasonCode: 'third_party_repair' } | null;
 }
@@ -352,16 +359,40 @@ export const warrantyClaimsApi = {
   ) => post(claimId, 'complete', payload),
 };
 
+/** The four server views of the manager queue, each with its own order (SM UAT L05). */
+export type WarrantyQueueView = 'all' | 'needs_action' | 'following' | 'closed';
+export const WARRANTY_QUEUE_VIEWS: readonly WarrantyQueueView[] = ['all', 'needs_action', 'following', 'closed'];
+
 export interface WarrantyQueueQuery {
   page?: number;
   limit?: number;
   status?: WarrantyClaimStatus;
   technicianId?: string;
-  /** Only claims whose decline or missed response a manager still has to judge. */
+  /** Only claims whose refusal, missed response or no-show a manager still has to judge. */
   declineReview?: 'pending';
-  /** Only claims that wait for a manager. */
+  /** Older form of `view: 'needs_action'`, still understood by the server. */
   needsAction?: boolean;
+  /** all: newest first; needs_action: longest wait first; following: open, nothing for a manager; closed: last closed first. */
+  view?: WarrantyQueueView;
   search?: string;
+}
+
+/** How many claims each view holds, counted in the same search and filters before paging (all = the other three). */
+export type WarrantyQueueCounts = Record<WarrantyQueueView, number>;
+
+/** `counts` is null when the server did not send them (an older backend): unknown, never 0. */
+export type WarrantyQueueMeta = PaginationMeta & { counts: WarrantyQueueCounts | null };
+
+function readQueueCounts(raw: unknown): WarrantyQueueCounts | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const source = raw as Record<string, unknown>;
+  const counts = {} as WarrantyQueueCounts;
+  for (const view of WARRANTY_QUEUE_VIEWS) {
+    const value = source[view];
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) return null;
+    counts[view] = value;
+  }
+  return counts;
 }
 
 export interface TechnicianWarrantyStat {
@@ -396,15 +427,16 @@ async function managerPost(claimId: string, action: string, body: object, scope?
 }
 
 export const warrantyManagerApi = {
-  async listQueue(query: WarrantyQueueQuery = {}, scope?: StaffKycRequestScope): Promise<{ data: StaffWarrantyClaim[]; meta: PaginationMeta }> {
+  async listQueue(query: WarrantyQueueQuery = {}, scope?: StaffKycRequestScope): Promise<{ data: StaffWarrantyClaim[]; meta: WarrantyQueueMeta }> {
     const params: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(query)) {
       if (value !== undefined && value !== '' && value !== false) params[key] = value;
     }
     if (typeof params.search === 'string') params.search = params.search.trim().slice(0, 100) || undefined;
     const config = { params };
-    const res = await apiClient.get<{ data: StaffWarrantyClaim[]; meta: PaginationMeta }>(MANAGER_BASE, scope ? staffKycRequestConfig(scope, config) : config);
-    return { data: res.data.data, meta: res.data.meta };
+    const res = await apiClient.get<{ data: StaffWarrantyClaim[]; meta: PaginationMeta & { counts?: unknown } }>(MANAGER_BASE, scope ? staffKycRequestConfig(scope, config) : config);
+    const meta = res.data.meta;
+    return { data: res.data.data, meta: { ...meta, counts: readQueueCounts(meta?.counts) } };
   },
 
   async technicianStats(windowDays = 90, scope?: StaffKycRequestScope): Promise<TechnicianWarrantyStat[]> {

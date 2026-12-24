@@ -56,6 +56,27 @@ const lineRows = computed(() => props.coverages
     faulty: !!props.claim.coveredCoverageIds?.includes(coverage.id),
   })));
 const faultyRows = computed(() => lineRows.value.filter((row) => row.faulty));
+// What was redone on each faulty line with its after photos: the default per-line flow saves them here, not in the shared photos.
+const lineCompletionRows = computed(() => (props.claim.inspection?.lineCompletions ?? [])
+  .filter((line) => !!line && (!!line.notes?.trim() || (line.evidenceRefs?.length ?? 0) > 0))
+  .map((line, index) => {
+    const coverage = props.coverages.find((item) => item.id === line.id);
+    return {
+      id: line.id,
+      name: (coverage && describeCoverage(coverage).itemDescription) || `Hạng mục ${index + 1}`,
+      notes: line.notes?.trim() ?? '',
+      photos: line.evidenceRefs ?? [],
+    };
+  }));
+// Without a general note the server stores the line notes joined as the shared note: say them once, per line.
+const sharedNote = computed(() => {
+  const note = props.claim.inspection?.reServiceNotes?.trim() ?? '';
+  const joined = (props.claim.inspection?.lineCompletions ?? []).map((line) => line?.notes ?? '').join('\n').slice(0, 2000).trim();
+  return note && note !== joined ? note : '';
+});
+const hasAfterService = computed(() => !!sharedNote.value
+  || !!props.claim.inspection?.reServiceEvidenceRefs?.length
+  || lineCompletionRows.value.length > 0);
 const waitingForMe = computed(
   () => props.claim.status === 'awaiting_customer' && !props.claim.customerResponse,
 );
@@ -282,9 +303,32 @@ async function respond(decision: 'agree' | 'dispute') {
     </section>
 
     <!-- Sau khi xử lý: what the technician did and the photos of the result -->
-    <section v-if="claim.inspection?.reServiceNotes || claim.inspection?.reServiceEvidenceRefs?.length" class="space-y-2.5 rounded-xl border border-ink-200/80 bg-ink-25/60 p-4" data-testid="claim-after-service">
+    <section v-if="hasAfterService" class="space-y-2.5 rounded-xl border border-ink-200/80 bg-ink-25/60 p-4" data-testid="claim-after-service">
       <h3 class="text-sm font-semibold text-ink-900">Sau khi xử lý</h3>
-      <p v-if="claim.inspection?.reServiceNotes" class="whitespace-pre-line text-sm text-ink-700">{{ claim.inspection.reServiceNotes }}</p>
+      <ul v-if="lineCompletionRows.length" class="space-y-2" data-testid="claim-line-completions">
+        <li
+          v-for="(row, rowIdx) in lineCompletionRows"
+          :key="`${row.id}-${rowIdx}`"
+          class="space-y-1.5 rounded-lg border border-ink-200/70 bg-white px-3 py-2.5"
+          data-testid="claim-line-completion"
+        >
+          <p class="text-sm font-medium text-ink-900">{{ row.name }}</p>
+          <p v-if="row.notes" class="whitespace-pre-line text-sm text-ink-700">{{ row.notes }}</p>
+          <div v-if="row.photos.length" class="flex flex-wrap gap-2">
+            <button
+              v-for="(url, idx) in row.photos"
+              :key="url"
+              type="button"
+              class="group relative h-16 w-16 sm:h-18 sm:w-18 overflow-hidden rounded-xl bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600"
+              :aria-label="`Xem ảnh sau xử lý ${row.name} ${idx + 1}`"
+              @click="lightboxPhoto = { url, label: `Ảnh sau xử lý ${row.name} (${idx + 1})` }"
+            >
+              <img :src="url" :alt="`Ảnh sau xử lý ${row.name}`" class="h-full w-full object-cover outline outline-1 -outline-offset-1 outline-black/10 transition-transform duration-150 group-hover:scale-105 motion-reduce:transition-none" />
+            </button>
+          </div>
+        </li>
+      </ul>
+      <p v-if="sharedNote" class="whitespace-pre-line text-sm text-ink-700">{{ sharedNote }}</p>
       <div v-if="claim.inspection?.reServiceEvidenceRefs?.length" class="flex flex-wrap gap-2">
         <button
           v-for="(url, idx) in claim.inspection.reServiceEvidenceRefs"
