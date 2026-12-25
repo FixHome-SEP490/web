@@ -95,6 +95,7 @@ export const queryKeys = {
     claim: (claimId: string) => ['warranty', 'claim', claimId] as const,
     customerOrders: (filter: Filter) => ['warranty', 'customer-orders', filter] as const,
     technicianClaims: (filter: Filter) => ['warranty', 'technician-claims', filter] as const,
+    technicianTodoCount: ['warranty', 'technician-todo-count'] as const,
   },
   /** The signed-in user's saved addresses. */
   addresses: ['addresses'] as const,

@@ -10,7 +10,9 @@ import WarrantyContactActions from '../../components/technician/WarrantyContactA
 import { warrantyClaimsApi, type StaffWarrantyClaim } from '../../api/warranty-claims.api';
 import { getSupportErrorMessage } from '../console/support-cases.utils';
 import { checkInClaim } from '../../composables/useWarrantyCheckIn';
+import type { PageResult } from '../../api/paging';
 import { usePagedList } from '../../composables/usePagedList';
+import { useQueryChoice } from '../../composables/useQueryState';
 import { useCacheUpdates } from '../../composables/useCachedQuery';
 import { affectedBy, queryKeys } from '../../lib/query-keys';
 import { vnDateString } from '../../utils/vn-time';
@@ -19,6 +21,7 @@ import { formatDateTimeVN } from '../../utils/formatters';
 import { chosenSessionLabel } from '../../utils/warranty-schedule';
 import WarrantyNextStep from '../../components/WarrantyNextStep.vue';
 import {
+  TECHNICIAN_TODO_STATUSES,
   proposeNotice,
   technicianClaimDisplayMeta,
   technicianNextStep,
@@ -26,6 +29,28 @@ import {
 } from '../../utils/warranty-claim';
 
 const PAGE_SIZE = 20;
+// Same pills as the jobs page: everything, or one group. Groups keep their order inside "all".
+// In the address (`?tab=todo`), so the shortcut and the menu badge open the claims they count.
+const activeTab = useQueryChoice<'all' | 'todo' | 'waiting' | 'closed'>('tab', ['all', 'todo', 'waiting', 'closed'], 'all');
+
+// Waiting to be taken first, then the nearest inspection, then the repairs under way.
+const todoRank = { submitted: 0, accepted: 1, in_progress: 2 } as Record<string, number>;
+const todoOrder = (a: StaffWarrantyClaim, b: StaffWarrantyClaim) =>
+  todoRank[a.status] - todoRank[b.status] ||
+  String(a.visit?.scheduledAt ?? a.submittedAt).localeCompare(String(b.visit?.scheduledAt ?? b.submittedAt));
+
+/**
+ * Every claim to act on, wherever it sits in the full list: an old repair still under way must not hide behind twenty
+ * newer closed claims. The server filters one status at a time (100 rows at most), so the pages are cut here.
+ */
+async function listTodo(page: number, pageSize: number): Promise<PageResult<StaffWarrantyClaim>> {
+  const lists = await Promise.all(
+    TECHNICIAN_TODO_STATUSES.map((status) => warrantyClaimsApi.listMine({ page: 1, pageSize: 100, status })),
+  );
+  const all = lists.flatMap((list) => list.items).sort(todoOrder);
+  return { items: all.slice((page - 1) * pageSize, page * pageSize), total: all.length, page, pageSize };
+}
+
 // Server pages of 20; the groups below sort the claims on the current page.
 const {
   page,
@@ -36,9 +61,9 @@ const {
   load,
   prefetch,
 } = usePagedList<StaffWarrantyClaim>({
-  key: () => queryKeys.warranty.technicianClaims({}),
+  key: () => queryKeys.warranty.technicianClaims(activeTab.value === 'todo' ? { group: 'todo' } : {}),
   pageSize: PAGE_SIZE,
-  fetch: (p, pageSize) => warrantyClaimsApi.listMine({ page: p, pageSize }),
+  fetch: (p, pageSize) => (activeTab.value === 'todo' ? listTodo(p, pageSize) : warrantyClaimsApi.listMine({ page: p, pageSize })),
 });
 const loadError = computed(() =>
   error.value ? getSupportErrorMessage(error.value, 'Không thể tải danh sách bảo hành. Vui lòng thử lại.') : '',
@@ -49,17 +74,11 @@ const busyId = ref('');
 const modalClaim = ref<StaffWarrantyClaim | null>(null);
 const modalMode = ref<WarrantyActionMode | null>(null);
 
-// Waiting to be taken first, then the nearest inspection, then the repairs under way.
-const todoRank = { submitted: 0, accepted: 1, in_progress: 2 } as Record<string, number>;
-const todoOrder = (a: StaffWarrantyClaim, b: StaffWarrantyClaim) =>
-  todoRank[a.status] - todoRank[b.status] ||
-  String(a.visit?.scheduledAt ?? a.submittedAt).localeCompare(String(b.visit?.scheduledAt ?? b.submittedAt));
-
 const groups = computed(() => [
   {
     key: 'todo' as const,
     title: 'Cần xử lý',
-    items: claims.value.filter((c) => ['submitted', 'accepted', 'in_progress'].includes(c.status)).sort(todoOrder),
+    items: claims.value.filter((c) => (TECHNICIAN_TODO_STATUSES as readonly string[]).includes(c.status)).sort(todoOrder),
   },
   {
     key: 'waiting' as const,
@@ -73,9 +92,7 @@ const groups = computed(() => [
   },
 ]);
 
-// Same pills as the jobs page: everything, or one group. Groups keep their order inside "all".
-// No counts: the list is paged by the server, so a count would only cover this page (the menu badge counts the claims to take).
-const activeTab = ref<'all' | 'todo' | 'waiting' | 'closed'>('all');
+// No counts: the list is paged by the server, so a count would only cover this page (the menu badge counts what to act on).
 const tabs = computed(() => [
   { key: 'all' as const, label: 'Tất cả' },
   ...groups.value.map((group) => ({ key: group.key, label: group.title })),
@@ -197,7 +214,7 @@ const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible
       <div class="relative z-10 flex items-center justify-between gap-3 pr-20 sm:pr-36">
         <div class="min-w-0 space-y-0.5">
           <h1 class="text-2xl font-bold text-ink-900 tracking-tight">Bảo hành</h1>
-          <p class="text-xs sm:text-sm text-ink-600">Tiếp nhận lịch kiểm tra và xử lý các yêu cầu bảo hành từ khách hàng. Nếu không đến được hoặc không khắc phục được, hãy dùng ứng dụng FixHome để báo lý do kèm bằng chứng.</p>
+          <p class="text-xs sm:text-sm text-ink-600">Tiếp nhận lịch kiểm tra và xử lý các yêu cầu bảo hành từ khách hàng. Nếu không đến được hoặc không khắc phục được, hãy mở yêu cầu để báo lý do kèm ảnh.</p>
         </div>
       </div>
     </header>
@@ -212,6 +229,20 @@ const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible
         {{ notice.text }}
       </p>
     </Transition>
+
+    <!-- Filter pills with sliding active pill -->
+    <ConsoleTabs
+      v-if="activeTab !== 'all' || claims.length > 0"
+      v-model="activeTab"
+      variant="pill"
+      aria-label="Lọc yêu cầu bảo hành"
+      class="animate-slide-up-delay-1"
+      :tabs="tabs.map((tab) => ({
+        key: tab.key,
+        label: tab.label,
+        testId: `warranty-tab-${tab.key}`,
+      }))"
+    />
 
     <div v-if="loading" class="bg-white rounded-2xl border border-ink-200 divide-y divide-ink-100" aria-busy="true" aria-label="Đang tải yêu cầu bảo hành">
       <div v-for="i in 2" :key="i" class="p-5 sm:p-6 space-y-3">
@@ -232,26 +263,13 @@ const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible
     </div>
 
     <FhEmptyState
-      v-else-if="claims.length === 0"
+      v-else-if="claims.length === 0 && activeTab === 'all'"
       illustration="/images/ui/booking-confirmed.png"
       title="Chưa có yêu cầu bảo hành"
       description="Chất lượng thi công của bạn rất tốt! Yêu cầu bảo hành cho các ca sửa đã hoàn thành sẽ hiện ở đây."
     />
 
     <template v-else>
-      <!-- Filter pills with sliding active pill -->
-      <ConsoleTabs
-        v-model="activeTab"
-        variant="pill"
-        aria-label="Lọc yêu cầu bảo hành"
-        class="animate-slide-up-delay-1"
-        :tabs="tabs.map((tab) => ({
-          key: tab.key,
-          label: tab.label,
-          testId: `warranty-tab-${tab.key}`,
-        }))"
-      />
-
       <p v-if="!rows.length" class="animate-slide-up-delay-2 text-center py-10 px-6 bg-white rounded-2xl border border-ink-200 text-sm text-ink-500">
         Không có yêu cầu bảo hành ở mục này.
       </p>

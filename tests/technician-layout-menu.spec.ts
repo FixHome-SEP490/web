@@ -7,7 +7,8 @@ import { defineComponent, h } from 'vue';
  * the bottom tabs on phones, and the avatar menu only for what the tabs lack.
  */
 
-const { route, push, toast, wallet, profileApi, orders, cooperation } = vi.hoisted(() => ({
+const { route, push, toast, wallet, profileApi, orders, cooperation, warranty } = vi.hoisted(() => ({
+  warranty: { listMine: vi.fn() },
   cooperation: { getMine: vi.fn() },
   orders: { getTechnicianJobs: vi.fn(), getTechnicianJobsPage: vi.fn() },
   route: { meta: {} as Record<string, unknown> },
@@ -29,6 +30,7 @@ vi.mock('../src/stores/chat.store', () => ({
 }));
 vi.mock('../src/stores/call.store', () => ({ useCallStore: () => ({ initCallSignalling: vi.fn() }) }));
 vi.mock('../src/api/orders.api', () => ({ ordersApi: orders }));
+vi.mock('../src/api/warranty-claims.api', () => ({ warrantyClaimsApi: warranty }));
 vi.mock('../src/api/bookings.api', () => ({ bookingsApi: { getMyInvitations: vi.fn().mockResolvedValue([]) } }));
 vi.mock('../src/api/technician-profile.api', () => ({ technicianProfileApi: profileApi }));
 vi.mock('../src/api/technician-onboarding.api', () => ({
@@ -74,6 +76,18 @@ describe('TechnicianLayout menus', () => {
     profileApi.updateMyProfile.mockResolvedValue({});
     orders.getTechnicianJobsPage.mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 1 });
     cooperation.getMine.mockResolvedValue({ state: 'ACTIVE' });
+    warranty.listMine.mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 1 });
+  });
+
+  it('shows the warranty claims to act on in the avatar menu and the sidebar, with the same number', async () => {
+    const totals: Record<string, number> = { submitted: 1, accepted: 2, in_progress: 1 };
+    warranty.listMine.mockImplementation(async ({ status }: { status: string }) => ({ items: [], total: totals[status] ?? 50, page: 1, pageSize: 1 }));
+    const wrapper = await mountLayout();
+    await wrapper.get('button[aria-label="Tài khoản"]').trigger('click');
+    expect(wrapper.get('[data-testid="tech-menu-warranty-badge"]').text()).toBe('4 yêu cầu cần xử lý');
+    expect(wrapper.get('a[href="/tech/warranty?tab=todo"]').text()).toContain('Bảo hành');
+    expect(wrapper.findAll('a[href="/tech/warranty"]').some((a) => a.text().includes('4'))).toBe(true);
+    wrapper.unmount();
   });
 
   it('counts the jobs being worked on with one small request, not the whole job list', async () => {

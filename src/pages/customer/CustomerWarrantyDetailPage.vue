@@ -10,6 +10,7 @@ import { FhButton, FhSkeleton, FhStatusPill, FhTimeline } from '../../components
 import BookingSessionPicker from '../../components/customer/BookingSessionPicker.vue';
 import WarrantyClaimCard from '../../components/customer/WarrantyClaimCard.vue';
 import { claimLineLabel, ordersApi, type WarrantyClaimView, type WarrantyCoverageRecord } from '../../api/orders.api';
+import { getHttpStatus } from '../../api/client';
 import { useCachedQuery } from '../../composables/useCachedQuery';
 import { queryKeys } from '../../lib/query-keys';
 import { onResync, whileOffline } from '../../services/live-updates';
@@ -38,6 +39,9 @@ onBeforeUnmount(() => {
   stopOffline();
   stopResync();
 });
+
+// Removed, or another account's claim (an old notification, a shared link): asking again cannot help.
+const gone = computed(() => [403, 404].includes(getHttpStatus(error.value) ?? 0));
 
 const steps = computed(() => (claim.value ? warrantyTimelineSteps(claim.value) : []));
 const session = computed(() => (claim.value ? chosenSessionLabel(claim.value) : ''));
@@ -147,6 +151,20 @@ const onCardUpdated = (updated: WarrantyClaimView) => {
         </div>
       </div>
     </div>
+
+    <section
+      v-else-if="gone && !claim"
+      role="status"
+      class="animate-slide-up-delay-1 flex flex-col items-center gap-3 rounded-2xl border border-ink-200 bg-white px-6 py-12 text-center shadow-(--shadow-e1)"
+      data-testid="customer-warranty-gone"
+    >
+      <h1 class="text-base font-semibold text-ink-900 text-balance">Không tìm thấy yêu cầu bảo hành này</h1>
+      <p class="text-sm text-ink-600 text-pretty">Yêu cầu không còn hoặc không thuộc tài khoản đang đăng nhập. Bạn xem các yêu cầu của mình ở mục Bảo hành.</p>
+      <router-link
+        to="/app/warranties"
+        class="inline-flex h-11 items-center rounded-xl border border-ink-200 bg-white px-4 text-sm font-semibold text-brand-700 whitespace-nowrap hover:bg-brand-50/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+      >Về danh sách bảo hành</router-link>
+    </section>
 
     <section
       v-else-if="error && !claim"

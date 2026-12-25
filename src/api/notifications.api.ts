@@ -1,6 +1,7 @@
 // src/api/notifications.api.ts
 import { supportCasesApi } from './support-cases.api';
 import { orderSupportPath } from '../utils/support-link';
+import { warrantyClaimNotificationPath } from '../utils/warranty-notification-target';
 import apiClient from './client';
 import { readPage } from './paging';
 
@@ -326,6 +327,8 @@ export function getNotificationCategory(item: NotificationItem): NotificationCat
  * booking, and the remaining references keep their existing order fallback.
  */
 export function customerNotificationPath(item: NotificationItem): string | null {
+  const claimPath = warrantyClaimNotificationPath(item, 'CUSTOMER');
+  if (claimPath) return claimPath;
   if (!item.referenceId) return null;
   const type = (item.type || '').toUpperCase();
   const refType = (item.referenceType || '').toUpperCase();

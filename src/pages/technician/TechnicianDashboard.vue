@@ -31,6 +31,7 @@ import type { ServiceOrderItem } from '../../api/orders.api';
 import { technicianEarningsApi, type EarningsSummary } from '../../api/technician-earnings.api';
 import { periodContaining } from '../../utils/earnings-period';
 import { hasRating, ratingLabel } from '../../utils/formatters';
+import TechnicianWarrantyShortcut from '../../components/technician/TechnicianWarrantyShortcut.vue';
 import GuaranteeIndicator from '../../components/technician/GuaranteeIndicator.vue';
 import InvitationAcceptDialog from '../../components/technician/InvitationAcceptDialog.vue';
 import { useInvitationAccept } from '../../composables/useInvitationAccept';
@@ -345,6 +346,7 @@ const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible
       </section>
     </Transition>
 
+    <TechnicianWarrantyShortcut />
 
     <InvitationAcceptDialog
       :invitation="acceptInvitation"
