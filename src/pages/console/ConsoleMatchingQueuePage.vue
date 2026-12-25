@@ -6,8 +6,11 @@
 // SM UAT L01: booking events, a resync, an offline poll and invitation deadlines
 // re-read the queue and the open unit quietly over REST (see "Live refresh").
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { X } from 'lucide-vue-next';
+import { CalendarX2, Clock, Layers, Send, TriangleAlert, UserX, X } from 'lucide-vue-next';
+import FhSkeleton from '../../components/FhSkeleton.vue';
 import GuaranteeIndicator from '../../components/technician/GuaranteeIndicator.vue';
+import CandidateProfilePanel from '../../components/console/CandidateProfilePanel.vue';
+import ConsoleCountCards from '../../components/console/ConsoleCountCards.vue';
 import ConsoleLoadError from '../../components/console/ConsoleLoadError.vue';
 import ConsolePageHeader from '../../components/console/ConsolePageHeader.vue';
 import ConsolePagination from '../../components/console/ConsolePagination.vue';
@@ -271,6 +274,20 @@ const total = ref<number | null>(null);
 const state = ref<LoadState>('idle');
 const loadError = ref('');
 const loading = computed(() => state.value === 'loading');
+// FH-09: another page, sort or a re-read of the same filters keeps the rows on screen (dimmed) until the answer lands;
+// other filters show the skeleton in a box that keeps its height, so the page never jumps under the finger.
+const rowsFilterKey = ref('');
+const filterKey = () => JSON.stringify([bucket.value, countsFilters()]);
+const keepsRows = computed(() => loading.value && rows.value.length > 0 && rowsFilterKey.value === filterKey());
+const listBox = ref<HTMLElement | null>(null);
+const listMinHeight = ref(0);
+/** A live re-read updates rows where they are: gone units leave, new ones go last. The server order returns on the next ordinary read. */
+function inShownOrder(fresh: MatchingQueueRow[]): MatchingQueueRow[] {
+  const byId = new Map(fresh.map((row) => [row.unitId, row]));
+  const kept = rows.value.flatMap((row) => byId.get(row.unitId) ?? []);
+  const keptIds = new Set(kept.map((row) => row.unitId));
+  return [...kept, ...fresh.filter((row) => !keptIds.has(row.unitId))];
+}
 const totalPages = computed(() => (total.value !== null ? Math.max(1, Math.ceil(total.value / pageSize)) : null));
 const hasFilters = computed(
   () =>
@@ -305,6 +322,48 @@ const detailError = ref('');
 const diagnostics = ref<MatchingCandidateDiagnostics | null>(null);
 const diagnosticsLoading = ref(false);
 const diagnosticsError = ref('');
+
+// ---- FH-09: the drawer keeps its height and scroll while the same unit is read again, and on return to the tab.
+const drawerPanel = ref<HTMLElement | null>(null);
+const drawerBody = ref<HTMLElement | null>(null);
+const candidatesBox = ref<HTMLElement | null>(null);
+const drawerMinHeight = ref(0);
+let drawerPlace: { unitId: string; height: number; scroll: number } | null = null;
+/** The unit open when the tab was hidden (the drawer is cleared then); it opens again on return. */
+let hiddenUnitId: string | null = null;
+function rememberDrawerPlace() {
+  if (!drawerOpen.value || !selected.value || !drawerPanel.value || !drawerBody.value) return;
+  drawerPlace = { unitId: selected.value.unitId, height: drawerBody.value.offsetHeight, scroll: drawerPanel.value.scrollTop };
+}
+/** The parts above the candidates may grow on a live read (a new invitation line): the candidates stay where they were. */
+function keepCandidatesInPlace(update: () => void) {
+  const panel = drawerPanel.value;
+  const box = candidatesBox.value;
+  const before = box?.getBoundingClientRect().top;
+  const inView = !!panel && before !== undefined && panel.scrollTop > 0 && before < panel.getBoundingClientRect().bottom;
+  update();
+  if (!inView || !box) return;
+  void nextTick(() => {
+    if (!box.isConnected) return;
+    const moved = box.getBoundingClientRect().top - before;
+    if (moved) panel.scrollTop += moved;
+  });
+}
+
+// ---- FH-09: a candidate's profile over the drawer, with the directory's own permission.
+const canViewProfile = computed(() => auth.hasPermission('user:read_all'));
+const profileCandidate = ref<MatchingDiagnosticCandidate | null>(null);
+const canInviteFromProfile = computed(() => {
+  const id = profileCandidate.value?.userId;
+  return !!id && canSendInvite.value && !inviteSubmitting.value
+    && diagnostics.value?.candidates.some((candidate) => candidate.userId === id && isInvitableCandidate(candidate)) === true;
+});
+function inviteFromProfile() {
+  const candidate = profileCandidate.value;
+  if (!candidate || !canInviteFromProfile.value) return;
+  profileCandidate.value = null;
+  openInvite(candidate);
+}
 
 // --- R4.42 manual invitation state -------------------------------------------------
 const canSendInvitePermission = computed(
@@ -794,6 +853,21 @@ async function loadCounts(force: boolean) {
     if (countsController === controller) countsController = null;
   }
 }
+// FH-10: the buckets worked on every day, as cards; the select keeps all of them.
+const CARD_BUCKETS = [
+  { key: 'waiting', icon: Clock }, { key: 'active_matching', icon: Send }, { key: 'exhausted', icon: UserX },
+  { key: 'overdue', icon: CalendarX2 }, { key: 'high_risk', icon: TriangleAlert }, { key: 'all', icon: Layers },
+] as const satisfies readonly { key: MatchingQueueBucket; icon: unknown }[];
+const bucketCards = computed(() => {
+  const counts = bucketCounts.value;
+  return CARD_BUCKETS.map(({ key, icon }) => ({
+    key: key as MatchingQueueBucket, icon, label: BUCKET_LABELS[key], count: counts && counts !== 'failed' ? counts.counts[key] : null,
+  }));
+});
+const bucketCard = computed<MatchingQueueBucket | null>({
+  get: () => (CARD_BUCKETS.some((card) => card.key === bucket.value) ? bucket.value : null),
+  set: (key) => { if (key) bucket.value = key; },
+});
 function bucketOptionLabel(key: MatchingQueueBucket): string {
   const counts = bucketCounts.value;
   const n = counts && counts !== 'failed' ? counts.counts[key] : null;
@@ -826,6 +900,8 @@ function clearDrawerState() {
   diagnosticsController?.abort();
   diagnosticsController = null;
   clearInviteState();
+  profileCandidate.value = null;
+  drawerMinHeight.value = 0;
   drawerOpen.value = false;
   selected.value = null;
   detail.value = null;
@@ -848,6 +924,8 @@ function clearVisibleData() {
 
 function clearAll() {
   inviteStash = null;
+  drawerPlace = null;
+  hiddenUnitId = null;
   unconfirmedInvites.clear();
   clearVisibleData();
   if (page.value !== 1) {
@@ -873,7 +951,9 @@ async function loadList(options: { quiet?: boolean } = {}) {
   // Only a list already shown can stay: otherwise it is an ordinary read.
   const quiet = options.quiet === true && state.value === 'ready';
   void loadCounts(options.quiet === true);
+  const readKey = filterKey();
   if (!quiet) {
+    listMinHeight.value = listBox.value?.offsetHeight ?? 0;
     state.value = 'loading';
     loadError.value = '';
   }
@@ -900,7 +980,8 @@ async function loadList(options: { quiet?: boolean } = {}) {
       result.total !== null &&
       result.total > 0 &&
       page.value > Math.ceil(result.total / pageSize);
-    if (!pastEnd) rows.value = result.items;
+    if (!pastEnd) rows.value = quiet ? inShownOrder(result.items) : result.items;
+    rowsFilterKey.value = readKey;
     total.value = result.total;
     state.value = 'ready';
     return run;
@@ -919,6 +1000,7 @@ async function loadList(options: { quiet?: boolean } = {}) {
     loadError.value = userFacingError(reason, CONSOLE_LOAD_ERROR);
   } finally {
     if (listController === controller) listController = null;
+    if (run === listGeneration) listMinHeight.value = 0;
   }
 }
 
@@ -970,6 +1052,10 @@ async function openDetail(row: MatchingQueueRow | string) {
   if (!canRead.value || !accessToken) return;
   if (selected.value && selected.value.unitId !== unitId) clearInviteState();
   if (inviteStash && inviteStash.unitId !== unitId) inviteStash = null;
+  if (drawerOpen.value && selected.value?.unitId === unitId) rememberDrawerPlace();
+  else profileCandidate.value = null;
+  if (drawerPlace?.unitId !== unitId) drawerPlace = null;
+  const place = drawerPlace;
   abortLiveDetail();
   const run = ++detailGeneration;
   detailController?.abort();
@@ -981,6 +1067,8 @@ async function openDetail(row: MatchingQueueRow | string) {
   detailController = controller;
   const signature = principal.value;
 
+  drawerMinHeight.value = place?.height ?? 0;
+  if (place) void nextTick(() => { if (drawerPanel.value) drawerPanel.value.scrollTop = place.scroll; });
   drawerOpen.value = !viaLink;
   selected.value = viaLink ? null : row;
   detail.value = null;
@@ -1027,12 +1115,17 @@ async function openDetail(row: MatchingQueueRow | string) {
     if (detailController === controller) detailController = null;
   }
   await diagnosticsPromise;
+  if (run === detailGeneration) {
+    drawerMinHeight.value = 0;
+    drawerPlace = null;
+  }
   if (run === detailGeneration && detail.value && selected.value?.unitId === unitId) restoreInviteDraft();
 }
 
 function closeDrawer() {
   linkedUnit.value = '';
   inviteStash = null;
+  drawerPlace = null;
   clearDrawerState();
 }
 
@@ -1061,7 +1154,8 @@ async function revalidate() {
     stashInvite();
     // After a tab hide the drawer is already closed; an unfinished invitation still names its unit.
     const draftUnitId = inviteStash?.unitId ?? null;
-    const openUnitId = linkedUnit.value || (drawerOpen.value ? selected.value?.unitId ?? null : null) || draftUnitId;
+    const openUnitId = linkedUnit.value || (drawerOpen.value ? selected.value?.unitId ?? null : null) || draftUnitId || hiddenUnitId;
+    hiddenUnitId = null;
     const linkedAtStart = linkedUnit.value;
     clearVisibleData();
     if (!canRead.value || !(auth.token ?? '')) {
@@ -1082,14 +1176,20 @@ async function revalidate() {
   }
 }
 
+/** FH-09: focus on a page still showing its data re-reads it in place (a 401 or 403 still closes everything); it used to
+ * clear the list and the drawer each time the window was clicked. Coming back to a hidden tab still starts clean. */
 function onWindowFocus() {
-  void revalidate();
+  if (revalidating) return;
+  if (state.value === 'ready' || state.value === 'loading') void quietRefresh();
+  else void revalidate();
 }
 
 function onVisibilityChange() {
   if (typeof document === 'undefined') return;
   if (document.visibilityState === 'hidden') {
     stashInvite();
+    rememberDrawerPlace();
+    hiddenUnitId = drawerOpen.value ? selected.value?.unitId ?? null : hiddenUnitId;
     clearVisibleData();
     return;
   }
@@ -1228,11 +1328,13 @@ async function refreshOpenDetail(unitId: string, signature: string) {
     const fresh = await smMatchingApi.getUnitDetail(unitId, { accessToken, signal: controller.signal });
     if (stale() || fresh.unitId !== unitId) return;
     const before = detail.value?.unitId === unitId ? detail.value : null;
-    detail.value = fresh;
-    // The header shows the unit's state too.
-    selected.value = fresh;
-    detailError.value = '';
-    syncUnconfirmed(fresh);
+    keepCandidatesInPlace(() => {
+      detail.value = fresh;
+      // The header shows the unit's state too.
+      selected.value = fresh;
+      detailError.value = '';
+      syncUnconfirmed(fresh);
+    });
     if (before && before.matchingState !== 'matched' && fresh.matchingState === 'matched') {
       // Accepting is only an answer; the order is named only once the server returns it.
       inviteNotice.value = !canReadOrders.value
@@ -1365,7 +1467,7 @@ onBeforeUnmount(() => {
     <ConsolePageHeader
       class="animate-slide-up"
       title="Hàng đợi điều phối"
-      :count="state === 'ready' ? total : null"
+      :count="state === 'ready' || keepsRows ? total : null"
       subtitle="Theo dõi đơn vị điều phối, nhóm nhiều thiết bị, chẩn đoán ứng viên và gửi lời mời kỹ thuật viên khi đủ điều kiện."
     />
 
@@ -1384,6 +1486,8 @@ onBeforeUnmount(() => {
       <p v-else-if="detailLoading" role="status">Đang mở lịch hẹn liên kết…</p>
       <button v-else type="button" class="min-h-11 cursor-pointer font-medium text-brand-700 hover:underline" @click="openDetail(linkedUnit)">Mở lại lịch hẹn liên kết</button>
     </div>
+    <ConsoleCountCards v-if="state !== 'denied'" v-model="bucketCard" class="animate-slide-up-delay-1" :cards="bucketCards" clear-to="waiting" group-label="Lọc hàng đợi theo nhóm" :loading="bucketCounts === null" @retry="loadCounts(true)" />
+
     <div class="animate-slide-up-delay-1 flex flex-wrap items-center gap-2.5 rounded-[var(--radius-md)] border border-ink-200/90 bg-white p-3 shadow-(--shadow-e1)">
       <ConsoleSearch
         v-model="search"
@@ -1428,7 +1532,7 @@ onBeforeUnmount(() => {
       </button>
     </div>
 
-    <div class="animate-slide-up-delay-2 space-y-5">
+    <div ref="listBox" class="animate-slide-up-delay-2 space-y-5" :style="listMinHeight ? { minHeight: `${listMinHeight}px` } : undefined">
       <p
         v-if="state === 'denied'"
         role="alert"
@@ -1442,7 +1546,10 @@ onBeforeUnmount(() => {
         <ConsoleTable
           :columns="columns"
           :rows="rows"
-          :loading="loading"
+          :loading="loading && !keepsRows"
+          class="transition-opacity"
+          :class="{ 'opacity-60': keepsRows }"
+          :aria-busy="keepsRows"
           :row-key="(row: MatchingQueueRow) => row.unitId"
           :row-test-id="(row: MatchingQueueRow) => `matching-row-${row.unitId}`"
           empty-text="Không có đơn vị điều phối phù hợp."
@@ -1590,7 +1697,7 @@ onBeforeUnmount(() => {
           @click.self="closeDrawer"
           @keydown.esc="closeDrawer"
         >
-          <section class="fh-drawer-panel flex h-full w-full max-w-2xl flex-col overflow-y-auto overscroll-contain border-l border-ink-200 bg-white shadow-(--shadow-e3)">
+          <section ref="drawerPanel" class="fh-drawer-panel flex h-full w-full max-w-2xl flex-col overflow-y-auto overscroll-contain border-l border-ink-200 bg-white shadow-(--shadow-e3)">
             <header class="sticky top-0 z-10 flex items-start justify-between gap-3 border-b border-ink-200/80 bg-ink-25/95 px-6 py-4 backdrop-blur">
               <div class="min-w-0">
                 <h2 id="sm-matching-unit-title" tabindex="-1" class="truncate font-num text-lg font-semibold text-ink-900">
@@ -1614,7 +1721,7 @@ onBeforeUnmount(() => {
               </button>
             </header>
 
-            <div class="space-y-6 px-6 py-5 text-sm">
+            <div ref="drawerBody" class="space-y-6 px-4 py-5 text-sm sm:px-6" :style="drawerMinHeight ? { minHeight: `${drawerMinHeight}px` } : undefined">
               <p
                 class="rounded-[var(--radius-sm)] border border-ink-200/80 bg-ink-50/70 px-3.5 py-2 text-xs text-ink-600"
                 data-testid="matching-readonly-notice"
@@ -1648,7 +1755,12 @@ onBeforeUnmount(() => {
                 >{{ checkingInvite ? 'Đang kiểm tra…' : 'Kiểm tra lại' }}</button>
               </div>
 
-              <p v-if="detailLoading" class="text-sm text-ink-500" role="status">Đang tải chi tiết đơn vị điều phối…</p>
+              <div v-if="detailLoading" class="space-y-4" role="status">
+                <span class="sr-only">Đang tải chi tiết đơn vị điều phối…</span>
+                <FhSkeleton height="260px" rounded="md" />
+                <FhSkeleton height="96px" rounded="md" />
+                <FhSkeleton height="96px" rounded="md" />
+              </div>
               <p
                 v-else-if="detailError"
                 role="alert"
@@ -1888,7 +2000,7 @@ onBeforeUnmount(() => {
                 </section>
               </template>
 
-              <section aria-label="Chẩn đoán ứng viên kỹ thuật viên" data-testid="matching-diagnostics">
+              <section ref="candidatesBox" aria-label="Chẩn đoán ứng viên kỹ thuật viên" data-testid="matching-diagnostics">
                 <h3 class="font-semibold text-ink-900">Chẩn đoán ứng viên kỹ thuật viên</h3>
                 <p
                   v-if="canSendInvitePermission && detail?.dispatchCapability && !canInviteByCapability"
@@ -1897,9 +2009,11 @@ onBeforeUnmount(() => {
                 >
                   {{ dispatchDisabledReason }}
                 </p>
-                <p v-if="diagnosticsLoading" class="mt-1 text-xs text-ink-500" role="status">
-                  Đang tải chẩn đoán ứng viên…
-                </p>
+                <div v-if="diagnosticsLoading" class="mt-2 space-y-3" role="status">
+                  <span class="sr-only">Đang tải chẩn đoán ứng viên…</span>
+                  <FhSkeleton height="64px" rounded="md" />
+                  <FhSkeleton v-for="line in 4" :key="line" height="76px" rounded="md" />
+                </div>
                 <p
                   v-else-if="diagnosticsError"
                   role="alert"
@@ -1989,7 +2103,7 @@ onBeforeUnmount(() => {
                             </template>
                           </span>
                         </div>
-                        <div class="flex flex-wrap items-center gap-2">
+                        <div class="flex min-h-11 w-full flex-wrap items-center gap-2 sm:w-auto">
                           <span
                             class="rounded px-2 py-0.5 font-medium"
                             :class="
@@ -2009,9 +2123,21 @@ onBeforeUnmount(() => {
                             }}
                           </span>
                           <button
-                            v-if="canSendInvite && isInvitableCandidate(candidate)"
+                            v-if="canViewProfile"
                             type="button"
-                            class="inline-flex h-8 cursor-pointer items-center rounded-[var(--radius-sm)] bg-brand-600 px-2.5 text-xs font-semibold text-white transition-colors hover:bg-brand-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-45"
+                            class="inline-flex h-11 cursor-pointer items-center rounded-[var(--radius-sm)] border border-ink-200 bg-white px-3 text-xs font-semibold text-ink-800 transition-colors hover:bg-ink-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 sm:h-8"
+                            :aria-label="`Xem hồ sơ ${candidate.fullName}`"
+                            :data-testid="`matching-profile-${candidate.userId}`"
+                            @click="profileCandidate = candidate"
+                          >
+                            Xem hồ sơ
+                          </button>
+                          <!-- Holds the button's place while the unit is read again, so the rows keep their height. -->
+                          <span v-if="canSendInvitePermission && detailLoading" class="inline-flex h-11 items-center rounded-[var(--radius-sm)] bg-ink-100 px-3 text-xs font-semibold text-ink-400 sm:h-8" aria-hidden="true">Mời kỹ thuật viên</span>
+                          <button
+                            v-else-if="canSendInvite && isInvitableCandidate(candidate)"
+                            type="button"
+                            class="inline-flex h-11 cursor-pointer items-center rounded-[var(--radius-sm)] bg-brand-600 px-3 text-xs font-semibold text-white sm:h-8 transition-colors hover:bg-brand-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-45"
                             :disabled="inviteSubmitting"
                             :data-testid="`matching-invite-${candidate.userId}`"
                             @click="openInvite(candidate)"
@@ -2036,6 +2162,15 @@ onBeforeUnmount(() => {
         </div>
       </Transition>
     </Teleport>
+
+    <CandidateProfilePanel
+      :candidate="profileCandidate"
+      :service-names="detail?.serviceNames ?? selected?.serviceNames ?? []"
+      :distance-text="formatDistanceBand(profileCandidate?.distanceBand ?? null)"
+      :can-invite="canInviteFromProfile"
+      @close="profileCandidate = null"
+      @invite="inviteFromProfile"
+    />
 
     <MatchingInviteDialog
       :open="inviteOpen"
