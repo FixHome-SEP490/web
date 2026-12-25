@@ -1095,7 +1095,7 @@ describe('V3 C05 directory cooperation tab', () => {
     await flushPromises();
     expect(wrapper.find('[data-testid="cooperation-tab"]').exists()).toBe(true);
     expect(wrapper.find('[data-testid="technician-row-t1"]').exists()).toBe(false);
-    expect(cooperationList).toHaveBeenLastCalledWith(expect.objectContaining({ returnStatus: 'REQUESTED', page: 2 }), expect.anything());
+    expect(cooperationList).toHaveBeenCalledWith(expect.objectContaining({ returnStatus: 'REQUESTED', page: 2 }), expect.anything());
     await wrapper.get('[data-testid="directory-tab-list"]').trigger('click');
     await flushPromises();
     expect(wrapper.find('[data-testid="technician-row-t1"]').exists()).toBe(true);

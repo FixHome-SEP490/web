@@ -3,6 +3,7 @@
 // no reason, rejecting needs one of at least 5 characters, and the managers' notices open this page.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
+import { createMemoryHistory, createRouter } from 'vue-router';
 
 const api = vi.hoisted(() => ({ list: vi.fn(), get: vi.fn(), review: vi.fn() }));
 vi.mock('../src/api/checkin-face-reviews.api', () => ({ checkinFaceReviewsApi: api }));
@@ -255,5 +256,31 @@ describe('Check-in face notices and cache', () => {
       expect(w.text()).toContain(message);
       expect(w.find('[data-testid="checkin-face-drawer"]').exists()).toBe(true);
     });
+  });
+});
+
+// FH-10: the cards count every request on the server, never the rows of the page.
+describe('Check-in face count cards', () => {
+  it('show server totals, filter on press, clear on a second press and live on the address', async () => {
+    api.list.mockImplementation((status: string) => Promise.resolve({ items: [row], total: ({ pending: 37, approved: 1204, rejected: 0 } as Record<string, number>)[status], page: 1, pageSize: 20 }));
+    const memory = createRouter({ history: createMemoryHistory(), routes: [{ path: '/console/checkin-faces', component: ConsoleCheckinFacesPage }, { path: '/:rest(.*)', component: { template: '<i />' } }] });
+    await memory.push('/console/checkin-faces');
+    const w = mount(ConsoleCheckinFacesPage, { global: { stubs, plugins: [memory] } });
+    await flushPromises();
+    const card = (key: string) => w.get(`[data-testid="count-card-${key}"]`);
+    const selected = () => (w.get('[data-testid="cf-status-filter"]').element as HTMLSelectElement).value;
+    expect(card('pending').text()).toContain('37');
+    expect(card('approved').text()).toContain('1.204');
+    expect(card('rejected').text()).toContain('0');
+    await card('approved').trigger('click');
+    await flushPromises();
+    expect(api.list).toHaveBeenCalledWith('approved', 1, 20);
+    expect(memory.currentRoute.value.query.status).toBe('approved');
+    expect(selected()).toBe('approved');
+    await card('approved').trigger('click');
+    await flushPromises();
+    expect(selected()).toBe('pending');
+    expect(memory.currentRoute.value.query.status).toBeUndefined();
+    w.unmount();
   });
 });

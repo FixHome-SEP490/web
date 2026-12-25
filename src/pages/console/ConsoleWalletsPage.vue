@@ -32,7 +32,8 @@ import {
 import { EMPTY_LEDGER_PICK, ledgerFilters, type WalletLedgerPick } from '../../utils/wallet-ledger-filters';
 import { FhButton, FhSkeleton } from '../../components';
 import ConsoleLoadError from '../../components/console/ConsoleLoadError.vue';
-import ConsoleStatCard from '../../components/console/ConsoleStatCard.vue';
+import ConsoleCountCards from '../../components/console/ConsoleCountCards.vue';
+import PayoutMoneyStrip from '../../components/console/wallets/PayoutMoneyStrip.vue';
 import ConsoleTitleArtwork from '../../components/console/ConsoleTitleArtwork.vue';
 import ConsoleMoreMenu from '../../components/console/ConsoleMoreMenu.vue';
 import ConsoleMenuItem from '../../components/console/ConsoleMenuItem.vue';
@@ -49,6 +50,7 @@ import {
 import { extractApiErrorMessage } from '../../utils/input-validation';
 import { consoleCustomerWithdrawalsApi } from '../../api/console-customer-withdrawals.api';
 import { useCacheUpdates, useCachedQuery } from '../../composables/useCachedQuery';
+import { useFilterCounts } from '../../composables/useFilterCounts';
 import { useQueryChoice } from '../../composables/useQueryState';
 import { useDialogFocus } from '../../composables/useDialogFocus';
 import { queryKeys } from '../../lib/query-keys';
@@ -66,7 +68,13 @@ const canOpenOrder = computed(() => typeof authStore.hasPermission === 'function
 type PayoutTab = 'technicians' | 'customers';
 const payoutTab = useQueryChoice<PayoutTab>('payout', ['technicians', 'customers'], 'technicians');
 
-const activeTab = ref<'wallets' | 'withdrawals' | 'config'>(payoutTab.value === 'customers' ? 'withdrawals' : 'wallets');
+// FH-10: the status picked on a card stays in the address; such a link opens the withdrawals, not the wallets.
+const WD_STATUSES = ['ALL', 'PENDING', 'PROCESSING', 'SUCCESS', 'FAILED', 'REJECTED'] as const;
+type WithdrawalFilter = (typeof WD_STATUSES)[number];
+const wdStatusFilter = useQueryChoice<WithdrawalFilter>('wdstatus', WD_STATUSES, 'ALL');
+
+const activeTab = ref<'wallets' | 'withdrawals' | 'config'>(
+  payoutTab.value === 'customers' || wdStatusFilter.value !== 'ALL' ? 'withdrawals' : 'wallets');
 
 // Tab 1: Wallets State
 const wallets = ref<WalletListItem[]>([]);
@@ -82,7 +90,6 @@ const walletsTotal = ref(0);
 const withdrawals = ref<WithdrawalRequest[]>([]);
 const wdLoading = ref(false);
 const wdError = ref(false);
-const wdStatusFilter = ref<string>('ALL');
 const wdPage = ref(1);
 const wdTotalPages = ref(1);
 const wdTotal = ref(0);
@@ -191,6 +198,7 @@ const refreshActiveTab = () => {
     }
     void loadWithdrawals();
     void loadPayoutOverview();
+    void reloadWdCounts();
   } else void loadConfig();
 };
 
@@ -219,6 +227,25 @@ const loadWallets = async (options?: { quiet?: boolean }) => {
 
 const wdPeriod = ref<PeriodRange>({});
 const wdExporting = ref(false);
+
+// FH-10: requests per status for the same period as the list; the money is shown apart, never as a filter card.
+type WithdrawalCard = 'ALL' | 'PROCESSING' | 'SUCCESS' | 'FAILED';
+const { counts: wdCounts, loading: wdCountsLoading, reload: reloadWdCounts } = useFilterCounts<WithdrawalCard>({
+  key: () => queryKeys.wallet.consoleWithdrawalCounts({ from: wdPeriod.value.from, to: wdPeriod.value.to }),
+  cards: ['ALL', 'PROCESSING', 'SUCCESS', 'FAILED'],
+  enabled: () => activeTab.value === 'withdrawals' && payoutTab.value === 'technicians',
+  count: async (card) => (await walletApi.listWithdrawals({ page: 1, limit: 1, status: card === 'ALL' ? undefined : card, ...wdPeriod.value })).meta.total,
+});
+const wdCards = computed(() => [
+  { key: 'ALL' as const, label: 'Tất cả yêu cầu', count: wdCounts.value?.ALL ?? null, icon: Coins },
+  { key: 'PROCESSING' as const, label: 'Đang chuyển tiền', count: wdCounts.value?.PROCESSING ?? null, icon: Clock },
+  { key: 'SUCCESS' as const, label: 'Đã chi tiền', count: wdCounts.value?.SUCCESS ?? null, icon: CheckCircle2 },
+  { key: 'FAILED' as const, label: 'Chuyển thất bại', count: wdCounts.value?.FAILED ?? null, icon: X },
+]);
+const wdCard = computed<WithdrawalCard | null>({
+  get: () => wdCards.value.find((card) => card.key === wdStatusFilter.value)?.key ?? null,
+  set: (card) => { wdStatusFilter.value = card ?? 'ALL'; },
+});
 
 /** Every technician withdrawal of the filters (status, period), for Excel (PO 23/12/2026). */
 async function exportWithdrawals() {
@@ -350,6 +377,7 @@ const handleReconcile = async (wd: WithdrawalRequest) => {
     const result = await walletApi.reconcileWithdrawal(wd.id);
     announcePayout(result);
     await Promise.all([loadWithdrawals(), loadPayoutOverview()]);
+    void reloadWdCounts();
   } catch (err: unknown) {
     toast.error(extractApiErrorMessage(err, 'Chưa kiểm tra được với payOS, vui lòng thử lại.'));
   } finally {
@@ -572,6 +600,7 @@ watch(payoutTab, (tab) => {
 // PO 23/12/2026: balances, withdrawals and the payout overview follow wallet moves and settled orders live.
 useLiveReload(async () => {
   await Promise.all([loadWallets({ quiet: true }), loadWithdrawals({ quiet: true }), loadPayoutOverview({ quiet: true })]);
+  if (activeTab.value === 'withdrawals' && payoutTab.value === 'technicians') void reloadWdCounts();
 }, { orderKinds: ['status', 'cash'], wallets: true });
 
 onMounted(() => {
@@ -847,60 +876,8 @@ onMounted(() => {
 
       <!-- Technician Withdrawals Section -->
       <div v-else class="space-y-4">
-        <!-- Top 4 KPI Summary Cards (When in Technician Withdrawals tab) -->
-        <section
-          v-if="payoutOverview || payoutOverviewLoading"
-          class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4"
-          aria-label="Tổng quan chi tiền"
-        >
-          <ConsoleStatCard
-            featured
-            :loading="!payoutOverview && payoutOverviewLoading"
-            label="Tổng số yêu cầu"
-            :value="wdTotal.toLocaleString('vi-VN')"
-            sublabel="Yêu cầu trên hệ thống"
-            :icon="Coins"
-            tone="neutral"
-          />
-
-          <ConsoleStatCard
-            :loading="!payoutOverview && payoutOverviewLoading"
-            label="Đã chi trả"
-            :value="payoutOverview ? formatCurrencyVND(payoutOverview.paidOut.amount) : 0"
-            :icon="CheckCircle2"
-            tone="success"
-          >
-            <template v-if="payoutOverview" #sub>
-              <span class="sr-only">Đã chuyển cho kỹ thuật viên </span>
-              <span class="font-num font-semibold text-ink-700">{{ payoutOverview.paidOut.count }}</span> lệnh thành công
-            </template>
-          </ConsoleStatCard>
-
-          <ConsoleStatCard
-            :loading="!payoutOverview && payoutOverviewLoading"
-            label="Đang xử lý"
-            :value="payoutOverview ? formatCurrencyVND(payoutOverview.processing.amount) : 0"
-            :icon="Clock"
-            tone="warning"
-          >
-            <template v-if="payoutOverview" #sub>
-              <span class="sr-only">Đang chuyển </span>
-              <span class="font-num font-semibold text-ink-700">{{ payoutOverview.processing.count }}</span> lệnh chờ payOS xác nhận
-            </template>
-          </ConsoleStatCard>
-
-          <ConsoleStatCard
-            :loading="!payoutOverview && payoutOverviewLoading"
-            label="Chuyển thất bại"
-            :value="payoutOverview ? formatCurrencyVND(payoutOverview.failed.amount) : 0"
-            :icon="X"
-            tone="danger"
-          >
-            <template v-if="payoutOverview" #sub>
-              <span class="font-num font-semibold text-ink-700">{{ payoutOverview.failed.count }}</span> lệnh, tiền đã hoàn về ví kỹ thuật viên
-            </template>
-          </ConsoleStatCard>
-        </section>
+        <ConsoleCountCards v-model="wdCard" :cards="wdCards" clear-to="ALL" group-label="Lọc yêu cầu rút tiền của kỹ thuật viên" :loading="wdCountsLoading" @retry="reloadWdCounts" />
+        <PayoutMoneyStrip :overview="payoutOverview" :loading="payoutOverviewLoading" to="kỹ thuật viên" />
 
         <!-- Filter Status Bar -->
         <div class="flex flex-wrap items-center gap-2.5 rounded-2xl border border-ink-100 bg-white p-3.5 shadow-[0_2px_10px_rgba(0,0,0,0.02)] sm:p-4">

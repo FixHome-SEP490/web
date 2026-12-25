@@ -4,8 +4,9 @@
 // addresses, coordinates, wallets and totals; this page only renders what it
 // receives, never a free-text time-off reason, and never mutates an account.
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { X } from 'lucide-vue-next';
+import { CalendarOff, IdCard, PauseCircle, UserCheck, Users, X } from 'lucide-vue-next';
 import ConsoleLoadError from '../../components/console/ConsoleLoadError.vue';
+import ConsoleCountCards from '../../components/console/ConsoleCountCards.vue';
 import ConsolePageHeader from '../../components/console/ConsolePageHeader.vue';
 import ConsolePagination from '../../components/console/ConsolePagination.vue';
 import ConsoleSearch from '../../components/console/ConsoleSearch.vue';
@@ -26,7 +27,9 @@ import {
 } from '../../api/sm-directory.api';
 import { getHttpStatus } from '../../api/client';
 import { useAuthStore } from '../../stores/auth';
+import { useFilterCounts } from '../../composables/useFilterCounts';
 import { useQueryChoice, useQueryPage } from '../../composables/useQueryState';
+import { queryKeys } from '../../lib/query-keys';
 import { looksLikeContactSearch, useDirectorySearch } from '../../composables/useDirectorySearch';
 import {
   contactLookupErrorText,
@@ -136,6 +139,42 @@ const directoryTabs = computed(() => [
   ...(canReadCooperation.value ? [{ key: 'cooperation' as const, label: 'Nghỉ & quay lại', testId: 'directory-tab-cooperation' }] : []),
   ...(canReadQuoteReport.value ? [{ key: 'refusals' as const, label: 'Báo giá bị từ chối', testId: 'directory-tab-refusals' }] : []),
 ]);
+// FH-10: count cards. Each is one filter of the list, counted by the server for the same search; a phone or email
+// search never goes into them (the exact look-up ignores filters), so the cards then count everyone.
+type TechnicianCard = 'all' | 'receiving' | 'paused' | 'time_off' | 'pending';
+const cardQuery = (card: TechnicianCard) => ({
+  verificationStatus: card === 'pending' ? 'pending' : '',
+  availability: (card === 'all' || card === 'pending' ? '' : card) as AvailabilityState | '',
+});
+const cardSearch = computed(() => (looksLikeContactSearch(search.value) ? '' : search.value.trim()));
+const { counts: cardCounts, loading: cardsLoading, reload: reloadCards } = useFilterCounts<TechnicianCard>({
+  key: () => queryKeys.directoryCounts('technicians', `${auth.user?.id ?? ''}|${auth.userRole ?? ''}`, { search: cardSearch.value }),
+  cards: ['all', 'receiving', 'paused', 'time_off', 'pending'],
+  enabled: () => canRead.value && !!auth.token && !showCooperation.value && !showRefusals.value,
+  count: async (card) => {
+    const query = cardQuery(card);
+    return smDirectoryApi.countTechnicians({ search: cardSearch.value, ...query }, { accessToken: auth.token ?? '', signal: new AbortController().signal });
+  },
+});
+const cards = computed(() => [
+  { key: 'all' as const, label: 'Tất cả thợ', count: cardCounts.value?.all ?? null, icon: Users },
+  { key: 'receiving' as const, label: 'Đang nhận việc', count: cardCounts.value?.receiving ?? null, icon: UserCheck },
+  { key: 'paused' as const, label: 'Tạm dừng nhận', count: cardCounts.value?.paused ?? null, icon: PauseCircle },
+  { key: 'time_off' as const, label: 'Đang nghỉ', count: cardCounts.value?.time_off ?? null, icon: CalendarOff },
+  { key: 'pending' as const, label: 'Chờ xác minh', count: cardCounts.value?.pending ?? null, icon: IdCard },
+]);
+const activeCard = computed<TechnicianCard | null>({
+  get: () => (['all', 'receiving', 'paused', 'time_off', 'pending'] as const).find((card) => {
+    const query = cardQuery(card);
+    return query.verificationStatus === verificationStatus.value && query.availability === availability.value;
+  }) ?? null,
+  set: (card) => {
+    const query = cardQuery(card ?? 'all');
+    if (looksLikeContactSearch(search.value)) search.value = '';
+    verificationStatus.value = query.verificationStatus;
+    availability.value = query.availability;
+  },
+});
 // Part B: the report line shown in the drawer when it was opened from the report.
 const drawerQuote = ref('');
 // Opened from the report: the report's own period. Otherwise the profile's 30-day figure (hidden when null).
@@ -537,6 +576,7 @@ onBeforeUnmount(() => {
       <QuoteRefusalsReport :can-export="auth.hasRole('ADMIN')" @open="openFromReport" />
     </template>
     <template v-else>
+      <ConsoleCountCards v-if="state !== 'denied'" v-model="activeCard" class="animate-slide-up-delay-1" :cards="cards" clear-to="all" group-label="Lọc thợ theo tình trạng" :loading="cardsLoading" @retry="reloadCards" />
       <div class="animate-slide-up-delay-1 flex flex-wrap items-center gap-2.5 rounded-[var(--radius-md)] border border-ink-200/90 bg-white p-3 shadow-(--shadow-e1)">
         <ConsoleSearch v-model="search" :maxlength="100" placeholder="Tên (không dấu cũng được), số điện thoại hoặc mã" label="Tìm thợ" />
         <select v-model="verificationStatus" :class="consoleField" aria-label="Trạng thái xác minh">

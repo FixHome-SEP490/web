@@ -657,6 +657,16 @@ async function contactLookup<T>(
   return { ...result, match: meta.match === 'phone' || meta.match === 'email' ? meta.match : null };
 }
 
+/** The total of a list for these filters. A body without one is an error, never the length of the page. */
+async function readTotal(url: string, filters: Record<string, string | undefined>, options: SmReadOptions): Promise<number> {
+  const params: Record<string, string | number> = { page: 1, pageSize: 1 };
+  for (const [key, value] of Object.entries(filters)) optionalParam(params, key, value?.trim().slice(0, 100));
+  const response = await apiClient.get<unknown>(url, staffKycRequestConfig(options, { params }));
+  const body = listBody(response.data);
+  const total = optionalNumber(isRecord(body) && isRecord(body.meta) ? body.meta.total : null);
+  return total ?? invalid('Backend returned a list without a total.');
+}
+
 export const smDirectoryApi = {
   contactLookupCustomers(body: ContactLookupBody, query: { page?: number; pageSize?: number }, options: SmReadOptions) {
     return contactLookup('/service-manager/customers/contact-lookup', body, query, options, mapCustomerRow);
@@ -686,6 +696,13 @@ export const smDirectoryApi = {
     );
     return readPage(listBody(response.data), { page, pageSize }, mapTechnicianRow);
   },
+
+  /** FH-10: how many technicians match, as the server counts them (one row asked for, only the total read). */
+  countTechnicians: (query: Pick<TechnicianDirectoryQuery, 'search' | 'verificationStatus' | 'availability'>, options: SmReadOptions) =>
+    readTotal('/service-manager/technicians', query, options),
+
+  countCustomers: (query: Pick<CustomerDirectoryQuery, 'search' | 'status'>, options: SmReadOptions) =>
+    readTotal('/service-manager/customers', query, options),
 
   async getTechnician(id: string, options: SmReadOptions): Promise<TechnicianDirectoryDetail> {
     const response = await apiClient.get<unknown>(
