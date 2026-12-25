@@ -36,7 +36,9 @@ const readOnlyReason = computed<SupportChatReadOnlyReason | null>(() => t.value.
 const readOnlyText = computed(() => {
   switch (readOnlyReason.value) {
     case 'case_closed': return 'Yêu cầu đã đóng, chỉ xem lại tin nhắn.';
-    case 'unclaimed': return 'Nhận phụ trách để nhắn khách hàng và kỹ thuật viên.';
+    case 'unclaimed': return props.workspace
+      ? 'Bấm "Nhận phụ trách" ở phía trên trước, rồi bạn mới trả lời được.'
+      : 'Nhận phụ trách để nhắn khách hàng và kỹ thuật viên.';
     case 'not_your_case': return 'Chỉ người phụ trách hồ sơ được nhắn.';
     case 'admin_read_only': return 'Quản trị viên chỉ xem cuộc trò chuyện.';
     case 'technician_replaced': return 'Công việc đã chuyển sang kỹ thuật viên khác, chỉ xem lại tin nhắn.';
@@ -256,7 +258,7 @@ function onKeydown(event: KeyboardEvent) {
       <div v-else-if="readOnlyText" class="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-ink-50 px-3 py-2 text-ink-700" data-testid="support-chat-read-only">
         <span>{{ readOnlyText }}</span>
         <FhButton v-if="readOnlyReason === 'unclaimed' && canClaim" size="sm" :loading="claiming" :disabled="claiming" data-testid="support-chat-claim" @click="emit('claim')">
-          Nhận ca
+          Nhận phụ trách
         </FhButton>
       </div>
     </template>

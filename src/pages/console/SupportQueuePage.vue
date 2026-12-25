@@ -40,7 +40,7 @@ import {
   SUPPORT_QUEUE_STATUSES,
   encodeSupportQueueQuery,
   supportQueueSearchParams,
-  stopOrReplaceTitle,
+  supportCaseTitle,
   type SupportQueueStatus,
 } from './support-cases.utils';
 import { GENERAL_CATEGORY_LABELS } from '../../utils/my-support-case';
@@ -169,13 +169,10 @@ const viewKey = () => [principal.value, scope.value, caseTypeFilter.value, statu
 let rowsKey = '';
 
 function displayCaseTypeLabel(row: SupportCaseSummary): string {
-  if (row.requestIntent === 'stop_or_replace') {
-    return stopOrReplaceTitle(row);
-  }
-  if (row.caseType === 'technician_replacement' && row.reasonCode) {
+  if (row.requestIntent !== 'stop_or_replace' && row.caseType === 'technician_replacement' && row.reasonCode) {
     return technicianReportCodeLabels[row.reasonCode] ?? supportCaseTypeLabels[row.caseType];
   }
-  return supportCaseTypeLabels[row.caseType];
+  return supportCaseTitle(row);
 }
 
 // The filters the list and the Hồ sơ cards share (status, page and sort belong to the list only).

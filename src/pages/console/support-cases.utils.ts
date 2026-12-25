@@ -2,6 +2,7 @@ import { SUPPORT_CASE_SCOPES, SUPPORT_GENERAL_CATEGORIES } from '../../api/suppo
 import type { ManagerOpenableCaseType, SupportCaseScope, SupportCaseContactSource, SupportCaseStatus, SupportCaseType, SupportCaseSummary, TechnicianReportReasonCode } from '../../api/support-cases.api';
 import { userFacingError } from '../../utils/user-facing-error';
 import { vnDateTimeString } from '../../utils/vn-time';
+import { GENERAL_CATEGORY_LABELS } from '../../utils/my-support-case';
 
 /** The reason the technician picked when reporting; the queue shows it instead of one generic label for every report. */
 export const technicianReportCodeLabels: Record<TechnicianReportReasonCode, string> = {
@@ -194,6 +195,20 @@ export function stopOrReplaceTitle(row: Pick<SupportCaseSummary, 'createdByUserI
   return 'Dừng sửa / Đổi kỹ thuật viên';
 }
 
+/**
+ * FH-04: the case's name on every manager screen. A general case is named by the topic the person picked ("Đặt dịch vụ"),
+ * never "Trường hợp khác"; an appeal of a cancelled order says so.
+ */
+export function supportCaseTitle(
+  row: Pick<SupportCaseSummary, 'caseType' | 'requestIntent' | 'scope' | 'category' | 'createdByUserId' | 'customerId' | 'contactSource'>,
+): string {
+  if (row.requestIntent === 'stop_or_replace') return stopOrReplaceTitle(row);
+  if (row.scope === 'HISTORICAL_APPEAL') return SUPPORT_CASE_SCOPE_LABELS.HISTORICAL_APPEAL;
+  if (row.category && row.category !== 'other') return GENERAL_CATEGORY_LABELS[row.category];
+  if (row.scope === 'GENERAL' || row.category) return SUPPORT_CASE_SCOPE_LABELS.GENERAL;
+  return supportCaseTypeLabels[row.caseType] ?? 'Yêu cầu hỗ trợ';
+}
+
 export function isCashCase(caseType: SupportCaseType): boolean {
   return caseType === 'cash_non_response' || caseType === 'cash_mismatch';
 }
@@ -296,6 +311,8 @@ export function normalizeSupportQueueQuery(query: Record<string, unknown>): Reco
   if (firstString(query.iunread) === '1') out.iunread = '1';
   const assignee = firstString(query.iassignee);
   if (assignee === 'MINE' || assignee === 'UNASSIGNED') out.iassignee = assignee;
+  const iside = firstString(query.iside);
+  if (iside === 'customer' || iside === 'technician') out.iside = iside;
   const ipage = Number(firstString(query.ipage));
   if (Number.isInteger(ipage) && ipage > 1) out.ipage = String(ipage);
   const icase = (firstString(query.icase) ?? '').trim();
