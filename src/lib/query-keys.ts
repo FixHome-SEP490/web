@@ -108,7 +108,6 @@ export const queryKeys = {
   checkinFaceReviews: {
     all: ['checkin-face-reviews'] as const,
     list: (filter: Filter) => ['checkin-face-reviews', 'list', filter] as const,
-    counts: ['checkin-face-reviews', 'counts'] as const,
   },
   /** Directory and cooperation count cards: `viewer` keeps one account's numbers from another's. */
   directoryCounts: (list: 'technicians' | 'customers' | 'cooperation', viewer: string, filter: Filter) =>

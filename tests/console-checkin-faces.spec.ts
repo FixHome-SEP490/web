@@ -262,13 +262,16 @@ describe('Check-in face notices and cache', () => {
 // FH-10: the cards count every request on the server, never the rows of the page.
 describe('Check-in face count cards', () => {
   it('show server totals, filter on press, clear on a second press and live on the address', async () => {
-    api.list.mockImplementation((status: string) => Promise.resolve({ items: [row], total: ({ pending: 37, approved: 1204, rejected: 0 } as Record<string, number>)[status], page: 1, pageSize: 20 }));
+    const counts = { pending: 37, approved: 1204, rejected: 0 };
+    api.list.mockImplementation((status: keyof typeof counts) => Promise.resolve({ items: [row], total: counts[status], page: 1, pageSize: 20, counts }));
     const memory = createRouter({ history: createMemoryHistory(), routes: [{ path: '/console/checkin-faces', component: ConsoleCheckinFacesPage }, { path: '/:rest(.*)', component: { template: '<i />' } }] });
     await memory.push('/console/checkin-faces');
     const w = mount(ConsoleCheckinFacesPage, { global: { stubs, plugins: [memory] } });
     await flushPromises();
     const card = (key: string) => w.get(`[data-testid="count-card-${key}"]`);
     const selected = () => (w.get('[data-testid="cf-status-filter"]').element as HTMLSelectElement).value;
+    // The numbers come with the list: no extra request.
+    expect(api.list).toHaveBeenCalledTimes(1);
     expect(card('pending').text()).toContain('37');
     expect(card('approved').text()).toContain('1.204');
     expect(card('rejected').text()).toContain('0');
@@ -282,5 +285,12 @@ describe('Check-in face count cards', () => {
     expect(selected()).toBe('pending');
     expect(memory.currentRoute.value.query.status).toBeUndefined();
     w.unmount();
+  });
+
+  it('an older server without the numbers shows no cards and the list still works', async () => {
+    api.list.mockResolvedValue({ items: [row], total: 1, page: 1, pageSize: 20, counts: null });
+    const w = await mountPage();
+    expect(w.find('[data-testid^="count-card-"]').exists()).toBe(false);
+    expect(w.text()).toContain('Trần Văn Bình');
   });
 });

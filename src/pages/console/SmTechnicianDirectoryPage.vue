@@ -111,13 +111,16 @@ const cardQuery = (card: TechnicianCard) => ({
   availability: (card === 'all' || card === 'pending' ? '' : card) as AvailabilityState | '',
 });
 const cardSearch = computed(() => (looksLikeContactSearch(search.value) ? '' : search.value.trim()));
-const { counts: cardCounts, loading: cardsLoading, reload: reloadCards } = useFilterCounts<TechnicianCard>({
+const { counts: cardCounts, supported: cardsSupported, loading: cardsLoading, reload: reloadCards } = useFilterCounts<TechnicianCard>({
   key: () => queryKeys.directoryCounts('technicians', `${auth.user?.id ?? ''}|${auth.userRole ?? ''}`, { search: cardSearch.value }),
   cards: ['all', 'receiving', 'paused', 'time_off', 'pending'],
   enabled: () => canRead.value && !!auth.token && !showCooperation.value && !showRefusals.value,
-  count: async (card) => {
-    const query = cardQuery(card);
-    return smDirectoryApi.countTechnicians({ search: cardSearch.value, ...query }, { accessToken: auth.token ?? '', signal: new AbortController().signal });
+  // Asked with the search only: each card sets both filters itself, so its number is the list it opens.
+  read: async () => {
+    const { availability: byAvailability, verificationStatus: byVerification } =
+      await smDirectoryApi.technicianCounts(cardSearch.value, { accessToken: auth.token ?? '', signal: new AbortController().signal });
+    const { all, receiving, paused, time_off } = byAvailability;
+    return { all, receiving, paused, time_off, pending: byVerification.pending };
   },
 });
 const cards = computed(() => [
@@ -358,7 +361,7 @@ onBeforeUnmount(() => {
       <QuoteRefusalsReport :can-export="auth.hasRole('ADMIN')" @open="openFromReport" />
     </template>
     <template v-else>
-      <ConsoleCountCards v-if="state !== 'denied'" v-model="activeCard" class="animate-slide-up-delay-1" :cards="cards" clear-to="all" group-label="Lọc thợ theo tình trạng" :loading="cardsLoading" @retry="reloadCards" />
+      <ConsoleCountCards v-if="state !== 'denied' && cardsSupported" v-model="activeCard" class="animate-slide-up-delay-1" :cards="cards" clear-to="all" group-label="Lọc thợ theo tình trạng" :loading="cardsLoading" @retry="reloadCards" />
       <div class="animate-slide-up-delay-1 flex flex-wrap items-center gap-2.5 rounded-[var(--radius-md)] border border-ink-200/90 bg-white p-3 shadow-(--shadow-e1)">
         <ConsoleSearch v-model="search" :maxlength="100" placeholder="Tên (không dấu cũng được), số điện thoại hoặc mã" label="Tìm thợ" />
         <select v-model="verificationStatus" :class="consoleField" aria-label="Trạng thái xác minh">

@@ -2,7 +2,7 @@
 // cooperating, and the decision on their return request. Everything except the decision is read only.
 // L06: below the staff part, the technician's own client (technicianCooperationSelfApi, /technicians/me/cooperation).
 import apiClient from './client';
-import { readPage, type PageResult } from './paging';
+import { readCountGroup, readPage, type PageResult } from './paging';
 
 export type CooperationState = 'EXITED' | 'RETURNED';
 export type ReturnStatus = 'NONE' | 'REQUESTED' | 'NEEDS_INFO' | 'APPROVED' | 'REJECTED';
@@ -306,6 +306,18 @@ export const technicianCooperationApi = {
     if (search) params.search = search;
     const response = await apiClient.get<unknown>('/service-manager/technician-cooperation', { params, signal: options.signal });
     return readPage(response.data, { page, pageSize: limit }, readListRow);
+  },
+
+  /** FH-10: numbers of the filter cards for one search, over every page. */
+  async counts(search = '') {
+    const text = search.trim().slice(0, 100);
+    const response = await apiClient.get<unknown>('/service-manager/technician-cooperation/counts', { params: text ? { search: text } : {} });
+    const data = entity(response.data);
+    const group = (key: string) => (isRecord(data) ? data[key] : null);
+    return {
+      state: readCountGroup(group('state'), ['all', 'EXITED', 'RETURNED']),
+      returnStatus: readCountGroup(group('returnStatus'), ['all', 'NONE', 'REQUESTED', 'NEEDS_INFO', 'APPROVED', 'REJECTED']),
+    };
   },
 
   async detail(technicianId: string, options: CooperationReadOptions = {}): Promise<CooperationDetail> {
