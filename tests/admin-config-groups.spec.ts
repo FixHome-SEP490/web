@@ -76,6 +76,17 @@ describe('admin config groups', () => {
     expect(text).not.toContain('Hiệu lực');
   });
 
+  it('shows the additional cost approval time under orders, in minutes, in plain words (ADM-02)', async () => {
+    mocks.getConfigs.mockResolvedValue([
+      config('additional_cost.approval_ttl_minutes', '60', 'int', 'Additional cost approval timeout (minutes)'),
+    ]);
+    const w = await mountPage();
+    const order = w.get('[data-testid="config-group-ORDER"]').text();
+    expect(order).toContain('Thời gian khách được duyệt chi phí phát sinh thợ báo thêm');
+    expect(order).toContain('60 phút');
+    expect(w.text()).not.toContain('Additional cost approval timeout');
+  });
+
   it('one group pill shows only that group', async () => {
     const w = await mountPage();
     await w.findAll('button').find((b) => b.text() === 'Bảo hành')!.trigger('click');
