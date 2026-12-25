@@ -15,6 +15,7 @@ import {
   FhSkeleton,
   FhStatusPill,
 } from '../../components';
+import CancellationNote from '../../components/common/CancellationNote.vue';
 import { ordersApi, historicalPill, historicalCancelNote, isHistoricalOrder, isReleasedJob, type HistoricalOrderItem, type ServiceOrderItem, type TechnicianOrderItem } from '../../api/orders.api';
 import { visitGroupsApi, type VisitGroupAssignedPageItem, type VisitGroupPageDevice } from '../../api/visit-groups.api';
 import { usePagedList } from '../../composables/usePagedList';
@@ -372,6 +373,8 @@ const cooperationExited = computed(
             <FhStatusPill :status="historicalPill(entry).status" :label="historicalPill(entry).label" />
           </div>
           <span class="font-num text-xs text-ink-500">{{ vnDateString(entry.createdAt) }}</span>
+          <CancellationNote v-if="entry.cancellation" :cancellation="entry.cancellation" audience="technician" class="basis-full" />
+          <p v-else-if="historicalCancelNote(entry)" class="basis-full text-sm text-ink-600 [overflow-wrap:anywhere]">{{ historicalCancelNote(entry) }}</p>
           <!-- The refusal actions (end the job, ask for a review) are on the job page. -->
           <router-link v-if="entry.quoteDeclined" :to="`/tech/jobs/${entry.id}`" class="inline-flex min-h-9 basis-full items-center gap-1 rounded-lg text-sm font-medium text-brand-700 hover:text-brand-800" :class="focusRing" data-testid="technician-history-quote-declined">Khách đã từ chối báo giá, xem đơn <ChevronRight :size="16" aria-hidden="true" /></router-link>
         </li>
@@ -579,9 +582,10 @@ const cooperationExited = computed(
                     <span class="font-num text-xs text-ink-500 whitespace-nowrap">{{ vnDateString(row.old.createdAt) }}</span>
                   </span>
                   <span v-if="row.old.serviceName" class="block text-sm text-ink-700">{{ row.old.serviceName }}</span>
-                  <span v-if="row.old.status === 'CANCELLED' && row.old.cancelledAt" class="block font-num text-xs text-ink-500">Hủy lúc: {{ vnDateTimeString(row.old.cancelledAt) }}</span>
+                  <span v-if="row.old.status === 'CANCELLED' && row.old.cancelledAt && !row.old.cancellation?.at" class="block font-num text-xs text-ink-500">Hủy lúc: {{ vnDateTimeString(row.old.cancelledAt) }}</span>
                   <span v-if="row.old.quoteDeclined" class="block text-sm font-medium text-ink-800" data-testid="technician-old-quote-declined">Khách đã từ chối báo giá.</span>
-                  <span class="block text-sm text-ink-500">{{ historicalCancelNote(row.old) ?? (isReleasedJob(row.old) ? 'Bạn không còn phụ trách đơn này, chỉ xem tóm tắt.' : 'Đơn cũ, chỉ xem tóm tắt.') }}</span>
+                  <CancellationNote v-if="row.old.cancellation" :cancellation="row.old.cancellation" audience="technician" :link="false" />
+                  <span v-else class="block text-sm text-ink-500">{{ historicalCancelNote(row.old) ?? (isReleasedJob(row.old) ? 'Bạn không còn phụ trách đơn này, chỉ xem tóm tắt.' : 'Đơn cũ, chỉ xem tóm tắt.') }}</span>
                 </span>
                 <ChevronRight :size="18" class="shrink-0 text-ink-400" aria-hidden="true" />
               </button>

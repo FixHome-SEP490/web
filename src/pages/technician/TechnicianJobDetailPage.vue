@@ -4,6 +4,7 @@ import OrderWarrantyLinks from '../../components/common/OrderWarrantyLinks.vue';
 import { getServiceArtworkUrl } from '../../utils/service-presentation';
 import TechnicianPrivateNote from '../../components/technician/TechnicianPrivateNote.vue';
 import InspectionFeeCollectCard from '../../components/technician/InspectionFeeCollectCard.vue';
+import CancellationNote from '../../components/common/CancellationNote.vue';
 import GuaranteeIndicator from '../../components/technician/GuaranteeIndicator.vue';
 import QuoteDeclinedActions from '../../components/technician/QuoteDeclinedActions.vue';
 import QuoteDisputeNotice from '../../components/common/QuoteDisputeNotice.vue';
@@ -2338,7 +2339,8 @@ const toggleMore = async () => {
       </div>
       <p class="text-sm text-ink-600">Ngày ghi nhận: <span class="font-num whitespace-nowrap">{{ vnDateString(historicalJob.createdAt) }}</span></p>
       <p v-if="historicalJob.serviceName" class="text-sm text-ink-700">{{ historicalJob.serviceName }}</p>
-      <p v-if="historicalCancelNote(historicalJob)" class="text-sm text-ink-700" data-testid="historical-cancel-note">{{ historicalCancelNote(historicalJob) }}<template v-if="historicalJob.status === 'CANCELLED' && historicalJob.cancelledAt"> · <span class="font-num whitespace-nowrap">{{ vnDateTimeString(historicalJob.cancelledAt) }}</span></template></p>
+      <CancellationNote v-if="historicalJob.cancellation" :cancellation="historicalJob.cancellation" audience="technician" />
+      <p v-else-if="historicalCancelNote(historicalJob)" class="text-sm text-ink-700" data-testid="historical-cancel-note">{{ historicalCancelNote(historicalJob) }}<template v-if="historicalJob.status === 'CANCELLED' && historicalJob.cancelledAt"> · <span class="font-num whitespace-nowrap">{{ vnDateTimeString(historicalJob.cancelledAt) }}</span></template></p>
       <p v-if="historicalJob.workStopped" class="text-sm text-ink-600">Công việc đã dừng và phân công đã được nhả. Nghĩa vụ tiền cũ được đối soát riêng.</p>
       <p class="text-sm text-ink-600">Bạn không còn phụ trách đơn này nên không xem được thông tin của khách.</p>
       <p v-if="inspectionCollectLoading" role="status" class="text-sm text-ink-600" data-testid="inspection-fee-collect-loading">Đang kiểm tra phí kiểm tra…</p>
@@ -2429,6 +2431,7 @@ const toggleMore = async () => {
           </div>
         </div>
       </div>
+      <section v-if="isCancelled && job.cancellation" class="rounded-2xl border border-ink-200 bg-white p-4 sm:p-5"><CancellationNote :cancellation="job.cancellation" audience="technician" /></section>
       <QuoteDeclinedActions v-if="quoteDeclined" :key="quoteDeclined.quotationId" :declined="quoteDeclined" :items="job.quotation?.items" @changed="loadJob(jobId)" />
       <QuoteDisputeNotice v-if="job.quotation?.dispute" :dispute="job.quotation.dispute" audience="technician" />
       <section
