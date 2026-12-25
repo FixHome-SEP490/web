@@ -15,16 +15,20 @@ const {
   getTechnicianSchedule,
   listCustomers,
   getCustomer,
+  technicianCounts,
+  customerCounts,
 } = vi.hoisted(() => ({
   listTechnicians: vi.fn(),
   getTechnician: vi.fn(),
   getTechnicianSchedule: vi.fn(),
   listCustomers: vi.fn(),
   getCustomer: vi.fn(),
+  technicianCounts: vi.fn(),
+  customerCounts: vi.fn(),
 }));
 
 vi.mock('../src/api/sm-directory.api', () => ({
-  smDirectoryApi: { listTechnicians, getTechnician, getTechnicianSchedule, listCustomers, getCustomer },
+  smDirectoryApi: { listTechnicians, getTechnician, getTechnicianSchedule, listCustomers, getCustomer, technicianCounts, customerCounts },
 }));
 
 const cooperationList = vi.hoisted(() => vi.fn());
@@ -1135,6 +1139,64 @@ describe('V3 C05 directory cooperation tab', () => {
     ({ wrapper, router } = await mountLinked('/console/directory/technicians?tab=cooperation&ctech=t9&cepisode=e-1&creq=r-1'));
     expect(wrapper.get('[data-testid="cooperation-notice"]').text()).toContain('Yêu cầu trong liên kết đã thay đổi');
     expect(router.currentRoute.value.query).toMatchObject({ ctech: 't9', creq: 'r-1' });
+    wrapper.unmount();
+  });
+});
+
+// FH-10: count cards from the counts routes.
+describe('directory count cards', () => {
+  const refuse = (status: number) => new AxiosError('x', undefined, undefined, undefined, { status, data: {}, statusText: '', headers: {}, config: {} } as never);
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    setActivePinia(createPinia());
+    signIn();
+    listTechnicians.mockResolvedValue(pageOf([techRow]));
+    listCustomers.mockResolvedValue(pageOf([customerRow]));
+  });
+
+  it('the API sends only the search and reads a missing number as unknown, never 0', async () => {
+    const getSpy = vi.spyOn(apiClient, 'get').mockResolvedValueOnce({ data: { data: { availability: { all: 51, receiving: 0 }, verificationStatus: { pending: 4 } }, meta: {} } } as never);
+    const result = await actualModule.smDirectoryApi.technicianCounts(' An ', readOptions());
+    expect(getSpy.mock.calls[0]![0]).toBe('/service-manager/technicians/counts');
+    expect(getSpy.mock.calls[0]![1]?.params).toEqual({ search: 'An' });
+    expect(result.availability).toMatchObject({ all: 51, receiving: 0, paused: null });
+    expect(result.verificationStatus.pending).toBe(4);
+    getSpy.mockRestore();
+  });
+
+  it('one read fills the technician cards; pressing one filters the list', async () => {
+    technicianCounts.mockResolvedValue({ availability: { all: 51, receiving: 30, paused: 9, off_hours: 5, time_off: 7, no_schedule: 0 }, verificationStatus: { all: 51, pending: 4, verified: 47, rejected: 0 } });
+    const wrapper = mountPage(SmTechnicianDirectoryPage);
+    await flushPromises();
+    expect(technicianCounts).toHaveBeenCalledTimes(1);
+    expect(wrapper.get('[data-testid="count-card-all"]').text()).toContain('51');
+    expect(wrapper.get('[data-testid="count-card-pending"]').text()).toContain('4');
+    await wrapper.get('[data-testid="count-card-paused"]').trigger('click');
+    await flushPromises();
+    expect(listTechnicians).toHaveBeenLastCalledWith(expect.objectContaining({ availability: 'paused' }), expect.anything());
+    expect(technicianCounts).toHaveBeenCalledTimes(1);
+    wrapper.unmount();
+  });
+
+  it.each([404, 400])('a server without the route (%s) hides the cards, the list stays', async (status) => {
+    technicianCounts.mockRejectedValue(refuse(status));
+    customerCounts.mockRejectedValue(refuse(status));
+    for (const page of [SmTechnicianDirectoryPage, SmCustomerDirectoryPage]) {
+      const wrapper = mountPage(page);
+      await flushPromises();
+      expect(wrapper.find('[data-testid^="count-card"]').exists()).toBe(false);
+      expect(wrapper.find('table').exists()).toBe(true);
+      wrapper.unmount();
+    }
+  });
+
+  it('another failure keeps the cards with a dash and a retry', async () => {
+    customerCounts.mockRejectedValue(refuse(500));
+    const wrapper = mountPage(SmCustomerDirectoryPage);
+    await flushPromises();
+    expect(wrapper.get('[data-testid="count-card-all"]').text()).toContain('—');
+    expect(wrapper.find('[data-testid="count-cards-failed"]').exists()).toBe(true);
     wrapper.unmount();
   });
 });

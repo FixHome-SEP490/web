@@ -202,6 +202,30 @@ describe('TechnicianCooperationTab', () => {
     wrapper.unmount();
   });
 
+  function routeCounts(answer: () => Promise<unknown>) {
+    signIn(UserRole.SERVICE_MANAGER, ['technician_cooperation:read']);
+    routeGets();
+    const plain = apiClientMock.get.getMockImplementation()!;
+    apiClientMock.get.mockImplementation((url: string) => (url.endsWith('/technician-cooperation/counts') ? answer() : plain(url)));
+  }
+
+  it('FH-10: the cards are filled by one read of the counts route', async () => {
+    routeCounts(() => Promise.resolve(envelope({ state: { all: 12, EXITED: 8, RETURNED: 4 }, returnStatus: { all: 12, REQUESTED: 3, NEEDS_INFO: 1 } })));
+    const w = await mountTab();
+    const card = (key: string) => w.get(`[data-testid="count-card-${key}"]`).text().match(/\d+/)?.[0];
+    expect(['all', 'exited', 'returned', 'requested', 'needs_info'].map(card)).toEqual(['12', '8', '4', '3', '1']);
+    expect(apiClientMock.get.mock.calls.filter(([url]) => String(url).endsWith('/counts'))).toHaveLength(1);
+    w.unmount();
+  });
+
+  it('FH-10: a server without the counts route hides the cards and keeps the list', async () => {
+    routeCounts(() => Promise.reject(Object.assign(new Error('x'), { isAxiosError: true, response: { status: 404 } })));
+    const w = await mountTab();
+    expect(w.find('[data-testid^="count-card"]').exists()).toBe(false);
+    expect(w.find(`[data-testid="cooperation-row-${TECH}"]`).exists()).toBe(true);
+    w.unmount();
+  });
+
   it('REJECT needs a public note, then sends expectedVersion and a commandId once', async () => {
     signIn(UserRole.SERVICE_MANAGER, ['technician_cooperation:read', 'technician_cooperation:decide']);
     routeGets();

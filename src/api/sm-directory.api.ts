@@ -3,7 +3,7 @@
 // and omits identity documents, addresses, coordinates, wallets and totals,
 // so this module never asks for or renders them. There is no write here.
 import apiClient, { staffKycRequestConfig } from './client';
-import { readPage, type PageResult } from './paging';
+import { readCountGroup, readPage, type PageResult } from './paging';
 
 export type AccountStatus = 'active' | 'suspended' | 'locked' | 'pending_verification';
 export type IdentityStatus = 'verified' | 'pending' | 'rejected' | 'none';
@@ -657,14 +657,17 @@ async function contactLookup<T>(
   return { ...result, match: meta.match === 'phone' || meta.match === 'email' ? meta.match : null };
 }
 
-/** The total of a list for these filters. A body without one is an error, never the length of the page. */
-async function readTotal(url: string, filters: Record<string, string | undefined>, options: SmReadOptions): Promise<number> {
-  const params: Record<string, string | number> = { page: 1, pageSize: 1 };
-  for (const [key, value] of Object.entries(filters)) optionalParam(params, key, value?.trim().slice(0, 100));
+const AVAILABILITY_COUNT_KEYS = ['all', 'receiving', 'paused', 'off_hours', 'time_off', 'no_schedule'] as const;
+const VERIFICATION_COUNT_KEYS = ['all', 'pending', 'verified', 'rejected'] as const;
+const CUSTOMER_STATUS_COUNT_KEYS = ['all', 'active', 'suspended', 'locked', 'pending_verification'] as const;
+
+/** `data` of a directory counts route: the server counts every row the viewer may read. */
+async function readCounts(url: string, search: string, options: SmReadOptions): Promise<Record<string, unknown>> {
+  const params: Record<string, string | number> = {};
+  optionalParam(params, 'search', search.trim().slice(0, 100));
   const response = await apiClient.get<unknown>(url, staffKycRequestConfig(options, { params }));
-  const body = listBody(response.data);
-  const total = optionalNumber(isRecord(body) && isRecord(body.meta) ? body.meta.total : null);
-  return total ?? invalid('Backend returned a list without a total.');
+  const data = entityBody(response.data);
+  return isRecord(data) ? data : invalid('Backend returned invalid counts.');
 }
 
 export const smDirectoryApi = {
@@ -697,12 +700,19 @@ export const smDirectoryApi = {
     return readPage(listBody(response.data), { page, pageSize }, mapTechnicianRow);
   },
 
-  /** FH-10: how many technicians match, as the server counts them (one row asked for, only the total read). */
-  countTechnicians: (query: Pick<TechnicianDirectoryQuery, 'search' | 'verificationStatus' | 'availability'>, options: SmReadOptions) =>
-    readTotal('/service-manager/technicians', query, options),
+  /** FH-10: numbers of the filter cards for one search, over every page. */
+  async technicianCounts(search: string, options: SmReadOptions) {
+    const data = await readCounts('/service-manager/technicians/counts', search, options);
+    return {
+      availability: readCountGroup(data.availability, AVAILABILITY_COUNT_KEYS),
+      verificationStatus: readCountGroup(data.verificationStatus, VERIFICATION_COUNT_KEYS),
+    };
+  },
 
-  countCustomers: (query: Pick<CustomerDirectoryQuery, 'search' | 'status'>, options: SmReadOptions) =>
-    readTotal('/service-manager/customers', query, options),
+  async customerCounts(search: string, options: SmReadOptions) {
+    const data = await readCounts('/service-manager/customers/counts', search, options);
+    return { status: readCountGroup(data.status, CUSTOMER_STATUS_COUNT_KEYS) };
+  },
 
   async getTechnician(id: string, options: SmReadOptions): Promise<TechnicianDirectoryDetail> {
     const response = await apiClient.get<unknown>(

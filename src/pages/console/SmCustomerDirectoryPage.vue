@@ -115,14 +115,11 @@ const hasFilters = computed(
 type CustomerCard = 'all' | AccountStatus;
 const CUSTOMER_CARDS: readonly CustomerCard[] = ['all', 'active', 'pending_verification', 'suspended', 'locked'];
 const cardSearch = computed(() => (looksLikeContactSearch(search.value) ? '' : search.value.trim()));
-const { counts: cardCounts, loading: cardsLoading, reload: reloadCards } = useFilterCounts<CustomerCard>({
+const { counts: cardCounts, supported: cardsSupported, loading: cardsLoading, reload: reloadCards } = useFilterCounts<CustomerCard>({
   key: () => queryKeys.directoryCounts('customers', `${auth.user?.id ?? ''}|${auth.userRole ?? ''}`, { search: cardSearch.value }),
   cards: CUSTOMER_CARDS,
   enabled: () => canRead.value && !!auth.token,
-  count: async (card) => smDirectoryApi.countCustomers(
-    { search: cardSearch.value, status: card === 'all' ? '' : card },
-    { accessToken: auth.token ?? '', signal: new AbortController().signal },
-  ),
+  read: async () => (await smDirectoryApi.customerCounts(cardSearch.value, { accessToken: auth.token ?? '', signal: new AbortController().signal })).status,
 });
 const CARD_ICONS = { all: Users, active: UserCheck, pending_verification: IdCard, suspended: PauseCircle, locked: Lock };
 const cards = computed(() => CUSTOMER_CARDS.map((key) => ({
@@ -465,7 +462,7 @@ onBeforeUnmount(() => {
       subtitle="Chỉ đọc: liên hệ đã được máy chủ che, không có CCCD, địa chỉ, ví hay tổng tiền."
     />
 
-    <ConsoleCountCards v-if="state !== 'denied'" v-model="activeCard" class="animate-slide-up-delay-1" :cards="cards" clear-to="all" group-label="Lọc khách theo tài khoản" :loading="cardsLoading" @retry="reloadCards" />
+    <ConsoleCountCards v-if="state !== 'denied' && cardsSupported" v-model="activeCard" class="animate-slide-up-delay-1" :cards="cards" clear-to="all" group-label="Lọc khách theo tài khoản" :loading="cardsLoading" @retry="reloadCards" />
 
     <div class="animate-slide-up-delay-1 flex flex-wrap items-center gap-2.5 rounded-[var(--radius-md)] border border-ink-200/90 bg-white p-3 shadow-(--shadow-e1)">
       <ConsoleSearch v-model="search" :maxlength="100" placeholder="Tên (không dấu cũng được), số điện thoại hoặc mã" label="Tìm khách" />

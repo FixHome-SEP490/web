@@ -159,12 +159,16 @@ const CARD_FILTERS: Record<CooperationCard, { state: CooperationState | ''; retu
   returned: { state: 'RETURNED', returnStatus: '' },
 };
 const CARD_KEYS = Object.keys(CARD_FILTERS) as CooperationCard[];
-const { counts: cardCounts, loading: cardsLoading, reload: reloadCards } = useFilterCounts<CooperationCard>({
+const { counts: cardCounts, supported: cardsSupported, loading: cardsLoading, reload: reloadCards } = useFilterCounts<CooperationCard>({
   key: () => queryKeys.directoryCounts('cooperation', `${auth.user?.id ?? ''}|${auth.userRole ?? ''}`, { search: search.value.trim() }),
   cards: CARD_KEYS,
-  // Only once the list has answered: a server without this feature is asked one time, not six.
+  // Only once the list has answered: a server without this feature is asked one time, not twice.
   enabled: () => canRead.value && state.value === 'ready',
-  count: async (card) => (await technicianCooperationApi.list({ ...CARD_FILTERS[card], search: search.value, page: 1, limit: 1 })).total,
+  // Asked with the search only: each card sets both filters itself, so its number is the list it opens.
+  read: async () => {
+    const { state: byState, returnStatus: byRequest } = await technicianCooperationApi.counts(search.value);
+    return { all: byState.all, exited: byState.EXITED, returned: byState.RETURNED, requested: byRequest.REQUESTED, needs_info: byRequest.NEEDS_INFO };
+  },
 });
 const cards = computed(() => [
   { key: 'all' as const, label: 'Tất cả', count: cardCounts.value?.all ?? null, icon: Users },
@@ -429,7 +433,7 @@ const hasFilters = computed(() => !!search.value.trim() || !!stateFilter.value |
       Bạn không có quyền xem kỹ thuật viên nghỉ và quay lại.
     </p>
     <template v-else>
-      <ConsoleCountCards v-model="activeCard" :cards="cards" clear-to="all" group-label="Lọc theo tình trạng hợp tác" :loading="!cardCounts && (cardsLoading || state !== 'error')" @retry="reloadCards" />
+      <ConsoleCountCards v-if="cardsSupported" v-model="activeCard" :cards="cards" clear-to="all" group-label="Lọc theo tình trạng hợp tác" :loading="!cardCounts && (cardsLoading || state !== 'error')" @retry="reloadCards" />
       <div class="flex flex-wrap items-center gap-2.5 rounded-[var(--radius-md)] border border-ink-200/90 bg-white p-3 shadow-(--shadow-e1)">
         <ConsoleSearch v-model="search" :maxlength="100" :placeholder="auth.userRole === UserRole.ADMIN ? 'Tên, email hoặc số điện thoại' : 'Họ tên'" label="Tìm kỹ thuật viên" />
         <select v-model="stateFilter" :class="consoleField" aria-label="Trạng thái hợp tác" data-testid="cooperation-state-filter">
