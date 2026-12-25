@@ -38,8 +38,8 @@ let controller: AbortController | null = null;
 let pending: { content: string; id: string } | null = null;
 
 const fields = computed(() => [
-  { key: 'phone' as const, name: 'số điện thoại', masked: props.maskedPhone },
-  { key: 'email' as const, name: 'email', masked: props.maskedEmail },
+  { key: 'phone' as const, title: 'Điện thoại', name: 'số điện thoại', masked: props.maskedPhone },
+  { key: 'email' as const, title: 'Email', name: 'email', masked: props.maskedEmail },
 ]);
 const dialogName = computed(() => (dialogField.value === 'email' ? 'email' : 'số điện thoại'));
 const reasonLength = computed(() => reason.value.trim().length);
@@ -105,20 +105,28 @@ onBeforeUnmount(reset);
 
 <template>
   <div class="mt-1 text-xs text-ink-600">
-    <p>
-      {{ 'Liên hệ: ' }}<template v-for="(field, index) in fields" :key="field.key">{{ index ? ' · ' : '' }}<!--
-     --><span class="inline-flex max-w-full flex-wrap items-center gap-x-1.5 align-middle"><span class="min-w-0 break-all" :class="[field.key === 'phone' && 'font-num', revealed[field.key] && 'font-semibold text-ink-900']"
-          :data-testid="`contact-${field.key}`">{{ revealed[field.key] ?? field.masked ?? '—' }}</span>
-        <button
-          v-if="canReveal && field.masked && !revealed[field.key]"
-          type="button"
-          class="inline-flex min-h-11 shrink-0 cursor-pointer items-center font-medium text-brand-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
-          :aria-label="`Xem đầy đủ ${field.name}`"
-          :data-testid="`contact-reveal-${field.key}`"
-          @click="openDialog(field.key)"
-        >Xem đầy đủ</button></span>
+    <!-- FH-05: each field says which case it is: nothing stored, hidden from this account, or readable with a reason. -->
+    <dl class="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-0.5">
+      <template v-for="field in fields" :key="field.key">
+        <dt class="text-ink-500">{{ field.title }}</dt>
+        <dd class="flex min-w-0 flex-wrap items-center gap-x-2">
+          <span
+            class="min-w-0 break-all"
+            :class="[field.key === 'phone' && field.masked && 'font-num', revealed[field.key] && 'font-semibold text-ink-900']"
+            :data-testid="`contact-${field.key}`"
+          >{{ revealed[field.key] ?? field.masked ?? 'Chưa có dữ liệu' }}</span>
+          <button
+            v-if="canReveal && field.masked && !revealed[field.key]"
+            type="button"
+            class="inline-flex min-h-11 shrink-0 cursor-pointer items-center font-medium text-brand-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+            :aria-label="`Xem đầy đủ ${field.name}`"
+            :data-testid="`contact-reveal-${field.key}`"
+            @click="openDialog(field.key)"
+          >Xem đầy đủ</button>
+          <span v-else-if="field.masked && !canReveal" class="shrink-0 text-ink-500" :data-testid="`contact-hidden-${field.key}`">Đã ẩn theo quyền</span>
+        </dd>
       </template>
-    </p>
+    </dl>
 
     <FhConfirmDialog
       :open="dialogField !== null"

@@ -364,7 +364,7 @@ defineExpose({ load });
 </script>
 
 <template>
-  <section v-if="loadState !== 'forbidden'" id="case-draft" ref="section" tabindex="-1"
+  <section id="case-draft" ref="section" tabindex="-1"
     class="scroll-mt-24 space-y-4 rounded-2xl border border-ink-100 bg-white p-4 shadow-xs focus:outline-none sm:p-6"
     data-testid="assisted-draft-panel" :aria-labelledby="`${uid}-title`" :aria-busy="loadState === 'loading' || busy">
     <h2 :id="`${uid}-title`" class="text-base font-semibold text-ink-900">Soạn lịch hộ khách</h2>
@@ -374,6 +374,9 @@ defineExpose({ load });
       <FhSkeleton width="70%" height="14px" />
       <FhSkeleton width="100%" height="80px" />
     </div>
+    <p v-else-if="loadState === 'forbidden'" class="text-sm text-ink-700" role="status" data-testid="assisted-draft-forbidden">
+      Máy chủ chưa cho tài khoản này soạn lịch hộ khách. Kiểm tra bạn còn phụ trách yêu cầu, hoặc nhờ Admin cấp quyền.
+    </p>
     <ConsoleLoadError v-else-if="loadState === 'error'" message="Chưa tải được bản nháp đặt lịch." @retry="load()" />
 
     <template v-else>

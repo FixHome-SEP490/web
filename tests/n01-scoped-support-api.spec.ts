@@ -112,8 +112,8 @@ describe('N01 general case and L03 appeal API', () => {
     ], meta: { page: 1, limit: 20, total: 3, totalPages: 1 } } });
     const page = await smConsoleApi.inbox();
     expect(page.data.map((r) => r.subject)).toEqual([
-      { scope: 'GENERAL', category: 'wallet_payment' },
-      { scope: 'HISTORICAL_APPEAL', category: null },
+      { scope: 'GENERAL', category: 'wallet_payment', caseType: 'other' },
+      { scope: 'HISTORICAL_APPEAL', category: null, caseType: 'cancellation_review' },
       undefined,
     ]);
   });

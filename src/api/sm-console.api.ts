@@ -61,7 +61,11 @@ export interface SupportInboxRow {
   lastMessage: { id: string; preview: string; createdAt: string; senderRole: string | null } | null;
   unreadCount: number;
   /** N01/L03 (Backend 123187d): what the case is about; missing on an older server. */
-  subject?: { scope: SupportCaseScope; category: SupportGeneralCategory | null };
+  subject?: { scope: SupportCaseScope; category: SupportGeneralCategory | null; caseType: string | null };
+  /** FH-02: when the case was opened; null on an older server. */
+  openedAt: string | null;
+  /** FH-02: nobody has written or taken this case yet. */
+  isNew: boolean;
 }
 
 export interface SupportInboxPage {
@@ -131,6 +135,8 @@ function readInboxRow(raw: unknown): SupportInboxRow | null {
       ? { id: lastId, preview: typeof last.preview === 'string' ? last.preview.slice(0, 120) : '', createdAt: lastAt, senderRole: text(last.senderRole) }
       : null,
     unreadCount: count(raw.unreadCount) ?? 0,
+    openedAt: text(raw.openedAt),
+    isNew: raw.isNew === true,
     ...readSubject(raw.subject),
   };
 }
@@ -140,7 +146,7 @@ function readSubject(raw: unknown): Pick<SupportInboxRow, 'subject'> {
   const scope = raw.scope as SupportCaseScope;
   const category = scope === 'GENERAL' && (SUPPORT_GENERAL_CATEGORIES as readonly unknown[]).includes(raw.category)
     ? raw.category as SupportGeneralCategory : null;
-  return { subject: { scope, category } };
+  return { subject: { scope, category, caseType: text(raw.caseType)?.toLowerCase() ?? null } };
 }
 
 // ---------------------------------------------------------------- B1b work summary
