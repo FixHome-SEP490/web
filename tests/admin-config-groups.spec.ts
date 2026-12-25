@@ -100,4 +100,12 @@ describe('admin config groups', () => {
     await row.findAll('button').find((b) => b.text().includes('Sửa'))!.trigger('click');
     expect(w.findAll('#config-value option').map((o) => o.text())).toEqual(['Khách rủi ro cao', 'Mọi khách']);
   });
+
+  it('warns that the choice of customers does nothing while the booking guarantee is off, and only then', async () => {
+    const notice = '[data-testid="config-no-effect-booking_guarantee.cohort"]';
+    mocks.getConfigs.mockResolvedValue([config('booking_guarantee.enabled', 'false', 'boolean'), config('booking_guarantee.cohort', 'all', 'enum')]);
+    expect((await mountPage()).get(notice).text()).toContain('Chưa có tác dụng');
+    mocks.getConfigs.mockResolvedValue([config('booking_guarantee.enabled', 'true', 'boolean'), config('booking_guarantee.cohort', 'all', 'enum')]);
+    expect((await mountPage()).find(notice).exists()).toBe(false);
+  });
 });

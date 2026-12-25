@@ -2,7 +2,9 @@
 // Technician check-in faces that did not match the registered face (PO 20/11/2026): the manager compares the
 // two photos, then approves, or rejects with a reason so the technician retakes the photo.
 import { computed, ref } from 'vue';
+import { CheckCircle2, Clock, X } from 'lucide-vue-next';
 import { FhButton, FhConfirmDialog, FhStatusPill } from '../../components';
+import ConsoleCountCards from '../../components/console/ConsoleCountCards.vue';
 import ConsolePageHeader from '../../components/console/ConsolePageHeader.vue';
 import ConsoleLoadError from '../../components/console/ConsoleLoadError.vue';
 import ConsolePagination from '../../components/console/ConsolePagination.vue';
@@ -11,7 +13,9 @@ import CheckinFaceReviewDrawer from '../../components/console/CheckinFaceReviewD
 import { checkinFaceStatusPill } from '../../components/console/checkin-face-labels';
 import { consoleField, consoleTextarea } from '../../components/console/console-ui';
 import { checkinFaceReviewsApi, type CheckinFaceReview, type CheckinFaceReviewDetail, type CheckinFaceReviewStatus } from '../../api/checkin-face-reviews.api';
+import { useFilterCounts } from '../../composables/useFilterCounts';
 import { usePagedList } from '../../composables/usePagedList';
+import { useQueryChoice } from '../../composables/useQueryState';
 import { useCacheUpdates } from '../../composables/useCachedQuery';
 import { queryKeys } from '../../lib/query-keys';
 import { userFacingError } from '../../utils/user-facing-error';
@@ -27,7 +31,8 @@ const columns: ConsoleColumn[] = [
 ];
 
 const PAGE_SIZE = 20;
-const statusFilter = ref<CheckinFaceReviewStatus>('pending');
+const STATUSES: readonly CheckinFaceReviewStatus[] = ['pending', 'approved', 'rejected'];
+const statusFilter = useQueryChoice<CheckinFaceReviewStatus>('status', STATUSES, 'pending');
 const cache = useCacheUpdates();
 
 const { page, items, total, loading, error: loadError, load, changingPage, prefetch } = usePagedList<CheckinFaceReview>({
@@ -35,6 +40,23 @@ const { page, items, total, loading, error: loadError, load, changingPage, prefe
   pageSize: PAGE_SIZE,
   fetch: (p, size) => checkinFaceReviewsApi.list(statusFilter.value, p, size),
 });
+
+// The server lists one status at a time, so each card reads its own total; a decision re-reads them with the list.
+const { counts, loading: countsLoading, reload: reloadCounts } = useFilterCounts<CheckinFaceReviewStatus>({
+  key: () => queryKeys.checkinFaceReviews.counts,
+  cards: STATUSES,
+  count: async (status) => (await checkinFaceReviewsApi.list(status, 1, 1)).total,
+});
+const cards = computed(() => [
+  { key: 'pending' as const, label: 'Chờ xác nhận', count: counts.value?.pending ?? null, icon: Clock },
+  { key: 'approved' as const, label: 'Đã xác nhận', count: counts.value?.approved ?? null, icon: CheckCircle2 },
+  { key: 'rejected' as const, label: 'Đã từ chối', count: counts.value?.rejected ?? null, icon: X },
+]);
+const EMPTY_TEXT: Record<CheckinFaceReviewStatus, string> = {
+  pending: 'Chưa có khuôn mặt nào cần xác nhận.',
+  approved: 'Chưa có khuôn mặt nào đã xác nhận.',
+  rejected: 'Chưa có khuôn mặt nào bị từ chối.',
+};
 
 const openId = ref<string | null>(null);
 const busy = ref(false);
@@ -90,6 +112,8 @@ async function confirmReject() {
       :count="loading || loadError ? null : total"
     />
 
+    <ConsoleCountCards v-model="statusFilter" class="animate-slide-up-delay-1" :cards="cards" clear-to="pending" group-label="Lọc khuôn mặt theo trạng thái" :loading="countsLoading" @retry="reloadCounts" />
+
     <div class="animate-slide-up-delay-1 flex flex-wrap items-center gap-2.5 rounded-[var(--radius-md)] border border-ink-200 bg-white p-3 shadow-(--shadow-e1)">
       <select v-model="statusFilter" :class="consoleField" aria-label="Trạng thái yêu cầu" data-testid="cf-status-filter">
         <option value="pending">Chờ xác nhận</option>
@@ -111,7 +135,7 @@ async function confirmReject() {
         :loading="loading"
         class="transition-opacity"
         :class="{ 'opacity-60': changingPage }"
-        empty-text="Chưa có khuôn mặt nào cần xác nhận."
+        :empty-text="EMPTY_TEXT[statusFilter]"
       >
         <template #cell-technician="{ row }">
           <span class="whitespace-nowrap font-medium text-ink-900">{{ row.technicianName }}</span>

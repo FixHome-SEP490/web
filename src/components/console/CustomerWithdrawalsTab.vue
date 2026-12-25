@@ -10,11 +10,12 @@ import { CheckCircle2, Clock, Coins, X } from 'lucide-vue-next';
 import { toast } from 'vue-sonner';
 import FhButton from '../FhButton.vue';
 import FhStatusPill from '../FhStatusPill.vue';
+import ConsoleCountCards from './ConsoleCountCards.vue';
 import ConsoleLoadError from './ConsoleLoadError.vue';
 import ConsolePagination from './ConsolePagination.vue';
 import ConsoleSearch from './ConsoleSearch.vue';
-import ConsoleStatCard from './ConsoleStatCard.vue';
 import ConsoleTable, { type ConsoleColumn } from './ConsoleTable.vue';
+import PayoutMoneyStrip from './wallets/PayoutMoneyStrip.vue';
 import { CONSOLE_LOAD_ERROR, consoleField } from './console-ui';
 import {
   consoleCustomerWithdrawalsApi,
@@ -23,6 +24,7 @@ import {
 } from '../../api/console-customer-withdrawals.api';
 import type { CustomerWithdrawalStatus } from '../../api/customer-wallet.api';
 import type { PayoutOverview } from '../../api/wallet.api';
+import { useFilterCounts } from '../../composables/useFilterCounts';
 import { usePagedList } from '../../composables/usePagedList';
 import { useCacheUpdates } from '../../composables/useCachedQuery';
 import { useQueryChoice, useQueryPage, useQuerySearch } from '../../composables/useQueryState';
@@ -30,20 +32,11 @@ import { affectedBy, queryKeys } from '../../lib/query-keys';
 import { formatCurrencyVND, formatDateTimeVN, formatWithdrawalStatus } from '../../utils/formatters';
 import { userFacingError } from '../../utils/user-facing-error';
 
-const props = defineProps<{
+defineProps<{
   /** Customer totals; null until read (or when the read failed). */
   overview: PayoutOverview | null;
   overviewLoading?: boolean;
 }>();
-const customerTotalCount = computed(() => {
-  if (!props.overview) return 0;
-  return (
-    props.overview.paidOut.count +
-    props.overview.processing.count +
-    (props.overview.pending?.count ?? 0) +
-    props.overview.failed.count
-  );
-});
 const emit = defineEmits<{ (e: 'total', value: number): void }>();
 
 type StatusFilter = CustomerWithdrawalStatus | 'ALL';
@@ -73,6 +66,25 @@ const { page, items, total, result, loading, error, load, changingPage, prefetch
       status: status.value === 'ALL' ? undefined : status.value,
       search: search.value,
     }),
+});
+
+// FH-10: requests per status for the same search. Under the customer-withdrawals key, so a re-check reads them again.
+const { counts, loading: countsLoading, reload: reloadCounts } = useFilterCounts<StatusFilter>({
+  key: () => queryKeys.wallet.consoleCustomerWithdrawalCounts({ search: search.value }),
+  cards: STATUS_FILTERS,
+  count: async (key) => (await consoleCustomerWithdrawalsApi.list({
+    page: 1, limit: 1, status: key === 'ALL' ? undefined : key, search: search.value,
+  })).total,
+});
+const cards = computed(() => [
+  { key: 'ALL' as const, label: 'Tất cả yêu cầu', count: counts.value?.ALL ?? null, icon: Coins },
+  { key: 'PROCESSING' as const, label: 'Đang chuyển tiền', count: counts.value?.PROCESSING ?? null, icon: Clock },
+  { key: 'SUCCESS' as const, label: 'Đã chi tiền', count: counts.value?.SUCCESS ?? null, icon: CheckCircle2 },
+  { key: 'FAILED' as const, label: 'Chuyển thất bại', count: counts.value?.FAILED ?? null, icon: X },
+]);
+const card = computed({
+  get: () => cards.value.find((item) => item.key === status.value)?.key ?? null,
+  set: (key) => { status.value = key ?? 'ALL'; },
 });
 
 // The count next to the tab: known once the list has been read.
@@ -118,48 +130,8 @@ const contactOf = (row: CustomerStaffWithdrawal) =>
 
 <template>
   <div class="space-y-4" data-testid="customer-withdrawals">
-    <section
-      v-if="overview"
-      class="animate-slide-up-delay-1 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4"
-      aria-label="Tổng quan chi tiền cho khách hàng"
-      data-testid="cw-overview"
-    >
-      <ConsoleStatCard
-        featured
-        label="Tổng số yêu cầu"
-        :value="customerTotalCount.toLocaleString('vi-VN')"
-        sublabel="Yêu cầu trên hệ thống"
-        :icon="Coins"
-        tone="neutral"
-      />
-      <ConsoleStatCard
-        label="Đã chuyển cho khách hàng"
-        :value="formatCurrencyVND(overview.paidOut.amount)"
-        :sublabel="`${overview.paidOut.count} lệnh thành công`"
-        :icon="CheckCircle2"
-        tone="success"
-      />
-      <ConsoleStatCard
-        label="Đang chuyển"
-        :value="formatCurrencyVND(overview.processing.amount)"
-        :sublabel="`${overview.processing.count} lệnh chờ payOS xác nhận`"
-        :icon="Clock"
-        tone="info"
-      />
-      <ConsoleStatCard
-        label="Chuyển thất bại"
-        :value="formatCurrencyVND(overview.failed.amount)"
-        :sublabel="`${overview.failed.count} lệnh, tiền đã hoàn về ví khách hàng`"
-        :icon="X"
-        tone="danger"
-      />
-    </section>
-    <div v-else-if="overviewLoading" class="animate-slide-up-delay-1 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4" aria-hidden="true">
-      <ConsoleStatCard featured loading label="Tổng số yêu cầu" sublabel="Yêu cầu trên hệ thống" :icon="Coins" />
-      <ConsoleStatCard loading label="Đã chuyển cho khách hàng" :icon="CheckCircle2" />
-      <ConsoleStatCard loading label="Đang chuyển" :icon="Clock" />
-      <ConsoleStatCard loading label="Chuyển thất bại" :icon="X" />
-    </div>
+    <ConsoleCountCards v-model="card" class="animate-slide-up-delay-1" :cards="cards" clear-to="ALL" group-label="Lọc yêu cầu rút tiền của khách hàng" :loading="countsLoading" @retry="reloadCounts" />
+    <PayoutMoneyStrip :overview="overview" :loading="overviewLoading" to="khách hàng" />
 
     <div class="animate-slide-up-delay-2 relative z-20 flex flex-wrap items-center gap-2.5 rounded-2xl border border-ink-100 bg-white p-3.5 shadow-[0_2px_10px_rgba(0,0,0,0.02)] sm:p-4">
       <ConsoleSearch v-model="searchInput" placeholder="Tìm tên, hoặc nhập đủ email, số điện thoại" label="Tìm lệnh rút của khách hàng" :maxlength="100" />

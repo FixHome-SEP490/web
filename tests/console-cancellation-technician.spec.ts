@@ -61,13 +61,13 @@ describe('Cancellations page: technician at cancel (L02)', () => {
     expect(link.text()).toBe('FH-a');
   });
 
-  it('shows the whole-list counts on the tabs and filters with the server names', async () => {
+  it('shows the whole-list counts on the cards and filters with the server names', async () => {
     getCancellationsPage.mockResolvedValue(page([row('a')]));
     const wrapper = await mountPage();
     expect(getCancellationsPage).toHaveBeenLastCalledWith(1, 20, {});
-    expect(wrapper.get('[data-testid="cancellation-tab-all"]').text()).toBe('Tất cả 12');
-    expect(wrapper.get('[data-testid="cancellation-tab-admin"]').text()).toBe('Quản trị huỷ 0');
-    expect(wrapper.get('[data-testid="cancellation-tab-boost"]').text()).toBe('Chờ xét Boost 2');
+    expect(wrapper.get('[data-testid="cancellation-tab-all"]').text()).toMatch(/^Tất cả\s*12$/);
+    expect(wrapper.get('[data-testid="cancellation-tab-admin"]').text()).toMatch(/^Quản trị huỷ\s*0$/);
+    expect(wrapper.get('[data-testid="cancellation-tab-boost"]').text()).toMatch(/^Chờ xét Boost\s*2$/);
 
     getCancellationsPage.mockResolvedValue(page([]));
     await wrapper.get('[data-testid="cancellation-tab-technician"]').trigger('click');
@@ -80,10 +80,10 @@ describe('Cancellations page: technician at cancel (L02)', () => {
     expect(getCancellationsPage).toHaveBeenLastCalledWith(1, 20, { boostPending: true });
   });
 
-  it('shows no number on the tabs when the server sends no counts', async () => {
+  it('shows no number on the cards when the server sends no counts', async () => {
     getCancellationsPage.mockResolvedValue(page([row('a')], null));
     const wrapper = await mountPage();
-    expect(wrapper.get('[data-testid="cancellation-tab-all"]').text()).toBe('Tất cả');
-    expect(wrapper.get('[data-testid="cancellation-tab-boost"]').text()).toBe('Chờ xét Boost');
+    expect(wrapper.get('[data-testid="cancellation-tab-all"]').text()).toMatch(/^Tất cả\s*—$/);
+    expect(wrapper.get('[data-testid="cancellation-tab-boost"]').text()).toMatch(/^Chờ xét Boost\s*—$/);
   });
 });

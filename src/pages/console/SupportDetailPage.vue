@@ -31,6 +31,7 @@ import TechnicianReplacementPanel from '../../components/console/TechnicianRepla
 import RebookProposalPanel from '../../components/console/RebookProposalPanel.vue';
 import RefundProposalPanel from '../../components/console/RefundProposalPanel.vue';
 import AssistedBookingDraftPanel from '../../components/console/AssistedBookingDraftPanel.vue';
+import SupportAccountHelpPanel from '../../components/console/SupportAccountHelpPanel.vue';
 import CustomerProfileDrawer from '../../components/console/CustomerProfileDrawer.vue';
 import TechnicianProfileDrawer from '../../components/console/TechnicianProfileDrawer.vue';
 import type { RefundPanelState } from '../../api/refund-proposals.api';
@@ -797,6 +798,23 @@ function submitIncidentEscalation() {
   submitResolution();
 }
 
+/** FH-12: account help on a general request of a customer or technician. Booking and wallet topics have their own tools. */
+const showsAccountHelp = computed(() => {
+  const row = supportCase.value;
+  return !!row && auth.userRole === 'SERVICE_MANAGER' && (!!row.customerId || !!row.technicianId)
+    && (row.scope === 'GENERAL' || (row.scope === undefined && !!row.category))
+    && row.category !== 'booking_help' && row.category !== 'wallet_payment';
+});
+/** The same hand-over to an Admin as the rest of the page: the incident form, or that choice in the conclusion form. */
+async function openEscalation() {
+  if (!allowEscalation.value) return;
+  if (!canEscalateIncident.value) resolutionCode.value = 'escalate_admin';
+  await nextTick();
+  const el = document.getElementById(canEscalateIncident.value ? 'case-escalate' : 'case-resolve');
+  el?.scrollIntoView({ block: 'start' });
+  el?.focus();
+}
+
 /** D01: while a safety pause holds the order, no command closes the case (escalation to Admin keeps it open). */
 const safetyPaused = computed(() => !!workbench.value?.safetyPause);
 const SAFETY_PAUSE_CLOSE_HINT = 'Gỡ tạm dừng trước khi đóng ca.';
@@ -1265,6 +1283,16 @@ watch([caseId, principal], ([id]) => {
         <h2 id="case-draft-title" class="text-base font-semibold text-ink-900">Soạn lịch hộ khách</h2>
         <p v-for="reason in draftBlockers" :key="reason" class="mt-1 text-sm text-ink-700 [overflow-wrap:anywhere]">{{ reason }}</p>
       </section>
+
+      <SupportAccountHelpPanel
+        v-if="showsAccountHelp"
+        :key="`account-${supportCase.id}`"
+        :case-id="supportCase.id"
+        :is-owner="!!auth.user?.id && supportCase.assignedManagerId === auth.user.id"
+        :case-open="supportCase.status === 'open' || supportCase.status === 'in_review'"
+        :can-escalate="allowEscalation && (canEscalateIncident || canResolveNormally)"
+        @escalate="openEscalation"
+      />
 
       <form v-if="canEscalateIncident" id="case-escalate" tabindex="-1" class="scroll-mt-24 space-y-3 rounded-2xl border border-ink-100 bg-white p-4 shadow-xs sm:p-6"
         data-testid="escalate-incident" @submit.prevent="submitIncidentEscalation">

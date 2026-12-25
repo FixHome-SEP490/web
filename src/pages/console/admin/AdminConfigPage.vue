@@ -31,8 +31,6 @@ interface ConfigDefinition {
   enumValues?: string[];
   /** One short line shown under the setting and in its edit box. */
   help?: string;
-  /** Shown but never editable here (V3 C: real money holding stays off until D01–D03 are settled). */
-  locked?: boolean;
 }
 
 // Ranges the server enforces (admin-config.service KEY_VALIDATION) for settings this page
@@ -66,7 +64,7 @@ const REMOTE_DESCRIPTIONS: Record<string, string> = {
   'office.visit_days_ahead': 'Thợ được đặt lịch lên trụ sở trong bấy nhiêu ngày tới',
   'additional_cost.approval_ttl_minutes': 'Thời gian khách được duyệt chi phí phát sinh thợ báo thêm. Quá thời gian này khách không duyệt được nữa',
   'office.min_notice_hours': 'Lịch lên trụ sở phải đặt trước giờ hẹn ít nhất bấy nhiêu giờ',
-  'technician.cooperation_reserve_sandbox': 'Ghi khoản bảo đảm vào sổ thử bằng tiền giả (chỉ dùng khi chạy thử, không đụng ví thật)',
+  'technician.cooperation_reserve_sandbox': 'Ghi khoản bảo đảm vào sổ thử bằng tiền giả (không đụng ví thật; không dùng khi đang giữ tiền thật)',
 };
 
 // Choices for on/off and pick-one settings this page lists without a definition of its own.
@@ -112,17 +110,17 @@ interface ConfigRow extends ConfigDefinition {
   available: boolean;
 }
 
-// V3 C (decisions 21/12/2026): "Hợp tác kỹ thuật viên". Exit off by default, the reserve is display only (D01 has no
-// real amount) and holding real money stays off: the server accepts only "off" for it.
+// FH-13 (PO 25/12/2026): "Hợp tác kỹ thuật viên". Holding real money is a normal on/off setting; a server that does not
+// apply it yet (NOT_IMPLEMENTED) shows no row for it. The amount is its own, never the customer's booking guarantee.
 const COOPERATION_KEYS = ['technician.cooperation_exit_enabled', 'wallet.technician_cooperation_security_reserve_vnd', 'technician.cooperation_reserve_live'];
 const configDefinitions: ConfigDefinition[] = [
   { key: 'technician.cooperation_exit_enabled', valueType: 'enum', effectStatus: 'ACTIVE', enumValues: ['off', 'on'],
     description: 'Cho phép tạo lần dừng mới', help: 'Tắt không đảo lần dừng đã có và không dừng việc xem biên nhận, xin quay lại.' },
   { key: 'wallet.technician_cooperation_security_reserve_vnd', valueType: 'bigint', effectStatus: 'ACTIVE',
     ...SERVER_LIMITS['wallet.technician_cooperation_security_reserve_vnd'],
-    description: 'Khoản bảo đảm khi dừng (VND)', help: 'Tách khỏi mức tối thiểu nhận việc. Hiện chỉ để hiển thị, chưa giữ tiền.' },
-  { key: 'technician.cooperation_reserve_live', valueType: 'enum', effectStatus: 'NOT_IMPLEMENTED', enumValues: ['off'], locked: true,
-    description: 'Giữ tiền thật', help: 'Đang khóa ở Tắt cho tới khi chốt mức tiền và cách xử lý số dư.' },
+    description: 'Số tiền giữ khi kỹ thuật viên dừng hợp tác', help: 'Chỉ giữ khi mục "Giữ tiền thật" đang Bật. Để 0 thì không giữ. Khác với số dư tối thiểu để nhận việc và khoản đảm bảo đặt lịch của khách. Đổi mức không ảnh hưởng khoản đang giữ.' },
+  { key: 'technician.cooperation_reserve_live', valueType: 'enum', effectStatus: 'ACTIVE', enumValues: ['off', 'on'],
+    description: 'Giữ tiền thật khi kỹ thuật viên dừng hợp tác', help: 'Bật: kỹ thuật viên chưa rút được số tiền ở mục trên cho tới khi xong hết đơn và bảo hành cũ, rồi tự được trả lại. Mỗi người chỉ bị giữ một khoản. Tắt chỉ dừng khoản mới, khoản đang giữ vẫn xử lý đến hết.' },
   { key: 'matching.max_shortlist', valueType: 'int', effectStatus: 'NOT_IMPLEMENTED', min: 1, max: 2, description: 'Số kỹ thuật viên khách được chọn (cố định 1 đến 2, chỉ để tham khảo).' },
   { key: 'matching.mode', valueType: 'enum', effectStatus: 'STALE_REVIEW', enumValues: ['SEQUENTIAL'], description: 'Cách mời kỹ thuật viên.' },
   { key: 'matching.invitation_ttl_minutes', valueType: 'int', effectStatus: 'ACTIVE', min: 5, max: 1440, description: 'Thời gian thợ được mời có để nhận việc (phút).' },
@@ -285,8 +283,6 @@ const configRows = computed<ConfigRow[]>(() => {
       consumerEvidence: remote?.consumerEvidence ?? definition.consumerEvidence ?? null,
       updatedAt: remote?.updatedAt ?? '',
       available: Boolean(remote),
-      // A locked setting keeps its local choices and stays read-only whatever the server reports.
-      ...(definition.locked ? { enumValues: definition.enumValues, effectStatus: definition.effectStatus } : {}),
     };
   });
   const unknownRows = remoteConfigs.value
@@ -308,11 +304,23 @@ const configRows = computed<ConfigRow[]>(() => {
   // PO 12/11/2026: a setting the server does not apply yet (TO_WIRE, NOT_IMPLEMENTED,
   // STALE_REVIEW) would save and change nothing, so the page lists only applied settings.
   return [...knownRows, ...unknownRows].filter((row) =>
-    row.available && (row.effectStatus === 'ACTIVE' || ('locked' in row && row.locked === true))
+    row.available && row.effectStatus === 'ACTIVE'
     && (selectedCategory.value === 'ALL' || categoryOf(row.key) === selectedCategory.value)
     && (!query || foldText(`${row.key} ${row.description} ${STATUS_LABELS[row.effectStatus] ?? ''}`).includes(query)),
   );
 });
+
+/** A saved setting that changes nothing because of another one is said on the row, before anybody relies on it. */
+function noEffectNotice(key: string): string {
+  const valueOf = (other: string) => remoteConfigs.value.find((config) => config.key === other)?.value;
+  if (key === 'booking_guarantee.cohort' && valueOf('booking_guarantee.enabled') === 'false') {
+    return 'Chưa có tác dụng: khoản đảm bảo khi đặt lịch đang Tắt nên không khách nào được mời, kể cả khi chọn "Tất cả khách". Hãy Bật mục đó trước.';
+  }
+  if (key === 'technician.cooperation_reserve_live' && valueOf(key) === 'on' && valueOf('wallet.technician_cooperation_security_reserve_vnd') === '0') {
+    return 'Đang Bật nhưng chưa giữ đồng nào vì số tiền giữ là 0. Hãy đặt số tiền giữ.';
+  }
+  return '';
+}
 
 // One table per group, groups in a fixed order; an empty group is not shown.
 const configSections = computed(() => CATEGORY_GROUPS
@@ -351,7 +359,7 @@ const saveLoading = ref(false);
 const validationError = ref('');
 
 const canEdit = (config: ConfigRow) =>
-  !config.locked && config.available && config.effectStatus !== 'STALE_REVIEW' && config.effectStatus !== 'NOT_IMPLEMENTED';
+  config.available && config.effectStatus !== 'STALE_REVIEW' && config.effectStatus !== 'NOT_IMPLEMENTED';
 
 const openEdit = (config: ConfigRow) => {
   if (!canEdit(config) || config.value === null) return;
@@ -477,6 +485,7 @@ const saveConfig = async () => {
             <div class="max-w-xl space-y-1">
               <p class="font-medium text-ink-900 text-pretty">{{ row.description }}</p>
               <p v-if="row.help" class="text-xs text-ink-500 text-pretty">{{ row.help }}</p>
+              <p v-if="noEffectNotice(row.key)" class="rounded-lg border border-warning-200 bg-warning-50 px-2.5 py-1.5 text-xs text-warning-800 text-pretty" role="status" :data-testid="`config-no-effect-${row.key}`">{{ noEffectNotice(row.key) }}</p>
             </div>
           </template>
           <template #cell-value="{ row }">
@@ -487,7 +496,6 @@ const saveConfig = async () => {
             <FhButton v-if="canEdit(row)" variant="secondary" size="sm" @click="openEdit(row)">
               <Pencil :size="13" aria-hidden="true" /> Sửa
             </FhButton>
-            <span v-else-if="row.locked" class="whitespace-nowrap text-xs font-medium text-ink-500" :data-testid="`config-locked-${row.key}`">Đã khóa</span>
           </template>
           </ConsoleTable>
         </section>
@@ -523,6 +531,7 @@ const saveConfig = async () => {
             Giới hạn: <span class="font-num font-medium text-ink-900">{{ configToEdit.min ?? '—' }}</span> đến <span class="font-num font-medium text-ink-900">{{ configToEdit.max ?? '—' }}</span>
           </p>
           <p v-if="configToEdit?.help" class="text-xs text-ink-500" data-testid="config-help">{{ configToEdit.help }}</p>
+          <p v-if="configToEdit && noEffectNotice(configToEdit.key)" class="rounded-lg border border-warning-200 bg-warning-50 px-2.5 py-1.5 text-xs text-warning-800 text-pretty">{{ noEffectNotice(configToEdit.key) }}</p>
           <p v-if="validationError" class="text-sm text-danger-600" role="alert">{{ validationError }}</p>
           <div class="flex justify-end gap-2 pt-1">
             <FhButton variant="secondary" size="sm" :disabled="saveLoading" @click="showEditModal = false">Huỷ</FhButton>

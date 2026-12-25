@@ -3,8 +3,9 @@
 // cooperating, their exits, old obligations and reserve are read only; a Service Manager with
 // technician_cooperation:decide answers an open return request. A 409 reads again and never sends twice.
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { X } from 'lucide-vue-next';
+import { FileQuestion, LogOut, RotateCcw, Undo2, Users, X } from 'lucide-vue-next';
 import { FhButton, FhConfirmDialog } from '..';
+import ConsoleCountCards from './ConsoleCountCards.vue';
 import ConsoleLoadError from './ConsoleLoadError.vue';
 import ConsolePagination from './ConsolePagination.vue';
 import ConsoleSearch from './ConsoleSearch.vue';
@@ -27,6 +28,8 @@ import {
 import { getHttpStatus } from '../../api/client';
 import { pageCount } from '../../api/paging';
 import { SEARCH_MAX_LENGTH, useQueryChoice, useQueryPage, useQueryState } from '../../composables/useQueryState';
+import { useFilterCounts } from '../../composables/useFilterCounts';
+import { queryKeys } from '../../lib/query-keys';
 import { useAuthStore } from '../../stores/auth';
 import { UserRole } from '../../types';
 import { userFacingError } from '../../utils/user-facing-error';
@@ -87,10 +90,13 @@ const PENDING_LABELS: Record<string, string> = {
   OPEN_CLAIMS: 'Còn yêu cầu bảo hành đang mở',
   READ_FAILED: 'Chưa đọc được việc còn lại',
 };
-const holdLedgerLabel = (hold: SecurityHold) => (hold.ledger === 'SANDBOX' ? 'Sổ thử nghiệm' : 'Thật');
+// FH-13: a live hold is real money the technician cannot withdraw; the test ledger always says it is fake money.
+const holdLedgerLabel = (hold: SecurityHold) => (hold.ledger === 'SANDBOX' ? 'Sổ thử nghiệm · tiền giả, ví không bị trừ' : 'Tiền thật trong ví kỹ thuật viên');
 function holdPendingText(hold: SecurityHold): string {
   if (hold.state === 'RELEASED') return hold.releasedAt ? `Đã trả lại ${vnDateTimeString(hold.releasedAt)}` : 'Đã trả lại';
-  return hold.pendingReason ? PENDING_LABELS[hold.pendingReason] ?? NO_DATA : NO_DATA;
+  if (hold.pendingReason) return PENDING_LABELS[hold.pendingReason] ?? NO_DATA;
+  // A new hold has no reason until the first check of the technician's open work.
+  return hold.lastCheckedAt ? NO_DATA : 'Chờ kiểm tra đơn và bảo hành còn lại';
 }
 function holdReviewText(hold: SecurityHold): string {
   if (!hold.reviewRequired) return 'Không';
@@ -106,8 +112,14 @@ function holdEpisodesText(hold: SecurityHold, detailValue: CooperationDetail): s
   const unknown = hold.episodeIds.length - known.length;
   return [...known, ...(unknown > 0 ? [`${unknown} lần dừng khác`] : [])].join(', ');
 }
-const episodeReserveText = (reserve: ExitReserve | null) =>
-  reserve ? reserveText(reserve.state, reserve.amountVnd, reserve.quoteStatus) : 'Chưa áp dụng';
+function episodeReserveText(reserve: ExitReserve | null, detailValue: CooperationDetail): string {
+  if (!reserve) return 'Chưa áp dụng';
+  const base = reserveText(reserve.state, reserve.amountVnd, reserve.quoteStatus);
+  if (reserve.state !== 'HELD' && reserve.state !== 'RELEASED') return base;
+  const ledger = detailValue.securityHolds?.find((hold) => hold.id === reserve.holdId)?.ledger;
+  const amount = reserve.amountVnd === null ? '' : ` · ${reserve.amountVnd.toLocaleString('vi-VN')}đ`;
+  return `${base}${amount}${ledger === 'SANDBOX' ? ' (tiền giả)' : ''}`;
+}
 // The list LEFT JOINs the reserve: null state and null amount mean no reserve row, so nothing was applied.
 const rowReserveText = (row: CooperationListRow) =>
   row.reserveState === null && row.reserveAmountVnd === null ? 'Chưa áp dụng' : reserveText(row.reserveState, row.reserveAmountVnd);
@@ -137,6 +149,38 @@ const state = ref<LoadState>('idle');
 const loadError = ref('');
 const loading = computed(() => state.value === 'loading');
 const totalPages = computed(() => pageCount(total.value, pageSize));
+// FH-10: count cards, one filter each (exit state or request state), counted by the server for the same search.
+type CooperationCard = 'all' | 'exited' | 'requested' | 'needs_info' | 'returned';
+const CARD_FILTERS: Record<CooperationCard, { state: CooperationState | ''; returnStatus: ReturnStatus | '' }> = {
+  all: { state: '', returnStatus: '' },
+  exited: { state: 'EXITED', returnStatus: '' },
+  requested: { state: '', returnStatus: 'REQUESTED' },
+  needs_info: { state: '', returnStatus: 'NEEDS_INFO' },
+  returned: { state: 'RETURNED', returnStatus: '' },
+};
+const CARD_KEYS = Object.keys(CARD_FILTERS) as CooperationCard[];
+const { counts: cardCounts, loading: cardsLoading, reload: reloadCards } = useFilterCounts<CooperationCard>({
+  key: () => queryKeys.directoryCounts('cooperation', `${auth.user?.id ?? ''}|${auth.userRole ?? ''}`, { search: search.value.trim() }),
+  cards: CARD_KEYS,
+  // Only once the list has answered: a server without this feature is asked one time, not six.
+  enabled: () => canRead.value && state.value === 'ready',
+  count: async (card) => (await technicianCooperationApi.list({ ...CARD_FILTERS[card], search: search.value, page: 1, limit: 1 })).total,
+});
+const cards = computed(() => [
+  { key: 'all' as const, label: 'Tất cả', count: cardCounts.value?.all ?? null, icon: Users },
+  { key: 'exited' as const, label: 'Đang dừng', count: cardCounts.value?.exited ?? null, icon: LogOut },
+  { key: 'requested' as const, label: 'Xin quay lại', count: cardCounts.value?.requested ?? null, icon: Undo2 },
+  { key: 'needs_info' as const, label: 'Cần bổ sung', count: cardCounts.value?.needs_info ?? null, icon: FileQuestion },
+  { key: 'returned' as const, label: 'Đã quay lại', count: cardCounts.value?.returned ?? null, icon: RotateCcw },
+]);
+const activeCard = computed<CooperationCard | null>({
+  get: () => CARD_KEYS.find((card) => CARD_FILTERS[card].state === stateFilter.value && CARD_FILTERS[card].returnStatus === returnFilter.value) ?? null,
+  set: (card) => {
+    const filters = CARD_FILTERS[card ?? 'all'];
+    stateFilter.value = filters.state;
+    returnFilter.value = filters.returnStatus;
+  },
+});
 let listGeneration = 0;
 let listController: AbortController | null = null;
 
@@ -303,6 +347,7 @@ async function reloadAfterConflict(technicianId: string, text: string) {
   resetDecision();
   notice.value = { kind: 'warning', text };
   await Promise.all([loadDetail(technicianId), loadList()]);
+  void reloadCards();
 }
 
 async function submitDecision() {
@@ -327,6 +372,7 @@ async function submitDecision() {
     notice.value = { kind: 'success', text: kind === 'APPROVE' ? 'Đã duyệt cho kỹ thuật viên quay lại.'
       : kind === 'REJECT' ? 'Đã từ chối yêu cầu quay lại.' : 'Đã gửi yêu cầu bổ sung cho kỹ thuật viên.' };
     await Promise.all([loadDetail(technicianId), loadList()]);
+    void reloadCards();
   } catch (reason) {
     deciding.value = false;
     const status = getHttpStatus(reason);
@@ -383,6 +429,7 @@ const hasFilters = computed(() => !!search.value.trim() || !!stateFilter.value |
       Bạn không có quyền xem kỹ thuật viên nghỉ và quay lại.
     </p>
     <template v-else>
+      <ConsoleCountCards v-model="activeCard" :cards="cards" clear-to="all" group-label="Lọc theo tình trạng hợp tác" :loading="!cardCounts && (cardsLoading || state !== 'error')" @retry="reloadCards" />
       <div class="flex flex-wrap items-center gap-2.5 rounded-[var(--radius-md)] border border-ink-200/90 bg-white p-3 shadow-(--shadow-e1)">
         <ConsoleSearch v-model="search" :maxlength="100" :placeholder="auth.userRole === UserRole.ADMIN ? 'Tên, email hoặc số điện thoại' : 'Họ tên'" label="Tìm kỹ thuật viên" />
         <select v-model="stateFilter" :class="consoleField" aria-label="Trạng thái hợp tác" data-testid="cooperation-state-filter">
@@ -474,11 +521,16 @@ const hasFilters = computed(() => !!search.value.trim() || !!stateFilter.value |
                   <article v-for="hold in detail.securityHolds ?? []" :key="hold.id" class="space-y-1 rounded-xl border border-ink-200 p-4" data-testid="cooperation-hold">
                     <p class="flex flex-wrap items-center justify-between gap-2">
                       <span class="font-num font-semibold text-ink-900">{{ hold.amountVnd.toLocaleString('vi-VN') }}đ</span>
-                      <span class="text-xs font-medium text-ink-700">{{ HOLD_STATE_LABELS[hold.state] ?? NO_DATA }} · {{ holdLedgerLabel(hold) }}</span>
+                      <span class="flex flex-wrap gap-1.5 text-xs font-medium">
+                        <span class="rounded-full px-2 py-0.5" :class="hold.state === 'HELD' ? 'bg-warning-50 text-warning-800' : 'bg-success-50 text-success-800'">{{ HOLD_STATE_LABELS[hold.state] ?? NO_DATA }}</span>
+                        <span v-if="hold.ledger === 'SANDBOX'" class="rounded-full bg-ink-100 px-2 py-0.5 text-ink-700" data-testid="cooperation-hold-fake">Tiền giả</span>
+                      </span>
                     </p>
+                    <p v-if="hold.ledger === 'LIVE' && hold.state === 'HELD'" class="text-xs text-ink-600" data-testid="cooperation-hold-live-note">Kỹ thuật viên chưa rút được khoản này. Tự trả lại khi xong hết đơn và bảo hành cũ.</p>
                     <dl class="grid gap-1 text-xs text-ink-700 sm:grid-cols-2">
                       <div><dt class="inline text-ink-500">Loại sổ: </dt><dd class="inline" data-testid="cooperation-hold-ledger">{{ holdLedgerLabel(hold) }}</dd></div>
-                      <div><dt class="inline text-ink-500">Còn giữ vì: </dt><dd class="inline" data-testid="cooperation-hold-pending">{{ holdPendingText(hold) }}</dd></div>
+                      <div><dt class="inline text-ink-500">{{ hold.state === 'RELEASED' ? 'Kết quả: ' : 'Còn giữ vì: ' }}</dt><dd class="inline" data-testid="cooperation-hold-pending">{{ holdPendingText(hold) }}</dd></div>
+                      <div><dt class="inline text-ink-500">Giữ từ: </dt><dd class="inline" data-testid="cooperation-hold-since">{{ hold.heldAt ? vnDateTimeString(hold.heldAt) : NO_DATA }}</dd></div>
                       <div><dt class="inline text-ink-500">Kiểm tra gần nhất: </dt><dd class="inline" data-testid="cooperation-hold-checked">{{ hold.lastCheckedAt ? vnDateTimeString(hold.lastCheckedAt) : NO_DATA }}</dd></div>
                       <div><dt class="inline text-ink-500">Xem xét: </dt><dd class="inline" data-testid="cooperation-hold-review">{{ holdReviewText(hold) }}</dd></div>
                       <div class="sm:col-span-2"><dt class="inline text-ink-500">Các lần dừng dùng chung: </dt><dd class="inline" data-testid="cooperation-hold-episodes">{{ holdEpisodesText(hold, detail) }}</dd></div>
@@ -508,7 +560,7 @@ const hasFilters = computed(() => !!search.value.trim() || !!stateFilter.value |
                     <dl class="grid gap-1 text-xs text-ink-700 sm:grid-cols-2">
                       <div><dt class="inline text-ink-500">Nghĩa vụ lúc dừng: </dt><dd class="inline">{{ obligationsText(episode.obligationsAtConfirm, null) }}</dd></div>
                       <div><dt class="inline text-ink-500">Nghĩa vụ cũ: </dt><dd class="inline">{{ episode.obligationsClearedAt ? `Đã xong ${vnDateString(episode.obligationsClearedAt)}` : 'Chưa xong' }}</dd></div>
-                      <div><dt class="inline text-ink-500">Khoản bảo đảm: </dt><dd class="inline" data-testid="cooperation-reserve">{{ episodeReserveText(episode.reserve) }}</dd></div>
+                      <div><dt class="inline text-ink-500">Khoản bảo đảm: </dt><dd class="inline" data-testid="cooperation-reserve">{{ episodeReserveText(episode.reserve, detail) }}</dd></div>
                       <div><dt class="inline text-ink-500">Điều khoản: </dt><dd class="inline font-num">{{ episode.policyVersion || '—' }}</dd></div>
                     </dl>
                     <ul v-if="episode.returnRequests.length" class="space-y-2 border-t border-ink-100 pt-2">
