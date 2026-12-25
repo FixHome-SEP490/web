@@ -7,7 +7,7 @@ import { userFacingError } from '../utils/user-facing-error';
 
 /**
  * The optional guarantee of one booking request. "Không cần đảm bảo" is the default and never blocks.
- * A failed or "not offered" policy shows nothing: the booking screen stays exactly as it was.
+ * "Not offered" shows nothing. A policy that could not be read is said (`failed`), with a retry; booking stays open.
  */
 export function useBookingGuarantee(options: {
   /** Where the wallet page of the top-up tab leads back to when it cannot close itself. */
@@ -18,6 +18,8 @@ export function useBookingGuarantee(options: {
   const policy = ref<GuaranteePolicy | null>(null);
   const chosen = ref(false);
   const checking = ref(false);
+  /** The policy could not be read and nothing is known about it: the choice is missing, not withdrawn. */
+  const failed = ref(false);
   const notice = ref('');
   /** Tell the customer that an invited technician may call or message: only when the server says it is on. */
   const contactNotice = ref(false);
@@ -50,10 +52,12 @@ export function useBookingGuarantee(options: {
       }
       if (!next.offered) chosen.value = false;
       policy.value = next;
+      failed.value = false;
       contactNotice.value = next.invitedContact === true;
       if (next.shortfallVnd <= 0) waitingTopUp.value = false;
       return true;
     } catch {
+      if (current === read && !policy.value) failed.value = true;
       return false;
     } finally {
       if (current === read) checking.value = false;
@@ -139,6 +143,7 @@ export function useBookingGuarantee(options: {
     policy.value = null;
     chosen.value = false;
     checking.value = false;
+    failed.value = false;
     notice.value = '';
     contactNotice.value = false;
     topUpError.value = '';
@@ -156,7 +161,7 @@ export function useBookingGuarantee(options: {
     document.removeEventListener('visibilitychange', onReturn);
   });
 
-  return { policy, chosen, checking, notice, contactNotice, topUpBusy, topUpError, topUpUrl, topUpAmount, waitingTopUp, shown, short, blocksSubmit, load, choose, recheck, topUp, payload, handleError, reset };
+  return { policy, chosen, checking, failed, notice, contactNotice, topUpBusy, topUpError, topUpUrl, topUpAmount, waitingTopUp, shown, short, blocksSubmit, load, choose, recheck, topUp, payload, handleError, reset };
 }
 
 export type BookingGuaranteeState = ReturnType<typeof useBookingGuarantee>;

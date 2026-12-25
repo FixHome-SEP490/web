@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // Optional guarantee of a booking: two choices, "không cần đảm bảo" first and chosen by default.
-// Shown only when the server offers it; every amount is the server's.
+// Shown only when the server offers it; every amount is the server's. A failed read is said, with a retry.
 import { computed, ref, useId, useTemplateRef } from 'vue';
 import { X } from 'lucide-vue-next';
 import FhButton from '../FhButton.vue';
@@ -107,5 +107,12 @@ const remaining = computed(() => Math.max(0, (policy.value?.availableBalanceVnd 
       </Transition>
     </Teleport>
   </section>
-  <p v-else-if="state.notice.value" role="alert" class="rounded-lg border border-warning-200 bg-warning-50 p-2.5 text-sm text-warning-900" data-testid="guarantee-notice">{{ state.notice.value }}</p>
+  <template v-else>
+    <p v-if="state.notice.value" role="alert" class="rounded-lg border border-warning-200 bg-warning-50 p-2.5 text-sm text-warning-900" data-testid="guarantee-notice">{{ state.notice.value }}</p>
+    <div v-if="state.failed.value" role="status" class="flex flex-col gap-2 rounded-2xl border border-ink-200 bg-white px-4 py-3 text-sm text-ink-700 sm:flex-row sm:items-center sm:justify-between" data-testid="guarantee-load-error">
+      <p class="text-pretty">Chưa tải được lựa chọn khoản đảm bảo. Bạn vẫn đặt lịch bình thường, chưa có khoản tiền nào bị giữ.</p>
+      <FhButton size="md" variant="secondary" class="shrink-0" :loading="state.checking.value" :disabled="disabled || state.checking.value" data-testid="guarantee-retry" @click="state.load()">Thử lại</FhButton>
+    </div>
+    <p v-else-if="state.checking.value && !policy" role="status" class="text-sm text-ink-600" data-testid="guarantee-loading">Đang kiểm tra khoản đảm bảo (không bắt buộc)…</p>
+  </template>
 </template>

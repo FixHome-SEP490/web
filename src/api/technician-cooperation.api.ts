@@ -160,9 +160,10 @@ const PENDING_REASONS = ['ACTIVE_ORDERS', 'ACTIVE_WARRANTIES', 'OPEN_CLAIMS', 'R
  * may just mean "not applied", so the answer is null (unknown): the screen then stays neutral, neither "sổ thử
  * nghiệm" nor "giữ trong ví" (SM UAT L06 review, 23/12/2026).
  */
-function sandboxOf(raw: unknown, holdId: string | null = null): boolean | null {
+function sandboxOf(raw: unknown, holdId: string | null = null, live = false): boolean | null {
   if (typeof raw === 'boolean') return raw;
-  return holdId ? true : null;
+  // FH-13: a hold in the live wallet has an id as well.
+  return holdId && !live ? true : null;
 }
 
 /** Without a known id, ledger, state and amount the hold is dropped, never guessed. */
@@ -208,7 +209,7 @@ function readReserve(raw: unknown): ExitReserve | null {
     heldAt: date(raw.heldAt),
     releasedAt: date(raw.releasedAt),
     holdId: uuid(raw.holdId),
-    sandbox: sandboxOf(raw.sandbox, uuid(raw.holdId)),
+    sandbox: sandboxOf(raw.sandbox, uuid(raw.holdId), live),
   };
 }
 
@@ -443,7 +444,7 @@ export interface ExitPreviewReserve {
    * L06 (Backend 47734de): the HELD hold this exit would share instead of holding anything new. null when none, when an
    * older server did not send it, or when it came in the wrong shape.
    */
-  sharedHold: { id: string; amountVnd: number } | null;
+  sharedHold: { id: string; amountVnd: number; /** Real or test money; absent on an older server. */ ledger?: 'LIVE' | 'SANDBOX' } | null;
 }
 
 export interface ExitPreview {
@@ -525,7 +526,7 @@ function readReceiptReserve(raw: unknown): ExitReceiptReserve | null {
     heldAt: date(raw.heldAt),
     releasedAt: date(raw.releasedAt),
     holdId: uuid(raw.holdId),
-    sandbox: sandboxOf(raw.sandbox, uuid(raw.holdId)),
+    sandbox: sandboxOf(raw.sandbox, uuid(raw.holdId), live),
   };
 }
 
@@ -632,7 +633,8 @@ function readSharedHold(raw: unknown): ExitPreviewReserve['sharedHold'] {
   if (!isRecord(raw)) return null;
   const id = uuid(raw.id);
   const amountVnd = typeof raw.amountVnd === 'number' ? count(raw.amountVnd) : null;
-  return id && amountVnd !== null ? { id, amountVnd } : null;
+  const ledger = oneOf(raw.ledger, ['LIVE', 'SANDBOX'] as const);
+  return id && amountVnd !== null ? { id, amountVnd, ...(ledger ? { ledger } : {}) } : null;
 }
 
 /** A replayed command (same requestId) says so in meta. */

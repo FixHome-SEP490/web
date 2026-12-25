@@ -16,13 +16,22 @@ export interface WalletSummary {
   eligibleForJobs: boolean;
   /** V3 C03: security reserve held on the live wallet, already taken out of withdrawableBalance. null: unknown, never 0. */
   securityReserveHeld?: number | null;
+  /** FH-13: the live hold of a technician who stopped cooperating; absent when none is held or the server is older. */
+  securityHold?: { heldVnd: number; withdrawableVnd: number };
 }
 
 /** Keeps the summary as sent and reads securityReserveHeld strictly: an unusable value is unknown (null), not 0. */
 function readWalletSummary(summary: WalletSummary): WalletSummary {
   if (!summary || typeof summary !== 'object') return summary;
-  const held: unknown = summary.securityReserveHeld;
-  return { ...summary, securityReserveHeld: typeof held === 'number' && Number.isFinite(held) && held >= 0 ? held : null };
+  const amount = (value: unknown): number | null => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null);
+  const { securityHold: rawHold, ...rest } = summary as WalletSummary & { securityHold?: { heldVnd?: unknown; withdrawableVnd?: unknown } | null };
+  const heldVnd = amount(rawHold?.heldVnd);
+  const withdrawableVnd = amount(rawHold?.withdrawableVnd);
+  return {
+    ...rest,
+    securityReserveHeld: amount(summary.securityReserveHeld),
+    ...(heldVnd !== null && withdrawableVnd !== null ? { securityHold: { heldVnd, withdrawableVnd } } : {}),
+  };
 }
 
 export interface TopUpResult {

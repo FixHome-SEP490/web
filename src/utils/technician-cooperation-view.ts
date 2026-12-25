@@ -25,8 +25,12 @@ export const UNVERIFIED_RESERVE = 'Chưa xác minh — FixHome xem xét, không 
 const money = (amount: number) => formatCurrencyVND(amount);
 const releasedLine = (releasedAt: string | null) => (releasedAt ? `Đã trả lại lúc ${vnDateTimeString(releasedAt)}` : 'Đã trả lại');
 
-/** The test-ledger label comes only from a hold id or a SANDBOX ledger (FINAL F11, coordinator point 2). */
-export function isTestLedger(source: { holdId?: string | null; ledger?: string | null }): boolean {
+/**
+ * The test-ledger label comes only from a hold id or a SANDBOX ledger (FINAL F11, coordinator point 2). FH-13: a hold in
+ * the live wallet has a hold id too, so whatever says "live" (ledger, live, sandbox false) wins over the id.
+ */
+export function isTestLedger(source: { holdId?: string | null; ledger?: string | null; live?: boolean; sandbox?: boolean | null }): boolean {
+  if (source.ledger === 'LIVE' || source.live === true || source.sandbox === false) return false;
   return (source.holdId ?? null) !== null || source.ledger === 'SANDBOX';
 }
 
@@ -42,8 +46,10 @@ const sharedHoldLine = (amount: number, sandbox: boolean) =>
  */
 export function previewReserveLine(reserve: ExitPreviewReserve, currentHold: SecurityHold | null): string {
   if (reserve.sharedHold) {
-    // The test-ledger phrase needs the hold itself (FINAL F11): the hold read with the page, same id, SANDBOX ledger.
-    const sandbox = currentHold?.id === reserve.sharedHold.id && currentHold.ledger === 'SANDBOX';
+    // Real or test money is what the hold itself says, never `reserve.live`: live off can still share a LIVE hold.
+    // An older server sends no ledger here: then the hold read with the page, same id.
+    const ledger = reserve.sharedHold.ledger ?? (currentHold?.id === reserve.sharedHold.id ? currentHold.ledger : null);
+    const sandbox = ledger === 'SANDBOX';
     return sharedHoldLine(reserve.sharedHold.amountVnd, sandbox);
   }
   if (currentHold?.state === 'HELD' && !reserve.live) return sharedHoldLine(currentHold.amountVnd, currentHold.ledger === 'SANDBOX');
@@ -97,6 +103,20 @@ export function currentHoldLine(hold: SecurityHold | null, receiptReserve: ExitR
   if (hold) return releasedLine(hold.releasedAt);
   return 'Chưa có khoản bảo đảm nào được ghi nhận';
 }
+
+/** Why a live hold is still there; the numbers only when they were read (null is unknown, never "none"). */
+export function holdReasonLine(hold: SecurityHold, obligations: Obligations | null): string {
+  const left = (count: number | undefined, what: string) => `Còn giữ vì bạn còn ${count ? `${count} ` : ''}${what}.`;
+  switch (hold.pendingReason) {
+    case 'ACTIVE_ORDERS': return left(obligations?.activeOrders, 'đơn đang làm');
+    case 'ACTIVE_WARRANTIES': return left(obligations?.activeWarranties, 'bảo hành còn hiệu lực');
+    case 'OPEN_CLAIMS': return left(obligations?.openClaims, 'yêu cầu bảo hành đang mở');
+    case 'READ_FAILED': return 'FixHome chưa kiểm tra được việc còn lại và sẽ kiểm tra lại. Khoản này vẫn là của bạn.';
+    default: return 'Còn giữ tới khi các đơn, bảo hành và yêu cầu bảo hành của bạn kết thúc.';
+  }
+}
+
+export const SHARED_HOLD_LINE = 'Khoản này chỉ giữ một lần. Dừng hợp tác lần nữa hoặc quay lại không giữ thêm.';
 
 /** Remaining work; null is "could not read", never "nothing left". */
 export function obligationsLines(value: Obligations | null): string[] {

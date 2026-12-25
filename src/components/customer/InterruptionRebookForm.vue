@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { FhButton, FhSkeleton } from '..';
 import { interruptionRebookApi, InterruptionDraftReadError, type InterruptionDraft, type InterruptionRebookInput } from '../../api/interruption-rebook.api';
 import BookingSessionPicker from './BookingSessionPicker.vue';
+import RebookGuaranteeNote from '../booking/RebookGuaranteeNote.vue';
 import { isSessionUpcoming, upcomingSessions, type BookingSlot } from '../../utils/booking-session';
 import { formatCurrencyVND } from '../../utils/formatters';
 import { serviceAreaPausedMessage } from '../../utils/service-area-paused';
@@ -183,6 +184,7 @@ onBeforeUnmount(() => { generation++; });
         <p v-else class="text-sm text-ink-600">Tìm kỹ thuật viên đang rảnh gần bạn theo điều kiện hiện tại.</p>
       </fieldset>
       <label class="block space-y-1 text-sm font-medium text-ink-800"><span>Ghi chú mới cho thợ (không bắt buộc)</span><textarea v-model="customerNote" rows="2" maxlength="1000" class="w-full rounded-xl border border-ink-300 p-3" :disabled="busy || uncertain" data-testid="interruption-customer-note" /></label>
+      <RebookGuaranteeNote />
       <label class="flex items-start gap-2 rounded-xl border border-warning-200 bg-warning-50 p-3 text-sm text-warning-900">
         <input v-model="accepted" type="checkbox" class="mt-0.5" :disabled="busy || uncertain" data-testid="interruption-reprice-consent" />
         <span>Tôi xác nhận đây là yêu cầu đặt lịch mới, với lịch và phạm vi/giá hiện tại đã chọn. Hệ thống sẽ kiểm tra lại giá trước khi tạo đơn.</span>

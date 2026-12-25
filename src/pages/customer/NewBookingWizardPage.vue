@@ -661,7 +661,7 @@ function handleInspectionFeeError(error: unknown): boolean {
   return true;
 }
 
-// ── Optional guarantee: read at the confirm step only; not offered or not readable means nothing is shown ──
+// ── Optional guarantee: read at the confirm step only; not offered shows nothing, not readable says so with a retry ──
 const guarantee = useBookingGuarantee({
   returnPath: () => (isAiFlow ? '/app' : '/app/bookings/new?resumeDraft=1'),
   // A saved draft the customer has not looked at yet is never overwritten.

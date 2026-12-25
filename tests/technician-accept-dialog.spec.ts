@@ -68,7 +68,8 @@ describe('shared accept popup', () => {
     const w = await open(page, invitation({ customerHighRisk: true }));
     expect(post).toHaveBeenCalledWith('/invitations/i1/respond', { action: 'ACCEPT' });
     expect(w.find(id('invitation-accept-dialog')).exists()).toBe(false);
-    expect(w.find(id('guarantee-indicator')).exists()).toBe(false);
+    // FH-01: the invitation still says something, and never "không có" for a field that was not sent.
+    expect(w.get(id('guarantee-indicator')).text()).toBe('Chưa xác nhận khoản đảm bảo');
   });
 
   it('is not asked twice while the facts are the same, and is asked again when one changes', async () => {
@@ -261,5 +262,18 @@ describe('after a refused quote', () => {
   });
   it('hides the report after seven days', () => {
     expect(mount(QuoteDeclinedActions, { props: { declined: { ...declined, canReport: false } }, global }).find(id('quote-declined-report')).exists()).toBe(false);
+  });
+});
+
+describe('contact before accepting, without opening the accept box (FH-01)', () => {
+  it('the card offers call and chat when the server allows it', async () => {
+    const w = await open(InvitationsPage, invitation({ guaranteeStatus: 'NONE', contactAvailable: true }));
+    expect(w.find(id('invitation-card-call')).exists()).toBe(true);
+    expect(w.find(id('invitation-card-chat')).exists()).toBe(true);
+  });
+
+  it('the card offers neither when it does not', async () => {
+    const closed = await open(InvitationsPage, invitation({ guaranteeStatus: 'NONE' }));
+    expect(closed.find(id('invitation-card-call')).exists()).toBe(false);
   });
 });

@@ -9,6 +9,7 @@ import { readFailedWorkFinance } from './stopped-work-finance.api';
 import { isOrderWorkStopped } from '../utils/order-work-stopped';
 import { parseDayKey } from '../utils/vn-time';
 import { readQuoteDeclined, type QuoteDeclined } from '../utils/guarantee';
+import { readCancellation, type OrderCancellation } from '../utils/cancellation';
 import {
   readAssignmentHistory,
   readCancellationCounts,
@@ -102,6 +103,8 @@ export interface HistoricalOrderItem {
   /** Who ended the order; the reason only for a system sentence or this technician's own words. */
   cancelledBy?: 'customer' | 'system' | 'technician' | 'service_manager' | 'admin' | null;
   cancelReason?: string | null;
+  /** Who, why and the manager's quote decision; absent on an older server. */
+  cancellation?: OrderCancellation;
   serviceName?: string | null;
   /** Only for the technician who quoted a visit whose inspection fee is due: where to collect it. */
   inspectionVisitGroupId?: string;
@@ -189,6 +192,8 @@ export interface ServiceOrderItem {
   guaranteeAmountVnd?: unknown;
   /** Technician: the customer refused the quote; read with readQuoteDeclined. */
   quoteDeclined?: unknown;
+  /** Who cancelled, why and the manager's quote decision, as this reader may see it. */
+  cancellation?: OrderCancellation;
   /** Only on the reported order, also inside a visit; null when an earlier technician sent it. */
   delayNotice?: DelayNoticeView | null;
   workStopped?: boolean;
@@ -730,8 +735,10 @@ export function readArrivalCheckIn(value: unknown): ArrivalCheckIn | null {
 }
 
 function normalizeOrder(order: ServiceOrderItem): ServiceOrderItem {
-  const { customerHighRisk, ...rest } = order;
+  const { customerHighRisk, cancellation: rawCancellation, ...rest } = order;
+  const cancellation = readCancellation(rawCancellation);
   return { ...rest, ...(customerHighRisk === true ? { customerHighRisk: true } : {}),
+    ...(cancellation ? { cancellation } : {}),
     status: order.status.toUpperCase() as CanonicalOrderStatus,
     ...(order.failedWorkFinance !== undefined ? { failedWorkFinance: readFailedWorkFinance(order.failedWorkFinance) } : {}),
     paymentStatus: order.paymentStatus.toUpperCase() as ServiceOrderItem['paymentStatus'],
@@ -757,6 +764,17 @@ const HISTORY_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3
 const inspectionVisitGroup = (value: unknown): { inspectionVisitGroupId: string } | Record<string, never> =>
   typeof value === 'string' && HISTORY_UUID.test(value) ? { inspectionVisitGroupId: value } : {};
 
+/** Why an order left this technician: the same safe fields in the job list, the history list and the detail. */
+function historicalCancellation(row: Record<string, unknown>): Pick<HistoricalOrderItem, 'cancelledBy' | 'cancelReason' | 'cancellation' | 'serviceName'> {
+  const cancellation = readCancellation(row.cancellation);
+  return {
+    ...(typeof row.cancelledBy === 'string' ? { cancelledBy: row.cancelledBy as HistoricalOrderItem['cancelledBy'] } : {}),
+    ...(typeof row.cancelReason === 'string' && row.cancelReason ? { cancelReason: row.cancelReason.slice(0, 500) } : {}),
+    ...(cancellation ? { cancellation } : {}),
+    ...(typeof row.serviceName === 'string' && row.serviceName ? { serviceName: row.serviceName.slice(0, 200) } : {}),
+  };
+}
+
 function normalizeTechnicianOrder(order: TechnicianOrderItem): TechnicianOrderItem {
   if (isHistoricalOrder(order)) {
     const quoteDeclined = readQuoteDeclined((order as { quoteDeclined?: unknown }).quoteDeclined);
@@ -768,6 +786,7 @@ function normalizeTechnicianOrder(order: TechnicianOrderItem): TechnicianOrderIt
       cancelledAt: order.cancelledAt ?? null, historical: true,
       ...(order.workStopped === true && order.operationalDisposition === 'STOPPED'
         ? { workStopped: true, operationalDisposition: 'STOPPED' as const } : {}),
+      ...historicalCancellation(order as unknown as Record<string, unknown>),
       ...inspectionVisitGroup((order as { inspectionVisitGroupId?: unknown }).inspectionVisitGroupId),
       ...(quoteDeclined ? { quoteDeclined } : {}),
     };
@@ -792,9 +811,7 @@ function readWithdrawnOrder(value: unknown): HistoricalOrderItem {
     createdAt: row.createdAt, completedAt: row.completedAt as string | null ?? null,
     cancelledAt: row.cancelledAt as string | null ?? null,
     ...(quoteDeclined ? { quoteDeclined } : {}),
-    ...(typeof row.cancelledBy === 'string' ? { cancelledBy: row.cancelledBy as HistoricalOrderItem['cancelledBy'] } : {}),
-    ...(typeof row.cancelReason === 'string' && row.cancelReason ? { cancelReason: row.cancelReason.slice(0, 500) } : {}),
-    ...(typeof row.serviceName === 'string' && row.serviceName ? { serviceName: row.serviceName.slice(0, 200) } : {}),
+    ...historicalCancellation(row),
     ...(row.workStopped === true && row.operationalDisposition === 'STOPPED'
       ? { workStopped: true, operationalDisposition: 'STOPPED' as const } : {}),
     ...inspectionVisitGroup(row.inspectionVisitGroupId),

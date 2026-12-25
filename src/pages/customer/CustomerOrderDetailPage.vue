@@ -52,6 +52,7 @@ import { invoiceGuaranteeLines, voucherPreviewDue } from '../../utils/guarantee'
 import { apiErrorCode } from '../../utils/api-error-code';
 import GuaranteeStatusCard from '../../components/customer/GuaranteeStatusCard.vue';
 import GuaranteeInvoiceLines from '../../components/customer/GuaranteeInvoiceLines.vue';
+import CancellationNote from '../../components/common/CancellationNote.vue';
 import QuoteDisputeNotice from '../../components/common/QuoteDisputeNotice.vue';
 import QuoteReportDialog from '../../components/common/QuoteReportDialog.vue';
 import { extraCostPriceLabel, extraCostScopeText, legacyPartSourceLabel } from '../../utils/extra-cost-label';
@@ -1437,6 +1438,9 @@ const parsedReview = computed(() => {
     </section>
 
     <div v-else-if="order" class="flex flex-col gap-5 lg:grid lg:grid-cols-[minmax(0,1.45fr)_minmax(20rem,1fr)] lg:items-start">
+      <section v-if="String(order.status).toUpperCase() === 'CANCELLED' && order.cancellation" class="order-0 rounded-2xl border border-ink-200 bg-white p-4 sm:p-5 lg:col-start-1" aria-label="Thông tin hủy đơn">
+        <CancellationNote :cancellation="order.cancellation" audience="customer" />
+      </section>
       <CustomerDelayNoticeCard
         v-if="activeDelayNotice(order)"
         class="order-0 lg:col-start-1"

@@ -16,17 +16,20 @@ import {
   type ExitReceipt,
   type SecurityHold,
 } from '../../api/technician-cooperation.api';
+import { walletApi, type WalletSummary } from '../../api/wallet.api';
 import { getHttpStatus } from '../../api/client';
 import { queryKeys } from '../../lib/query-keys';
 import { formatCurrencyVND } from '../../utils/formatters';
 import { vnClock, vnDateTimeString } from '../../utils/vn-time';
 import {
   LIVE_HOLD_LINE,
+  SHARED_HOLD_LINE,
   NO_FEE_LINE,
   REASON_LABELS,
   VERSION_CHANGED_TEXT,
   classifyCommandError,
   currentHoldLine,
+  holdReasonLine,
   obligationsLines,
   previewHoldsLiveMoney,
   previewReserveLine,
@@ -110,6 +113,24 @@ const thresholdText = computed(() => {
 });
 const holdText = computed(() =>
   currentHoldLine(receiptOnly.value ? null : mine.value?.securityHold ?? null, receipt.value?.reserve ?? null));
+/** FH-13: money held in the live wallet lowers only what can be withdrawn. */
+const liveHold = computed(() => {
+  const hold = receiptOnly.value ? null : mine.value?.securityHold;
+  return hold?.state === 'HELD' && hold.ledger === 'LIVE' ? hold : null;
+});
+/** null: not read. Read again with every fresh answer, the hold just changed it. */
+const wallet = ref<WalletSummary | null>(null);
+watch(mine, async (value) => {
+  if (!liveHold.value) return;
+  const summary = await walletApi.getMyWallet().catch(() => null);
+  if (disposed || mine.value !== value) return;
+  wallet.value = summary;
+  if (summary) queryClient.setQueryData(queryKeys.wallet.technician, summary);
+});
+const withdrawableText = computed(() => {
+  const amount = wallet.value?.securityHold?.withdrawableVnd ?? wallet.value?.withdrawableBalance;
+  return typeof amount === 'number' ? money(amount) : 'Chưa đọc được';
+});
 const reasonOf = (code: ExitReasonCode | null, text: string | null) =>
   `${code ? REASON_LABELS[code] : 'Chưa rõ lý do'}${text ? ` · ${text}` : ''}`;
 /** W9: back after an approved return; the time is the end of the latest exit. */
@@ -626,7 +647,14 @@ onBeforeUnmount(() => {
             <dt class="text-ink-600">Khoản bảo đảm</dt>
             <dd class="font-semibold text-ink-900 sm:text-right" data-testid="cooperation-hold">{{ holdText }}</dd>
           </div>
+          <div v-if="liveHold" class="flex flex-col gap-1 py-2 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
+            <dt class="text-ink-600">Có thể rút</dt>
+            <dd class="font-num font-semibold text-ink-900" data-testid="cooperation-withdrawable">{{ withdrawableText }}</dd>
+          </div>
         </dl>
+        <p v-if="liveHold" class="text-pretty rounded-xl bg-ink-50 px-3 py-2.5 text-sm text-ink-700" data-testid="cooperation-hold-reason">
+          {{ holdReasonLine(liveHold, mine?.currentObligations ?? null) }} {{ SHARED_HOLD_LINE }}
+        </p>
         <p class="text-xs text-ink-500">Ngưỡng nhận việc là số dư cần có trong ví để nhận đơn, khác với khoản bảo đảm.</p>
       </FhCard>
 

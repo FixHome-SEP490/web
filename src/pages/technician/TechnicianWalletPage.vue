@@ -175,7 +175,7 @@ const bankNeededForWithdraw = ref(false);
  * server says a positive amount; unknown (null) and 0 show nothing. The test ledger never reaches the wallet.
  */
 const securityReserveHeld = computed(() => {
-  const held = wallet.value?.securityReserveHeld;
+  const held = wallet.value?.securityHold?.heldVnd ?? wallet.value?.securityReserveHeld;
   return typeof held === 'number' && held > 0 ? held : null;
 });
 
@@ -591,6 +591,11 @@ const handleWithdraw = async () => {
             <dd class="font-semibold font-num whitespace-nowrap sm:text-lg">{{ formatCurrencyVND(inFlightWithdrawal) }}</dd>
           </div>
         </dl>
+
+        <p v-if="securityReserveHeld !== null" class="-mt-2 text-sm text-brand-100 text-pretty" data-testid="wallet-security-why">
+          Khoản bảo đảm vẫn là tiền của bạn, chỉ tạm chưa rút được vì bạn đã dừng hợp tác.
+          <router-link to="/tech/cooperation" class="font-semibold text-white underline">Xem vì sao còn giữ</router-link>
+        </p>
 
         <p
           v-if="withdrawBlockedReason && withdrawBlockedReason !== 'Đang tải ví'"

@@ -33,6 +33,7 @@ import { periodContaining } from '../../utils/earnings-period';
 import { hasRating, ratingLabel } from '../../utils/formatters';
 import TechnicianWarrantyShortcut from '../../components/technician/TechnicianWarrantyShortcut.vue';
 import GuaranteeIndicator from '../../components/technician/GuaranteeIndicator.vue';
+import InvitationContactActions from '../../components/technician/InvitationContactActions.vue';
 import InvitationAcceptDialog from '../../components/technician/InvitationAcceptDialog.vue';
 import { useInvitationAccept } from '../../composables/useInvitationAccept';
 import CustomerHighRiskBadge from '../../components/technician/CustomerHighRiskBadge.vue';
@@ -302,7 +303,7 @@ const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible
             </span>
           </div>
           <CustomerHighRiskBadge v-if="topInvitation.customerHighRisk === true" stage="invite" />
-          <GuaranteeIndicator :guarantee="topInvitation.guarantee" :high-risk="topInvitation.customerHighRisk === true" />
+          <GuaranteeIndicator :guarantee="topInvitation.guarantee" :high-risk="topInvitation.customerHighRisk === true" always />
 
           <div>
             <h2 class="text-lg sm:text-xl font-bold text-ink-900 tracking-tight text-balance">
@@ -320,6 +321,14 @@ const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible
               </span>
             </div>
           </div>
+          <InvitationContactActions
+            v-if="topInvitation.contactAvailable === true"
+            :invitation-id="topInvitation.id"
+            test-prefix="dashboard-invitation"
+            :disabled="acceptingInvitation || decliningInvitation"
+            class="max-w-md"
+            @refresh="invitationsQuery.refetch()"
+          />
         </div>
 
         <div class="grid grid-cols-2 lg:flex items-center gap-3 shrink-0 pt-2 lg:pt-0 border-t lg:border-t-0 border-ink-100">

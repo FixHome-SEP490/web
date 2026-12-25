@@ -65,6 +65,17 @@ export interface BookingInvitation {
   status: BookingInvitationStatus;
   invitedAt: string;
   expiresAt: string | null;
+  /** Who was invited, only on the customer's own booking; absent on an older server or when the account is gone. */
+  technician?: InvitedTechnician;
+}
+
+export interface InvitedTechnician {
+  id: string;
+  fullName: string;
+  avatarUrl: string | null;
+  ratingAverage: number | null;
+  ratingCount: number;
+  trades: string[];
 }
 
 /**
@@ -334,6 +345,21 @@ function normalizeBookingPreview(booking: BackendBookingPreview): InvitationBook
   };
 }
 
+/** Anything unreadable leaves the invitation without a name; it never drops the invitation itself. */
+function readInvitedTechnician(value: unknown): InvitedTechnician | null {
+  if (!value || typeof value !== 'object') return null;
+  const raw = value as Record<string, unknown>;
+  if (typeof raw.id !== 'string' || typeof raw.fullName !== 'string') return null;
+  return {
+    id: raw.id,
+    fullName: raw.fullName.trim(),
+    avatarUrl: typeof raw.avatarUrl === 'string' && /^https?:\/\//i.test(raw.avatarUrl) ? raw.avatarUrl : null,
+    ratingAverage: typeof raw.ratingAverage === 'number' && Number.isFinite(raw.ratingAverage) ? raw.ratingAverage : null,
+    ratingCount: typeof raw.ratingCount === 'number' && raw.ratingCount > 0 ? Math.floor(raw.ratingCount) : 0,
+    trades: Array.isArray(raw.trades) ? raw.trades.filter((trade): trade is string => typeof trade === 'string' && !!trade.trim()) : [],
+  };
+}
+
 function normalizeBookingInvitations(value: unknown): BookingInvitation[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const normalized: BookingInvitation[] = [];
@@ -349,6 +375,7 @@ function normalizeBookingInvitations(value: unknown): BookingInvitation[] | unde
       || typeof raw.invitedAt !== 'string'
       || (raw.expiresAt !== null && typeof raw.expiresAt !== 'string')
     ) return undefined;
+    const technician = readInvitedTechnician(raw.technician);
     normalized.push({
       id: raw.id,
       bookingId: raw.bookingId,
@@ -356,6 +383,7 @@ function normalizeBookingInvitations(value: unknown): BookingInvitation[] | unde
       status: raw.status.toUpperCase() as BookingInvitationStatus,
       invitedAt: raw.invitedAt,
       expiresAt: raw.expiresAt,
+      ...(technician ? { technician } : {}),
     });
   }
   return normalized;
