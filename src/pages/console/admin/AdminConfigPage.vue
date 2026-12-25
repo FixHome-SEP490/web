@@ -217,7 +217,7 @@ function unitOf(key: string): string {
   if (key.endsWith('_pct')) return '%';
   if (key.endsWith('_minutes')) return ' phút';
   if (key.endsWith('_hours')) return ' giờ';
-  if (key.endsWith('_days')) return ' ngày';
+  if (key.endsWith('_days') || key === 'office.visit_days_ahead') return ' ngày';
   if (key.endsWith('_months')) return ' tháng';
   if (key.endsWith('_meters')) return ' m';
   if (key.endsWith('_mb')) return ' MB';

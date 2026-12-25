@@ -75,12 +75,14 @@ describe('Admin platform dues period and export', () => {
     expect(csv).toContain('"Tổng 2 công nợ",350000,"",35000,35000');
     expect(toastSuccess).toHaveBeenCalledWith('Đã xuất 2 công nợ (CSV).');
   });
-  it('keeps the FixHome parts column on screen and in the file when an old due carries parts', async () => {
+  it('shows FixHome parts under the due of an old row only, and keeps the field in the file', async () => {
     listDues.mockReset();
     listDues.mockImplementation(async () => page([{ ...due('a', 10000), fixHomePartsTotalSnapshot: 20000 }, due('b', 25000)], 1, 1, 2));
     const w = mount(AdminPlatformDuesPage, { global: { stubs } });
     await flushPromises();
-    expect(w.text()).toContain('Linh kiện FixHome (đơn cũ)');
+    expect(w.findAll('th').map((th) => th.text())).not.toContain('Linh kiện FixHome (đơn cũ)');
+    expect(w.findAll('[data-testid="due-fixhome-parts"]')).toHaveLength(1);
+    expect(w.get('[data-testid="due-fixhome-parts"]').text()).toContain('gồm linh kiện FixHome');
     const blobs: Blob[] = [];
     vi.spyOn(URL, 'createObjectURL').mockImplementation((b) => { blobs.push(b as Blob); return 'blob:x'; });
     vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
