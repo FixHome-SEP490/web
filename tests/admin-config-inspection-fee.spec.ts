@@ -54,7 +54,7 @@ describe('admin inspection fee settings', () => {
     expect(text).not.toContain('500000');
     const phoneRow = w.findAll('tr').find((r) => r.text().includes('auth.require_phone_verified') || r.text().includes('xác thực số điện thoại'));
     if (phoneRow) expect(phoneRow.text()).toContain('Bật');
-    const supportRow = w.findAll('tr').find((r) => r.text().includes('office.support_phone') || r.text().includes('Số điện thoại thợ liên hệ'));
+    const supportRow = w.findAll('tr').find((r) => r.text().includes('office.support_phone') || r.text().includes('Số điện thoại thợ gọi cho quản lý'));
     expect(supportRow?.text()).toContain('Chưa có');
   });
 

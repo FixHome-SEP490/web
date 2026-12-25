@@ -70,7 +70,24 @@ describe('Admin platform dues period and export', () => {
     const csv = await blobs[0].text();
     expect(csv).toContain('"FH-a"');
     expect(csv).toContain('"FH-b"');
-    expect(csv).toContain('"Tổng 2 công nợ",350000,0,"",35000,35000');
+    // PO 25/12/2026: FixHome no longer supplies parts; with no parts on any due the column is left out.
+    expect(csv).not.toContain('Linh kiện FixHome');
+    expect(csv).toContain('"Tổng 2 công nợ",350000,"",35000,35000');
     expect(toastSuccess).toHaveBeenCalledWith('Đã xuất 2 công nợ (CSV).');
+  });
+  it('keeps the FixHome parts column on screen and in the file when an old due carries parts', async () => {
+    listDues.mockReset();
+    listDues.mockImplementation(async () => page([{ ...due('a', 10000), fixHomePartsTotalSnapshot: 20000 }, due('b', 25000)], 1, 1, 2));
+    const w = mount(AdminPlatformDuesPage, { global: { stubs } });
+    await flushPromises();
+    expect(w.text()).toContain('Linh kiện FixHome (đơn cũ)');
+    const blobs: Blob[] = [];
+    vi.spyOn(URL, 'createObjectURL').mockImplementation((b) => { blobs.push(b as Blob); return 'blob:x'; });
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+    await w.get('[data-testid="dues-export"]').trigger('click');
+    await flushPromises();
+    const csv = await blobs[0].text();
+    expect(csv).toContain('"Linh kiện FixHome (VNĐ)"');
+    expect(csv).toContain('"Tổng 2 công nợ",350000,20000,"",35000,35000');
   });
 });
