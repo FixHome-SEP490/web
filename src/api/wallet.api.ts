@@ -354,10 +354,10 @@ export const walletApi = {
   async getWalletTransactions(
     technicianId: string,
     query?: WalletLedgerQuery,
-  ): Promise<PaginatedResult<WalletTransaction> & { meta: PaginationMeta & { linksAvailable?: boolean } }> {
+  ): Promise<PaginatedResult<WalletTransaction> & { meta: PaginationMeta & { linksAvailable?: boolean; linksUnavailableReason?: string | null } }> {
     const res = await apiClient.get<{
       data: WalletTransaction[];
-      meta: PaginationMeta & { linksAvailable?: boolean };
+      meta: PaginationMeta & { linksAvailable?: boolean; linksUnavailableReason?: string | null };
     }>(`/service-manager/wallets/${technicianId}/transactions`, { params: query });
     return res.data;
   },

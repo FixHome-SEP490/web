@@ -62,7 +62,8 @@ const holds = (code: string) => typeof authStore.hasPermission === 'function' &&
 /** FH-06: the server checks both rights afresh on every read; its answer wins over the rights saved at login. */
 const techLinksAvailable = ref<boolean | null>(null);
 const canOpenOrder = computed(() => techLinksAvailable.value ?? (holds('order:read_related') && holds('invoice:read_related')));
-const linkProblem = computed(() => orderLinkProblem(holds('order:read_related'), holds('invoice:read_related')));
+const techLinksReason = ref('');
+const linkProblem = computed(() => (techLinksAvailable.value === false && techLinksReason.value) || orderLinkProblem(holds('order:read_related'), holds('invoice:read_related')));
 
 // Withdrawals of technicians and of customers (PO 16/10/2026) are two lists
 // with their own totals, never mixed; only the payOS source balance is shared
@@ -502,6 +503,7 @@ const loadTechTransactions = (page: number, fresh = false) => {
       if (!current()) return;
       techTransactions.value = res.data;
       if (typeof res.meta?.linksAvailable === 'boolean') techLinksAvailable.value = res.meta.linksAvailable;
+      techLinksReason.value = typeof res.meta?.linksUnavailableReason === 'string' ? res.meta.linksUnavailableReason : '';
       const total = res.meta?.total;
       techTxTotal.value = typeof total === 'number' && Number.isFinite(total) && total >= 0 ? total : null;
       const pages = res.meta?.totalPages;
