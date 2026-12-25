@@ -64,6 +64,7 @@ const REMOTE_DESCRIPTIONS: Record<string, string> = {
   'office.support_phone': 'Số điện thoại thợ gọi cho quản lý khi bị khoá đặt lịch lên trụ sở (để trống thì không hiện)',
   'office.max_missed_visits': 'Thợ vắng buổi hẹn lên trụ sở bấy nhiêu lần thì bị khoá đặt lịch',
   'office.visit_days_ahead': 'Thợ được đặt lịch lên trụ sở trong bấy nhiêu ngày tới',
+  'additional_cost.approval_ttl_minutes': 'Thời gian khách được duyệt chi phí phát sinh thợ báo thêm. Quá thời gian này khách không duyệt được nữa',
   'office.min_notice_hours': 'Lịch lên trụ sở phải đặt trước giờ hẹn ít nhất bấy nhiêu giờ',
   'technician.cooperation_reserve_sandbox': 'Ghi khoản bảo đảm vào sổ thử bằng tiền giả (chỉ dùng khi chạy thử, không đụng ví thật)',
 };
@@ -151,7 +152,7 @@ const configDefinitions: ConfigDefinition[] = [
   { key: 'commission.base', valueType: 'enum', effectStatus: 'STALE_REVIEW', enumValues: ['LABOR'], description: 'Hoa hồng tính trên phần nào của đơn (chỉ tiền công).' },
   { key: 'commission.rate_bps', valueType: 'int', effectStatus: 'ACTIVE', min: 0, max: 5000, description: 'Hoa hồng sàn thu trên tiền công.', help: 'Tính theo phần vạn: 1000 = 10%. Chỉ áp cho hoá đơn tạo sau khi đổi.' },
   { key: 'parts.warranty_ops_fee_bps', valueType: 'int', effectStatus: 'ACTIVE', min: 0, max: 500, description: 'Phí sàn thu trên tiền linh kiện thợ tự mua cho khách.', help: 'Trừ vào tiền thợ nhận. Tính theo phần vạn: 150 = 1,5%, tối đa 500 = 5%.' },
-  { key: 'additional_cost.approval_ttl_minutes', valueType: 'int', effectStatus: 'STALE_REVIEW', min: 5, max: 1440, description: 'Thời gian chờ khách duyệt chi phí phát sinh (phút).' },
+  { key: 'additional_cost.approval_ttl_minutes', valueType: 'int', effectStatus: 'ACTIVE', min: 5, max: 1440, description: 'Thời gian khách được duyệt chi phí phát sinh thợ báo thêm. Quá thời gian này khách không duyệt được nữa.' },
   { key: 'warranty.default_days', valueType: 'int', effectStatus: 'TO_WIRE', min: 0, max: 3650, description: 'Thời hạn bảo hành tiền công mặc định (ngày).' },
   { key: 'warranty.max_days', valueType: 'int', effectStatus: 'TO_WIRE', min: 0, max: 3650, description: 'Thời hạn bảo hành tối đa (ngày).' },
   { key: 'ai.provider', valueType: 'enum', effectStatus: 'STALE_REVIEW', enumValues: ['stub', 'gemini', 'openai', 'fixhome'], description: 'Nguồn chẩn đoán AI đang dùng.' },
