@@ -1,8 +1,9 @@
 <script setup lang="ts">
 // Admin, read only: what each completed order owes the platform. Due =
 // commission (snapshot) + FixHome parts (snapshot, no commission on parts).
-// PO 25/12/2026: FixHome no longer supplies parts. The parts amount stays on old dues (immutable), so its
-// column and export field show only when a due in the list or the file carries one.
+// PO 25/12/2026: FixHome no longer supplies parts. Old dues keep their parts amount (immutable): on screen it is a
+// line under "Phải nộp" of those rows only (a column would come and go between pages), and the export keeps the
+// field only when a due in the file carries one.
 import { useLiveReload } from '../../../composables/useLiveReload';
 import { computed, onMounted, ref, watch } from 'vue';
 import { Download, RotateCcw } from 'lucide-vue-next';
@@ -23,10 +24,9 @@ import { userFacingError } from '../../../utils/user-facing-error';
 import { vnDateString } from '../../../utils/vn-time';
 
 const hasFixHomeParts = (rows: PlatformDueRecord[]) => rows.some((r) => Number(r.fixHomePartsTotalSnapshot || 0) > 0);
-const allColumns: ConsoleColumn[] = [
+const columns: ConsoleColumn[] = [
   { key: 'order', label: 'Đơn' },
   { key: 'labor', label: 'Tiền công', align: 'right', hideBelow: 'xl' },
-  { key: 'parts', label: 'Linh kiện FixHome (đơn cũ)', align: 'right', hideBelow: 'xl' },
   { key: 'commission', label: 'Hoa hồng', align: 'right', hideBelow: 'lg' },
   { key: 'due', label: 'Phải nộp', align: 'right' },
   { key: 'status', label: 'Trạng thái' },
@@ -48,7 +48,6 @@ const page = ref(1);
 const pageSize = 10;
 const total = ref(0);
 const dues = ref<PlatformDueRecord[]>([]);
-const columns = computed(() => (hasFixHomeParts(dues.value) ? allColumns : allColumns.filter((c) => c.key !== 'parts')));
 const loading = ref(true);
 const error = ref('');
 let latestRequest = 0;
@@ -198,13 +197,15 @@ const formatDate = (value: string | null) => {
           <router-link :to="`/console/orders/${row.serviceOrderId}`" class="whitespace-nowrap font-num font-medium text-brand-700 hover:underline">{{ row.orderCode || 'Xem đơn' }}</router-link>
         </template>
         <template #cell-labor="{ row }"><FhMoney :amount="row.laborTotalSnapshot" /></template>
-        <template #cell-parts="{ row }"><FhMoney :amount="row.fixHomePartsTotalSnapshot" /></template>
         <template #cell-commission="{ row }">
           <FhMoney :amount="row.commissionAmountSnapshot" />
           <div class="whitespace-nowrap font-num text-xs text-ink-500">{{ ratePercent(row.commissionRateSnapshot) }}</div>
         </template>
         <template #cell-due="{ row }">
           <FhMoney :amount="row.dueAmount" />
+          <div v-if="Number(row.fixHomePartsTotalSnapshot || 0) > 0" class="whitespace-nowrap text-xs text-ink-500" data-testid="due-fixhome-parts">
+            gồm linh kiện FixHome <FhMoney :amount="row.fixHomePartsTotalSnapshot" />
+          </div>
         </template>
         <template #cell-status="{ row }">
           <FhStatusPill :status="statusOf(row.status).tone" :label="statusOf(row.status).label" />

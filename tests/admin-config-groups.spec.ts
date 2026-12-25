@@ -37,6 +37,7 @@ describe('admin config groups', () => {
       config('warranty.default_days', '30', 'int', 'Default warranty period in days'),
       config('reputation.warranty_violation_points', '5'),
       config('office.max_missed_visits', '2'),
+      config('office.visit_days_ahead', '7'),
       config('ai.timeout_ms', '30000'),
     ]);
   });
@@ -69,6 +70,7 @@ describe('admin config groups', () => {
     expect(text).toContain('30 ngày');
     expect(text).toContain('5 điểm');
     expect(text).toContain('2 lần');
+    expect(text).toContain('7 ngày');
     expect(text).toContain('30.000 ms (30 giây)');
     expect(text).toContain('1.000 (10%)');
     expect(text).not.toContain('Hiệu lực');
