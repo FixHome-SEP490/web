@@ -271,6 +271,39 @@ onBeforeUnmount(dropSchedule);
               </section>
 
               <div class="divide-y divide-ink-100">
+                <DirectorySection title="Nghề" :summary="skillSummary || 'Chưa có nghề'" data-testid="directory-section-skills">
+                  <p v-if="detail.categories.length" class="text-xs text-ink-500">Nhóm nghề: {{ detail.categories.map((category) => category.name).join(', ') }}</p>
+                  <ul v-if="detail.skills.length" class="my-2 flex flex-wrap gap-1.5 text-xs">
+                    <li v-for="skill in detail.skills" :key="skill.id" class="rounded-full border border-ink-200 bg-white px-2.5 py-1 text-ink-800">
+                      {{ skill.serviceName }} · {{ skillLevelLabel(skill.level) }}
+                      <span class="text-ink-500">· {{ label(IDENTITY_LABELS, skill.verificationStatus) }}<template v-if="!skill.isActive"> · Đã tắt</template></span>
+                    </li>
+                  </ul>
+                  <p v-else class="pb-2 text-xs text-ink-500">Chưa có nghề.</p>
+                </DirectorySection>
+
+                <DirectorySection title="Khu vực" :summary="detail.serviceAreas.length ? serviceAreaSummary(detail.serviceAreas) : 'Chưa đăng ký'" data-testid="directory-section-areas">
+                  <p class="pb-2 text-xs text-ink-700">
+                    <template v-if="detail.serviceAreas.length">
+                      {{ detail.serviceAreas.map((area) => `${area.districtName}, ${area.provinceName}`).join(' · ') }}
+                    </template>
+                    <template v-else>Chưa đăng ký khu vực.</template>
+                  </p>
+                </DirectorySection>
+
+                <DirectorySection v-if="detail.availableSections.reputation" title="Thay đổi điểm uy tín" :count="detail.reputationEvents?.length ?? 0" data-testid="directory-section-reputation">
+                  <template #action>
+                    <router-link v-if="canOpenReputation" to="/console/reputation" class="inline-flex min-h-11 shrink-0 items-center text-xs font-medium text-brand-700 hover:underline">Trang điểm uy tín</router-link>
+                  </template>
+                  <ul v-if="detail.reputationEvents?.length" class="divide-y divide-ink-100 text-xs">
+                    <li v-for="(event, index) in detail.reputationEvents" :key="index" class="flex items-start justify-between gap-2 py-2">
+                      <span class="break-words text-ink-700">{{ event.reason }}</span>
+                      <span class="shrink-0 font-num font-semibold" :class="event.delta < 0 ? 'text-danger-700' : 'text-success-700'">{{ event.delta > 0 ? '+' : '' }}{{ event.delta }}</span>
+                    </li>
+                  </ul>
+                  <p v-else class="pb-2 text-xs text-ink-500">Chưa có thay đổi.</p>
+                </DirectorySection>
+
                 <DirectorySection v-if="detail.availableSections.orders" title="Đơn sửa chữa" :count="detail.recentOrders?.length ?? 0" default-open data-testid="directory-section-orders">
                   <p v-if="detail.orderCounts" class="text-xs text-ink-700">
                     <span v-for="(count, status) in detail.orderCounts" :key="status" class="mr-2">{{ orderStatusLabel(status) }}: <span class="font-num">{{ count }}</span></span>
@@ -296,28 +329,7 @@ onBeforeUnmount(dropSchedule);
                   <button v-if="(detail.recentOrders?.length ?? 0) > DIRECTORY_ROWS_SHOWN" type="button" class="mb-2 inline-flex min-h-11 cursor-pointer items-center text-xs font-medium text-brand-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500" :aria-expanded="expandedLists.includes('orders')" data-testid="directory-more-orders" @click="toggleRows('orders')">{{ expandedLists.includes('orders') ? 'Thu gọn' : `Xem thêm ${(detail.recentOrders?.length ?? 0) - DIRECTORY_ROWS_SHOWN} đơn` }}</button>
                 </DirectorySection>
 
-                <DirectorySection v-if="detail.availableSections.support" title="Yêu cầu hỗ trợ" :count="detail.supportCases?.length ?? 0" data-testid="directory-section-support">
-                  <ul v-if="detail.supportCases?.length" class="divide-y divide-ink-100 text-xs">
-                    <li v-for="item in shownRows(detail.supportCases, 'support')" :key="item.id" class="py-2" data-testid="directory-support-row">
-                      <router-link :to="`/console/support/${encodeURIComponent(item.id)}`" class="block truncate font-medium text-brand-700 hover:underline">{{ supportRowText(item).title }}</router-link>
-                      <span class="block text-ink-500">{{ supportRowText(item).meta }}</span>
-                      <span v-if="supportCodesText(item)" class="block text-ink-500" data-testid="directory-support-codes">{{ supportCodesText(item) }}</span>
-                      <DirectoryContextLine :context="item.context" :can-open-order="detail.availableSections.orders" />
-                    </li>
-                  </ul>
-                  <p v-else class="pb-2 text-xs text-ink-500">Chưa có yêu cầu hỗ trợ.</p>
-                  <button v-if="(detail.supportCases?.length ?? 0) > DIRECTORY_ROWS_SHOWN" type="button" class="mb-2 inline-flex min-h-11 cursor-pointer items-center text-xs font-medium text-brand-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500" :aria-expanded="expandedLists.includes('support')" data-testid="directory-more-support" @click="toggleRows('support')">{{ expandedLists.includes('support') ? 'Thu gọn' : `Xem thêm ${(detail.supportCases?.length ?? 0) - DIRECTORY_ROWS_SHOWN} yêu cầu` }}</button>
-                  <router-link
-                    v-if="detail.currentOrder && !detail.recentOrders?.some(order => order.id === detail?.currentOrder?.id)"
-                    :to="`/console/support?serviceOrderId=${encodeURIComponent(detail.currentOrder.id)}`"
-                    class="mb-2 inline-block text-xs font-medium text-brand-700 hover:underline"
-                    data-testid="directory-current-order-support"
-                  >
-                    Xem yêu cầu liên quan · {{ detail.currentOrder.serviceName || detail.currentOrder.code || 'đơn đang làm' }}
-                  </router-link>
-                </DirectorySection>
-
-                <DirectorySection v-if="detail.availableSections.warranty" title="Bảo hành" :count="detail.warrantyClaims?.length ?? 0" default-open data-testid="directory-section-warranty">
+                <DirectorySection v-if="detail.availableSections.warranty" title="Bảo hành" :count="detail.warrantyClaims?.length ?? 0" data-testid="directory-section-warranty">
                   <template #action>
                     <!-- L07: the warranty queue reads ?technicianId= and shows every claim of this technician. -->
                     <router-link
@@ -339,61 +351,28 @@ onBeforeUnmount(dropSchedule);
                   <p v-else class="pb-2 text-xs text-ink-500">Chưa có phiếu bảo hành.</p>
                 </DirectorySection>
 
-                <DirectorySection title="Khu vực" :summary="detail.serviceAreas.length ? serviceAreaSummary(detail.serviceAreas) : 'Chưa đăng ký'" data-testid="directory-section-areas">
-                  <p class="pb-2 text-xs text-ink-700">
-                    <template v-if="detail.serviceAreas.length">
-                      {{ detail.serviceAreas.map((area) => `${area.districtName}, ${area.provinceName}`).join(' · ') }}
-                    </template>
-                    <template v-else>Chưa đăng ký khu vực.</template>
-                  </p>
-                </DirectorySection>
-
-                <DirectorySection title="Nghề" :summary="skillSummary || 'Chưa có nghề'" data-testid="directory-section-skills">
-                  <p v-if="detail.categories.length" class="text-xs text-ink-500">Nhóm nghề: {{ detail.categories.map((category) => category.name).join(', ') }}</p>
-                  <ul v-if="detail.skills.length" class="my-2 flex flex-wrap gap-1.5 text-xs">
-                    <li v-for="skill in detail.skills" :key="skill.id" class="rounded-full border border-ink-200 bg-white px-2.5 py-1 text-ink-800">
-                      {{ skill.serviceName }} · {{ skillLevelLabel(skill.level) }}
-                      <span class="text-ink-500">· {{ label(IDENTITY_LABELS, skill.verificationStatus) }}<template v-if="!skill.isActive"> · Đã tắt</template></span>
+                <DirectorySection v-if="detail.availableSections.support" title="Yêu cầu hỗ trợ" :count="detail.supportCases?.length ?? 0" data-testid="directory-section-support">
+                  <ul v-if="detail.supportCases?.length" class="divide-y divide-ink-100 text-xs">
+                    <li v-for="item in shownRows(detail.supportCases, 'support')" :key="item.id" class="py-2" data-testid="directory-support-row">
+                      <router-link :to="`/console/support/${encodeURIComponent(item.id)}`" class="block truncate font-medium text-brand-700 hover:underline">{{ supportRowText(item).title }}</router-link>
+                      <span class="block text-ink-500">{{ supportRowText(item).meta }}</span>
+                      <span v-if="supportCodesText(item)" class="block text-ink-500" data-testid="directory-support-codes">{{ supportCodesText(item) }}</span>
+                      <DirectoryContextLine :context="item.context" :can-open-order="detail.availableSections.orders" />
                     </li>
                   </ul>
-                  <p v-else class="pb-2 text-xs text-ink-500">Chưa có nghề.</p>
+                  <p v-else class="pb-2 text-xs text-ink-500">Chưa có yêu cầu hỗ trợ.</p>
+                  <button v-if="(detail.supportCases?.length ?? 0) > DIRECTORY_ROWS_SHOWN" type="button" class="mb-2 inline-flex min-h-11 cursor-pointer items-center text-xs font-medium text-brand-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500" :aria-expanded="expandedLists.includes('support')" data-testid="directory-more-support" @click="toggleRows('support')">{{ expandedLists.includes('support') ? 'Thu gọn' : `Xem thêm ${(detail.supportCases?.length ?? 0) - DIRECTORY_ROWS_SHOWN} yêu cầu` }}</button>
+                  <router-link
+                    v-if="detail.currentOrder && !detail.recentOrders?.some(order => order.id === detail?.currentOrder?.id)"
+                    :to="`/console/support?serviceOrderId=${encodeURIComponent(detail.currentOrder.id)}`"
+                    class="mb-2 inline-block text-xs font-medium text-brand-700 hover:underline"
+                    data-testid="directory-current-order-support"
+                  >
+                    Xem yêu cầu liên quan · {{ detail.currentOrder.serviceName || detail.currentOrder.code || 'đơn đang làm' }}
+                  </router-link>
                 </DirectorySection>
 
-                <DirectorySection title="Hồ sơ duyệt" :summary="label({ verified: 'Đã duyệt hồ sơ', pending: 'Chờ duyệt hồ sơ', rejected: 'Hồ sơ bị từ chối', none: 'Chưa gửi hồ sơ' }, detail.profileStatus.verificationStatus, 'Chưa rõ trạng thái hồ sơ')" data-testid="directory-section-profile">
-                  <p class="text-xs text-ink-700">{{ lineForReviewMode(detail) }}</p>
-                  <p v-if="detail.profileStatus.reviewStage" class="text-xs text-ink-500">{{ reviewStageLabel(detail.profileStatus.reviewStage) }}</p>
-                  <!-- KYC / reviews / visits are valid links only while technician:verify remains granted. -->
-                  <div v-if="detail.availableSections.kyc" class="my-2 flex flex-wrap gap-2">
-                    <router-link to="/console/technicians" class="rounded-[var(--radius-sm)] border border-brand-200 bg-brand-50 px-2.5 py-1 text-xs font-medium text-brand-700 hover:underline">Duyệt danh tính</router-link>
-                    <router-link to="/console/admin/profile-reviews" class="rounded-[var(--radius-sm)] border border-brand-200 bg-brand-50 px-2.5 py-1 text-xs font-medium text-brand-700 hover:underline">Duyệt hồ sơ</router-link>
-                    <router-link to="/console/office-visits" class="rounded-[var(--radius-sm)] border border-brand-200 bg-brand-50 px-2.5 py-1 text-xs font-medium text-brand-700 hover:underline">Lịch hẹn trụ sở</router-link>
-                  </div>
-                </DirectorySection>
-
-                <DirectorySection v-if="detail.availableSections.kyc" title="Lịch hẹn trụ sở" :count="detail.officeVisits.length" data-testid="directory-section-visits">
-                  <ul v-if="detail.officeVisits.length" class="divide-y divide-ink-100 text-xs">
-                    <li v-for="visit in detail.officeVisits" :key="visit.id" class="flex flex-wrap items-center justify-between gap-2 py-2">
-                      <span class="text-ink-800">{{ label(VISIT_LABELS, visit.status) }} · {{ visit.officeName }}</span>
-                      <span class="font-num text-ink-500">{{ vnDateTimeString(visit.scheduledAt) }}<template v-if="visit.isCurrentAttempt === false"> · Lần trước</template></span>
-                    </li>
-                  </ul>
-                  <p v-else class="pb-2 text-xs text-ink-500">Chưa có lịch hẹn.</p>
-                </DirectorySection>
-
-                <DirectorySection v-if="detail.availableSections.reputation" title="Thay đổi điểm uy tín" :count="detail.reputationEvents?.length ?? 0" data-testid="directory-section-reputation">
-                  <template #action>
-                    <router-link v-if="canOpenReputation" to="/console/reputation" class="inline-flex min-h-11 shrink-0 items-center text-xs font-medium text-brand-700 hover:underline">Trang điểm uy tín</router-link>
-                  </template>
-                  <ul v-if="detail.reputationEvents?.length" class="divide-y divide-ink-100 text-xs">
-                    <li v-for="(event, index) in detail.reputationEvents" :key="index" class="flex items-start justify-between gap-2 py-2">
-                      <span class="break-words text-ink-700">{{ event.reason }}</span>
-                      <span class="shrink-0 font-num font-semibold" :class="event.delta < 0 ? 'text-danger-700' : 'text-success-700'">{{ event.delta > 0 ? '+' : '' }}{{ event.delta }}</span>
-                    </li>
-                  </ul>
-                  <p v-else class="pb-2 text-xs text-ink-500">Chưa có thay đổi.</p>
-                </DirectorySection>
-
-                <DirectorySection title="Hôm nay" :summary="todaySummary" default-open data-testid="directory-section-today">
+                <DirectorySection title="Lịch làm việc hôm nay" :summary="todaySummary" data-testid="directory-section-today">
                   <p class="text-xs text-ink-500">Giờ Việt Nam</p>
                   <h4 class="mt-2 text-xs font-semibold text-ink-800">Lịch làm việc hằng tuần</h4>
                   <p v-if="detail.schedules.length" class="mt-1 text-xs text-ink-700">
@@ -450,6 +429,27 @@ onBeforeUnmount(dropSchedule);
                     </p>
                   </template>
                 </section>
+                </DirectorySection>
+
+                <DirectorySection title="Hồ sơ duyệt" :summary="label({ verified: 'Đã duyệt hồ sơ', pending: 'Chờ duyệt hồ sơ', rejected: 'Hồ sơ bị từ chối', none: 'Chưa gửi hồ sơ' }, detail.profileStatus.verificationStatus, 'Chưa rõ trạng thái hồ sơ')" data-testid="directory-section-profile">
+                  <p class="text-xs text-ink-700">{{ lineForReviewMode(detail) }}</p>
+                  <p v-if="detail.profileStatus.reviewStage" class="text-xs text-ink-500">{{ reviewStageLabel(detail.profileStatus.reviewStage) }}</p>
+                  <!-- KYC / reviews / visits are valid links only while technician:verify remains granted. -->
+                  <div v-if="detail.availableSections.kyc" class="my-2 flex flex-wrap gap-2">
+                    <router-link to="/console/technicians" class="rounded-[var(--radius-sm)] border border-brand-200 bg-brand-50 px-2.5 py-1 text-xs font-medium text-brand-700 hover:underline">Duyệt danh tính</router-link>
+                    <router-link to="/console/admin/profile-reviews" class="rounded-[var(--radius-sm)] border border-brand-200 bg-brand-50 px-2.5 py-1 text-xs font-medium text-brand-700 hover:underline">Duyệt hồ sơ</router-link>
+                    <router-link to="/console/office-visits" class="rounded-[var(--radius-sm)] border border-brand-200 bg-brand-50 px-2.5 py-1 text-xs font-medium text-brand-700 hover:underline">Lịch hẹn trụ sở</router-link>
+                  </div>
+                </DirectorySection>
+
+                <DirectorySection v-if="detail.availableSections.kyc" title="Lịch hẹn trụ sở" :count="detail.officeVisits.length" data-testid="directory-section-visits">
+                  <ul v-if="detail.officeVisits.length" class="divide-y divide-ink-100 text-xs">
+                    <li v-for="visit in detail.officeVisits" :key="visit.id" class="flex flex-wrap items-center justify-between gap-2 py-2">
+                      <span class="text-ink-800">{{ label(VISIT_LABELS, visit.status) }} · {{ visit.officeName }}</span>
+                      <span class="font-num text-ink-500">{{ vnDateTimeString(visit.scheduledAt) }}<template v-if="visit.isCurrentAttempt === false"> · Lần trước</template></span>
+                    </li>
+                  </ul>
+                  <p v-else class="pb-2 text-xs text-ink-500">Chưa có lịch hẹn.</p>
                 </DirectorySection>
               </div>
             </template>

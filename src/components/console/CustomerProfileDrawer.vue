@@ -147,15 +147,13 @@ watch(() => props.personId, () => { expandedLists.value = []; });
               </section>
 
               <div class="divide-y divide-ink-100">
-                <DirectorySection v-if="detail.availableSections.bookings" title="Lịch đặt gần đây" :count="detail.recentBookings?.length ?? 0" default-open data-testid="directory-section-bookings">
-                  <ul v-if="detail.recentBookings?.length" class="divide-y divide-ink-100 text-xs">
-                    <li v-for="booking in shownRows(detail.recentBookings, 'bookings')" :key="booking.id" class="py-2" data-testid="directory-booking-row">
-                      <span class="block truncate font-medium text-ink-800">{{ bookingRowText(booking).title }}</span>
-                      <span class="block text-ink-500">{{ bookingRowText(booking).meta }}</span>
-                    </li>
-                  </ul>
-                  <p v-else class="pb-2 text-xs text-ink-500">Chưa có lịch gần đây.</p>
-                  <button v-if="(detail.recentBookings?.length ?? 0) > DIRECTORY_ROWS_SHOWN" type="button" class="mb-2 inline-flex min-h-11 cursor-pointer items-center text-xs font-medium text-brand-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500" :aria-expanded="expandedLists.includes('bookings')" data-testid="directory-more-bookings" @click="toggleRows('bookings')">{{ expandedLists.includes('bookings') ? 'Thu gọn' : `Xem thêm ${(detail.recentBookings?.length ?? 0) - DIRECTORY_ROWS_SHOWN} lịch` }}</button>
+                <CustomerRiskSection v-if="canReadRisk" :customer-id="detail.id" />
+
+                <DirectorySection v-if="detail.availableSections.reputation" title="Điểm uy tín" :summary="`${detail.reputationPoints} điểm`" data-testid="directory-section-reputation">
+                  <template #action>
+                    <router-link v-if="canOpenReputation" to="/console/reputation" class="inline-flex min-h-11 shrink-0 items-center text-xs font-medium text-brand-700 hover:underline">Trang điểm uy tín</router-link>
+                  </template>
+                  <p class="pb-2 font-num text-xs text-ink-700">{{ detail.reputationPoints }} điểm</p>
                 </DirectorySection>
 
                 <DirectorySection v-if="detail.availableSections.orders" title="Đơn sửa chữa" :count="detail.recentOrders?.length ?? 0" default-open data-testid="directory-section-orders">
@@ -180,20 +178,18 @@ watch(() => props.personId, () => { expandedLists.value = []; });
                   <button v-if="(detail.recentOrders?.length ?? 0) > DIRECTORY_ROWS_SHOWN" type="button" class="mb-2 inline-flex min-h-11 cursor-pointer items-center text-xs font-medium text-brand-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500" :aria-expanded="expandedLists.includes('orders')" data-testid="directory-more-orders" @click="toggleRows('orders')">{{ expandedLists.includes('orders') ? 'Thu gọn' : `Xem thêm ${(detail.recentOrders?.length ?? 0) - DIRECTORY_ROWS_SHOWN} đơn` }}</button>
                 </DirectorySection>
 
-                <DirectorySection v-if="detail.availableSections.support" title="Yêu cầu hỗ trợ" :count="detail.supportCases?.length ?? 0" data-testid="directory-section-support">
-                  <ul v-if="detail.supportCases?.length" class="divide-y divide-ink-100 text-xs">
-                    <li v-for="item in shownRows(detail.supportCases, 'support')" :key="item.id" class="py-2" data-testid="directory-support-row">
-                      <router-link :to="`/console/support/${encodeURIComponent(item.id)}`" class="block truncate font-medium text-brand-700 hover:underline">{{ supportRowText(item).title }}</router-link>
-                      <span class="block text-ink-500">{{ supportRowText(item).meta }}</span>
-                      <span v-if="supportCodesText(item)" class="block text-ink-500" data-testid="directory-support-codes">{{ supportCodesText(item) }}</span>
-                      <DirectoryContextLine :context="item.context" :can-open-order="detail.availableSections.orders" />
+                <DirectorySection v-if="detail.availableSections.bookings" title="Lịch đặt gần đây" :count="detail.recentBookings?.length ?? 0" data-testid="directory-section-bookings">
+                  <ul v-if="detail.recentBookings?.length" class="divide-y divide-ink-100 text-xs">
+                    <li v-for="booking in shownRows(detail.recentBookings, 'bookings')" :key="booking.id" class="py-2" data-testid="directory-booking-row">
+                      <span class="block truncate font-medium text-ink-800">{{ bookingRowText(booking).title }}</span>
+                      <span class="block text-ink-500">{{ bookingRowText(booking).meta }}</span>
                     </li>
                   </ul>
-                  <p v-else class="pb-2 text-xs text-ink-500">Chưa có yêu cầu hỗ trợ.</p>
-                  <button v-if="(detail.supportCases?.length ?? 0) > DIRECTORY_ROWS_SHOWN" type="button" class="mb-2 inline-flex min-h-11 cursor-pointer items-center text-xs font-medium text-brand-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500" :aria-expanded="expandedLists.includes('support')" data-testid="directory-more-support" @click="toggleRows('support')">{{ expandedLists.includes('support') ? 'Thu gọn' : `Xem thêm ${(detail.supportCases?.length ?? 0) - DIRECTORY_ROWS_SHOWN} yêu cầu` }}</button>
+                  <p v-else class="pb-2 text-xs text-ink-500">Chưa có lịch gần đây.</p>
+                  <button v-if="(detail.recentBookings?.length ?? 0) > DIRECTORY_ROWS_SHOWN" type="button" class="mb-2 inline-flex min-h-11 cursor-pointer items-center text-xs font-medium text-brand-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500" :aria-expanded="expandedLists.includes('bookings')" data-testid="directory-more-bookings" @click="toggleRows('bookings')">{{ expandedLists.includes('bookings') ? 'Thu gọn' : `Xem thêm ${(detail.recentBookings?.length ?? 0) - DIRECTORY_ROWS_SHOWN} lịch` }}</button>
                 </DirectorySection>
 
-                <DirectorySection v-if="detail.availableSections.warranty" title="Bảo hành" :count="detail.warrantyClaims?.length ?? 0" default-open data-testid="directory-section-warranty">
+                <DirectorySection v-if="detail.availableSections.warranty" title="Bảo hành" :count="detail.warrantyClaims?.length ?? 0" data-testid="directory-section-warranty">
                   <ul v-if="detail.warrantyClaims?.length" class="divide-y divide-ink-100 text-xs">
                     <li v-for="claim in shownRows(detail.warrantyClaims, 'warranty')" :key="claim.id" class="py-2" data-testid="directory-warranty-row">
                       <router-link :to="`/console/warranty/${encodeURIComponent(claim.id)}`" class="block truncate font-medium text-brand-700 hover:underline">{{ warrantyRowText(claim).title }}</router-link>
@@ -205,13 +201,17 @@ watch(() => props.personId, () => { expandedLists.value = []; });
                   <button v-if="(detail.warrantyClaims?.length ?? 0) > DIRECTORY_ROWS_SHOWN" type="button" class="mb-2 inline-flex min-h-11 cursor-pointer items-center text-xs font-medium text-brand-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500" :aria-expanded="expandedLists.includes('warranty')" data-testid="directory-more-warranty" @click="toggleRows('warranty')">{{ expandedLists.includes('warranty') ? 'Thu gọn' : `Xem thêm ${(detail.warrantyClaims?.length ?? 0) - DIRECTORY_ROWS_SHOWN} phiếu` }}</button>
                 </DirectorySection>
 
-                <CustomerRiskSection v-if="canReadRisk" :customer-id="detail.id" />
-
-                <DirectorySection v-if="detail.availableSections.reputation" title="Điểm uy tín" :summary="`${detail.reputationPoints} điểm`" data-testid="directory-section-reputation">
-                  <template #action>
-                    <router-link v-if="canOpenReputation" to="/console/reputation" class="inline-flex min-h-11 shrink-0 items-center text-xs font-medium text-brand-700 hover:underline">Trang điểm uy tín</router-link>
-                  </template>
-                  <p class="pb-2 font-num text-xs text-ink-700">{{ detail.reputationPoints }} điểm</p>
+                <DirectorySection v-if="detail.availableSections.support" title="Yêu cầu hỗ trợ" :count="detail.supportCases?.length ?? 0" data-testid="directory-section-support">
+                  <ul v-if="detail.supportCases?.length" class="divide-y divide-ink-100 text-xs">
+                    <li v-for="item in shownRows(detail.supportCases, 'support')" :key="item.id" class="py-2" data-testid="directory-support-row">
+                      <router-link :to="`/console/support/${encodeURIComponent(item.id)}`" class="block truncate font-medium text-brand-700 hover:underline">{{ supportRowText(item).title }}</router-link>
+                      <span class="block text-ink-500">{{ supportRowText(item).meta }}</span>
+                      <span v-if="supportCodesText(item)" class="block text-ink-500" data-testid="directory-support-codes">{{ supportCodesText(item) }}</span>
+                      <DirectoryContextLine :context="item.context" :can-open-order="detail.availableSections.orders" />
+                    </li>
+                  </ul>
+                  <p v-else class="pb-2 text-xs text-ink-500">Chưa có yêu cầu hỗ trợ.</p>
+                  <button v-if="(detail.supportCases?.length ?? 0) > DIRECTORY_ROWS_SHOWN" type="button" class="mb-2 inline-flex min-h-11 cursor-pointer items-center text-xs font-medium text-brand-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500" :aria-expanded="expandedLists.includes('support')" data-testid="directory-more-support" @click="toggleRows('support')">{{ expandedLists.includes('support') ? 'Thu gọn' : `Xem thêm ${(detail.supportCases?.length ?? 0) - DIRECTORY_ROWS_SHOWN} yêu cầu` }}</button>
                 </DirectorySection>
               </div>
             </template>
