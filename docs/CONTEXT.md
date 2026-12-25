@@ -1,6 +1,6 @@
 # Context repo web — FixHome
 
-> Cập nhật lần cuối: 2026-12-25 22:39 (UTC+7) · Người cập nhật (git): hoangtruong01 · Nhánh: hoang_uat25_web_account
+> Cập nhật lần cuối: 2026-12-25 22:47 (UTC+7) · Người cập nhật (git): hoangtruong01 · Nhánh: hoang_uat25_web
 ## 0. Quy tắc cập nhật file này (bắt buộc)
 
 File này là nguồn ngữ cảnh chung của repo cho cả dev lẫn AI agent. Đọc trước khi làm bất kỳ việc gì trong repo. Bốn repo `ai-service`, `backend`, `web`, `mobile` dùng chung một bộ quy tắc này; test `tests/context-doc.spec.ts` kiểm tra định dạng mỗi lần chạy `npm test` và trong CI, sai quy tắc là CI đỏ.
