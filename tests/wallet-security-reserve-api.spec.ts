@@ -44,3 +44,12 @@ describe.each(reads)('walletApi.$name reads securityReserveHeld strictly', ({ ur
     }
   });
 });
+
+it('reads the live cooperation hold (FH-13) only when both amounts are usable', async () => {
+  apiClient.get.mockResolvedValueOnce(envelope({ ...base, securityReserveHeld: 100000, securityHold: { heldVnd: 100000, withdrawableVnd: 900000 } }));
+  expect((await walletApi.getMyWallet()).securityHold).toEqual({ heldVnd: 100000, withdrawableVnd: 900000 });
+  for (const securityHold of [null, { heldVnd: 100000 }, { heldVnd: '1', withdrawableVnd: 2 }]) {
+    apiClient.get.mockResolvedValueOnce(envelope({ ...base, securityHold }));
+    expect(await walletApi.getMyWallet()).not.toHaveProperty('securityHold');
+  }
+});

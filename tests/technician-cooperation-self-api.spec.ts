@@ -166,6 +166,9 @@ describe('technicianCooperationSelfApi.preview', () => {
     apiClientMock.post.mockResolvedValueOnce(envelope(preview({ status: 'QUOTED', amountVnd: 300000, live: false, sufficient: true, sandbox: true,
       sharedHold: { id: HOLD, amountVnd: 250000 } })));
     expect((await api.preview({ reasonCode: 'TEMPORARY_BREAK' })).reserve.sharedHold).toEqual({ id: HOLD, amountVnd: 250000 });
+    apiClientMock.post.mockResolvedValueOnce(envelope(preview({ status: 'QUOTED', amountVnd: 300000, live: false, sufficient: true,
+      sharedHold: { id: HOLD, amountVnd: 250000, ledger: 'LIVE' } })));
+    expect((await api.preview({ reasonCode: 'TEMPORARY_BREAK' })).reserve.sharedHold).toEqual({ id: HOLD, amountVnd: 250000, ledger: 'LIVE' });
     const broken: unknown[] = [undefined, null, 'x', { id: 'nope', amountVnd: 1 }, { id: HOLD }, { id: HOLD, amountVnd: '250000' },
       { id: HOLD, amountVnd: -1 }, { id: HOLD, amountVnd: 1.5 }, [HOLD, 1]];
     for (const sharedHold of broken) {

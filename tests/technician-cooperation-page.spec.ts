@@ -5,7 +5,8 @@ import type { CooperationMine, ExitPreview, ExitReceipt } from '../src/api/techn
 
 // L06 page (wireframe approved with 14 corrections, 23/12/2026): states W0–W9, every error.code, the reserve lines,
 // confirm 200 with a failed read, the return request and the preview clock. Only the data layer is mocked.
-const { api, ids } = vi.hoisted(() => ({
+const { api, ids, wallet } = vi.hoisted(() => ({
+  wallet: vi.fn(),
   api: { getMine: vi.fn(), preview: vi.fn(), confirm: vi.fn(), receipt: vi.fn(), requestReturn: vi.fn() },
   ids: { n: 0 },
 }));
@@ -13,6 +14,10 @@ vi.mock('../src/api/technician-cooperation.api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/api/technician-cooperation.api')>()),
   technicianCooperationSelfApi: api,
   newCooperationRequestId: () => `req-${++ids.n}`,
+}));
+vi.mock('../src/api/wallet.api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/api/wallet.api')>()),
+  walletApi: { getMyWallet: wallet },
 }));
 
 import TechnicianCooperationPage from '../src/pages/technician/TechnicianCooperationPage.vue';
@@ -121,6 +126,36 @@ describe('W0–W3: loading, error, closed and open', () => {
     expect(byTest(wrapper, 'cooperation-money').text()).toContain('Ngưỡng nhận việc (ký quỹ)');
     expect(byTest(wrapper, 'cooperation-threshold').text()).toBe('Chưa đọc được');
     expect(byTest(wrapper, 'cooperation-past').exists()).toBe(false);
+  });
+});
+
+describe('FH-13: a hold in the live wallet', () => {
+  const hold = (over = {}) => ({ id: HOLD, ledger: 'LIVE' as const, state: 'HELD' as const, amountVnd: 100000, heldAt: null, releasedAt: null,
+    pendingReason: 'ACTIVE_ORDERS' as const, lastCheckedAt: null, reviewRequired: false, reviewReason: null, episodeIds: [EP], ...over });
+
+  it('shows the amount held, what can be withdrawn, why it is still held and that it is held once', async () => {
+    api.getMine.mockResolvedValue(exited({ securityHold: hold(),
+      currentReceipt: receipt({ reserve: { state: 'HELD', amountVnd: 100000, live: true, quoteStatus: 'QUOTED', heldAt: null, releasedAt: null, holdId: HOLD, sandbox: null } }) }));
+    wallet.mockResolvedValue({ balance: 1200000, withdrawableBalance: 900000, securityHold: { heldVnd: 100000, withdrawableVnd: 900000 } });
+    wrapper = await mountPage();
+    expect(byTest(wrapper, 'cooperation-hold').text()).toMatch(/100\.000.*Đang giữ trong ví/);
+    expect(byTest(wrapper, 'cooperation-withdrawable').text()).toContain('900.000');
+    expect(byTest(wrapper, 'cooperation-hold-reason').text()).toContain('còn 2 đơn đang làm');
+    expect(byTest(wrapper, 'cooperation-hold-reason').text()).toContain('không giữ thêm');
+    expect(wrapper.text()).not.toContain('sổ thử nghiệm');
+  });
+
+  it('a wallet that cannot be read says so; a test-ledger or released hold never reads the wallet', async () => {
+    api.getMine.mockResolvedValue(exited({ securityHold: hold({ pendingReason: null }) }));
+    wallet.mockRejectedValue(serverError);
+    wrapper = await mountPage();
+    expect(byTest(wrapper, 'cooperation-withdrawable').text()).toBe('Chưa đọc được');
+    wrapper.unmount();
+    wallet.mockClear();
+    api.getMine.mockResolvedValue(exited({ securityHold: hold({ ledger: 'SANDBOX' }) }));
+    wrapper = await mountPage();
+    expect(byTest(wrapper, 'cooperation-hold-reason').exists()).toBe(false);
+    expect(wallet).not.toHaveBeenCalled();
   });
 });
 
