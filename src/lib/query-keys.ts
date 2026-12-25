@@ -64,6 +64,9 @@ export const queryKeys = {
     consoleCustomerWithdrawals: (filter: Filter) => ['wallet', 'console-customer-withdrawals', 'list', filter] as const,
     /** Customer payout totals and the payOS source balance shared with technicians. */
     consoleCustomerPayout: ['wallet', 'console-customer-withdrawals', 'overview'] as const,
+    /** Requests per status on the count cards (staff). */
+    consoleCustomerWithdrawalCounts: (filter: Filter) => ['wallet', 'console-customer-withdrawals', 'counts', filter] as const,
+    consoleWithdrawalCounts: (filter: Filter) => ['wallet', 'console-withdrawals', 'counts', filter] as const,
   },
   /** Identity verification: the customer's own status and the admin review lists. */
   identity: {
@@ -104,7 +107,11 @@ export const queryKeys = {
   checkinFaceReviews: {
     all: ['checkin-face-reviews'] as const,
     list: (filter: Filter) => ['checkin-face-reviews', 'list', filter] as const,
+    counts: ['checkin-face-reviews', 'counts'] as const,
   },
+  /** Directory and cooperation count cards: `viewer` keeps one account's numbers from another's. */
+  directoryCounts: (list: 'technicians' | 'customers' | 'cooperation', viewer: string, filter: Filter) =>
+    ['console-directory-counts', list, viewer, filter] as const,
   /** Rarely changing data; read with `REFERENCE_STALE_TIME`. */
   reference: {
     all: ['reference'] as const,

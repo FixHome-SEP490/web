@@ -304,7 +304,7 @@ describe('TechnicianCooperationTab: security holds', () => {
     const block = text('cooperation-hold') ?? '';
     expect(block).toContain('300.000đ');
     expect(block).toContain('Đang giữ');
-    expect(text('cooperation-hold-ledger')).toBe('Sổ thử nghiệm');
+    expect(text('cooperation-hold-ledger')).toContain('tiền giả');
     expect(text('cooperation-hold-pending')).toBe('Còn bảo hành đang hiệu lực');
     expect(text('cooperation-hold-checked')).toBe('09:00 22/12/2026');
     expect(text('cooperation-hold-review')).toContain('số tiền thấp hơn mức quy định');
@@ -314,12 +314,33 @@ describe('TechnicianCooperationTab: security holds', () => {
     wrapper.unmount();
   });
 
-  it('missing data reads "Chưa có dữ liệu"; a live hold reads "Thật"; no holds at all reads "Chưa có dữ liệu"', async () => {
+  it('FH-13: a live hold says the money is locked and why; once released it shows when and no longer says locked', async () => {
+    const drawer = () => document.body.querySelector('[data-testid="cooperation-drawer"]')!;
+    const has = (id: string) => drawer().querySelector(`[data-testid="${id}"]`) !== null;
+    routeGets(() => detail({ securityHolds: [{ ...hold, ledger: 'LIVE' }] }));
+    const w = await mountTab();
+    await openDrawer(w);
+    expect(drawer().textContent).toContain('300.000');
+    expect(has('cooperation-hold-live-note')).toBe(true);
+    expect(has('cooperation-hold-fake')).toBe(false);
+    expect(drawer().textContent).toContain('Còn giữ vì');
+    w.unmount();
+
+    routeGets(() => detail({ securityHolds: [{ ...hold, ledger: 'LIVE', state: 'RELEASED', pendingReason: null, releasedAt: '2026-12-23T02:00:00.000Z' }] }));
+    const released = await mountTab();
+    await openDrawer(released);
+    expect(has('cooperation-hold-live-note')).toBe(false);
+    expect(drawer().textContent).not.toContain('Còn giữ vì');
+    expect(drawer().textContent).toContain('23/12/2026');
+    released.unmount();
+  });
+
+  it('missing data reads "Chưa có dữ liệu"; a live hold reads "Tiền thật"; no holds at all reads "Chưa có dữ liệu"', async () => {
     routeGets(() => detail({ securityHolds: [{ ...hold, ledger: 'LIVE', pendingReason: null, lastCheckedAt: null, episodeIds: [] }] }));
     let wrapper = await mountTab();
     await openDrawer(wrapper);
-    expect(text('cooperation-hold-ledger')).toBe('Thật');
-    expect(text('cooperation-hold-pending')).toBe('Chưa có dữ liệu');
+    expect(text('cooperation-hold-ledger')).toContain('Tiền thật');
+    expect(text('cooperation-hold-pending')).toBe('Chờ kiểm tra đơn và bảo hành còn lại');
     expect(text('cooperation-hold-checked')).toBe('Chưa có dữ liệu');
     expect(text('cooperation-hold-review')).toBe('Không');
     expect(text('cooperation-hold-episodes')).toBe('Chưa có dữ liệu');
