@@ -506,6 +506,16 @@ describe('SupportDetailPage with block A (D2)', () => {
     return wrapper;
   };
 
+  it('FH-12: account help is on an account case and not on a booking one', async () => {
+    const perms = ['support:read_all', 'support:resolve', 'user:read_all'];
+    const account = await mountPage({ category: 'account_login' }, perms);
+    expect(account.find('[data-testid="account-help-panel"]').exists()).toBe(true);
+    account.unmount();
+    const booking = await mountPage({}, perms);
+    expect(booking.find('[data-testid="account-help-panel"]').exists()).toBe(false);
+    booking.unmount();
+  });
+
   it('FH-04: the block shows the form to the owner of an open booking_help case, or the exact reason it cannot be used', async () => {
     const perms = ['support:read_all', 'support:resolve', 'booking:read_all', 'booking:draft_assist'];
     let wrapper = await mountPage({}, perms);
