@@ -8,6 +8,7 @@ import { useRouter } from 'vue-router';
 import { X } from 'lucide-vue-next';
 import { FhButton, FhSkeleton } from '..';
 import BookingSessionPicker from './BookingSessionPicker.vue';
+import RebookGuaranteeNote from '../booking/RebookGuaranteeNote.vue';
 import { bookingsApi } from '../../api/bookings.api';
 import { interruptionRebookApi } from '../../api/interruption-rebook.api';
 import { readRepairFailureSources } from '../../api/failed-repair.api';
@@ -179,6 +180,7 @@ async function routeToDraft(err: unknown): Promise<boolean> {
                 <textarea v-model="note" rows="2" maxlength="1000" class="w-full rounded-xl border border-ink-300 bg-white px-3.5 py-2.5 text-base font-normal focus:border-brand-600 focus:outline-none sm:text-sm" data-testid="rebook-note" />
               </label>
             </Transition>
+            <RebookGuaranteeNote />
           </template>
 
           <Transition name="fh-fade-slide">

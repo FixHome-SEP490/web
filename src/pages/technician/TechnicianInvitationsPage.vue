@@ -13,6 +13,7 @@ import {
 import AiSummaryDialog from '../../components/technician/AiSummaryDialog.vue';
 import CustomerHighRiskBadge from '../../components/technician/CustomerHighRiskBadge.vue';
 import GuaranteeIndicator from '../../components/technician/GuaranteeIndicator.vue';
+import InvitationContactActions from '../../components/technician/InvitationContactActions.vue';
 import InvitationAcceptDialog from '../../components/technician/InvitationAcceptDialog.vue';
 import { useInvitationAccept } from '../../composables/useInvitationAccept';
 import PhoneVerifyNotice from '../../components/account/PhoneVerifyNotice.vue';
@@ -264,7 +265,7 @@ const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible
               <FhCountdown :expires-at="inv.expiresAt" />
             </span>
             <CustomerHighRiskBadge v-if="inv.customerHighRisk === true" stage="invite" />
-            <GuaranteeIndicator :guarantee="inv.guarantee" :high-risk="inv.customerHighRisk === true" />
+            <GuaranteeIndicator :guarantee="inv.guarantee" :high-risk="inv.customerHighRisk === true" always />
             <span class="block font-semibold text-lg text-ink-900 text-balance">
               {{ inv.visitDevices ? `Lượt sửa ${inv.visitDevices.length} thiết bị` : inv.booking?.serviceName }}
             </span>
@@ -287,6 +288,15 @@ const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible
           </span>
           <ChevronRight :size="20" class="text-ink-400 shrink-0" aria-hidden="true" />
         </button>
+
+        <InvitationContactActions
+          v-if="inv.contactAvailable === true"
+          :invitation-id="inv.id"
+          test-prefix="invitation-card"
+          :disabled="responding"
+          class="px-5 pb-4 sm:px-6"
+          @refresh="loadInvitations()"
+        />
 
         <div class="px-5 sm:px-6 py-3 border-t border-ink-100 grid grid-cols-2 sm:flex sm:justify-end gap-2.5">
           <FhButton variant="secondary" size="md" @click.stop="handleDecline(inv)">
@@ -343,7 +353,14 @@ const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible
         </div>
 
         <CustomerHighRiskBadge v-if="detailInvitation.customerHighRisk === true" stage="invite" />
-        <GuaranteeIndicator :guarantee="detailInvitation.guarantee" :high-risk="detailInvitation.customerHighRisk === true" />
+        <GuaranteeIndicator :guarantee="detailInvitation.guarantee" :high-risk="detailInvitation.customerHighRisk === true" always />
+        <InvitationContactActions
+          v-if="detailInvitation.contactAvailable === true"
+          :invitation-id="detailInvitation.id"
+          test-prefix="invitation-detail"
+          :disabled="responding"
+          @refresh="loadInvitations()"
+        />
 
         <div class="space-y-1.5 text-sm">
           <p class="text-ink-700 flex items-start gap-1.5">
@@ -414,7 +431,7 @@ const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible
 
         <p class="rounded-xl bg-warning-50 border border-warning-200 px-3 py-2 text-sm text-warning-800 text-pretty" data-testid="invitation-detail-privacy">
           {{ detailInvitation.contactAvailable
-            ? 'Địa chỉ cụ thể và ghi chú riêng của khách hiện sau khi bạn nhận đơn. Bạn có thể gọi hoặc nhắn khách ở bước nhận đơn.'
+            ? 'Địa chỉ cụ thể và ghi chú riêng của khách hiện sau khi bạn nhận đơn. Bạn có thể gọi hoặc nhắn khách trước khi nhận.'
             : 'Địa chỉ cụ thể, số điện thoại và ghi chú riêng của khách hiện sau khi bạn nhận đơn.' }}
         </p>
 

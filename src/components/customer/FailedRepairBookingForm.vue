@@ -3,6 +3,7 @@ import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { FhButton, FhMoney, FhSkeleton, BookingMediaViewer } from '..';
 import BookingSessionPicker from './BookingSessionPicker.vue';
+import RebookGuaranteeNote from '../booking/RebookGuaranteeNote.vue';
 import { createFailedRepairPort, failedRepairKey, FailedRepairDraftRefreshError, validateFailedRepairDraft, type FailedRepairDraft, type FailedRepairConfirmation } from '../../api/failed-repair.api';
 import { isSessionUpcoming, sessionDayLabel, SLOT_SHORT, upcomingSessions, type BookingSlot } from '../../utils/booking-session';
 import { serviceAreaPausedMessage } from '../../utils/service-area-paused';
@@ -185,6 +186,7 @@ async function confirm() {
         <p class="break-words text-sm text-ink-700">{{ chosenAddress?.text }}</p>
         <p v-if="selectedSession" class="text-sm text-ink-700">{{ sessionDayLabel(selectedSession.date) }} · {{ SLOT_SHORT[selectedSession.slot] }}</p>
         <p class="text-sm text-ink-600">Giá và tình trạng dịch vụ được kiểm tra lại khi gửi yêu cầu.</p>
+        <RebookGuaranteeNote />
         <div class="flex flex-col gap-2 sm:flex-row sm:justify-end">
           <FhButton variant="secondary" size="md" :disabled="busy || submitted || uncertain" @click="step = 2">Sửa lịch hẹn</FhButton>
           <FhButton size="lg" data-testid="failed-final-confirm" :loading="busy" :disabled="!api.available || submitted || refreshRequired || (uncertain && !api.retrySafe)" @click="confirm">{{ uncertain && api.retrySafe ? 'Thử lại xác nhận' : 'Gửi yêu cầu đặt lịch' }}</FhButton>
