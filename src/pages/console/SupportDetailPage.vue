@@ -31,6 +31,8 @@ import TechnicianReplacementPanel from '../../components/console/TechnicianRepla
 import RebookProposalPanel from '../../components/console/RebookProposalPanel.vue';
 import RefundProposalPanel from '../../components/console/RefundProposalPanel.vue';
 import AssistedBookingDraftPanel from '../../components/console/AssistedBookingDraftPanel.vue';
+import CustomerProfileDrawer from '../../components/console/CustomerProfileDrawer.vue';
+import TechnicianProfileDrawer from '../../components/console/TechnicianProfileDrawer.vue';
 import type { RefundPanelState } from '../../api/refund-proposals.api';
 import ContactAttemptsPanel from '../../components/console/ContactAttemptsPanel.vue';
 import QuoteDisputePanel from '../../components/console/QuoteDisputePanel.vue';
@@ -80,15 +82,15 @@ import {
   cashResolutionCodeLabels,
   CASH_CONFIRMED_BY_MANAGER,
   supportCaseStatusLabels,
-  supportCaseTypeLabels,
   technicianReportCodeLabels,
   delayDecisionLabel,
   delayReasonLabel,
   supportExecutionLabel,
   CONTACT_SOURCE_LABELS,
   supportCaseRef,
-  stopOrReplaceTitle,
+  supportCaseTitle,
 } from './support-cases.utils';
+import { GENERAL_CATEGORY_LABELS } from '../../utils/my-support-case';
 
 const route = useRoute();
 // "Yêu cầu hỗ trợ" goes back to the filters and page the case was opened from (A03); deep links go to the plain queue.
@@ -174,16 +176,51 @@ const canProposeRefund = computed(() => canManage.value && writeReady.value && a
 watch(caseId, () => { refundState.value = { known: false, live: false, any: false }; });
 
 /**
- * D2: "Soạn lịch hộ khách" on a booking_help case: an SM with booking:draft_assist who is in charge, the case open or in
- * review with a customer, never an appeal. The server checks all of it again on every read and command.
+ * D2/FH-04: "Soạn lịch hộ khách" on a general request of a customer. The block is always there for a service manager:
+ * the form, or every reason it cannot be used now. The server checks all of it again on every read and command.
  */
-const canAssistDraft = computed(() => {
+const showsDraftBlock = computed(() => {
   const row = supportCase.value;
-  return !!row && auth.userRole === 'SERVICE_MANAGER' && auth.hasPermission('booking:draft_assist')
-    && !!auth.user?.id && row.assignedManagerId === auth.user.id
-    && (row.status === 'open' || row.status === 'in_review') && !!row.customerId
-    && row.scope !== 'HISTORICAL_APPEAL' && row.category === 'booking_help';
+  return !!row && auth.userRole === 'SERVICE_MANAGER' && !!row.customerId
+    && (row.scope === 'GENERAL' || (row.scope === undefined && !!row.category));
 });
+/** The server asks for all four; the names are what an Admin looks for when granting them. */
+const DRAFT_PERMISSIONS = [
+  ['booking:draft_assist', 'Soạn lịch hộ khách'],
+  ['booking:read_all', 'Xem yêu cầu đặt lịch'],
+  ['support:read_all', 'Xem yêu cầu hỗ trợ'],
+  ['support:resolve', 'Xử lý yêu cầu hỗ trợ'],
+] as const;
+const draftBlockers = computed<string[]>(() => {
+  const row = supportCase.value;
+  if (!row || !showsDraftBlock.value) return [];
+  if (row.category !== 'booking_help') {
+    return [`Chỉ soạn lịch được cho yêu cầu chủ đề "${GENERAL_CATEGORY_LABELS.booking_help}". Yêu cầu này thuộc chủ đề "${GENERAL_CATEGORY_LABELS[row.category ?? 'other']}".`];
+  }
+  if (row.status !== 'open' && row.status !== 'in_review') return ['Yêu cầu đã đóng nên không soạn lịch được nữa.'];
+  const reasons: string[] = [];
+  if (!row.assignedManagerId) reasons.push('Chưa có người phụ trách. Bấm "Nhận phụ trách" trước khi soạn lịch.');
+  else if (row.assignedManagerId !== auth.user?.id) reasons.push('Quản lý khác đang phụ trách. Chỉ người phụ trách soạn được lịch.');
+  const missing = DRAFT_PERMISSIONS.filter(([code]) => !auth.hasPermission(code));
+  if (missing.length) reasons.push(`Tài khoản của bạn thiếu quyền: ${missing.map(([code, name]) => `${name} (${code})`).join(', ')}. Cần Admin cấp quyền.`);
+  return reasons;
+});
+const canAssistDraft = computed(() => showsDraftBlock.value && draftBlockers.value.length === 0);
+/** Opened from a notification (#case-draft) while the form is not available: the reason is brought into view. */
+const draftReason = useTemplateRef<HTMLElement>('draft-reason');
+let draftReasonShownFor = '';
+watch(draftReason, (el) => {
+  // Once per case: reading the case again must not take the focus away.
+  if (el && route.hash === '#case-draft' && draftReasonShownFor !== caseId.value) {
+    draftReasonShownFor = caseId.value;
+    el.scrollIntoView?.({ block: 'start' });
+    el.focus();
+  }
+});
+
+/** FH-05: a person's profile opened over this case by its exact id. */
+const person = ref<{ kind: 'customer' | 'technician'; id: string } | null>(null);
+watch(caseId, () => { person.value = null; });
 
 let workbenchRequest = 0;
 // quiet keeps the current advice visible while the same case is re-read; a failure still fails closed.
@@ -972,7 +1009,7 @@ watch([caseId, principal], ([id]) => {
             <div class="min-w-0 flex-1">
               <div class="mb-1.5 flex flex-wrap items-center gap-2">
                 <h1 class="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
-                  {{ supportCase.requestIntent === 'stop_or_replace' ? stopOrReplaceTitle(supportCase) : (supportCaseTypeLabels[supportCase.caseType] || 'Yêu cầu hỗ trợ') }}
+                  {{ supportCaseTitle(supportCase) }}
                 </h1>
                 <SupportCaseCode :case-id="supportCase.id" class="text-sm" />
 
@@ -1055,6 +1092,8 @@ watch([caseId, principal], ([id]) => {
 
           <!-- Header Actions -->
           <div class="flex flex-wrap items-center gap-2 self-start lg:self-auto">
+            <FhButton v-if="supportCase.customerId" variant="secondary" size="sm" data-testid="case-customer-file" @click="person = { kind: 'customer', id: supportCase.customerId }">Hồ sơ khách</FhButton>
+            <FhButton v-if="supportCase.technicianId" variant="secondary" size="sm" data-testid="case-technician-file" @click="person = { kind: 'technician', id: supportCase.technicianId }">Hồ sơ thợ</FhButton>
             <ConsoleMoreMenu
               v-if="canHold || (canReadOrder && supportCase.serviceOrderId && !workbench) || (canManage && isCashCase(supportCase.caseType))"
               show-label
@@ -1221,6 +1260,11 @@ watch([caseId, principal], ([id]) => {
         :focus-on-load="route.hash === '#case-draft'"
         :disabled="resolutionNeedsReload || actionBusy || submitting || showConfirm"
       />
+      <section v-else-if="draftBlockers.length" id="case-draft" ref="draft-reason" tabindex="-1" aria-labelledby="case-draft-title"
+        class="scroll-mt-24 rounded-2xl border border-ink-100 bg-white p-4 shadow-xs focus:outline-none sm:p-6" data-testid="assisted-draft-unavailable">
+        <h2 id="case-draft-title" class="text-base font-semibold text-ink-900">Soạn lịch hộ khách</h2>
+        <p v-for="reason in draftBlockers" :key="reason" class="mt-1 text-sm text-ink-700 [overflow-wrap:anywhere]">{{ reason }}</p>
+      </section>
 
       <form v-if="canEscalateIncident" id="case-escalate" tabindex="-1" class="scroll-mt-24 space-y-3 rounded-2xl border border-ink-100 bg-white p-4 shadow-xs sm:p-6"
         data-testid="escalate-incident" @submit.prevent="submitIncidentEscalation">
@@ -1309,7 +1353,7 @@ watch([caseId, principal], ([id]) => {
                 </dt>
                 <dd>
                   <span class="inline-flex items-center rounded-full border border-blue-200/80 bg-blue-50 px-2.5 py-0.5 text-xs font-medium text-blue-700">
-                    {{ supportCaseTypeLabels[supportCase.caseType] || 'Thay đổi kỹ thuật viên' }}
+                    {{ supportCaseTitle(supportCase) }}
                   </span>
                 </dd>
               </div>
@@ -1750,5 +1794,8 @@ watch([caseId, principal], ([id]) => {
         @cancel="cancelResolution"
       />
     </template>
+
+    <CustomerProfileDrawer :person-id="person?.kind === 'customer' ? person.id : null" @close="person = null" />
+    <TechnicianProfileDrawer :person-id="person?.kind === 'technician' ? person.id : null" @close="person = null" />
   </div>
 </template>

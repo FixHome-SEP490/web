@@ -208,7 +208,7 @@ describe('AssistedBookingDraftPanel (D2, block A)', () => {
     wrapper.unmount();
   });
 
-  it('a suspended customer locks sending; history shows the decline note and the invalidation reason; 403 hides the block', async () => {
+  it('a suspended customer locks sending; history shows the decline note and the invalidation reason; 403 says why the block cannot be used', async () => {
     smGets([
       draftRow({ status: 'DECLINED', declineNote: 'Tôi muốn buổi chiều', decidedAt: '2026-12-24T03:00:00.000Z' }),
       draftRow({ id: 'd-2', status: 'INVALIDATED', invalidatedReason: 'CASE_REASSIGNED' }),
@@ -223,7 +223,8 @@ describe('AssistedBookingDraftPanel (D2, block A)', () => {
 
     apiClientMock.get.mockRejectedValue(httpError(403));
     wrapper = await mountPanel();
-    expect(wrapper.find('[data-testid="assisted-draft-panel"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="assisted-draft-forbidden"]').text()).toContain('nhờ Admin cấp quyền');
+    expect(wrapper.find('[data-testid="assisted-draft-form"]').exists()).toBe(false);
     wrapper.unmount();
   });
 });
@@ -505,22 +506,33 @@ describe('SupportDetailPage with block A (D2)', () => {
     return wrapper;
   };
 
-  it('shows #case-draft only to the owner with booking:draft_assist on an open booking_help case', async () => {
-    const perms = ['support:read_all', 'support:resolve', 'booking:draft_assist'];
+  it('FH-04: the block shows the form to the owner of an open booking_help case, or the exact reason it cannot be used', async () => {
+    const perms = ['support:read_all', 'support:resolve', 'booking:read_all', 'booking:draft_assist'];
     let wrapper = await mountPage({}, perms);
-    expect(wrapper.find('#case-draft').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="assisted-draft-panel"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="assisted-draft-unavailable"]').exists()).toBe(false);
+    // The topic the customer picked names the case, never "Trường hợp khác".
+    expect(wrapper.get('h1').text()).toBe('Đặt dịch vụ');
+    expect(wrapper.text()).not.toContain('Trường hợp khác');
     // The D3 block stays its own thing and is not shown for this case type.
     expect(wrapper.find('#case-refund').exists()).toBe(false);
     wrapper.unmount();
 
-    for (const [over, permissions] of [
-      [{}, ['support:read_all', 'support:resolve']],
-      [{ assignedManagerId: 'sm-b' }, perms],
-      [{ category: 'app_issue' }, perms],
-      [{ scope: 'HISTORICAL_APPEAL', category: null }, perms],
-      [{ status: 'resolved' }, perms],
+    for (const [over, permissions, words] of [
+      [{}, ['support:read_all', 'support:resolve'], 'thiếu quyền: Soạn lịch hộ khách (booking:draft_assist), Xem yêu cầu đặt lịch (booking:read_all). Cần Admin cấp quyền.'],
+      [{ assignedManagerId: 'sm-b' }, perms, 'Quản lý khác đang phụ trách'],
+      [{ assignedManagerId: null, status: 'open' }, perms, 'Bấm "Nhận phụ trách" trước'],
+      [{ category: 'app_issue' }, perms, 'chủ đề "Ứng dụng"'],
+      [{ status: 'resolved' }, perms, 'Yêu cầu đã đóng'],
     ] as const) {
       wrapper = await mountPage(over, [...permissions]);
+      expect(wrapper.find('[data-testid="assisted-draft-panel"]').exists()).toBe(false);
+      expect(wrapper.get('#case-draft').text()).toContain(words);
+      wrapper.unmount();
+    }
+    // Not a general request of a customer: nothing to say.
+    for (const over of [{ scope: 'HISTORICAL_APPEAL', category: null }, { scope: 'ORDER', category: null }, { customerId: null }]) {
+      wrapper = await mountPage(over, perms);
       expect(wrapper.find('#case-draft').exists()).toBe(false);
       wrapper.unmount();
     }
