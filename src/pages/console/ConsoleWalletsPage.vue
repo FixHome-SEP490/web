@@ -29,7 +29,7 @@ import {
   type WalletLedgerFilters,
   type WalletLedgerSummary,
 } from '../../api/wallet.api';
-import { EMPTY_LEDGER_PICK, ledgerFilters, type WalletLedgerPick } from '../../utils/wallet-ledger-filters';
+import { EMPTY_LEDGER_PICK, ledgerFilters, orderLinkProblem, type WalletLedgerPick } from '../../utils/wallet-ledger-filters';
 import { FhButton, FhSkeleton } from '../../components';
 import ConsoleLoadError from '../../components/console/ConsoleLoadError.vue';
 import ConsoleStatCard from '../../components/console/ConsoleStatCard.vue';
@@ -56,9 +56,11 @@ import { queryKeys } from '../../lib/query-keys';
 const authStore = useAuthStore();
 const isAdmin = computed(() => authStore.userRole === 'ADMIN');
 /** L08-9: a wallet line opens its order only for a viewer who may read both the order and its invoice. */
-const canOpenOrder = computed(() => typeof authStore.hasPermission === 'function'
-  && authStore.hasPermission('order:read_related')
-  && authStore.hasPermission('invoice:read_related'));
+const holds = (code: string) => typeof authStore.hasPermission === 'function' && authStore.hasPermission(code);
+/** FH-06: the server checks both rights afresh on every read; its answer wins over the rights saved at login. */
+const techLinksAvailable = ref<boolean | null>(null);
+const canOpenOrder = computed(() => techLinksAvailable.value ?? (holds('order:read_related') && holds('invoice:read_related')));
+const linkProblem = computed(() => orderLinkProblem(holds('order:read_related'), holds('invoice:read_related')));
 
 // Withdrawals of technicians and of customers (PO 16/10/2026) are two lists
 // with their own totals, never mixed; only the payOS source balance is shared
@@ -471,6 +473,7 @@ const loadTechTransactions = (page: number, fresh = false) => {
     .then((res) => {
       if (!current()) return;
       techTransactions.value = res.data;
+      if (typeof res.meta?.linksAvailable === 'boolean') techLinksAvailable.value = res.meta.linksAvailable;
       const total = res.meta?.total;
       techTxTotal.value = typeof total === 'number' && Number.isFinite(total) && total >= 0 ? total : null;
       const pages = res.meta?.totalPages;
@@ -508,6 +511,7 @@ const openTechHistory = (technicianId: string, name: string, accountNumber?: str
   selectedTech.value = { id: technicianId, name, accountNumber };
   showTxModal.value = true;
   techWallet.value = 'loading';
+  techLinksAvailable.value = null;
   techTxType.value = 'ALL';
   techTxPick.value = { ...EMPTY_LEDGER_PICK };
   loadTechTransactions(1, true);
@@ -525,8 +529,7 @@ const viewTransactions = (item: WalletListItem) => {
 };
 
 const viewTransactionsFromWd = (wd: WithdrawalRequest) => {
-  if (!wd.technician) return;
-  openTechHistory(wd.technicianId, wd.technician.fullName, wd.bankAccountNumber);
+  openTechHistory(wd.technicianId, wd.technician?.fullName || 'Kỹ thuật viên', wd.bankAccountNumber);
 };
 
 const closeTechHistory = () => {
@@ -758,16 +761,18 @@ onMounted(() => {
                   </span>
                 </td>
 
-                <!-- 5. Thao tác (icon only on phones, so it stays inside the screen) -->
+                <!-- 5. Thao tác (the label stays on phones, without its icon) -->
                 <td class="px-4 py-3.5 text-right align-middle max-sm:pl-0">
                   <div class="flex items-center justify-end gap-2">
                     <button
                       type="button"
-                      class="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap max-sm:h-11 max-sm:w-11 max-sm:justify-center rounded-xl border border-ink-200 bg-white px-3 py-1.5 text-xs font-semibold text-ink-700 shadow-2xs transition-colors hover:bg-ink-50 active:bg-ink-100"
+                      class="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap max-sm:min-h-11 rounded-xl border border-brand-200 bg-brand-50 px-3 py-1.5 text-xs font-semibold text-brand-700 shadow-2xs transition-colors hover:bg-brand-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
+                      :aria-label="`Xem lịch sử ví của ${row.technician.fullName}`"
+                      data-testid="wallet-history-open"
                       @click="viewTransactions(row)"
                     >
-                      <History :size="13" class="text-ink-500" />
-                      <span class="max-sm:sr-only">Lịch sử</span>
+                      <History :size="13" class="max-sm:hidden" aria-hidden="true" />
+                      <span>Xem lịch sử</span>
                     </button>
 
                     <ConsoleMoreMenu v-if="isAdmin" label="Thao tác khác với ví">
@@ -987,6 +992,14 @@ onMounted(() => {
                         <div class="whitespace-nowrap font-num text-[11px] text-ink-500">
                           {{ row.technician?.phoneNumber || '—' }}
                         </div>
+                        <!-- On phones the table scrolls sideways and the last column is off screen: the action sits here. -->
+                        <button
+                          type="button"
+                          class="inline-flex min-h-11 cursor-pointer items-center whitespace-nowrap text-xs font-semibold text-brand-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 sm:hidden"
+                          :aria-label="`Xem lịch sử ví của ${row.technician?.fullName || 'kỹ thuật viên'}`"
+                          data-testid="withdrawal-history-open-phone"
+                          @click="viewTransactionsFromWd(row)"
+                        >Xem lịch sử</button>
                       </div>
                     </div>
                   </td>
@@ -1086,11 +1099,13 @@ onMounted(() => {
 
                       <button
                         type="button"
-                        class="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-ink-200 bg-white px-2.5 py-1 text-xs font-semibold text-ink-700 hover:bg-ink-50 shadow-2xs"
+                        class="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-xl border border-brand-200 bg-brand-50 px-2.5 py-1 text-xs font-semibold text-brand-700 shadow-2xs hover:bg-brand-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 max-sm:hidden"
+                        :aria-label="`Xem lịch sử ví của ${row.technician?.fullName || 'kỹ thuật viên'}`"
+                        data-testid="withdrawal-history-open"
                         @click="viewTransactionsFromWd(row)"
                       >
-                        <History :size="12" class="text-ink-500" />
-                        <span>Lịch sử</span>
+                        <History :size="12" aria-hidden="true" />
+                        <span>Xem lịch sử</span>
                       </button>
                     </div>
                   </td>
@@ -1327,6 +1342,7 @@ onMounted(() => {
       :total-pages="techTxTotalPages"
       :tx-type="techTxType"
       :can-open-order="canOpenOrder"
+      :link-problem="linkProblem"
       :access-token="authStore.token ?? ''"
       :pick="techTxPick"
       :error-message="techTxErrorMessage"

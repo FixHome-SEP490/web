@@ -2,14 +2,14 @@
 // The wallet lines of one repair order as one group. The list pages on the server, so an order can sit on two pages:
 // the header total says "trong trang này" until opening the group has read every line of the order. The breakdown is
 // the invoice snapshot (finance trace); it is never added to the wallet movement.
-import { computed, onBeforeUnmount, ref, useId, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue';
 import { RouterLink } from 'vue-router';
 import { ChevronDown } from 'lucide-vue-next';
 import WalletTxLine from './WalletTxLine.vue';
 import { smFinanceTraceApi } from '../../../api/sm-finance-trace.api';
 import { walletApi, type WalletTransaction } from '../../../api/wallet.api';
 import { formatCurrencyVND, formatDateTimeVN } from '../../../utils/formatters';
-import { movementTotal, orderEarningRows, type OrderEarningRow } from '../../../utils/wallet-order-group';
+import { movementTotal, orderEarningRows, orderRefund, type OrderEarningRow } from '../../../utils/wallet-order-group';
 
 const props = defineProps<{
   technicianId: string;
@@ -20,6 +20,8 @@ const props = defineProps<{
   accessToken: string;
   /** The list is filtered by type, date or order: the full read may hold lines the list does not show. */
   filtered?: boolean;
+  /** The SM asked for this very order: show its breakdown at once. */
+  autoOpen?: boolean;
 }>();
 
 const PAGE_SIZE = 100;
@@ -34,6 +36,7 @@ const linesState = ref<ReadState>('idle');
 const earning = ref<OrderEarningRow[]>([]);
 const earningState = ref<ReadState>('idle');
 const hasInvoice = ref(true);
+const refund = ref<ReturnType<typeof orderRefund>>(null);
 let run = 0;
 let controller: AbortController | null = null;
 
@@ -77,6 +80,7 @@ async function readEarning(current: () => boolean, signal: AbortSignal) {
     if (!current()) return;
     earning.value = orderEarningRows(trace.invoice);
     hasInvoice.value = trace.invoice !== null;
+    refund.value = orderRefund(trace.refunds);
     earningState.value = 'ready';
   } catch {
     if (!current()) return;
@@ -109,8 +113,14 @@ function reset() {
   earning.value = [];
   earningState.value = 'idle';
   hasInvoice.value = true;
+  refund.value = null;
+}
+function openIfAsked() {
+  if (props.autoOpen && !expanded.value) toggle();
 }
 watch(() => [props.technicianId, props.orderId, props.accessToken, props.lines], reset, { flush: 'sync' });
+watch(() => [props.technicianId, props.orderId, props.accessToken, props.lines, props.autoOpen], openIfAsked);
+onMounted(openIfAsked);
 onBeforeUnmount(reset);
 </script>
 
@@ -137,13 +147,14 @@ onBeforeUnmount(reset);
         </div>
         <button
           type="button"
-          class="inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded-lg text-ink-500 hover:bg-ink-100 hover:text-ink-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
+          class="inline-flex h-11 min-w-11 cursor-pointer items-center justify-center gap-1 rounded-lg text-xs font-semibold text-ink-600 sm:px-2 hover:bg-ink-100 hover:text-ink-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
           :aria-expanded="expanded"
           :aria-controls="panelId"
           :aria-label="`${expanded ? 'Thu gọn' : 'Xem chi tiết'} đơn ${orderCode ?? ''}`.trim()"
           data-testid="tx-order-toggle"
           @click="toggle"
         >
+          <span class="max-sm:hidden" aria-hidden="true">{{ expanded ? 'Thu gọn' : 'Chi tiết' }}</span>
           <ChevronDown :size="18" class="transition-transform" :class="expanded && 'rotate-180'" aria-hidden="true" />
         </button>
       </div>
@@ -164,6 +175,10 @@ onBeforeUnmount(reset);
             </div>
           </dl>
           <p class="mt-1.5 text-[11px] text-ink-500">{{ hasInvoice ? 'Tính theo hoá đơn, không cộng vào biến động ví.' : 'Đơn chưa có hoá đơn.' }}</p>
+          <p v-if="refund" class="mt-2 text-xs text-ink-700" data-testid="tx-order-refund">
+            Đã hoàn vào ví khách: <strong class="font-num font-semibold text-ink-900">{{ refund.amount === null ? 'Chưa có dữ liệu' : formatCurrencyVND(refund.amount) }}</strong>
+            <span class="text-ink-500"> (<span class="font-num">{{ refund.count }}</span> lần, chưa trừ vào “Thực nhận”)</span>
+          </p>
         </template>
       </section>
 

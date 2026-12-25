@@ -40,7 +40,7 @@ const stubs = {
   Teleport: true,
 };
 const openHistory = async (w: VueWrapper) => {
-  await w.findAll('button').find((b) => b.text().includes('Lịch sử'))!.trigger('click');
+  await w.findAll('button').find((b) => b.text().includes('Xem lịch sử'))!.trigger('click');
   await flushPromises();
 };
 const dialog = (w: VueWrapper) => w.get('[role="dialog"]');
@@ -131,6 +131,22 @@ describe('L08 · SM wallet history filters', () => {
     await openHistory(w);
     expect(dialog(w).find('[data-testid="tx-order"]').exists()).toBe(false);
     expect(dialog(w).find('[data-testid="tx-date-from"]').exists()).toBe(true);
+    expect(dialog(w).get('[data-testid="tx-link-problem"]').text()).toContain('chưa có quyền xem hóa đơn liên quan,');
+  });
+
+  it('the server answer on links wins over the rights saved at login, and is asked again for each history', async () => {
+    await asSm(['order:read_related', 'invoice:read_related']);
+    const answer = page(1);
+    walletApi.getWalletTransactions.mockResolvedValue({ ...answer, meta: { ...answer.meta, linksAvailable: false } });
+    const w = mount(ConsoleWalletsPage, { global: { stubs } });
+    await flushPromises();
+    await openHistory(w);
+    expect(dialog(w).find('[data-testid="tx-order"]').exists()).toBe(false);
+    expect(dialog(w).get('[data-testid="tx-link-problem"]').text()).toContain('quyền xem đơn liên quan và quyền xem hóa đơn liên quan');
+    walletApi.getWalletTransactions.mockResolvedValue({ ...answer, meta: { ...answer.meta, linksAvailable: true } });
+    await openHistory(w);
+    expect(dialog(w).find('[data-testid="tx-order"]').exists()).toBe(true);
+    expect(dialog(w).find('[data-testid="tx-link-problem"]').exists()).toBe(false);
   });
 
   it('a start after the end is stopped with a Vietnamese reason, and nothing is sent', async () => {

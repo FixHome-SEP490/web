@@ -18,6 +18,7 @@ import {
   ORDER_CODE_MAX,
   hasLedgerPick,
   ledgerPickProblem,
+  orderLinkProblem,
   type WalletLedgerPick,
 } from '../../../utils/wallet-ledger-filters';
 
@@ -42,6 +43,8 @@ interface Props {
   txType?: string;
   /** L08-9: the viewer may open the order and its invoice (order:read_related and invoice:read_related). */
   canOpenOrder?: boolean;
+  /** FH-06: why the order cannot be opened, naming the missing right; shown only when canOpenOrder is false. */
+  linkProblem?: string;
   /** Session the order breakdown is read with. */
   accessToken?: string;
   /** L08: the dates (Vietnam days, both included) and order the list is read with. */
@@ -62,6 +65,7 @@ const props = withDefaults(defineProps<Props>(), {
   totalPages: null,
   txType: 'ALL',
   canOpenOrder: false,
+  linkProblem: () => orderLinkProblem(false, false),
   accessToken: '',
   pick: () => ({ ...EMPTY_LEDGER_PICK }),
   errorMessage: '',
@@ -320,12 +324,26 @@ const historyRows = computed<HistoryRow[]>(() => {
           <div class="flex-1 overflow-y-auto overscroll-contain py-2 pr-1">
             <!-- L08: dates (Vietnam days, the last one counted in full) and order -->
             <form
-              class="grid grid-cols-2 items-end gap-2 pb-3 sm:grid-cols-[1fr_1fr_1.4fr_auto]"
+              class="grid grid-cols-2 items-end gap-2 pb-3 sm:grid-cols-[1.4fr_1fr_1fr_auto]"
               aria-label="Lọc lịch sử ví theo ngày và đơn"
               data-testid="tx-pick-form"
               novalidate
               @submit.prevent="applyPick"
             >
+              <label v-if="canOpenOrder" :class="consoleLabel" class="col-span-2 min-w-0 text-xs sm:col-span-1">
+                Mã đơn
+                <input
+                  v-model="draft.order"
+                  type="text"
+                  inputmode="text"
+                  autocomplete="off"
+                  :maxlength="ORDER_CODE_MAX"
+                  placeholder="Nhập đầy đủ mã đơn"
+                  :class="consoleField"
+                  class="w-full"
+                  data-testid="tx-order"
+                />
+              </label>
               <label :class="consoleLabel" class="min-w-0 text-xs">
                 Từ ngày
                 <input
@@ -348,20 +366,6 @@ const historyRows = computed<HistoryRow[]>(() => {
                   data-testid="tx-date-to"
                 />
               </label>
-              <label v-if="canOpenOrder" :class="consoleLabel" class="col-span-2 min-w-0 text-xs sm:col-span-1">
-                Mã đơn
-                <input
-                  v-model="draft.order"
-                  type="text"
-                  inputmode="text"
-                  autocomplete="off"
-                  :maxlength="ORDER_CODE_MAX"
-                  placeholder="Mã đơn hoặc mã định danh"
-                  :class="consoleField"
-                  class="w-full"
-                  data-testid="tx-order"
-                />
-              </label>
               <div class="col-span-2 flex items-center gap-2" :class="canOpenOrder ? 'sm:col-span-1' : 'sm:col-span-2'">
                 <FhButton type="submit" size="sm" :disabled="loading" data-testid="tx-pick-apply">Áp dụng</FhButton>
                 <FhButton
@@ -373,6 +377,12 @@ const historyRows = computed<HistoryRow[]>(() => {
                   @click="clearPick"
                 >Xóa lọc</FhButton>
               </div>
+              <p
+                v-if="!canOpenOrder"
+                class="col-span-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs text-amber-800 sm:col-span-4"
+                role="note"
+                data-testid="tx-link-problem"
+              >{{ linkProblem }}</p>
               <p
                 v-if="draftProblem"
                 class="col-span-2 text-xs text-rose-700 sm:col-span-4"
@@ -474,6 +484,7 @@ const historyRows = computed<HistoryRow[]>(() => {
                   :lines="row.lines"
                   :access-token="accessToken"
                   :filtered="pickApplied || txType !== 'ALL'"
+                  :auto-open="Boolean(pick.order.trim())"
                 />
               </li>
             </ul>

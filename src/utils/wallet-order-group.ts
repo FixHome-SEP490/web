@@ -1,4 +1,4 @@
-import type { FinanceTraceInvoice } from '../api/sm-finance-trace.api';
+import type { FinanceTraceInvoice, FinanceTraceRefund } from '../api/sm-finance-trace.api';
 import type { WalletTransaction } from '../api/wallet.api';
 
 /** The signed movement of one line, from the balances the server stored; null when it cannot be known. */
@@ -22,6 +22,16 @@ function sum(values: ReadonlyArray<number | null>): number | null {
   return total;
 }
 
+/**
+ * What went back to the customer's wallet for the order: null when nothing was recorded or the server did not send it.
+ * One unreadable amount makes the total unknown. It is shown on its own, never taken off the technician's earning.
+ */
+export function orderRefund(refunds: Pick<FinanceTraceRefund, 'customerWalletTransactions'> | null | undefined): { count: number; amount: number | null } | null {
+  const rows = refunds?.customerWalletTransactions;
+  if (!Array.isArray(rows) || !rows.length) return null;
+  return { count: rows.length, amount: sum(rows.map((row) => row.amount)) };
+}
+
 export interface OrderEarningRow {
   key: 'labor' | 'parts' | 'platformFee' | 'fixHomeParts' | 'shipping' | 'net';
   label: string;
@@ -41,7 +51,7 @@ export function orderEarningRows(invoice: FinanceTraceInvoice | null): OrderEarn
   return [
     { key: 'labor', label: 'Tiền công', value: invoice?.laborTotal ?? null },
     { key: 'parts', label: 'Linh kiện', value: invoice?.partsTotal ?? null },
-    { key: 'platformFee', label: 'Phí nền tảng', value: platformFee },
+    { key: 'platformFee', label: 'Hoa hồng, phí nền tảng', value: platformFee },
     // Only when they apply: they explain why "Thực nhận" is lower than labour and parts less the fee.
     ...(invoice?.fixHomePartsTotal ? [{ key: 'fixHomeParts' as const, label: 'Linh kiện do FixHome cung cấp', value: invoice.fixHomePartsTotal }] : []),
     ...(invoice?.shippingFee ? [{ key: 'shipping' as const, label: 'Phí giao linh kiện', value: invoice.shippingFee }] : []),
