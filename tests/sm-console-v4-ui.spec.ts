@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { flushPromises, mount } from '@vue/test-utils';
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import { defineComponent, h } from 'vue';
@@ -50,6 +50,8 @@ beforeEach(() => {
   resetWorkSummaryForTests();
   clearPhoneLookupMemory();
 });
+// A panel left mounted keeps its timers (the reload 2,5 s after opening a case) and can read the API in the next test.
+enableAutoUnmount(afterEach);
 afterEach(() => {
   document.body.innerHTML = '';
 });

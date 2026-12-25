@@ -1,6 +1,8 @@
 <script setup lang="ts">
 // Admin, read only: what each completed order owes the platform. Due =
 // commission (snapshot) + FixHome parts (snapshot, no commission on parts).
+// PO 25/12/2026: FixHome no longer supplies parts. The parts amount stays on old dues (immutable), so its
+// column and export field show only when a due in the list or the file carries one.
 import { useLiveReload } from '../../../composables/useLiveReload';
 import { computed, onMounted, ref, watch } from 'vue';
 import { Download, RotateCcw } from 'lucide-vue-next';
@@ -20,10 +22,11 @@ import { platformDuesApi, type PlatformDueRecord } from '../../../api/admin-plat
 import { userFacingError } from '../../../utils/user-facing-error';
 import { vnDateString } from '../../../utils/vn-time';
 
-const columns: ConsoleColumn[] = [
+const hasFixHomeParts = (rows: PlatformDueRecord[]) => rows.some((r) => Number(r.fixHomePartsTotalSnapshot || 0) > 0);
+const allColumns: ConsoleColumn[] = [
   { key: 'order', label: 'Đơn' },
   { key: 'labor', label: 'Tiền công', align: 'right', hideBelow: 'xl' },
-  { key: 'parts', label: 'Linh kiện FixHome', align: 'right', hideBelow: 'xl' },
+  { key: 'parts', label: 'Linh kiện FixHome (đơn cũ)', align: 'right', hideBelow: 'xl' },
   { key: 'commission', label: 'Hoa hồng', align: 'right', hideBelow: 'lg' },
   { key: 'due', label: 'Phải nộp', align: 'right' },
   { key: 'status', label: 'Trạng thái' },
@@ -45,6 +48,7 @@ const page = ref(1);
 const pageSize = 10;
 const total = ref(0);
 const dues = ref<PlatformDueRecord[]>([]);
+const columns = computed(() => (hasFixHomeParts(dues.value) ? allColumns : allColumns.filter((c) => c.key !== 'parts')));
 const loading = ref(true);
 const error = ref('');
 let latestRequest = 0;
@@ -112,12 +116,14 @@ async function exportFile() {
     }, 50);
     const shown = period.value.from || period.value.to ? periodLabel(period.value.from ?? '…', period.value.to ?? '…') : 'Mọi thời gian';
     const sum = (pick: (r: PlatformDueRecord) => number) => rows.reduce((acc, r) => acc + Number(pick(r) || 0), 0);
+    const parts = hasFixHomeParts(rows);
+    const line = <T,>(cells: T[]): T[] => (parts ? cells : cells.filter((_, i) => i !== 2));
     downloadCsv(`fixhome-cong-no-nen-tang-${period.value.from ?? 'all'}_${period.value.to ?? 'all'}.csv`, [
       ['FixHome - Công nợ nền tảng', `Kỳ: ${shown}`, `Trạng thái: ${statusFilter.value ? statusOf(statusFilter.value).label : 'Tất cả'}`],
       [],
-      ['Mã đơn', 'Tiền công (VNĐ)', 'Linh kiện FixHome (VNĐ)', 'Tỷ lệ hoa hồng', 'Hoa hồng (VNĐ)', 'Phải nộp (VNĐ)', 'Trạng thái', 'Ngày nộp'],
-      ...rows.map((r) => [r.orderCode ?? r.serviceOrderId, r.laborTotalSnapshot, r.fixHomePartsTotalSnapshot, ratePercent(r.commissionRateSnapshot), r.commissionAmountSnapshot, r.dueAmount, statusOf(r.status).label, formatDate(r.settledAt)]),
-      [`Tổng ${rows.length} công nợ`, sum((r) => r.laborTotalSnapshot), sum((r) => r.fixHomePartsTotalSnapshot), '', sum((r) => r.commissionAmountSnapshot), sum((r) => r.dueAmount), '', ''],
+      line(['Mã đơn', 'Tiền công (VNĐ)', 'Linh kiện FixHome (VNĐ)', 'Tỷ lệ hoa hồng', 'Hoa hồng (VNĐ)', 'Phải nộp (VNĐ)', 'Trạng thái', 'Ngày nộp']),
+      ...rows.map((r) => line([r.orderCode ?? r.serviceOrderId, r.laborTotalSnapshot, r.fixHomePartsTotalSnapshot, ratePercent(r.commissionRateSnapshot), r.commissionAmountSnapshot, r.dueAmount, statusOf(r.status).label, formatDate(r.settledAt)])),
+      line([`Tổng ${rows.length} công nợ`, sum((r) => r.laborTotalSnapshot), sum((r) => r.fixHomePartsTotalSnapshot), '', sum((r) => r.commissionAmountSnapshot), sum((r) => r.dueAmount), '', '']),
     ]);
     toast.success(rows.length < matched ? `Đã xuất ${rows.length} trên ${matched} công nợ. Thu hẹp kỳ để xuất phần còn lại.` : `Đã xuất ${rows.length} công nợ (CSV).`);
   } catch (reason) {
