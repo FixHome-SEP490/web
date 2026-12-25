@@ -17,6 +17,7 @@ import {
 } from '../../components';
 import { ordersApi, historicalPill, historicalCancelNote, isHistoricalOrder, isReleasedJob, type HistoricalOrderItem, type ServiceOrderItem, type TechnicianOrderItem } from '../../api/orders.api';
 import { visitGroupsApi, type VisitGroupAssignedPageItem, type VisitGroupPageDevice } from '../../api/visit-groups.api';
+import TechnicianWarrantyShortcut from '../../components/technician/TechnicianWarrantyShortcut.vue';
 import { usePagedList } from '../../composables/usePagedList';
 import { useCacheUpdates, useCachedQuery } from '../../composables/useCachedQuery';
 import { affectedBy, queryKeys } from '../../lib/query-keys';
@@ -333,6 +334,8 @@ const cooperationExited = computed(
         </div>
       </div>
     </header>
+
+    <TechnicianWarrantyShortcut />
 
     <p
       v-if="cooperationExited"

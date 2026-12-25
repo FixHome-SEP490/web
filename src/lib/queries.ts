@@ -9,6 +9,8 @@ import { technicianCooperationSelfApi } from '../api/technician-cooperation.api'
 import { technicianOnboardingApi } from '../api/technician-onboarding.api';
 import { technicianProfileApi } from '../api/technician-profile.api';
 import { walletApi } from '../api/wallet.api';
+import { warrantyClaimsApi } from '../api/warranty-claims.api';
+import { TECHNICIAN_TODO_STATUSES } from '../utils/warranty-claim';
 import { queryKeys } from './query-keys';
 import { useAuthStore } from '../stores/auth.store';
 
@@ -52,6 +54,16 @@ export const sharedQueries = {
   technicianCooperation: {
     key: queryKeys.technician.cooperation,
     fetch: () => technicianCooperationSelfApi.getMine(),
+  },
+  /** Warranty claims the technician has to act on; the server filters one status at a time, only the totals are read. */
+  technicianWarrantyTodoCount: {
+    key: queryKeys.warranty.technicianTodoCount,
+    fetch: async (): Promise<number> => {
+      const pages = await Promise.all(
+        TECHNICIAN_TODO_STATUSES.map((status) => warrantyClaimsApi.listMine({ page: 1, pageSize: 1, status })),
+      );
+      return pages.reduce((sum, page) => sum + page.total, 0);
+    },
   },
   customerRecentOrders: {
     key: queryKeys.orders.customerRecent,

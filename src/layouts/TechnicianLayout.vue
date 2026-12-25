@@ -30,13 +30,13 @@ import CallOverlay from '../components/chat/CallOverlay.vue';
 import { useCallStore } from '../stores/call.store';
 import NotificationBellDropdown from '../components/notifications/NotificationBellDropdown.vue';
 import { ordersApi } from '../api/orders.api';
-import { warrantyClaimsApi } from '../api/warranty-claims.api';
 import { technicianProfileApi } from '../api/technician-profile.api';
 import type { WalletSummary } from '../api/wallet.api';
 import { toast } from 'vue-sonner';
 import { useCacheUpdates, useCachedQuery, useRoutePrefetch } from '../composables/useCachedQuery';
 import { affectedBy } from '../lib/query-keys';
 import { sharedQueries } from '../lib/queries';
+import { technicianWarrantyPath } from '../utils/warranty-claim';
 
 const authStore = useAuthStore();
 const route = useRoute();
@@ -66,8 +66,6 @@ const isAvailable = ref(true);
 const togglingAvailability = ref(false);
 const avatarMenuOpen = ref(false);
 const activeJobs = ref<number>(0);
-/** Warranty claims waiting for this technician to take them. */
-const pendingClaims = ref<number>(0);
 /** Jobs being worked on; the server leaves out orders the technician no longer holds. */
 const ACTIVE_JOB_STATUSES = ['accepted', 'en_route', 'under_repair'] as const;
 
@@ -88,16 +86,15 @@ async function countActiveJobs() {
   }
 }
 
-async function countPendingClaims() {
-  try {
-    pendingClaims.value = (await warrantyClaimsApi.listMine({ page: 1, pageSize: 1, status: 'submitted' })).total;
-  } catch {
-    // ignore
-  }
-}
+/** Warranty claims this technician has to act on; live updates read it again when a claim changes. */
+const warrantyTodoQuery = useCachedQuery<number>(sharedQueries.technicianWarrantyTodoCount);
+const warrantyTodo = computed(() => warrantyTodoQuery.data.value ?? 0);
+const warrantyTodoLabel = computed(() => (warrantyTodo.value > 99 ? '99+' : String(warrantyTodo.value)));
 
-// Taking or handing back a claim on the warranty pages changes the badge: read it again when the page changes.
-watch(() => route.name, () => void countPendingClaims());
+// An action on the warranty pages marks the count as old without reading it: read it again when the page changes.
+watch(() => route.name, () => {
+  if (warrantyTodoQuery.query.isStale.value) void warrantyTodoQuery.refetch();
+});
 
 const profileQuery = useCachedQuery(sharedQueries.technicianProfile);
 watch(
@@ -163,12 +160,8 @@ onMounted(async () => {
   // A technician must be reachable by voice from any screen, not only the chat.
   callStore.initCallSignalling();
   await countActiveJobs();
-  void countPendingClaims();
   // The count follows a job that starts, finishes or changes hands, as it happens.
-  stopJobCount = onOrderListsChange(() => {
-    void countActiveJobs();
-    void countPendingClaims();
-  });
+  stopJobCount = onOrderListsChange(() => void countActiveJobs());
   invitationPoll = whileOffline(() => void refreshInvitationCount(), 30000);
   // Location is reported only while taking jobs: wait for the switch's state.
   await profileQuery.query.suspense();
@@ -259,7 +252,7 @@ const sidebarNavigation = computed<SidebarNavGroup[]>(() => [
         path: '/tech/warranty',
         label: 'Bảo hành',
         icon: ShieldCheck,
-        badge: () => (pendingClaims.value > 0 ? String(pendingClaims.value) : null),
+        badge: () => (warrantyTodo.value > 0 ? warrantyTodoLabel.value : null),
       },
     ],
   },
@@ -433,9 +426,14 @@ const tabItems: TabNavItem[] = [
                       <Wallet :size="16" class="text-ink-500" />
                       Ví của tôi
                     </router-link>
-                    <router-link to="/tech/warranty" class="mx-1.5 flex items-center gap-3 rounded-xl px-3 py-2 hover:bg-ink-50">
+                    <router-link :to="technicianWarrantyPath(warrantyTodo)" class="mx-1.5 flex items-center gap-3 rounded-xl px-3 py-2 hover:bg-ink-50">
                       <ShieldCheck :size="16" class="text-ink-500" />
                       Bảo hành
+                      <span
+                        v-if="warrantyTodo > 0"
+                        class="ml-auto inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-danger-600 px-1.5 font-num text-xs font-semibold leading-none text-white"
+                        data-testid="tech-menu-warranty-badge"
+                      >{{ warrantyTodoLabel }}<span class="sr-only"> yêu cầu cần xử lý</span></span>
                     </router-link>
                     <router-link to="/tech/kyc" class="mx-1.5 flex items-center gap-3 rounded-xl px-3 py-2 hover:bg-ink-50">
                       <BadgeCheck :size="16" class="text-ink-500" />
@@ -548,7 +546,8 @@ const tabItems: TabNavItem[] = [
       </div>
 
       <main class="flex-1 w-full max-w-360 mx-auto px-4 sm:px-6 lg:px-8" :class="onChatPage ? 'pt-4 sm:pt-6 pb-4' : 'pt-6 sm:pt-8 pb-36 lg:pb-10'">
-        <router-view />
+        <!-- One claim to another (from the bell) starts the page afresh: its photos, camera and forms belong to one claim. -->
+        <router-view :key="route.name === 'tech-warranty-detail' ? String(route.params.id) : undefined" />
       </main>
     </div>
 
