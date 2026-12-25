@@ -19,6 +19,7 @@ import { formatDateTimeVN } from '../../utils/formatters';
 import { chosenSessionLabel } from '../../utils/warranty-schedule';
 import WarrantyNextStep from '../../components/WarrantyNextStep.vue';
 import {
+  proposeNotice,
   technicianClaimDisplayMeta,
   technicianNextStep,
   warrantyClaimToneClasses,
@@ -105,6 +106,12 @@ function openModal(claim: StaffWarrantyClaim, mode: WarrantyActionMode) {
   modalMode.value = mode;
 }
 
+/** A new part was recorded inside the completion form: the form stays open with the claim as it is now. */
+function onPartReplaced(updated: StaffWarrantyClaim) {
+  replace(updated);
+  if (modalClaim.value?.id === updated.id) modalClaim.value = updated;
+}
+
 function onDone(updated: StaffWarrantyClaim) {
   const mode = modalMode.value;
   replace(updated);
@@ -113,19 +120,10 @@ function onDone(updated: StaffWarrantyClaim) {
   notice.value = {
     type: 'success',
     text:
-      mode === 'decline'
-        ? 'Đã trả yêu cầu về cho quản lý dịch vụ để phân công lại.'
-        : mode === 'propose'
-          ? proposeNotice(updated.status)
-          : 'Đã cập nhật yêu cầu bảo hành.',
+      mode === 'propose'
+        ? proposeNotice(updated)
+        : 'Đã cập nhật yêu cầu bảo hành.',
   };
-}
-
-// BUG DETECTOR 157: a workmanship fault goes straight to re-service, the manager does not review it.
-function proposeNotice(status: string): string {
-  return status === 'in_progress'
-    ? 'Đã ghi nhận lỗi do tay nghề. Bạn tiến hành sửa lại cho khách, yêu cầu này không cần quản lý dịch vụ duyệt.'
-    : 'Đã gửi kết luận. Quản lý dịch vụ sẽ duyệt trước khi thông báo cho khách hàng.';
 }
 
 async function depart(claim: StaffWarrantyClaim) {
@@ -199,7 +197,7 @@ const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible
       <div class="relative z-10 flex items-center justify-between gap-3 pr-20 sm:pr-36">
         <div class="min-w-0 space-y-0.5">
           <h1 class="text-2xl font-bold text-ink-900 tracking-tight">Bảo hành</h1>
-          <p class="text-xs sm:text-sm text-ink-600">Tiếp nhận lịch kiểm tra và xử lý các yêu cầu bảo hành từ khách hàng.</p>
+          <p class="text-xs sm:text-sm text-ink-600">Tiếp nhận lịch kiểm tra và xử lý các yêu cầu bảo hành từ khách hàng. Nếu không đến được hoặc không khắc phục được, hãy dùng ứng dụng FixHome để báo lý do kèm bằng chứng.</p>
         </div>
       </div>
     </header>
@@ -324,7 +322,9 @@ const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible
           <div class="mt-4 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-t border-ink-100 pt-4">
             <div class="flex flex-wrap items-center gap-2">
               <template v-if="claim.status === 'submitted'">
-                <FhButton variant="primary" size="sm" class="h-10" @click.stop="openModal(claim, 'accept')"><Check :size="16" aria-hidden="true" /> Nhận yêu cầu</FhButton>              </template>
+                <p v-if="claim.customerSlotRequired" class="text-sm text-ink-600" data-testid="tech-waiting-customer-slot">Đang chờ khách chọn buổi hẹn mới.</p>
+                <FhButton v-else variant="primary" size="sm" class="h-10" @click.stop="openModal(claim, 'accept')"><Check :size="16" aria-hidden="true" /> Nhận yêu cầu</FhButton>
+              </template>
               <template v-else-if="claim.status === 'accepted'">
                 <template v-if="hasProof(claim)">
                   <template v-if="!claim.visit?.proof?.enRouteAt">
@@ -383,6 +383,7 @@ const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible
       :mode="modalMode"
       @close="modalClaim = null; modalMode = null"
       @done="onDone"
+      @changed="onPartReplaced"
     />
   </div>
 </template>

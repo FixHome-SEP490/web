@@ -100,6 +100,27 @@ describe('checkout voucher boundary', () => {
     vi.mocked(apiClient.get).mockResolvedValue({ data: { success: true, data: withoutReason } });
     await expect(vouchersApi.checkoutPreview('claim-1', 'order-1')).resolves.toEqual(withoutReason);
   });
+  it('accepts the guarantee fields of a newer backend and shows what is left after it', async () => {
+    const dto = { ...preview('claim-1', 'order-1', 250000, 50000, true), guaranteeAppliedVnd: 50000, amountDueVnd: 150000 };
+    vi.mocked(apiClient.get).mockResolvedValue({ data: { success: true, data: dto } });
+    await expect(vouchersApi.checkoutPreview('claim-1', 'order-1')).resolves.toEqual(dto);
+    vi.mocked(apiClient.get).mockResolvedValue({ data: { success: true, data: { ...dto, guaranteeAppliedVnd: '50000' } } });
+    await expect(vouchersApi.checkoutPreview('claim-1', 'order-1')).rejects.toThrow();
+
+    const pinia = createPinia(); setActivePinia(pinia);
+    signIn();
+    vi.mocked(apiClient.get).mockImplementation(async (path: string) => ({
+      data: { success: true, data: path === '/vouchers/wallet' ? [walletClaim] : dto },
+    }) as never);
+    const wrapper = mountChooser(pinia);
+    await flushPromises();
+    await wrapper.get('[data-testid="voucher-selection-option"]').trigger('click');
+    await flushPromises();
+    const text = wrapper.get('[data-testid="checkout-voucher-preview"]').text();
+    expect(text).toContain('Đã trừ khoản đảm bảo');
+    expect(text.replace(/\s/g, '')).toContain('dựkiếnthanhtoán150.000₫');
+    wrapper.unmount();
+  });
   it('reads owned vouchers on demand but never applies a discount while finance is unavailable', async () => {
     const pinia = createPinia(); setActivePinia(pinia);
     signIn();

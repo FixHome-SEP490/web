@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch, type Component } from 'vue';
+import { computed, getCurrentInstance, onMounted, onUnmounted, ref, watch, type Component } from 'vue';
+import type { Router } from 'vue-router';
 import {
   AlertCircle,
   BarChart3,
@@ -31,21 +32,28 @@ import ConsoleMoreMenu from '../../components/console/ConsoleMoreMenu.vue';
 import ConsoleMenuItem from '../../components/console/ConsoleMenuItem.vue';
 import WarrantyDecisionModal, { type WarrantyDecisionMode } from '../../components/console/WarrantyDecisionModal.vue';
 import {
+  WARRANTY_QUEUE_VIEWS,
   warrantyManagerApi,
   type StaffWarrantyClaim,
   type TechnicianWarrantyStat,
+  type WarrantyQueueCounts,
+  type WarrantyQueueView,
 } from '../../api/warranty-claims.api';
 import { useAuthStore } from '../../stores/auth';
 import { getHttpStatus } from '../../api/client';
 import { formatDateTimeVN } from '../../utils/formatters';
 import {
+  declineReviewCopy,
   managerClaimDisplayMeta,
+  managerNeedsActionReason,
+  managerWaitLabel,
   warrantyClaimStatusMeta,
   warrantyClaimToneClasses,
   type WarrantyClaimStatus,
 } from '../../utils/warranty-claim';
 import { getSupportErrorMessage } from './support-cases.utils';
 import { useLiveOrderRefresh } from '../../composables/useLiveOrderRefresh';
+import { useQueryChoice, useQueryState } from '../../composables/useQueryState';
 import { pageItems } from '../../utils/pagination';
 import { getServiceArtworkUrl } from '../../utils/service-presentation';
 
@@ -65,9 +73,55 @@ const limit = 10;
 const total = ref(0);
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / limit)));
 const statusFilter = ref<WarrantyClaimStatus | ''>('');
-const technicianFilter = ref<{ id: string; name: string } | null>(null);
 const searchQuery = ref('');
 const reviewOnly = ref(false);
+
+/**
+ * SM UAT L05: the queue view and the technician filter live in the address (?view=, ?technicianId=), so a
+ * deep link (the technician drawer links here with ?technicianId=<uuid>), a reload and back/forward land on
+ * the same list. "Tất cả" (newest first) is the default and is left out of the address.
+ */
+const view = useQueryChoice<WarrantyQueueView>('view', WARRANTY_QUEUE_VIEWS, 'all');
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
+const technicianId = useQueryState<string>(
+  'technicianId',
+  (raw) => {
+    const value = (raw ?? '').trim();
+    return UUID_RE.test(value) ? value : '';
+  },
+  (value) => value || undefined,
+);
+// An unknown ?view or a malformed ?technicianId (typo, old link) is ignored above; drop it from the address too, so the
+// link the manager copies next is clean.
+const pageRouter = getCurrentInstance()?.appContext.config.globalProperties.$router as Router | undefined;
+onMounted(() => {
+  if (!pageRouter?.currentRoute) return;
+  const query = { ...pageRouter.currentRoute.value.query };
+  const rawView = typeof query.view === 'string' ? query.view : undefined;
+  const rawTech = typeof query.technicianId === 'string' ? query.technicianId : undefined;
+  let changed = false;
+  if (rawView !== undefined && !(WARRANTY_QUEUE_VIEWS as readonly string[]).includes(rawView)) { delete query.view; changed = true; }
+  if (rawTech !== undefined && !UUID_RE.test(rawTech.trim())) { delete query.technicianId; changed = true; }
+  if (changed) void pageRouter.replace({ query }).catch(() => undefined);
+});
+/** Names learnt from the rates tab, the rows and the stats; the address only carries the id. */
+const technicianNames = ref<Record<string, string>>({});
+const technicianFilter = computed<{ id: string; name: string | null } | null>(() => {
+  const id = technicianId.value;
+  if (!id) return null;
+  const name = technicianNames.value[id]
+    ?? claims.value.find((row) => row.technician?.id === id)?.technician?.fullName
+    ?? stats.value.find((row) => row.technicianId === id)?.fullName
+    ?? null;
+  return { id, name };
+});
+const technicianChipLabel = computed(() => technicianFilter.value?.name ?? 'Kỹ thuật viên đã chọn');
+
+/** Counts of the four views from the server, in the current search and filters; null = unknown (never 0). */
+const counts = ref<WarrantyQueueCounts | null>(null);
+/** The search and filters the counts above were counted in, and those of the read in flight. */
+const countsScope = ref<string | null>(null);
+const requestedScope = ref<string | null>(null);
 const artworkErrors = ref<Record<string, boolean>>({});
 function onArtworkError(id: string) {
   artworkErrors.value[id] = true;
@@ -160,9 +214,10 @@ const techWithClaimsPct = computed(() =>
   stats.value.length > 0 ? Math.round((techWithClaimsCount.value / stats.value.length) * 100) : 0,
 );
 const overallClaimRatePct = computed(() => {
-  const totalClaims = stats.value.reduce((sum, s) => sum + s.claims, 0);
+  // Same basis as each row: orders that got a claim over orders under warranty, so the card can never read above 100%.
+  const totalClaimed = stats.value.reduce((sum, s) => sum + Math.min(s.claimedOrders ?? s.claims, s.ordersWithWarranty), 0);
   const totalOrders = stats.value.reduce((sum, s) => sum + s.ordersWithWarranty, 0);
-  if (totalOrders > 0) return Math.round((totalClaims / totalOrders) * 100);
+  if (totalOrders > 0) return Math.round((totalClaimed / totalOrders) * 100);
   if (!stats.value.length) return 0;
   const validRates = stats.value.map((s) => s.claimRate).filter((r): r is number => r !== null);
   if (!validRates.length) return 0;
@@ -192,8 +247,13 @@ const statsPageTo = computed(() => Math.min(statsPage.value * statsLimit.value, 
 const statsPaginationItems = computed(() => pageItems(statsPage.value, statsTotalPages.value));
 
 function filterQueueByTech(id: string, name: string) {
+  technicianNames.value = { ...technicianNames.value, [id]: name };
   tab.value = 'queue';
-  technicianFilter.value = { id, name };
+  technicianId.value = id;
+}
+
+function clearTechnicianFilter() {
+  technicianId.value = '';
 }
 
 watch([statsSearchQuery, windowDays, statsLimit], () => {
@@ -215,6 +275,8 @@ function clearSessionData(message = '') {
   statsController = null;
   claims.value = [];
   total.value = 0;
+  counts.value = null;
+  countsScope.value = null;
   stats.value = [];
   statsError.value = message;
   error.value = message;
@@ -236,26 +298,38 @@ async function loadQueue(quiet = false) {
   activeController = controller;
   const token = authStore.token;
   const requestId = ++latestRequest;
+  const scope = queueScopeKey.value;
+  requestedScope.value = scope;
   if (!quiet) loading.value = true;
   error.value = '';
   try {
     const result = await warrantyManagerApi.listQueue({
       page: page.value,
       limit,
+      // "Tất cả" is the server default and is left out: an older server rejects a parameter it does
+      // not know (forbidNonWhitelisted), so the default queue still loads before the L05 backend ships.
+      view: view.value === 'all' ? undefined : view.value,
+      // Same filter as view=needs_action on the L05 backend (which ships before this page). An older server would still
+      // refuse the request because view is sent too, so this is not a fallback.
+      needsAction: view.value === 'needs_action' || undefined,
       status: statusFilter.value || undefined,
       declineReview: reviewOnly.value ? 'pending' : undefined,
-      technicianId: technicianFilter.value?.id,
+      technicianId: technicianId.value || undefined,
       search: searchQuery.value.trim().slice(0, 100) || undefined,
     }, { accessToken: token, signal: controller.signal });
     if (requestId !== latestRequest) return;
     claims.value = result.data;
     total.value = result.meta.total;
+    counts.value = result.meta.counts;
+    countsScope.value = scope;
   } catch (reason) {
     if (requestId !== latestRequest) return;
     if ([401, 403].includes(getHttpStatus(reason) ?? 0)) clearSessionData('Bạn không có quyền xem yêu cầu bảo hành.');
     else {
       claims.value = [];
       total.value = 0;
+      counts.value = null;
+      countsScope.value = null;
       error.value = getSupportErrorMessage(reason, 'Không thể tải danh sách yêu cầu bảo hành. Vui lòng thử lại.');
       modalClaim.value = null;
       modalMode.value = null;
@@ -315,14 +389,56 @@ function onDone(updated: StaffWarrantyClaim) {
 
 const pct = (value: number | null) => (value === null ? '—' : `${Math.round(value * 100)}%`);
 const meta = (claim: StaffWarrantyClaim) => managerClaimDisplayMeta(claim);
+/** What the wait is for and since when it started ("Chờ xét thợ không đến · 3 giờ"); see managerWaitLabel. */
+const waitedLabel = (claim: StaffWarrantyClaim) => managerWaitLabel(claim);
 const closed = (claim: StaffWarrantyClaim) => ['resolved', 'rejected'].includes(claim.status);
+/** The review button says what is judged: a refusal, a missed response or a no-show. */
+function reviewButtonLabel(claim: StaffWarrantyClaim): string {
+  return declineReviewCopy(claim).button;
+}
+const CLOSABLE_STATUSES = ['in_progress', 'awaiting_customer', 'disputed'];
+/**
+ * SM UAT L05-S2: the primary "Đóng yêu cầu" follows the same rule as the label and the count. A claim
+ * waiting for the customer is closed from the row only when the server says it waits for the manager
+ * (customer agreed, not yet closed); an older server sends no rule, so the row keeps the button it always had.
+ */
+function closeIsPrimary(claim: StaffWarrantyClaim): boolean {
+  if (!CLOSABLE_STATUSES.includes(claim.status)) return false;
+  if (claim.status !== 'awaiting_customer' || claim.needsActionReason === undefined) return true;
+  return claim.needsAction === true || managerNeedsActionReason(claim) === 'customer_agreed';
+}
+/** Closing stays possible from the more menu when it is not the row's main action. */
+const closeInMenu = (claim: StaffWarrantyClaim) => CLOSABLE_STATUSES.includes(claim.status) && !closeIsPrimary(claim);
+
+const viewCards: { key: WarrantyQueueView; label: string; hint: string; icon: Component }[] = [
+  { key: 'all', label: 'Tất cả', hint: 'Mới gửi trước', icon: ListOrdered },
+  { key: 'needs_action', label: 'Cần SM xử lý', hint: 'Chờ lâu nhất trước', icon: AlertCircle },
+  { key: 'following', label: 'Đang theo dõi', hint: 'Đang xử lý, chưa cần SM', icon: Clock },
+  { key: 'closed', label: 'Đã kết thúc', hint: 'Mới kết thúc trước', icon: CheckCircle2 },
+];
+const viewLabel = computed(() => viewCards.find((card) => card.key === view.value)?.label ?? 'Tất cả');
+/** Search and filters the counts depend on (not the view, not the page). */
+const queueScopeKey = computed(() => JSON.stringify([
+  statusFilter.value, reviewOnly.value, technicianId.value, searchQuery.value.trim().slice(0, 100),
+]));
+/** Placeholder while the counts of the requested scope are not known yet; kept while only the view or page changes. */
+const countsLoading = computed(() => loading.value && (counts.value === null || countsScope.value !== requestedScope.value));
+function cardValue(key: WarrantyQueueView): string | number {
+  return counts.value ? counts.value[key] : '—';
+}
+function cardSublabel(hint: string): string {
+  return counts.value || countsLoading.value ? hint : 'Chưa có số liệu';
+}
+function selectView(next: WarrantyQueueView) {
+  view.value = next;
+}
 
 const statusOptions = Object.entries(warrantyClaimStatusMeta) as [WarrantyClaimStatus, { label: string }][];
 
-const hasQueueFilters = computed(() => Boolean(statusFilter.value || technicianFilter.value || searchQuery.value || reviewOnly.value));
+const hasQueueFilters = computed(() => Boolean(statusFilter.value || technicianId.value || searchQuery.value || reviewOnly.value));
 const resetQueueFilters = () => {
   statusFilter.value = '';
-  technicianFilter.value = null;
+  technicianId.value = '';
   searchQuery.value = '';
   reviewOnly.value = false;
 };
@@ -359,7 +475,8 @@ function statusBadgeIcon(claim: StaffWarrantyClaim): Component {
   return Clock;
 }
 
-watch([statusFilter, reviewOnly, technicianFilter], () => {
+// Any change of view or filter starts again at page 1 (also when back/forward brings another view).
+watch([statusFilter, reviewOnly, view, technicianId], () => {
   if (page.value !== 1) page.value = 1;
   else void loadQueue();
 });
@@ -482,6 +599,28 @@ useLiveOrderRefresh(['warranty'], () => { if (tab.value === 'queue') void loadQu
 
     <!-- TAB 1: HÀNG ĐỢI -->
     <template v-if="tab === 'queue'">
+      <!-- SM UAT L05: four views with server counts in the current search and filters (before paging) -->
+      <section
+        class="animate-slide-up-delay-1 grid grid-cols-2 gap-3 lg:grid-cols-4"
+        aria-label="Nhóm yêu cầu bảo hành"
+        data-testid="warranty-view-cards"
+      >
+        <ConsoleStatCard
+          v-for="card in viewCards"
+          :key="card.key"
+          compact
+          interactive
+          :active="view === card.key"
+          :loading="countsLoading"
+          :label="card.label"
+          :value="cardValue(card.key)"
+          :sublabel="cardSublabel(card.hint)"
+          :icon="card.icon"
+          :data-testid="`warranty-view-${card.key}`"
+          @click="selectView(card.key)"
+        />
+      </section>
+
       <!-- Toolbar: Filters, Search & Refresh Button -->
       <div class="animate-slide-up-delay-1 relative z-20 rounded-2xl border border-ink-100 bg-white p-3.5 shadow-xs space-y-2.5">
         <div class="flex flex-wrap items-center gap-3">
@@ -502,10 +641,11 @@ useLiveOrderRefresh(['warranty'], () => { if (tab.value === 'queue') void loadQu
             v-if="technicianFilter"
             type="button"
             class="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-brand-200 bg-brand-50 px-3 py-2 text-sm font-medium text-brand-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
-            :aria-label="`Bỏ lọc kỹ thuật viên ${technicianFilter.name}`"
-            @click="technicianFilter = null"
+            :aria-label="`Bỏ lọc ${technicianChipLabel}`"
+            data-testid="warranty-technician-chip"
+            @click="clearTechnicianFilter"
           >
-            Kỹ thuật viên: {{ technicianFilter.name }}
+            Kỹ thuật viên: {{ technicianChipLabel }}
             <span aria-hidden="true">×</span>
           </button>
 
@@ -536,8 +676,8 @@ useLiveOrderRefresh(['warranty'], () => { if (tab.value === 'queue') void loadQu
         <div class="flex flex-wrap items-center justify-between gap-3 border-t border-ink-100/70 pt-2 text-xs text-ink-600">
           <div class="flex flex-wrap items-center gap-4">
             <label class="flex cursor-pointer items-center gap-2 whitespace-nowrap text-ink-700 hover:text-ink-900 select-none">
-              <input v-model="reviewOnly" type="checkbox" class="h-4 w-4 rounded accent-brand-600" />
-              <span>Chờ xét không đến hoặc không phản hồi</span>
+              <input v-model="reviewOnly" type="checkbox" class="h-4 w-4 rounded accent-brand-600" data-testid="decline-review-filter" />
+              <span>Chờ xét thợ từ chối, không phản hồi hoặc không đến</span>
             </label>
           </div>
           <button
@@ -606,7 +746,7 @@ useLiveOrderRefresh(['warranty'], () => { if (tab.value === 'queue') void loadQu
                 <!-- Empty state -->
                 <tr v-else-if="!filteredClaims.length">
                   <td colspan="7" class="px-5 py-12 text-center text-sm text-ink-500">
-                    Không có yêu cầu bảo hành.
+                    {{ view === 'all' ? 'Không có yêu cầu bảo hành.' : `Không có yêu cầu bảo hành trong mục “${viewLabel}”.` }}
                   </td>
                 </tr>
 
@@ -717,6 +857,12 @@ useLiveOrderRefresh(['warranty'], () => { if (tab.value === 'queue') void loadQu
                       <Clock :size="12" class="text-ink-400 shrink-0 hidden sm:inline" />
                       <span>{{ formatDateTimeVN(row.submittedAt) }}</span>
                     </div>
+                    <span
+                      v-if="row.needsAction && waitedLabel(row)"
+                      class="mt-1 inline-block max-w-full rounded-lg bg-warning-50 px-2 py-0.5 text-[11px] font-medium leading-snug text-warning-700"
+                      :title="row.needsActionSince ? `Bắt đầu chờ lúc ${formatDateTimeVN(row.needsActionSince)}` : 'Tính từ lúc khách gửi yêu cầu'"
+                      data-testid="wait-chip"
+                    >{{ waitedLabel(row) }}</span>
                   </td>
 
                   <!-- 7. Thao tác -->
@@ -731,7 +877,7 @@ useLiveOrderRefresh(['warranty'], () => { if (tab.value === 'queue') void loadQu
                           class="!px-2 !py-1 text-xs shrink-0"
                           @click="openModal(row, 'review')"
                         >
-                          <span>Xét {{ row.noShowFlaggedAt ? 'không đến' : 'không phản hồi' }}</span>
+                          <span>{{ reviewButtonLabel(row) }}</span>
                         </FhButton>
                         <FhButton
                           v-else-if="row.status === 'inspected'"
@@ -743,7 +889,7 @@ useLiveOrderRefresh(['warranty'], () => { if (tab.value === 'queue') void loadQu
                           <span>Duyệt kết luận</span>
                         </FhButton>
                         <FhButton
-                          v-else-if="['in_progress', 'awaiting_customer', 'disputed'].includes(row.status)"
+                          v-else-if="closeIsPrimary(row)"
                           variant="primary"
                           size="sm"
                           class="!px-2 !py-1 text-xs shrink-0"
@@ -758,6 +904,14 @@ useLiveOrderRefresh(['warranty'], () => { if (tab.value === 'queue') void loadQu
                         <ConsoleMenuItem @click="$router.push(`/console/warranty/${row.id}`)">
                           <Eye :size="14" />
                           Xem chi tiết
+                        </ConsoleMenuItem>
+                        <ConsoleMenuItem
+                          v-if="canDecide && !closed(row) && closeInMenu(row)"
+                          data-testid="warranty-menu-close"
+                          @click="openModal(row, 'close')"
+                        >
+                          <CheckCircle2 :size="14" />
+                          Đóng yêu cầu
                         </ConsoleMenuItem>
                       </ConsoleMoreMenu>
                     </div>
@@ -1105,8 +1259,7 @@ useLiveOrderRefresh(['warranty'], () => { if (tab.value === 'queue') void loadQu
                     </div>
                     <div class="mt-1 h-1.5 w-24 sm:w-28 rounded-full bg-slate-100 overflow-hidden">
                       <div
-                        class="h-full rounded-full transition-[width] duration-300"
-                        :class="(row.claimRate ?? 0) >= 1.0 ? 'bg-emerald-500' : 'bg-blue-600'"
+                        class="h-full rounded-full bg-blue-600 transition-[width] duration-300"
                         :style="{ width: `${Math.min(100, Math.max(0, Math.round((row.claimRate ?? 0) * 100)))}%` }"
                       />
                     </div>
@@ -1216,6 +1369,7 @@ useLiveOrderRefresh(['warranty'], () => { if (tab.value === 'queue') void loadQu
       :read-scope="{ accessToken: authStore.token, sessionKey, canRead: canReadConsole, active: canDecide && canReadConsole && !!modalClaim && !!modalMode }"
       @close="modalClaim = null; modalMode = null"
       @done="onDone"
+      @unsure="void loadQueue(true)"
     />
   </div>
 </template>

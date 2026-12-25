@@ -3,6 +3,7 @@ import type { BookingMode, BookingSlot, SessionOption } from '../utils/booking-s
 import type { BookingDeviceAttributes } from './catalog-pricing.api';
 import apiClient from './client';
 import { filterParams, readPage, type ListFilter, type PageResult } from './paging';
+import { readTechnicianGuarantee, type TechnicianGuarantee } from '../utils/guarantee';
 
 export interface BookingItem {
   id: string;
@@ -28,6 +29,8 @@ export interface BookingItem {
   aiSummary?: AiBookingSummary | null;
   /** Device facts the customer gave, frozen at booking time (catalog V2). */
   deviceAttributesSnapshot?: BookingDeviceAttributes | null;
+  /** The optional guarantee; read with readGuarantee. */
+  guarantee?: unknown;
   /** Set when this booking is one device of a visit of several devices (PO 21/10/2026). */
   visitGroupId?: string | null;
   /** Times the arrival session was moved; one move per booking (PO 21/10/2026). */
@@ -121,6 +124,8 @@ export interface CreateBookingDto {
   selectedVariantCode?: string;
   /** The inspection fee policy version the customer agreed to (GET /inspection-fee/policy). */
   inspectionFeeConsent?: { policyVersion: string };
+  /** Optional guarantee the customer chose; left out, the booking is made as usual. */
+  guaranteeConsent?: { policyVersion: string };
 }
 
 export interface MatchingExtensionResult {
@@ -214,6 +219,12 @@ export interface InvitationItem {
   status: 'PENDING' | 'ACCEPTED' | 'DECLINED' | 'EXPIRED';
   invitedAt: string;
   expiresAt: string;
+  /** Set only when the server flags the customer (user-approved 24/12/2026); absent means no label. */
+  customerHighRisk?: true;
+  /** Whether the customer has a guarantee held; absent on an older backend. */
+  guarantee?: TechnicianGuarantee;
+  /** The technician may call or message the customer before answering. */
+  contactAvailable?: true;
 }
 
 type BackendBookingPreview = NonNullable<BackendInvitationPreview['booking']>;
@@ -225,6 +236,10 @@ interface BackendInvitationPreview {
   status: string;
   invitedAt: string;
   expiresAt: string;
+  customerHighRisk?: unknown;
+  guaranteeStatus?: unknown;
+  guaranteeAmountVnd?: unknown;
+  contactAvailable?: unknown;
   visitDevices?: Array<{ sequence: number; deviceLabel: string | null; booking: BackendBookingPreview }>;
   booking?: {
     id: string;
@@ -243,6 +258,7 @@ interface BackendInvitationPreview {
     pricingMode?: string | null;
     fixedUnitPrice?: number | string | null;
     distanceBand?: { minKm?: unknown; maxKm?: unknown } | null;
+    customerHighRisk?: unknown;
   };
 }
 
@@ -278,6 +294,7 @@ function normalizeInvitationPreview(invitation: BackendInvitationPreview): Invit
   if (!invitation.expiresAt || !booking) {
     throw new Error('Unexpected API response: missing active invitation preview');
   }
+  const guarantee = readTechnicianGuarantee(invitation) ?? readTechnicianGuarantee(booking);
   const devices = Array.isArray(invitation.visitDevices)
     ? invitation.visitDevices.filter((device) => device && device.booking && typeof device.sequence === 'number')
     : [];
@@ -288,6 +305,10 @@ function normalizeInvitationPreview(invitation: BackendInvitationPreview): Invit
     status: invitation.status.toUpperCase() as InvitationItem['status'],
     invitedAt: invitation.invitedAt,
     expiresAt: invitation.expiresAt,
+    // Backend sends it on the invitation; the booking copy is also read, as the mobile app does.
+    ...(invitation.customerHighRisk === true || booking.customerHighRisk === true ? { customerHighRisk: true as const } : {}),
+    ...(guarantee ? { guarantee } : {}),
+    ...(invitation.contactAvailable === true ? { contactAvailable: true as const } : {}),
     ...(devices.length > 1 ? { visitDevices: devices.map((device) => ({ sequence: device.sequence, deviceLabel: device.deviceLabel ?? null, booking: normalizeBookingPreview(device.booking) })) } : {}),
     booking: normalizeBookingPreview(booking),
   };

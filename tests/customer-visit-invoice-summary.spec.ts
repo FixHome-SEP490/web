@@ -284,7 +284,7 @@ describe('Customer VisitGroup finalized invoice summary', () => {
     const w = await open();
     const row = w.get('[data-testid="visit-invoice-row-1"]');
     expect(row.text()).toContain(money(80000));
-    expect(row.text()).toContain('Phí bảo hành linh kiện');
+    expect(row.text()).toContain('Phí vận hành bảo hành');
     expect(row.text()).toContain(money(5000));
     expect(row.get('[data-testid="visit-invoice-amount"]').text()).toBe(money(100000));
     expect(w.get('[data-testid="visit-invoice-gross"]').text()).toBe(money(600000));

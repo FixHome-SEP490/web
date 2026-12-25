@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { X } from 'lucide-vue-next';
 import FhButton from '../FhButton.vue';
 import WarrantyPhotoStrip from './WarrantyPhotoStrip.vue';
 import { consoleField, consoleTextarea } from './console-ui';
 import { warrantyManagerApi, type StaffWarrantyClaim, type WarrantyEvidenceItem } from '../../api/warranty-claims.api';
 import { getHttpStatus } from '../../api/client';
+import { apiErrorCode } from '../../utils/api-error-code';
 import { formatSupportDate, getSupportErrorMessage } from '../../pages/console/support-cases.utils';
 import {
   inspectionResultLabels,
@@ -13,6 +14,7 @@ import {
   notCoveredReasonLabels,
   type InspectionResult,
   declineReasonLabels,
+  declineReviewCopy,
   type DeclineReason,
   type NotCoveredReason,
 } from '../../utils/warranty-claim';
@@ -24,7 +26,7 @@ const props = defineProps<{
   mode: WarrantyDecisionMode | null;
   readScope?: { accessToken: string | null; sessionKey: string; canRead: boolean; active: boolean };
 }>();
-const emit = defineEmits<{ (e: 'close'): void; (e: 'done', claim: StaffWarrantyClaim): void }>();
+const emit = defineEmits<{ (e: 'close'): void; (e: 'done', claim: StaffWarrantyClaim): void; (e: 'unsure'): void }>();
 let evidenceController: AbortController | null = null;
 let mutationController: AbortController | null = null;
 let modalGeneration = 0;
@@ -41,9 +43,23 @@ const refundAmount = ref('');
 const overrideReason = ref('');
 const reviewValid = ref(true);
 const reviewNote = ref('');
-const technicians = ref<{ id: string; fullName: string }[]>([]);
+const technicians = ref<{ id: string; fullName: string; averageRating?: number | null; openClaims?: number }[]>([]);
+const techLabel = (tech: { fullName: string; averageRating?: number | null; openClaims?: number }) => [
+  tech.fullName,
+  typeof tech.averageRating === 'number' ? `${tech.averageRating.toFixed(1)}★` : null,
+  typeof tech.openClaims === 'number' ? `${tech.openClaims} bảo hành đang xử lý` : null,
+].filter(Boolean).join(' · ');
+const panel = ref<HTMLElement | null>(null);
 const technicianId = ref('');
 const loadingTechnicians = ref(false);
+// FINAL F04: the technicians who can take the claim, searched by name and paged on the server.
+const TECH_PAGE = 50;
+const techSearch = ref('');
+const techOffset = ref(0);
+const techTotal = ref(0);
+let techController: AbortController | null = null;
+let techRun = 0;
+let techSearchTimer: ReturnType<typeof setTimeout> | null = null;
 // The warranty lines the claim covers: what the technician named, which the manager can change.
 const coveredIds = ref<string[]>([]);
 const initialCoveredIds = ref<string[]>([]);
@@ -52,9 +68,11 @@ const changing = ref(false);
 const submitting = ref(false);
 const error = ref('');
 const proofEvidences = ref<WarrantyEvidenceItem[]>([]);
+// F04: "no photo sent" and "photos did not load" are told apart; a failed read can be tried again.
+const proofEvidenceState = ref<'idle' | 'loading' | 'ok' | 'error'>('idle');
 const modalProof = computed(() => props.claim?.visit?.proof ?? null);
-const modalBeforePhotos = computed(() => proofEvidences.value.filter((e) => e.type === 'before'));
-const modalAfterPhotos = computed(() => proofEvidences.value.filter((e) => e.type === 'after'));
+const modalBeforePhotos = computed(() => proofEvidences.value.filter((e) => e.type === 'before').map((e) => e.url));
+const modalAfterPhotos = computed(() => proofEvidences.value.filter((e) => e.type === 'after').map((e) => e.url));
 
 const open = computed(() => !!props.claim && !!props.mode);
 const proposal = computed(() => props.claim?.visit?.proposedResult ?? null);
@@ -86,6 +104,8 @@ const finalNotCovered = computed(
 const customerAgreed = computed(
   () => props.claim?.status === 'awaiting_customer' && props.claim.customerResponse === 'agreed',
 );
+/** A technician's refusal is never titled "không phản hồi": same reason source as the queue (SM UAT L05). */
+const reviewCopy = computed(() => (props.claim ? declineReviewCopy(props.claim) : null));
 const title = computed(
   () =>
     ({
@@ -93,7 +113,7 @@ const title = computed(
       reject: 'Từ chối yêu cầu bảo hành',
       close: 'Đóng yêu cầu bảo hành',
       assign: 'Giao lại cho kỹ thuật viên khác',
-      review: props.claim?.noShowFlaggedAt ? 'Xét việc không đến kiểm tra' : 'Xét việc không phản hồi',
+      review: reviewCopy.value?.title ?? '',
     })[props.mode ?? 'approve'],
 );
 
@@ -109,53 +129,108 @@ function clearDrafts() {
   reviewNote.value = '';
   technicianId.value = '';
   technicians.value = [];
+  techSearch.value = '';
+  techOffset.value = 0;
+  techTotal.value = 0;
   coveredIds.value = [];
   initialCoveredIds.value = [];
   changing.value = false;
   submitting.value = false;
   error.value = '';
   proofEvidences.value = [];
+  proofEvidenceState.value = 'idle';
 }
 
 watch(effectiveScopeKey, () => {
   const generation = ++modalGeneration;
   evidenceController?.abort();
   evidenceController = null;
+  techController?.abort();
+  techController = null;
+  techRun++;
+  if (techSearchTimer) { clearTimeout(techSearchTimer); techSearchTimer = null; }
   mutationController?.abort();
   mutationController = null;
   clearDrafts();
+  if (open.value) void nextTick(() => panel.value?.focus());
   if (!open.value || !props.claim || !props.readScope?.active) return;
-  if (props.mode === 'assign' && props.readScope.canRead && props.readScope.accessToken) {
-    const id = props.claim.id;
-    loadingTechnicians.value = true;
-    const techController = new AbortController();
-    evidenceController = techController;
-    warrantyManagerApi.eligibleTechnicians(id, { accessToken: props.readScope.accessToken, signal: techController.signal }).then((rows) => {
-      if (generation === modalGeneration && props.claim?.id === id && open.value) technicians.value = rows;
-    }).catch(() => { if (generation === modalGeneration) error.value = 'Chưa tải được danh sách kỹ thuật viên. Vui lòng thử lại.'; }).finally(() => { if (generation === modalGeneration) loadingTechnicians.value = false; });
-  }
+  if (props.mode === 'assign') loadTechnicians(generation);
   initialCoveredIds.value = (props.claim.coveredCoverages ?? []).map((line) => line.id);
   coveredIds.value = [...initialCoveredIds.value];
   outcome.value = !finalNotCovered.value && (props.claim.awaitingPrompt === 'completion' || props.claim.status === 'in_progress') ? 'resolved' : 'rejected';
   result.value = proposal.value ?? 'covered_workmanship';
   reasonCode.value = (props.claim.visit?.notCoveredReasonCode as NotCoveredReason) || 'other_component';
-  if (props.claim.visit?.proof?.proofRequired && typeof warrantyManagerApi.listEvidence === 'function'
-    && props.readScope.canRead && props.readScope.accessToken) {
-    const id = props.claim.id;
-    const token = props.readScope.accessToken;
-    const session = props.readScope.sessionKey;
-    const controller = new AbortController();
-    evidenceController = controller;
-    warrantyManagerApi.listEvidence(id, { accessToken: token, signal: controller.signal }).then((rows) => {
-      if (!controller.signal.aborted && generation === modalGeneration && props.readScope?.active && props.readScope.sessionKey === session && props.claim?.id === id && open.value) proofEvidences.value = rows;
-    }).catch((reason) => {
-      if (controller.signal.aborted || generation !== modalGeneration || props.claim?.id !== id || props.readScope?.sessionKey !== session) return;
-      if ([401, 403].includes(getHttpStatus(reason) ?? 0)) emit('close');
-    });
-  }
+  loadEvidence(generation);
 }, { immediate: true, flush: 'sync' });
 
-onUnmounted(() => { modalGeneration++; evidenceController?.abort(); mutationController?.abort(); clearDrafts(); });
+function loadEvidence(generation: number) {
+  if (!props.claim?.visit?.proof?.proofRequired || typeof warrantyManagerApi.listEvidence !== 'function'
+    || !props.readScope?.canRead || !props.readScope.accessToken) return;
+  const id = props.claim.id;
+  const token = props.readScope.accessToken;
+  const session = props.readScope.sessionKey;
+  evidenceController?.abort();
+  const controller = new AbortController();
+  evidenceController = controller;
+  proofEvidenceState.value = 'loading';
+  warrantyManagerApi.listEvidence(id, { accessToken: token, signal: controller.signal }).then((rows) => {
+    if (!controller.signal.aborted && generation === modalGeneration && props.readScope?.active && props.readScope.sessionKey === session && props.claim?.id === id && open.value) {
+      proofEvidences.value = rows;
+      proofEvidenceState.value = 'ok';
+    }
+  }).catch((reason) => {
+    if (controller.signal.aborted || generation !== modalGeneration || props.claim?.id !== id || props.readScope?.sessionKey !== session) return;
+    if ([401, 403].includes(getHttpStatus(reason) ?? 0)) emit('close');
+    else proofEvidenceState.value = 'error';
+  });
+}
+
+const retryEvidence = () => loadEvidence(modalGeneration);
+
+function loadTechnicians(generation = modalGeneration) {
+  techController?.abort();
+  techController = null;
+  if (!props.claim || !props.readScope?.canRead || !props.readScope.accessToken) return;
+  const id = props.claim.id;
+  const own = ++techRun;
+  const controller = new AbortController();
+  techController = controller;
+  loadingTechnicians.value = true;
+  warrantyManagerApi.eligibleTechnicians(
+    id,
+    { accessToken: props.readScope.accessToken, signal: controller.signal },
+    { search: techSearch.value, limit: TECH_PAGE, offset: techOffset.value },
+  ).then((page) => {
+    if (own !== techRun || generation !== modalGeneration || props.claim?.id !== id || !open.value) return;
+    technicians.value = page.items;
+    techTotal.value = page.total;
+    if (!page.items.some((tech) => tech.id === technicianId.value)) technicianId.value = '';
+  }).catch(() => {
+    if (own === techRun && generation === modalGeneration && !controller.signal.aborted) error.value = 'Chưa tải được danh sách kỹ thuật viên. Vui lòng thử lại.';
+  }).finally(() => {
+    if (own === techRun && generation === modalGeneration) loadingTechnicians.value = false;
+  });
+}
+
+function searchTechnicians() {
+  if (techSearchTimer) clearTimeout(techSearchTimer);
+  techSearchTimer = setTimeout(() => {
+    techSearchTimer = null;
+    techOffset.value = 0;
+    loadTechnicians();
+  }, 300);
+}
+
+function pageTechnicians(delta: number) {
+  techOffset.value = Math.max(0, techOffset.value + delta * TECH_PAGE);
+  loadTechnicians();
+}
+
+const techRange = computed(() => (techTotal.value
+  ? `${techOffset.value + 1}–${Math.min(techOffset.value + technicians.value.length, techTotal.value)} / ${techTotal.value}`
+  : ''));
+
+onUnmounted(() => { modalGeneration++; evidenceController?.abort(); techController?.abort(); if (techSearchTimer) clearTimeout(techSearchTimer); mutationController?.abort(); clearDrafts(); });
 
 function close() {
   if (!submitting.value) emit('close');
@@ -179,6 +254,10 @@ function validate(mode: WarrantyDecisionMode): string {
   }
   if (mode === 'close' && unfixed.value && refundAmount.value.trim() && !/^[1-9]\d*$/.test(refundAmount.value.trim())) {
     return 'Số tiền hoàn phải là số nguyên VND lớn hơn 0.';
+  }
+  const preview = props.claim?.refundPreview;
+  if (mode === 'close' && unfixed.value && preview && refundAmount.value.trim() && Number(refundAmount.value.trim()) > preview.maxRefund) {
+    return `Số tiền hoàn tối đa là ${preview.maxRefund.toLocaleString('vi-VN')} ₫.`;
   }
   if (mode === 'assign' && !technicianId.value) return 'Chọn kỹ thuật viên nhận yêu cầu.';
   if (mode === 'review' && reviewNote.value.trim().length < MIN_NOTE) {
@@ -240,10 +319,19 @@ async function submit() {
       emit('close');
       return;
     }
+    // A timeout or a 5xx may still have changed the claim: have the page read it again so the screen shows the truth.
+    const status = getHttpStatus(reason);
+    if (status === undefined || status === null || status >= 500) emit('unsure');
     error.value = getSupportErrorMessage(
       reason,
       'Chưa xác nhận được kết quả. Vui lòng tải lại danh sách trước khi thực hiện lại.',
     );
+    // F04: the chosen technician no longer qualifies: keep the form open and read the list again to pick another.
+    const code = apiErrorCode(reason);
+    if (mode === 'assign' && (code === 'TECHNICIAN_NOT_ELIGIBLE' || code === 'TECHNICIAN_COOPERATION_EXITED')) {
+      technicianId.value = '';
+      loadTechnicians();
+    }
   } finally {
     if (generation === modalGeneration) submitting.value = false;
   }
@@ -259,6 +347,8 @@ async function submit() {
       @keydown.esc="close"
     >
       <div
+        ref="panel"
+        tabindex="-1"
         role="dialog"
         aria-modal="true"
         aria-labelledby="warranty-decision-title"
@@ -290,11 +380,7 @@ async function submit() {
                 Lý do: {{ notCoveredReasonLabels[claim.visit.notCoveredReasonCode as NotCoveredReason] || 'Khác' }}
               </p>
               <p class="whitespace-pre-line text-ink-700">{{ claim.visit.findings }}</p>
-              <div v-if="claim.visit.evidenceRefs?.length" class="flex flex-wrap gap-2">
-                <a v-for="url in claim.visit.evidenceRefs" :key="url" :href="url" target="_blank" rel="noopener noreferrer">
-                  <img :src="url" alt="Bằng chứng của kỹ thuật viên" class="w-14 h-14 object-cover rounded-[var(--radius-sm)] border border-ink-200" />
-                </a>
-              </div>
+              <WarrantyPhotoStrip :urls="claim.visit.evidenceRefs" label="Bằng chứng của kỹ thuật viên" />
               <div v-if="modalProof?.proofRequired" class="pt-2 border-t border-ink-200/70 space-y-1.5" data-testid="modal-warranty-proof">
                 <p class="font-semibold text-ink-800">Minh chứng hiện trường</p>
                 <p class="text-ink-600">
@@ -302,22 +388,21 @@ async function submit() {
                   <template v-else>Chưa xác nhận GPS</template>
                   · Khuôn mặt: {{ modalProof.faceClearedAt ? 'Đã xác minh' : modalProof.faceStatus === 'pending' ? 'Chờ duyệt' : 'Chưa xong' }}
                 </p>
-                <div v-if="modalBeforePhotos.length" class="space-y-1">
-                  <span class="text-[11px] font-medium text-ink-500">Ảnh trước kiểm tra</span>
-                  <div class="flex flex-wrap gap-2">
-                    <a v-for="item in modalBeforePhotos" :key="item.id" :href="item.url" target="_blank" rel="noopener noreferrer">
-                      <img :src="item.url" alt="Ảnh hiện trường trước kiểm tra" class="w-14 h-14 object-cover rounded-[var(--radius-sm)] border border-ink-200" />
-                    </a>
-                  </div>
+                <p v-if="proofEvidenceState === 'loading'" class="text-ink-500" data-testid="modal-proof-loading">Đang tải ảnh minh chứng…</p>
+                <div v-else-if="proofEvidenceState === 'error'" class="flex flex-wrap items-center gap-x-2 text-danger-800" role="alert" data-testid="modal-proof-error">
+                  <span>Chưa tải được ảnh minh chứng.</span>
+                  <button type="button" class="min-h-11 cursor-pointer font-semibold text-brand-700 hover:underline" @click="retryEvidence">Thử lại</button>
                 </div>
-                <div v-if="modalAfterPhotos.length" class="space-y-1">
-                  <span class="text-[11px] font-medium text-ink-500">Ảnh sau bảo hành</span>
-                  <div class="flex flex-wrap gap-2">
-                    <a v-for="item in modalAfterPhotos" :key="item.id" :href="item.url" target="_blank" rel="noopener noreferrer">
-                      <img :src="item.url" alt="Ảnh sau bảo hành" class="w-14 h-14 object-cover rounded-[var(--radius-sm)] border border-ink-200" />
-                    </a>
+                <template v-else-if="proofEvidenceState === 'ok'">
+                  <div class="space-y-1">
+                    <span class="text-[11px] font-medium text-ink-500">Ảnh trước kiểm tra</span>
+                    <WarrantyPhotoStrip :urls="modalBeforePhotos" label="Ảnh hiện trường trước kiểm tra" empty-text="Chưa có ảnh trước kiểm tra." />
                   </div>
-                </div>
+                  <div class="space-y-1">
+                    <span class="text-[11px] font-medium text-ink-500">Ảnh sau bảo hành</span>
+                    <WarrantyPhotoStrip :urls="modalAfterPhotos" label="Ảnh sau bảo hành" empty-text="Chưa có ảnh sau bảo hành." />
+                  </div>
+                </template>
               </div>
             </div>
             <div v-if="!changing" class="flex items-center justify-between gap-3 p-3 rounded-[var(--radius-sm)] border border-ink-200 text-xs">
@@ -348,7 +433,7 @@ async function submit() {
               ></textarea>
             </div>
             <fieldset v-if="showCoveredLines" class="space-y-1.5" data-testid="approve-covered-lines">
-              <legend class="text-xs font-medium text-ink-700 mb-1">Hạng mục được bảo hành (tiền hoàn mặc định tính theo các dòng này)</legend>
+              <legend class="text-xs font-medium text-ink-700 mb-1">Hạng mục được bảo hành (FixHome chỉ bảo hành tiền công)</legend>
               <label
                 v-for="line in eligibleLines"
                 :key="line.id"
@@ -410,16 +495,34 @@ async function submit() {
           <template v-else-if="mode === 'assign'">
             <p v-if="claim.technicianLocked" class="text-xs text-warning-700">Tài khoản kỹ thuật viên đang giữ yêu cầu đã bị khóa, nên không bị thu lại tiền công.</p>
             <div class="space-y-1.5">
+              <label for="warranty-assign-search" class="text-xs font-medium text-ink-700">Tìm kỹ thuật viên theo tên</label>
+              <input
+                id="warranty-assign-search"
+                v-model="techSearch"
+                type="search"
+                maxlength="100"
+                autocomplete="off"
+                :class="[consoleField, 'w-full']"
+                data-testid="warranty-assign-search"
+                @input="searchTechnicians"
+              />
               <label for="warranty-assign-tech" class="text-xs font-medium text-ink-700">Kỹ thuật viên nhận yêu cầu</label>
               <select id="warranty-assign-tech" v-model="technicianId" :class="[consoleField, 'w-full']" :disabled="loadingTechnicians">
-                <option value="" disabled>{{ loadingTechnicians ? 'Đang tải…' : technicians.length ? 'Chọn kỹ thuật viên' : 'Chưa có kỹ thuật viên phù hợp' }}</option>
-                <option v-for="tech in technicians" :key="tech.id" :value="tech.id">{{ tech.fullName }}</option>
+                <option value="" disabled>{{ loadingTechnicians ? 'Đang tải…' : technicians.length ? 'Chọn kỹ thuật viên' : techSearch.trim() ? 'Không có kỹ thuật viên khớp tên này' : 'Chưa có kỹ thuật viên phù hợp' }}</option>
+                <option v-for="tech in technicians" :key="tech.id" :value="tech.id">{{ techLabel(tech) }}</option>
               </select>
+              <div v-if="techTotal > technicians.length || techOffset > 0" class="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-600" data-testid="warranty-assign-pager">
+                <span class="font-num">{{ techRange }}</span>
+                <span class="flex gap-2">
+                  <button type="button" class="min-h-11 cursor-pointer px-2 font-medium text-brand-700 hover:underline disabled:cursor-not-allowed disabled:text-ink-400 disabled:no-underline" :disabled="loadingTechnicians || techOffset === 0" @click="pageTechnicians(-1)">Trang trước</button>
+                  <button type="button" class="min-h-11 cursor-pointer px-2 font-medium text-brand-700 hover:underline disabled:cursor-not-allowed disabled:text-ink-400 disabled:no-underline" :disabled="loadingTechnicians || techOffset + technicians.length >= techTotal" @click="pageTechnicians(1)">Trang sau</button>
+                </span>
+              </div>
               <p class="text-xs text-ink-500">
                 Chỉ hiện kỹ thuật viên đã xác minh, đang nhận việc, có kỹ năng của dịch vụ và đủ số dư ví tối thiểu. Khách sẽ chọn lại buổi hẹn theo lịch của kỹ thuật viên mới.
               </p>
               <p class="text-xs text-ink-500">
-                FixHome ứng công cho kỹ thuật viên mới. Tiền công (có trần) bị trừ ngay từ ví kỹ thuật viên gốc và được hoàn lại nếu bạn xét lý do chính đáng. Nếu kết luận không thuộc bảo hành, kỹ thuật viên mới nhận phí đi lại cố định, khách không phải trả.
+                Giao lại là ngoại lệ (thợ không nhận, báo không đến được, báo không khắc phục được hoặc bị khóa); thợ làm đơn nào mặc định bảo hành đơn đó. FixHome ứng công và linh kiện thay thế (theo giá thật có hóa đơn) cho kỹ thuật viên mới. Tiền công (có trần) bị trừ ngay từ ví kỹ thuật viên gốc, có thể âm, và được hoàn lại nếu bạn xét lý do chính đáng; FixHome chịu phần thiếu. Nếu kết luận không thuộc bảo hành, kỹ thuật viên mới nhận phí đi lại cố định, khách không phải trả.
               </p>
             </div>
           </template>
@@ -429,15 +532,18 @@ async function submit() {
               Kỹ thuật viên báo không đến được: <span class="font-semibold">{{ declineReasonLabels[claim.declineReasonCode as DeclineReason] ?? claim.declineReasonCode }}</span><template v-if="claim.declineNote"> · {{ claim.declineNote }}</template>
             </p>
             <WarrantyPhotoStrip :urls="claim.declineEvidenceRefs" label="Bằng chứng của kỹ thuật viên" />
-            <p class="text-xs text-ink-700">
-              {{ claim.noShowFlaggedAt ? 'Kỹ thuật viên đã nhận nhưng chưa xác nhận đã đến đúng hạn.' : 'Kỹ thuật viên không phản hồi yêu cầu đúng hạn.' }}
+            <p v-if="reviewCopy?.kind !== 'declined'" class="text-xs text-ink-700">
+              {{ reviewCopy?.kind === 'no_show' ? 'Kỹ thuật viên đã nhận nhưng chưa xác nhận đã đến đúng hạn.' : 'Kỹ thuật viên không phản hồi yêu cầu đúng hạn.' }}
+            </p>
+            <p v-else-if="!claim.declineReasonCode" class="text-xs text-ink-700">
+              Kỹ thuật viên từ chối yêu cầu.
             </p>
             <fieldset class="space-y-1.5">
               <label class="flex items-center gap-2 p-2.5 rounded-[var(--radius-sm)] border text-xs transition-colors duration-150 cursor-pointer" :class="reviewValid ? 'border-brand-600 bg-brand-50/70' : 'border-ink-200 bg-white hover:bg-ink-50'">
                 <input v-model="reviewValid" type="radio" name="warranty-review" :value="true" class="accent-brand-600" /> Hợp lệ, không trừ điểm; khách chọn lại buổi hẹn với kỹ thuật viên này
               </label>
               <label class="flex items-center gap-2 p-2.5 rounded-[var(--radius-sm)] border text-xs transition-colors duration-150 cursor-pointer" :class="!reviewValid ? 'border-brand-600 bg-brand-50/70' : 'border-ink-200 bg-white hover:bg-ink-50'">
-                <input v-model="reviewValid" type="radio" name="warranty-review" :value="false" class="accent-brand-600" /> Không chính đáng, trừ điểm uy tín; sau đó có thể giao lại
+                <input v-model="reviewValid" type="radio" name="warranty-review" :value="false" class="accent-brand-600" /> Không chính đáng, trừ điểm uy tín và tạm ngưng nhận đơn mới theo cấu hình (bảo hành vẫn nhận bình thường); sau đó có thể giao lại
               </label>
             </fieldset>
             <div class="space-y-1.5">
@@ -461,19 +567,25 @@ async function submit() {
               <label class="flex items-center gap-2 p-2.5 rounded-[var(--radius-sm)] border text-xs transition-colors duration-150 cursor-pointer" :class="outcome === 'rejected' ? 'border-brand-600 bg-brand-50/70' : 'border-ink-200 bg-white hover:bg-ink-50'">
                 <input v-model="outcome" type="radio" name="warranty-outcome" value="rejected" class="accent-brand-600" /> Không được bảo hành
               </label>
-              <label v-if="!finalNotCovered" class="flex items-center gap-2 p-2.5 rounded-[var(--radius-sm)] border text-xs transition-colors duration-150 cursor-pointer" :class="outcome === 'unfixed' ?'border-brand-600 bg-brand-50/70' : 'border-ink-200 bg-white hover:bg-ink-50'">
+              <label v-if="!finalNotCovered && (claim.handoverCount ?? 0) >= 1" class="flex items-center gap-2 p-2.5 rounded-[var(--radius-sm)] border text-xs transition-colors duration-150 cursor-pointer" :class="outcome === 'unfixed' ?'border-brand-600 bg-brand-50/70' : 'border-ink-200 bg-white hover:bg-ink-50'">
                 <input v-model="outcome" type="radio" name="warranty-outcome" value="unfixed" class="accent-brand-600" /> Không khắc phục được: hoàn tiền cho khách
               </label>
+              <p v-else-if="!finalNotCovered" class="text-xs text-ink-500" data-testid="unfixed-needs-handover">Chỉ hoàn tiền khi kỹ thuật viên thứ hai cũng không khắc phục được. Hãy giao yêu cầu cho kỹ thuật viên khác trước.</p>
             </fieldset>
             <div v-if="unfixed" class="space-y-1.5">
-              <label for="warranty-refund" class="text-xs font-medium text-ink-700">Số tiền hoàn vào ví khách (₫, để trống = cả hạng mục)</label>
+              <label for="warranty-refund" class="text-xs font-medium text-ink-700">Số tiền hoàn vào ví khách (₫, để trống = toàn bộ số khách đã thanh toán, gồm cả linh kiện)</label>
               <input
                 id="warranty-refund"
                 v-model="refundAmount"
                 inputmode="numeric"
                 :class="[consoleField, 'w-full font-num']"
               />
-              <p class="text-xs text-ink-500">Số tiền này bị trừ từ ví kỹ thuật viên đã làm đơn gốc và kỹ thuật viên nhận bảo hành bị trừ điểm uy tín.</p>
+              <ul v-if="claim.refundPreview" class="rounded-lg bg-ink-50 px-3 py-2 text-xs text-ink-700" data-testid="refund-preview">
+                <li>Khách đã trả: <strong class="font-num">{{ claim.refundPreview.paid.toLocaleString('vi-VN') }} ₫</strong>, đã hoàn: <strong class="font-num">{{ claim.refundPreview.refunded.toLocaleString('vi-VN') }} ₫</strong></li>
+                <li>Hoàn tối đa: <strong class="font-num">{{ claim.refundPreview.maxRefund.toLocaleString('vi-VN') }} ₫</strong></li>
+                <li>Nếu hoàn tối đa: thợ làm đơn gốc bị trừ <strong class="font-num">{{ claim.refundPreview.technicianDebitIfAll.toLocaleString('vi-VN') }} ₫</strong>, FixHome chịu <strong class="font-num">{{ Math.max(0, claim.refundPreview.maxRefund - claim.refundPreview.technicianDebitIfAll).toLocaleString('vi-VN') }} ₫</strong></li>
+              </ul>
+              <p class="text-xs text-ink-500">Khách được hoàn toàn bộ số đã trả. Thợ làm đơn gốc chỉ bị trừ phần tiền thực nhận của đơn (sau hoa hồng và phí vận hành), FixHome chịu phần còn lại. Kỹ thuật viên nhận bảo hành bị trừ điểm uy tín.</p>
             </div>
             <p v-if="claim.status === 'disputed'" class="text-xs text-warning-700">
               Yêu cầu bị khách phản đối: quản lý dịch vụ đã duyệt lần đầu không thể tự đóng, cần một quản lý dịch vụ khác xem xét.

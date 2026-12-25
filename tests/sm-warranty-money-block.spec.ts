@@ -22,7 +22,7 @@ describe('SM warranty money block', () => {
     await flushPromises();
     const text = wrapper.text();
     expect(text).toContain('Trả thợ mới (công và linh kiện)');
-    expect(text).toContain('Thu thợ cũ tiền linh kiện');
+    expect(text).toContain('Trừ ví thợ gốc phần linh kiện (theo tiền thợ nhận)');
     expect(text).toContain('FixHome chịu');
     expect(text).toContain('250000');
     expect(text).not.toContain('Trừ thợ gốc');

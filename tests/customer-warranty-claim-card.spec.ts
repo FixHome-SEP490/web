@@ -7,6 +7,8 @@ import type { WarrantyClaimView, WarrantyCoverageRecord } from '../src/api/order
 vi.mock('../src/api/warranty-claims.api', () => ({
   warrantyClaimsApi: { getTracking: vi.fn() },
 }));
+const cancelWarrantyClaim = vi.hoisted(() => vi.fn());
+vi.mock('../src/api/orders.api', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/api/orders.api')>()), ordersApi: { ...(await importOriginal<typeof import('../src/api/orders.api')>()).ordersApi, cancelWarrantyClaim } }));
 vi.mock('../src/components/common/MapTilerMap.vue', () => ({
   default: { props: ['center', 'markers'], template: '<div data-testid="stub-map" />' },
 }));
@@ -26,16 +28,76 @@ const inspection = {
 };
 
 describe('customer warranty claim card', () => {
+  it('lets the customer withdraw a claim until the technician sets out, after one confirmation', async () => {
+    cancelWarrantyClaim.mockResolvedValue(claim({ status: 'rejected' }));
+    const wrapper = mount(WarrantyClaimCard, { props: { claim: claim({ status: 'accepted', visitCheckedInAt: null, proof: null }) } });
+    await wrapper.get('[data-testid="claim-cancel"] button').trigger('click');
+    expect(cancelWarrantyClaim).not.toHaveBeenCalled();
+    await wrapper.get('[data-testid="claim-cancel-confirm"]').trigger('click');
+    await flushPromises();
+    expect(cancelWarrantyClaim).toHaveBeenCalledWith('o1', 'c1');
+    expect(wrapper.text()).not.toContain('Chưa hủy được');
+    expect(wrapper.emitted('updated')).toHaveLength(1);
+    const moving = mount(WarrantyClaimCard, { props: { claim: claim({ status: 'accepted', proof: { enRouteAt: '2026-11-22T01:00:00.000Z', beforePhotos: [], afterPhotos: [] } as never }) } });
+    expect(moving.find('[data-testid="claim-cancel"]').exists()).toBe(false);
+  });
+
   it('shows what the technician found and did once the claim is decided', () => {
     const wrapper = mount(WarrantyClaimCard, { props: { claim: claim({ inspection, outcomeCode: 'fixed' }) } });
     const text = wrapper.get('[data-testid="claim-inspection"]').text();
-    for (const expected of ['Kết luận kiểm tra', 'Được bảo hành: lỗi do linh kiện', 'Chẩn đoán', 'Van xả bị hỏng']) expect(text).toContain(expected);
+    for (const expected of ['Kết luận kiểm tra', 'Được xử lý miễn phí: lỗi do linh kiện', 'Chẩn đoán', 'Van xả bị hỏng']) expect(text).toContain(expected);
     expect(wrapper.get('[data-testid="claim-after-service"]').text()).toContain('Đã thay van mới');
     // The result is said once, in the banner: no separate "Kết cục" line.
     expect(wrapper.get('[data-testid="warranty-next-step"]').text()).toContain('Đã khắc phục xong');
     expect(wrapper.text()).not.toContain('Kết cục');
     expect(wrapper.find('img[alt="Ảnh kiểm tra"]').exists()).toBe(true);
     expect(wrapper.find('img[alt="Ảnh sau xử lý"]').exists()).toBe(true);
+  });
+
+  describe('W3: the after photos of each line in the default per-line flow', () => {
+    const coverages = [
+      { id: 'cov-a', itemType: 'labor', itemDescription: 'Công vệ sinh dàn lạnh', warrantyDaysSnapshot: 30, expiresAt: '2099-01-01T00:00:00.000Z', status: 'active' },
+    ] as unknown as WarrantyCoverageRecord[];
+    const perLine = {
+      ...inspection,
+      reServiceNotes: 'Đã vệ sinh lại dàn lạnh\nĐã thay ống thoát nước',
+      reServiceEvidenceRefs: null,
+      lineCompletions: [
+        { id: 'cov-a', notes: 'Đã vệ sinh lại dàn lạnh', evidenceRefs: ['https://cdn.test/a1.jpg', 'https://cdn.test/a2.jpg'] },
+        { id: 'cov-unknown', notes: 'Đã thay ống thoát nước', evidenceRefs: ['https://cdn.test/u1.jpg'] },
+      ],
+    };
+
+    it('shows each line with its name (or a neutral "Hạng mục N"), its note and its photos, saying the joined note only once', async () => {
+      const wrapper = mount(WarrantyClaimCard, { props: { claim: claim({ inspection: perLine, outcomeCode: 'fixed' }), coverages }, attachTo: document.body });
+      const rows = wrapper.findAll('[data-testid="claim-line-completion"]');
+      expect(rows).toHaveLength(2);
+      expect(rows[0].text()).toContain('Công vệ sinh dàn lạnh');
+      expect(rows[0].text()).toContain('Đã vệ sinh lại dàn lạnh');
+      expect(rows[0].findAll('img').map((img) => img.attributes('src'))).toEqual(['https://cdn.test/a1.jpg', 'https://cdn.test/a2.jpg']);
+      expect(rows[1].text()).toContain('Hạng mục 2');
+      expect(rows[1].findAll('img').map((img) => img.attributes('src'))).toEqual(['https://cdn.test/u1.jpg']);
+      const section = wrapper.get('[data-testid="claim-after-service"]').text();
+      expect(section.split('Đã vệ sinh lại dàn lạnh')).toHaveLength(2);
+      await rows[0].get('button').trigger('click');
+      expect(document.body.querySelector('[role="dialog"]')?.getAttribute('aria-label')).toBe('Ảnh sau xử lý Công vệ sinh dàn lạnh (1)');
+      wrapper.unmount();
+    });
+
+    it('keeps the shared note and photos next to the per-line ones', () => {
+      const wrapper = mount(WarrantyClaimCard, { props: { claim: claim({ inspection: { ...perLine, reServiceNotes: 'Đã kiểm tra lại toàn bộ', reServiceEvidenceRefs: ['https://cdn.test/shared.jpg'] }, outcomeCode: 'fixed' }), coverages } });
+      const section = wrapper.get('[data-testid="claim-after-service"]');
+      expect(section.text()).toContain('Đã kiểm tra lại toàn bộ');
+      expect(section.find('img[alt="Ảnh sau xử lý"]').attributes('src')).toBe('https://cdn.test/shared.jpg');
+      expect(section.findAll('[data-testid="claim-line-completion"]')).toHaveLength(2);
+    });
+
+    it('shows the section from the per-line photos alone, and nothing when an older visit has none', () => {
+      const only = mount(WarrantyClaimCard, { props: { claim: claim({ inspection: { ...perLine, reServiceNotes: null }, outcomeCode: 'fixed' }) } });
+      expect(only.findAll('[data-testid="claim-line-completion"]').map((row) => row.find('p').text())).toEqual(['Hạng mục 1', 'Hạng mục 2']);
+      const older = mount(WarrantyClaimCard, { props: { claim: claim({ inspection: { ...inspection, reServiceNotes: null, reServiceEvidenceRefs: null, lineCompletions: null }, outcomeCode: 'fixed' }) } });
+      expect(older.find('[data-testid="claim-after-service"]').exists()).toBe(false);
+    });
   });
 
   it('names the faulty lines and the standing of every line of the order, in the customer\'s words', () => {

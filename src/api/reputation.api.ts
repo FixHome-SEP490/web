@@ -1,4 +1,5 @@
 import apiClient from './client';
+import type { PenaltyRules } from '../utils/reputation-rules';
 
 /** One change of a score: a violation, a staff adjustment or the periodic reset. */
 export interface ReputationEvent {
@@ -27,6 +28,12 @@ export interface MyReputation {
   suspendedUntil: string | null;
   locked: boolean;
   events: ReputationEvent[];
+  /** The rules in force (admin config, 23/12/2026); older backends leave it out. */
+  rules?: {
+    violationPoints: number;
+    resetMonths: number;
+    steps: Array<{ below?: number; atMost?: number; hours: number; label: string }>;
+  };
 }
 
 export interface ReputationRow {
@@ -54,6 +61,8 @@ export interface ReputationStats {
   low: number;
   suspended: number;
   locked: number;
+  /** Penalty steps in force (admin config); missing from older backends. */
+  rules?: PenaltyRules;
 }
 
 export interface ReputationPage {
@@ -91,6 +100,7 @@ export const reputationApi = {
       low: count(raw.low),
       suspended: count(raw.suspended),
       locked: count(raw.locked),
+      rules: raw.rules && typeof raw.rules === 'object' ? raw.rules : undefined,
     };
   },
 

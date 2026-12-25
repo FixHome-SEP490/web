@@ -1,8 +1,16 @@
 <script setup lang="ts">
 // Admin, read only: what each completed order owes the platform. Due =
 // commission (snapshot) + FixHome parts (snapshot, no commission on parts).
+// PO 25/12/2026: FixHome no longer supplies parts. Old dues keep their parts amount (immutable): on screen it is a
+// line under "Phải nộp" of those rows only (a column would come and go between pages), and the export keeps the
+// field only when a due in the file carries one.
+import { useLiveReload } from '../../../composables/useLiveReload';
 import { computed, onMounted, ref, watch } from 'vue';
-import { RotateCcw } from 'lucide-vue-next';
+import { Download, RotateCcw } from 'lucide-vue-next';
+import { toast } from 'vue-sonner';
+import ConsolePeriodFilter, { type PeriodRange } from '../../../components/console/ConsolePeriodFilter.vue';
+import { downloadCsv, readAllPages } from '../../../utils/csv-export';
+import { periodLabel } from '../../../utils/period-presets';
 import { FhMoney, FhStatusPill } from '../../../components';
 import ConsolePageHeader from '../../../components/console/ConsolePageHeader.vue';
 import ConsoleLoadError from '../../../components/console/ConsoleLoadError.vue';
@@ -15,10 +23,10 @@ import { platformDuesApi, type PlatformDueRecord } from '../../../api/admin-plat
 import { userFacingError } from '../../../utils/user-facing-error';
 import { vnDateString } from '../../../utils/vn-time';
 
+const hasFixHomeParts = (rows: PlatformDueRecord[]) => rows.some((r) => Number(r.fixHomePartsTotalSnapshot || 0) > 0);
 const columns: ConsoleColumn[] = [
   { key: 'order', label: 'Đơn' },
   { key: 'labor', label: 'Tiền công', align: 'right', hideBelow: 'xl' },
-  { key: 'parts', label: 'Linh kiện FixHome', align: 'right', hideBelow: 'xl' },
   { key: 'commission', label: 'Hoa hồng', align: 'right', hideBelow: 'lg' },
   { key: 'due', label: 'Phải nộp', align: 'right' },
   { key: 'status', label: 'Trạng thái' },
@@ -34,6 +42,8 @@ const STATUS: Record<string, { label: string; tone: string }> = {
 const statusOf = (value: string) => STATUS[String(value).toLowerCase()] ?? { label: 'Trạng thái chưa xác định', tone: 'CANCELLED' };
 
 const statusFilter = ref('');
+const period = ref<PeriodRange>({});
+const exporting = ref(false);
 const page = ref(1);
 const pageSize = 10;
 const total = ref(0);
@@ -44,21 +54,26 @@ let latestRequest = 0;
 
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)));
 
-const loadDues = async () => {
+const loadDues = async (options?: { quiet?: boolean }) => {
+  const quiet = options?.quiet === true;
   const requestId = ++latestRequest;
-  loading.value = true;
-  error.value = '';
+  if (!quiet) {
+    loading.value = true;
+    error.value = '';
+  }
   try {
     const response = await platformDuesApi.listDues({
       page: page.value,
       limit: pageSize,
       status: statusFilter.value || undefined,
+      ...period.value,
     });
     if (requestId !== latestRequest) return;
     dues.value = response.data;
     total.value = response.meta.total;
   } catch (reason) {
     if (requestId !== latestRequest) return;
+    if (quiet) return;
     dues.value = [];
     total.value = 0;
     error.value = userFacingError(reason, CONSOLE_LOAD_ERROR);
@@ -70,8 +85,10 @@ const loadDues = async () => {
 onMounted(() => {
   void loadDues();
 });
+// A completed or settled order adds or clears a due here without reloading the page.
+useLiveReload(() => loadDues({ quiet: true }), { orderKinds: ['status', 'invoice', 'cash'], wallets: true });
 
-watch(statusFilter, () => {
+watch([statusFilter, period], () => {
   if (page.value !== 1) {
     page.value = 1;
   } else {
@@ -82,6 +99,38 @@ watch(statusFilter, () => {
 watch(page, (nextPage, previousPage) => {
   if (nextPage !== previousPage) void loadDues();
 });
+
+/** Every due of the filters (status, period), for Excel (PO 23/12/2026). */
+async function exportFile() {
+  if (exporting.value) return;
+  if (total.value === 0) {
+    toast.error('Không có công nợ phù hợp để xuất file.');
+    return;
+  }
+  exporting.value = true;
+  try {
+    const { rows, total: matched } = await readAllPages(async (p) => {
+      const result = await platformDuesApi.listDues({ page: p, limit: 100, status: statusFilter.value || undefined, ...period.value });
+      return { rows: result.data, total: result.meta.total, totalPages: result.meta.totalPages || Math.ceil(result.meta.total / 100) };
+    }, 50);
+    const shown = period.value.from || period.value.to ? periodLabel(period.value.from ?? '…', period.value.to ?? '…') : 'Mọi thời gian';
+    const sum = (pick: (r: PlatformDueRecord) => number) => rows.reduce((acc, r) => acc + Number(pick(r) || 0), 0);
+    const parts = hasFixHomeParts(rows);
+    const line = <T,>(cells: T[]): T[] => (parts ? cells : cells.filter((_, i) => i !== 2));
+    downloadCsv(`fixhome-cong-no-nen-tang-${period.value.from ?? 'all'}_${period.value.to ?? 'all'}.csv`, [
+      ['FixHome - Công nợ nền tảng', `Kỳ: ${shown}`, `Trạng thái: ${statusFilter.value ? statusOf(statusFilter.value).label : 'Tất cả'}`],
+      [],
+      line(['Mã đơn', 'Tiền công (VNĐ)', 'Linh kiện FixHome (VNĐ)', 'Tỷ lệ hoa hồng', 'Hoa hồng (VNĐ)', 'Phải nộp (VNĐ)', 'Trạng thái', 'Ngày nộp']),
+      ...rows.map((r) => line([r.orderCode ?? r.serviceOrderId, r.laborTotalSnapshot, r.fixHomePartsTotalSnapshot, ratePercent(r.commissionRateSnapshot), r.commissionAmountSnapshot, r.dueAmount, statusOf(r.status).label, formatDate(r.settledAt)])),
+      line([`Tổng ${rows.length} công nợ`, sum((r) => r.laborTotalSnapshot), sum((r) => r.fixHomePartsTotalSnapshot), '', sum((r) => r.commissionAmountSnapshot), sum((r) => r.dueAmount), '', '']),
+    ]);
+    toast.success(rows.length < matched ? `Đã xuất ${rows.length} trên ${matched} công nợ. Thu hẹp kỳ để xuất phần còn lại.` : `Đã xuất ${rows.length} công nợ (CSV).`);
+  } catch (reason) {
+    toast.error(userFacingError(reason, 'Chưa xuất được file. Vui lòng thử lại.'));
+  } finally {
+    exporting.value = false;
+  }
+}
 
 /** The snapshot rate is a fraction (0.1 = 10%). */
 const ratePercent = (rate: number) => `${(Number(rate) * 100).toLocaleString('vi-VN', { maximumFractionDigits: 2 })}%`;
@@ -102,8 +151,18 @@ const formatDate = (value: string | null) => {
       :count="loading || error ? null : total"
     >
       <template #actions>
+        <button
+          type="button"
+          class="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-ink-200 bg-white px-3.5 py-2 text-xs font-semibold text-ink-700 shadow-2xs transition-colors hover:bg-ink-50 disabled:cursor-not-allowed disabled:opacity-60"
+          :disabled="exporting || loading || Boolean(error)"
+          data-testid="dues-export"
+          @click="exportFile"
+        >
+          <Download :size="15" aria-hidden="true" />
+          <span>{{ exporting ? 'Đang xuất…' : 'Xuất file' }}</span>
+        </button>
         <ConsoleMoreMenu>
-          <ConsoleMenuItem :disabled="loading" @click="loadDues">Làm mới</ConsoleMenuItem>
+          <ConsoleMenuItem :disabled="loading" @click="loadDues()">Làm mới</ConsoleMenuItem>
         </ConsoleMoreMenu>
       </template>
     </ConsolePageHeader>
@@ -113,6 +172,7 @@ const formatDate = (value: string | null) => {
         <option value="">Tất cả trạng thái</option>
         <option v-for="(item, key) in STATUS" :key="key" :value="key">{{ item.label }}</option>
       </select>
+      <ConsolePeriodFilter @change="period = $event" />
       <button
         v-if="statusFilter"
         type="button"
@@ -125,7 +185,7 @@ const formatDate = (value: string | null) => {
     </div>
 
     <div class="animate-slide-up-delay-2 space-y-5">
-      <ConsoleLoadError v-if="error" :message="error" @retry="loadDues" />
+      <ConsoleLoadError v-if="error" :message="error" @retry="loadDues()" />
       <ConsoleTable
         v-else
         :columns="columns"
@@ -134,16 +194,18 @@ const formatDate = (value: string | null) => {
         empty-text="Không có công nợ phù hợp."
       >
         <template #cell-order="{ row }">
-          <router-link :to="`/console/orders/${row.serviceOrderId}`" class="whitespace-nowrap font-medium text-brand-700 hover:underline">Xem đơn</router-link>
+          <router-link :to="`/console/orders/${row.serviceOrderId}`" class="whitespace-nowrap font-num font-medium text-brand-700 hover:underline">{{ row.orderCode || 'Xem đơn' }}</router-link>
         </template>
         <template #cell-labor="{ row }"><FhMoney :amount="row.laborTotalSnapshot" /></template>
-        <template #cell-parts="{ row }"><FhMoney :amount="row.fixHomePartsTotalSnapshot" /></template>
         <template #cell-commission="{ row }">
           <FhMoney :amount="row.commissionAmountSnapshot" />
           <div class="whitespace-nowrap font-num text-xs text-ink-500">{{ ratePercent(row.commissionRateSnapshot) }}</div>
         </template>
         <template #cell-due="{ row }">
           <FhMoney :amount="row.dueAmount" />
+          <div v-if="Number(row.fixHomePartsTotalSnapshot || 0) > 0" class="whitespace-nowrap text-xs text-ink-500" data-testid="due-fixhome-parts">
+            gồm linh kiện FixHome <FhMoney :amount="row.fixHomePartsTotalSnapshot" />
+          </div>
         </template>
         <template #cell-status="{ row }">
           <FhStatusPill :status="statusOf(row.status).tone" :label="statusOf(row.status).label" />

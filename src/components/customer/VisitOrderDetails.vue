@@ -1,12 +1,15 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
+import { Flag } from 'lucide-vue-next';
 import FhButton from '../FhButton.vue';
 import FhMoney from '../FhMoney.vue';
 import FhCostBreakdown from '../FhCostBreakdown.vue';
 import type { AdditionalCostRecord, EvidenceType } from '../../api/orders.api';
 import type { VisitOrderDetails } from '../../composables/useVisitOrderDetails';
 import { orderBilling, billingAmount } from '../../utils/order-billing';
-import { canDecideOfficialQuotation } from '../../utils/quotation-decision';
+import { canDecideOfficialQuotation, canReportQuotation } from '../../utils/quotation-decision';
+import QuoteDisputeNotice from '../common/QuoteDisputeNotice.vue';
+import QuoteReportDialog from '../common/QuoteReportDialog.vue';
 import { extraCostPriceLabel, extraCostScopeText } from '../../utils/extra-cost-label';
 
 const props = defineProps<{ details: VisitOrderDetails; disabled: boolean; stopped?: boolean }>();
@@ -15,6 +18,11 @@ const emit = defineEmits<{
   cost: [id: string, action: 'APPROVE' | 'REJECT', externalConsent: boolean];
   retry: [];
 }>();
+const reportOpen = ref(false);
+function onReported() {
+  reportOpen.value = false;
+  emit('retry');
+}
 const consent = ref<Record<string, boolean>>({});
 // Reuse the same display reconciliation as CustomerOrderDetail; never build a bill here.
 const billing = computed(() => orderBilling(props.details.order, props.details.invoice, props.details.costs));
@@ -65,11 +73,16 @@ const costTotal = (cost: AdditionalCostRecord) => {
         Tiền công chưa gồm linh kiện FixHome hoặc tiền công phát sinh ngoài phạm vi. Kỹ thuật viên cần gửi báo giá; bạn duyệt trước khi thực hiện.
       </p>
       <FhCostBreakdown v-if="quoteReady && billing.labor !== null && billing.parts !== null && billing.total !== null" :labor-total="billing.labor" :parts-total="billing.parts" :grand-total="billing.total" compact />
-      <div v-if="quoteReady" class="grid grid-cols-1 gap-2 sm:flex sm:justify-end">
+      <QuoteDisputeNotice v-if="details.order.quotation?.dispute" :dispute="details.order.quotation.dispute" />
+      <QuoteReportDialog v-if="details.order.quotation?.id" :open="reportOpen" :quotation-id="details.order.quotation.id" :items="details.order.quotation.items" @close="reportOpen = false" @reported="onReported" />
+      <div v-if="quoteReady" class="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:justify-end">
+        <FhButton v-if="canReportQuotation(details.order.quotation)" variant="secondary" size="md" :disabled="disabled" data-testid="visit-quote-report" @click="reportOpen = true"><Flag :size="16" class="shrink-0" aria-hidden="true" /> Báo giá không hợp lý</FhButton>
         <FhButton variant="secondary" size="md" :disabled="disabled" data-testid="visit-quote-reject" @click="emit('quote', 'REJECT')">Từ chối báo giá</FhButton>
         <FhButton size="md" :disabled="disabled" data-testid="visit-quote-approve" @click="emit('quote', 'APPROVE')">Duyệt báo giá</FhButton>
       </div>
     </section>
+    <!-- The manager asked for a new quote: the old lines are gone, the answer and the case stay readable. -->
+    <QuoteDisputeNotice v-else-if="details.order.quotation?.dispute" :dispute="details.order.quotation.dispute" />
 
     <section v-if="details.costs.length || details.costsError" class="space-y-3" data-testid="visit-inline-additional">
       <h3 class="text-base font-semibold text-ink-900">Chi phí phát sinh</h3>

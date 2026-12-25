@@ -42,6 +42,55 @@ describe('admin inspection fee settings', () => {
     expect(w.text()).toContain('Chỉ áp dụng cho lượt đặt mới; lượt đã đặt giữ mức đã đồng ý.');
   });
 
+  it('shows dots in big numbers, Bật for the 1/0 phone check and Chưa có for an empty value', async () => {
+    mocks.getConfigs.mockResolvedValue([
+      config('inspection_fee.amount_vnd', '500000', 'int'),
+      config('auth.require_phone_verified', '1', 'string'),
+      config('office.support_phone', '', 'string'),
+    ]);
+    const w = await mountPage();
+    const text = w.text();
+    expect(text).toContain('500.000');
+    expect(text).not.toContain('500000');
+    const phoneRow = w.findAll('tr').find((r) => r.text().includes('auth.require_phone_verified') || r.text().includes('xác thực số điện thoại'));
+    if (phoneRow) expect(phoneRow.text()).toContain('Bật');
+    const supportRow = w.findAll('tr').find((r) => r.text().includes('office.support_phone') || r.text().includes('Số điện thoại thợ gọi cho quản lý'));
+    expect(supportRow?.text()).toContain('Chưa có');
+  });
+
+  it('shows Vietnamese wording for a setting whose stored description is in English', async () => {
+    mocks.getConfigs.mockResolvedValue([
+      { ...config('warranty.customer_slot_expire_days', '7', 'int'), description: 'Days a customer has to pick a new warranty session before the claim closes itself' },
+    ]);
+    const w = await mountPage();
+    expect(w.text()).toContain('Số ngày khách được chọn lại buổi bảo hành');
+    expect(w.text()).not.toContain('Days a customer');
+  });
+
+  it('reads basis points as a percentage and lists the reputation settings in force, not the old strike keys', async () => {
+    mocks.getConfigs.mockResolvedValue([
+      config('parts.warranty_ops_fee_bps', '150', 'int'),
+      config('commission.rate_bps', '1000', 'int'),
+      config('reputation.violation_points', '10', 'int'),
+      config('reputation.reset_months', '2', 'int'),
+      config('reputation.penalty_1_below_points', '70', 'int'),
+      config('reputation.penalty_2_hours', '168', 'int'),
+      config('reputation.penalty_1_hours', '72', 'int'),
+      { ...config('strike.customer.threshold', '2', 'int'), effectStatus: 'STALE_REVIEW' },
+    ]);
+    const w = await mountPage();
+    const text = w.text();
+    expect(text).toContain('150 (1,5%)');
+    expect(text).toContain('1.000 (10%)');
+    expect(text).toContain('Số điểm uy tín bị trừ mỗi lần huỷ đơn');
+    expect(text).toContain('Điểm uy tín về lại 100');
+    // The penalty steps (PO 23/12/2026): points as they are, hours also in days when whole.
+    expect(text).toContain('Mức phạt 1: điểm uy tín dưới mức này');
+    expect(text).toContain('168 giờ (7 ngày)');
+    expect(text).toContain('72 giờ (3 ngày)');
+    expect(text).not.toContain('Số lần vi phạm của khách trước khi bị tạm khoá');
+  });
+
   it('offers Bật/Tắt for the switch', async () => {
     const w = await mountPage();
     const edit = w.findAll('button').filter(button => button.text().includes('Sửa'));

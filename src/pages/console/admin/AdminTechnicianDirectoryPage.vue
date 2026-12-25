@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Admin: find a technician by name, email, phone, CCCD or id (never by
 // address) and read everything about them (PO 08/10/2026).
-import { ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { Search } from 'lucide-vue-next';
 import { FhButton, FhMoney, FhSkeleton } from '../../../components';
 import ConsolePageHeader from '../../../components/console/ConsolePageHeader.vue';
@@ -9,7 +9,22 @@ import ConsolePagination from '../../../components/console/ConsolePagination.vue
 import { CONSOLE_LOAD_ERROR, consoleSearchField } from '../../../components/console/console-ui';
 import { adminTechniciansApi, type AdminTechnicianDetail, type AdminTechnicianRow } from '../../../api/admin-technicians.api';
 import { userFacingError } from '../../../utils/user-facing-error';
+import ConsoleTabs from '../../../components/console/ConsoleTabs.vue';
+import QuoteRefusalsReport from '../../../components/console/QuoteRefusalsReport.vue';
+import type { QuoteRefusalDays, QuoteRefusalRow } from '../../../api/quote-refusals.api';
+import { useQueryChoice } from '../../../composables/useQueryState';
+import { drawerQuoteLine } from '../../../utils/quote-refusals';
 import { vnDateString, vnDateTimeString } from '../../../utils/vn-time';
+
+// Part B: "Báo giá bị từ chối". This route is Admin-only and Admin holds quote_report:read (and the CSV export)
+// by role, so the tab is always offered here.
+const tab = useQueryChoice<'search' | 'refusals'>('tab', ['search', 'refusals'], 'search');
+const showRefusals = computed(() => tab.value === 'refusals');
+const directoryTabs = [
+  { key: 'search' as const, label: 'Tra cứu', testId: 'admin-directory-tab-search' },
+  { key: 'refusals' as const, label: 'Báo giá bị từ chối', testId: 'admin-directory-tab-refusals' },
+];
+const detailQuote = ref('');
 
 const search = ref('');
 const rows = ref<AdminTechnicianRow[]>([]);
@@ -52,18 +67,47 @@ async function run(next = 1) {
   }
 }
 
-async function open(row: AdminTechnicianRow) {
+let openRun = 0;
+async function openById(id: string, quoteLine = '') {
+  const current = ++openRun;
   detail.value = null;
+  detailQuote.value = quoteLine;
   detailError.value = '';
   detailLoading.value = true;
   try {
-    detail.value = await adminTechniciansApi.detail(row.id);
+    const fresh = await adminTechniciansApi.detail(id);
+    if (current !== openRun) return;
+    detail.value = fresh;
   } catch (err) {
+    if (current !== openRun) return;
     detailError.value = userFacingError(err, CONSOLE_LOAD_ERROR);
   } finally {
-    detailLoading.value = false;
+    if (current === openRun) detailLoading.value = false;
   }
 }
+function open(row: AdminTechnicianRow) {
+  void openById(row.id);
+}
+function openFromReport(row: QuoteRefusalRow, days: QuoteRefusalDays) {
+  void openById(row.technicianId, drawerQuoteLine(row, days));
+}
+const clearingBan = ref(false);
+const banError = ref('');
+async function clearBan() {
+  if (!detail.value?.profile || clearingBan.value) return;
+  clearingBan.value = true;
+  banError.value = '';
+  try {
+    await adminTechniciansApi.clearJobBan(detail.value.user.id);
+    detail.value.profile.newJobBannedUntil = null;
+  } catch (err) {
+    banError.value = userFacingError(err, 'Chưa gỡ được lệnh cấm. Vui lòng thử lại.');
+  } finally {
+    clearingBan.value = false;
+  }
+}
+const jobBanned = (until?: string | null) => !!until && new Date(until) > new Date();
+
 function resetSearch() {
   search.value = '';
   rows.value = [];
@@ -73,8 +117,18 @@ function resetSearch() {
   searched.value = false;
   error.value = '';
   detail.value = null;
+  detailQuote.value = '';
   detailError.value = '';
 }
+
+// The profile on screen belongs to the tab it was opened from.
+watch(tab, () => {
+  openRun += 1;
+  detail.value = null;
+  detailQuote.value = '';
+  detailError.value = '';
+  detailLoading.value = false;
+});
 </script>
 
 <template>
@@ -85,7 +139,10 @@ function resetSearch() {
       artwork-src="/images/ui/console-tech-directory.png"
     />
 
-    <form class="animate-slide-up-delay-1 flex flex-wrap items-center gap-2.5 rounded-[var(--radius-md)] border border-ink-200 bg-white p-3 shadow-(--shadow-e1)" @submit.prevent="run(1)">
+    <ConsoleTabs v-model="tab" :tabs="directoryTabs" aria-label="Tra cứu kỹ thuật viên" />
+    <QuoteRefusalsReport v-if="showRefusals" :can-export="true" @open="openFromReport" />
+
+    <form v-if="!showRefusals" class="animate-slide-up-delay-1 flex flex-wrap items-center gap-2.5 rounded-[var(--radius-md)] border border-ink-200 bg-white p-3 shadow-(--shadow-e1)" @submit.prevent="run(1)">
       <div class="relative w-full min-w-0 sm:w-96">
         <Search :size="16" class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-400" aria-hidden="true" />
         <input
@@ -111,11 +168,11 @@ function resetSearch() {
     </form>
 
     <Transition name="fh-fade-slide">
-      <p v-if="error" class="rounded-[var(--radius-sm)] border border-danger-200 bg-danger-50 px-4 py-2.5 text-sm text-danger-800" role="alert">{{ error }}</p>
+      <p v-if="error && !showRefusals" class="rounded-[var(--radius-sm)] border border-danger-200 bg-danger-50 px-4 py-2.5 text-sm text-danger-800" role="alert">{{ error }}</p>
     </Transition>
 
-    <div class="animate-slide-up-delay-2 grid gap-5 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-      <section class="overflow-hidden rounded-[var(--radius-md)] border border-ink-200 bg-white shadow-(--shadow-e1)" aria-label="Kết quả tìm">
+    <div class="animate-slide-up-delay-2 grid gap-5" :class="showRefusals ? '' : 'xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]'">
+      <section v-if="!showRefusals" class="overflow-hidden rounded-[var(--radius-md)] border border-ink-200 bg-white shadow-(--shadow-e1)" aria-label="Kết quả tìm">
         <div v-if="loading" class="space-y-3 p-4"><FhSkeleton height="36px" :count="4" /></div>
         <p v-else-if="!searched" class="px-5 py-10 text-center text-sm text-ink-500">Nhập thông tin để tra cứu.</p>
         <p v-else-if="rows.length === 0" class="px-5 py-10 text-center text-sm text-ink-500">Không có kỹ thuật viên nào khớp.</p>
@@ -151,6 +208,7 @@ function resetSearch() {
         <div v-else class="space-y-5 text-sm" data-testid="tech-detail">
           <section class="rounded-[var(--radius-md)] border border-ink-100 bg-ink-25/50 p-4">
             <h2 class="text-lg font-semibold text-ink-900">{{ detail.user.fullName }}</h2>
+            <p v-if="detailQuote" class="mt-1 text-xs text-ink-700" data-testid="admin-detail-quote-line">{{ detailQuote }}</p>
             <dl class="mt-2.5 grid grid-cols-1 gap-x-4 gap-y-2 text-xs sm:grid-cols-2">
               <div><dt class="text-ink-500">Email</dt><dd class="break-all text-ink-900">{{ detail.user.email }}</dd></div>
               <div><dt class="text-ink-500">Số điện thoại</dt><dd class="font-num text-ink-900">{{ detail.user.phoneNumber || '—' }}</dd></div>
@@ -172,6 +230,13 @@ function resetSearch() {
               <div><dt class="text-ink-500">Kinh nghiệm</dt><dd class="font-num text-ink-900">{{ detail.profile.yearsExperience }} năm</dd></div>
               <div class="sm:col-span-2"><dt class="text-ink-500">Địa chỉ</dt><dd class="text-ink-900">{{ detail.profile.fullAddress || '—' }}</dd></div>
               <div v-if="detail.profile.workSuspendedUntil"><dt class="text-ink-500">Tạm khoá nhận việc</dt><dd class="font-num text-danger-700">Tới {{ vnDateTimeString(detail.profile.workSuspendedUntil) }}</dd></div>
+              <div v-if="jobBanned(detail.profile.newJobBannedUntil)" class="sm:col-span-2" data-testid="admin-job-ban">
+                <dt class="text-ink-500">Tạm ngưng nhận đơn mới</dt>
+                <dd class="text-danger-700">Tới <span class="font-num">{{ vnDateTimeString(detail.profile.newJobBannedUntil!) }}</span> vì từ chối bảo hành không chính đáng (bảo hành vẫn nhận bình thường).
+                  <FhButton size="sm" variant="secondary" class="ml-2" :disabled="clearingBan" data-testid="admin-clear-job-ban" @click="clearBan">{{ clearingBan ? 'Đang gỡ…' : 'Gỡ lệnh cấm' }}</FhButton>
+                </dd>
+                <p v-if="banError" class="mt-1 text-danger-700" role="alert">{{ banError }}</p>
+              </div>
               <div><dt class="text-ink-500">Vị trí gần nhất</dt><dd class="font-num text-ink-900">{{ detail.profile.lastLocationAt ? vnDateTimeString(detail.profile.lastLocationAt) : 'Chưa có' }}</dd></div>
             </dl>
           </section>

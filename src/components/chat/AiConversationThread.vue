@@ -29,6 +29,8 @@ const props = withDefaults(
   defineProps<{
     conversation: AiConversation;
     placeholder?: string;
+    /** Bump to move focus to the composer (when opening widget, restoring, or starting over). */
+    focusRequest?: number;
   }>(),
   { placeholder: 'Nhà mình đang gặp vấn đề gì ạ?' },
 );
@@ -50,6 +52,29 @@ function attachmentsOf(message: AiChatMessage): ChatAttachment[] {
 }
 
 const composer = ref<HTMLTextAreaElement | null>(null);
+
+const canAutoFocus = () =>
+  typeof window !== 'undefined'
+  && typeof window.matchMedia === 'function'
+  && window.matchMedia('(pointer: fine)').matches;
+
+watch(
+  () => props.focusRequest,
+  (request) => {
+    if (!request || !canAutoFocus()) return;
+    void nextTick(() => composer.value?.focus({ preventScroll: true }));
+  },
+  { immediate: true },
+);
+
+function onComposerKeydown(event: KeyboardEvent) {
+  // Guard Vietnamese Telex/VNI / CJK IME composition before treating Enter as send.
+  if (event.isComposing || event.keyCode === 229) return;
+  if (event.key === 'Enter' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    event.preventDefault();
+    if (c.canSend) void c.send();
+  }
+}
 
 /** What each sent photo was read as, per message and photo; null until the reply says. */
 const photoLabels = computed(() =>
@@ -444,7 +469,7 @@ defineExpose({ scrollToEnd });
         data-testid="ai-input"
         aria-label="Nhắn cho trợ lý AI"
         class="min-w-0 flex-1 resize-none rounded-2xl border border-transparent bg-ink-100/75 px-3.5 py-2.5 text-base text-ink-900 placeholder:text-ink-500 focus:bg-white focus:border-brand-300 focus:outline-none focus:ring-2 focus:ring-brand-500/20 transition-all max-h-28"
-        @keydown.enter.exact.prevent="c.canSend && c.send()"
+        @keydown="onComposerKeydown"
       ></textarea>
       <button
         type="button"

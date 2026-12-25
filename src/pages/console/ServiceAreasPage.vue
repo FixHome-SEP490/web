@@ -12,10 +12,12 @@ import ConsoleSearch from '../../components/console/ConsoleSearch.vue';
 import ConsoleTable, { type ConsoleColumn } from '../../components/console/ConsoleTable.vue';
 import { consoleField, consoleLabel } from '../../components/console/console-ui';
 import { userFacingError } from '../../utils/user-facing-error';
+import { getHttpStatus } from '../../api/client';
 import { serviceAreasApi, type ServiceArea } from '../../api/service-areas.api';
 import { vietnamProvincesApi } from '../../api/vietnam-provinces.api';
 import { slicePage } from '../../api/paging';
 import { useQueryPage } from '../../composables/useQueryState';
+import { useDialogFocus } from '../../composables/useDialogFocus';
 
 interface ProvinceOption {
   code: string;
@@ -50,6 +52,12 @@ const searchQuery = ref('');
 
 // Modals
 const showModal = ref(false);
+const areaDialog = ref<HTMLElement | null>(null);
+const { onDialogKeydown: onAreaKeydown } = useDialogFocus(
+  areaDialog,
+  () => showModal.value,
+  () => { showModal.value = false; },
+);
 const isEditing = ref(false);
 const areaForm = ref<Partial<ServiceArea>>({
   provinceCode: '01',
@@ -64,7 +72,24 @@ const confirmTitle = ref('');
 const confirmMessage = ref('');
 const confirmAction = ref<(() => Promise<void>) | null>(null);
 
+// FINAL F05: areas whose code is not mapped to the current administrative list: pausing them has no effect.
+const unmapped = ref<ServiceArea[] | 'loading' | 'error' | 'hidden'>('loading');
+let unmappedRun = 0;
+const loadUnmapped = async () => {
+  const own = ++unmappedRun;
+  unmapped.value = 'loading';
+  try {
+    const rows = await serviceAreasApi.getUnmapped();
+    if (own === unmappedRun) unmapped.value = rows;
+  } catch (err) {
+    if (own !== unmappedRun) return;
+    unmapped.value = getHttpStatus(err) === 403 ? 'hidden' : 'error';
+  }
+};
+const unmappedIds = computed(() => new Set(Array.isArray(unmapped.value) ? unmapped.value.map((area) => area.id) : []));
+
 const loadAreas = async () => {
+  void loadUnmapped();
   loading.value = true;
   loadError.value = false;
   try {
@@ -204,7 +229,8 @@ const saveArea = async () => {
 
 const triggerToggle = (area: ServiceArea) => {
   confirmTitle.value = area.isActive ? 'Tạm dừng khu vực' : 'Mở lại khu vực';
-  confirmMessage.value = `Bạn có chắc muốn ${area.isActive ? 'tạm dừng' : 'mở lại'} tiếp nhận đơn tại "${area.districtName}, ${area.provinceName}"?`;
+  confirmMessage.value = `Bạn có chắc muốn ${area.isActive ? 'tạm dừng' : 'mở lại'} tiếp nhận đơn tại "${area.districtName}, ${area.provinceName}"?`
+    + (area.isActive && unmappedIds.value.has(area.id) ? ' Lưu ý: mã khu vực này chưa ánh xạ với danh mục hành chính hiện hành, nên tạm dừng chưa có hiệu lực với đơn mới.' : '');
   confirmAction.value = async () => {
     try {
       await serviceAreasApi.toggleStatus(area.id, !area.isActive);
@@ -268,6 +294,18 @@ const handleConfirm = async () => {
     </Transition>
 
     <div class="animate-slide-up-delay-2 space-y-5">
+      <section v-if="unmapped === 'loading' && !loading" class="rounded-[var(--radius-md)] border border-ink-200 bg-white px-4 py-3 text-sm text-ink-600" data-testid="unmapped-loading">Đang kiểm tra mã khu vực chưa ánh xạ…</section>
+      <section v-else-if="unmapped === 'error'" class="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-md)] border border-danger-200 bg-danger-50 px-4 py-3 text-sm text-danger-800" role="alert" data-testid="unmapped-error">
+        <span>Chưa kiểm tra được mã khu vực chưa ánh xạ.</span>
+        <button type="button" class="min-h-11 cursor-pointer font-semibold text-brand-700 hover:underline" @click="loadUnmapped">Thử lại</button>
+      </section>
+      <section v-else-if="Array.isArray(unmapped) && unmapped.length" class="space-y-2 rounded-[var(--radius-md)] border border-warning-200 bg-warning-50 px-4 py-3 text-sm text-warning-900" role="status" data-testid="unmapped-list">
+        <p class="font-semibold">{{ unmapped.length }} khu vực chưa ánh xạ với danh mục hành chính hiện hành</p>
+        <p>Tạm dừng các khu vực này chưa có hiệu lực: đơn mới ở đó vẫn được nhận. Hãy sửa mã quận, huyện theo danh mục hiện hành trước khi tạm dừng.</p>
+        <ul class="flex flex-wrap gap-x-4 gap-y-1">
+          <li v-for="area in unmapped" :key="area.id"><span class="font-medium">{{ area.districtName }}, {{ area.provinceName }}</span> <span class="font-num text-warning-800">({{ area.provinceCode }}/{{ area.districtCode }})</span></li>
+        </ul>
+      </section>
       <ConsoleLoadError v-if="loadError" @retry="loadAreas" />
       <ConsoleTable
         v-else
@@ -284,11 +322,12 @@ const handleConfirm = async () => {
         </template>
         <template #cell-districtCode="{ row }">
           <span class="font-num text-ink-600">{{ row.districtCode }}</span>
+          <span v-if="unmappedIds.has(row.id)" class="ml-1.5 rounded-full bg-warning-100 px-2 py-0.5 text-xs font-medium text-warning-800" data-testid="unmapped-tag">Chưa ánh xạ</span>
         </template>
         <template #cell-status="{ row }">
           <FhStatusPill
             :status="row.isActive ? 'COMPLETED' : 'CANCELLED'"
-            :label="row.isActive ? 'Đang phục vụ' : 'Tạm dừng'"
+            :label="row.isActive ? 'Đang phục vụ' : unmappedIds.has(row.id) ? 'Tạm dừng (chưa hiệu lực)' : 'Tạm dừng'"
           />
         </template>
         <template #cell-actions="{ row }">
@@ -310,12 +349,13 @@ const handleConfirm = async () => {
       <Transition name="fh-modal">
         <div
           v-if="showModal"
+          ref="areaDialog"
           class="fixed inset-0 z-50 flex items-center justify-center bg-ink-950/45 p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="area-form-title"
           @click.self="showModal = false"
-          @keydown.esc="showModal = false"
+          @keydown="onAreaKeydown"
         >
           <form class="fh-modal-panel flex w-full max-w-md flex-col overflow-hidden rounded-[var(--radius-lg)] border border-ink-200 bg-white shadow-(--shadow-e3)" @submit.prevent="saveArea">
             <div class="flex items-center justify-between border-b border-ink-200 bg-ink-25/60 px-6 py-4">
@@ -330,7 +370,7 @@ const handleConfirm = async () => {
             <div class="space-y-4 px-6 py-5">
               <label :class="consoleLabel">
                 Tỉnh, thành phố
-                <select v-model="areaForm.provinceCode" :class="consoleField" @change="onProvinceChange">
+                <select v-model="areaForm.provinceCode" data-autofocus :class="consoleField" @change="onProvinceChange">
                   <option v-for="prov in provinceOptions" :key="prov.code" :value="prov.code">{{ prov.name }}</option>
                 </select>
               </label>

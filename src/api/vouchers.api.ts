@@ -71,6 +71,9 @@ export interface VoucherCheckoutPreview {
   eligibleBaseVnd: number;
   fixHomeDiscountSubsidyVnd: number;
   customerDueVnd: number;
+  /** Booking guarantee taken off after the voucher, and what is then left; an older backend sends neither. */
+  guaranteeAppliedVnd?: number;
+  amountDueVnd?: number;
   reasonCodes: string[];
 }
 
@@ -162,9 +165,9 @@ function list<T>(valid: (value: unknown) => value is T) {
 function checkoutPreview(value: unknown): value is VoucherCheckoutPreview {
   const publicFields = [
     'scopeId', 'claimId', 'previewOnly', 'paymentAvailable', 'reason', 'originalGrossVnd',
-    'eligibleBaseVnd', 'fixHomeDiscountSubsidyVnd', 'customerDueVnd', 'reasonCodes',
+    'eligibleBaseVnd', 'fixHomeDiscountSubsidyVnd', 'customerDueVnd', 'guaranteeAppliedVnd', 'amountDueVnd', 'reasonCodes',
   ];
-  const requiredFields = publicFields.filter((field) => field !== 'reason');
+  const requiredFields = publicFields.filter((field) => !['reason', 'guaranteeAppliedVnd', 'amountDueVnd'].includes(field));
   return record(value) && Object.keys(value).every((field) => publicFields.includes(field))
     && requiredFields.every((field) => Object.hasOwn(value, field))
     && typeof value.scopeId === 'string' && typeof value.claimId === 'string'
@@ -172,6 +175,8 @@ function checkoutPreview(value: unknown): value is VoucherCheckoutPreview {
     && (value.reason === undefined || value.reason === null || typeof value.reason === 'string')
     && vndAmount(value.originalGrossVnd) && vndAmount(value.eligibleBaseVnd)
     && vndAmount(value.fixHomeDiscountSubsidyVnd) && vndAmount(value.customerDueVnd)
+    && (value.guaranteeAppliedVnd === undefined || vndAmount(value.guaranteeAppliedVnd))
+    && (value.amountDueVnd === undefined || vndAmount(value.amountDueVnd))
     && strings(value.reasonCodes);
 }
 

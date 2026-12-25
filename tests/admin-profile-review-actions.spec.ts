@@ -18,8 +18,13 @@ const { listReviews, reviewSummary, getReview, approveReview, setReviewMode, reo
   reviewSummary: vi.fn(() => Promise.resolve({ state: 'unavailable' })),
   listReviews: vi.fn(), getReview: vi.fn(), approveReview: vi.fn(), setReviewMode: vi.fn(), reopenReview: vi.fn(), rejectReview: vi.fn(),
 }));
+// F09: a server without paging answers the old array; the page reads it through listReviewsPage as { paged: false }.
+const { oldServerPage } = vi.hoisted(() => ({
+  oldServerPage: (listReviews: (q: { stage?: string }) => unknown) => (q: { stage?: string }) =>
+    Promise.resolve(listReviews(q.stage ? { stage: q.stage } : {})).then((rows) => ({ paged: false, rows })),
+}));
 vi.mock('../src/api/admin-office-visits.api', () => ({
-  adminOfficeVisitsApi: { listReviews, reviewSummary, getReview, approveReview, reopenReview, rejectReview, setReviewMode },
+  adminOfficeVisitsApi: { listReviews, listReviewsPage: oldServerPage(listReviews), reviewSummary, getReview, approveReview, reopenReview, rejectReview, setReviewMode },
 }));
 vi.mock('../src/api/admin-verifications.api', () => ({ adminVerificationsApi: { getDocumentAccess: vi.fn() } }));
 

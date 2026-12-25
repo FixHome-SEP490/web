@@ -2,7 +2,7 @@
 // Service Manager: read-only look-up of customers (R3-32). The server masks
 // phone and email and omits identity documents, addresses, coordinates,
 // wallets and totals; only the permitted sections are shown and linked.
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue';
 import { X } from 'lucide-vue-next';
 import ConsoleLoadError from '../../components/console/ConsoleLoadError.vue';
 import ConsolePageHeader from '../../components/console/ConsolePageHeader.vue';
@@ -10,8 +10,8 @@ import ConsolePagination from '../../components/console/ConsolePagination.vue';
 import ConsoleSearch from '../../components/console/ConsoleSearch.vue';
 import ConsoleTable, { type ConsoleColumn } from '../../components/console/ConsoleTable.vue';
 import { CONSOLE_LOAD_ERROR, consoleField } from '../../components/console/console-ui';
-import { bookingStatusLabel, orderStatusLabel } from '../../components/console/console-labels';
 import {
+  contactLookupBody,
   smDirectoryApi,
   type AccountStatus,
   type CustomerDirectoryDetail,
@@ -20,7 +20,14 @@ import {
 } from '../../api/sm-directory.api';
 import { getHttpStatus } from '../../api/client';
 import { useAuthStore } from '../../stores/auth';
-import { SEARCH_MAX_LENGTH, useQueryChoice, useQueryPage, useQueryState } from '../../composables/useQueryState';
+import { useQueryChoice, useQueryPage, useQueryState } from '../../composables/useQueryState';
+import { looksLikeContactSearch, useDirectorySearch } from '../../composables/useDirectorySearch';
+import { bookingRowText, contactLookupErrorText, contactMatchText, DIRECTORY_ROWS_SHOWN, orderRowText, supportCodesText, supportRowText, warrantyRowText } from './sm-directory-rows';
+import ContactRevealLine from '../../components/console/ContactRevealLine.vue';
+import DirectorySection from '../../components/console/DirectorySection.vue';
+import DirectoryContextLine from '../../components/console/DirectoryContextLine.vue';
+import CustomerRiskSection from '../../components/console/CustomerRiskSection.vue';
+import { useDialogFocus } from '../../composables/useDialogFocus';
 import { userFacingError } from '../../utils/user-facing-error';
 import { vnDateString, vnDateTimeString } from '../../utils/vn-time';
 
@@ -57,6 +64,8 @@ const canRead = computed(() => auth.hasPermission('user:read_all'));
 // The customer identity filter hits a stricter endpoint permission than the
 // base list; without it the control must stay hidden and never be sent.
 const canFilterIdentity = computed(() => auth.hasPermission('technician:verify'));
+// Part A: the risk part of the drawer (customer_risk:read, granted to SM and Admin by default).
+const canReadRisk = computed(() => auth.hasPermission('customer_risk:read'));
 // Token, account, role and permissions together: another principal's rows must
 // never stay on screen, even when the same filter is fetched again.
 const principal = computed(() =>
@@ -69,7 +78,8 @@ const principal = computed(() =>
 );
 
 // V3 A02: search, status and page live in the address, so going back from an order or a case lands on the same list.
-const search = useQueryState<string>('q', raw => (raw ?? '').slice(0, SEARCH_MAX_LENGTH), value => value.trim() ? value : undefined);
+// L07: a phone number or email typed in the box is searched but never written to the address.
+const search = useDirectorySearch();
 const status = useQueryChoice<AccountStatus | ''>('status', ['', 'active', 'suspended', 'locked', 'pending_verification'], '');
 const identityStatus = ref<IdentityStatus | ''>('');
 // The server refused this principal's identity filter, so it stays hidden and
@@ -80,10 +90,17 @@ const showIdentityFilter = computed(
 );
 const page = useQueryPage();
 const pageSize = 20;
+// Part A: "Mở khách ›" from the matching queue lands here with ?q=<code>&customer=<id>; the drawer opens once the
+// customer is in the fresh list, then the id leaves the address (closing the drawer must not reopen it).
+const linkedCustomer = useQueryState<string>('customer',
+  value => value && /^[a-zA-Z0-9_-]{1,96}$/.test(value) ? value : '',
+  value => value || undefined);
 const rows = ref<CustomerDirectoryRow[]>([]);
 const total = ref(0);
 const state = ref<LoadState>('idle');
 const loadError = ref('');
+/** L07(b): set while the rows come from the exact phone/email look-up (POST, never in the address). */
+const contactMatch = ref<{ match: 'phone' | 'email' | null } | null>(null);
 const loading = computed(() => state.value === 'loading');
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)));
 const hasFilters = computed(
@@ -103,6 +120,36 @@ const detailError = ref('');
 const canOpenReputation = computed(
   () => auth.hasRole('SERVICE_MANAGER') && detail.value?.availableSections.reputation === true,
 );
+// L07e: like the other console drawers, focus moves in, Tab stays inside, Esc closes and focus goes back to the row.
+const customerDrawerDialog = useTemplateRef<HTMLElement>('customerDrawerDialog');
+const { onDialogKeydown: onCustomerDrawerKeydown } = useDialogFocus(
+  customerDrawerDialog,
+  () => drawerOpen.value,
+  () => { closeDrawer(); },
+);
+// L07e: the drawer header and folded parts. Lists show 5 rows, then "Xem thêm" shows the rest the server sent.
+const contact = computed(() => {
+  const source = detail.value ?? selected.value;
+  return source ? { phone: source.maskedPhone, email: source.maskedEmail } : null;
+});
+const headerBadges = computed(() => {
+  const source = detail.value ?? selected.value;
+  if (!source) return [];
+  return [
+    { key: 'identity', text: label(IDENTITY_LABELS, source.identityStatus), good: source.identityStatus === 'verified' },
+    { key: 'account', text: label(ACCOUNT_LABELS, source.accountStatus), good: source.accountStatus === 'active' },
+  ];
+});
+const expandedLists = ref<string[]>([]);
+function shownRows<T>(list: T[] | null | undefined, key: string): T[] {
+  const all = list ?? [];
+  return expandedLists.value.includes(key) ? all : all.slice(0, DIRECTORY_ROWS_SHOWN);
+}
+function toggleRows(key: string) {
+  expandedLists.value = expandedLists.value.includes(key)
+    ? expandedLists.value.filter((item) => item !== key)
+    : [...expandedLists.value, key];
+}
 let detailGeneration = 0;
 let detailController: AbortController | null = null;
 
@@ -159,6 +206,34 @@ async function loadList() {
     run === listGeneration && signature === principal.value && !controller.signal.aborted;
   state.value = 'loading';
   loadError.value = '';
+  const contactText = looksLikeContactSearch(search.value) ? search.value.trim() : '';
+  contactMatch.value = null;
+  if (contactText) {
+    try {
+      const found = await smDirectoryApi.contactLookupCustomers(contactLookupBody(contactText), { page: page.value, pageSize }, scope);
+      if (!isCurrent()) return;
+      rows.value = found.items;
+      total.value = found.total;
+      contactMatch.value = { match: found.match };
+      state.value = 'ready';
+    } catch (reason) {
+      if (!isCurrent()) return;
+      rows.value = [];
+      total.value = 0;
+      const statusCode = getHttpStatus(reason) ?? 0;
+      if (statusCode === 401) {
+        clearAll();
+        state.value = 'denied';
+        return;
+      }
+      // The look-up has its own refusals (400, 403, 429, 503), each said in its own words.
+      state.value = 'error';
+      loadError.value = contactLookupErrorText(statusCode);
+    } finally {
+      if (listController === controller) listController = null;
+    }
+    return;
+  }
   try {
     const result = await smDirectoryApi.listCustomers(
       identityFilter ? { ...query, identityStatus: identityFilter } : query,
@@ -178,6 +253,7 @@ async function loadList() {
     rows.value = result.items;
     total.value = result.total;
     state.value = 'ready';
+    openLinkedCustomer();
   } catch (reason) {
     if (!isCurrent()) return;
     rows.value = [];
@@ -208,6 +284,7 @@ async function openDetail(row: CustomerDirectoryRow) {
   detail.value = null;
   detailError.value = '';
   detailLoading.value = true;
+  expandedLists.value = [];
   try {
     const fresh = await smDirectoryApi.getCustomer(row.id, {
       accessToken,
@@ -228,6 +305,14 @@ async function openDetail(row: CustomerDirectoryRow) {
     if (run === detailGeneration) detailLoading.value = false;
     if (detailController === controller) detailController = null;
   }
+}
+
+function openLinkedCustomer() {
+  const id = linkedCustomer.value;
+  if (!id) return;
+  linkedCustomer.value = '';
+  const row = rows.value.find((item) => item.id === id);
+  if (row) void openDetail(row);
 }
 
 function closeDrawer() {
@@ -388,6 +473,7 @@ onBeforeUnmount(() => {
       </p>
       <ConsoleLoadError v-else-if="state === 'error'" :message="loadError" @retry="loadList" />
       <template v-else>
+        <p v-if="contactMatch && state === 'ready'" class="text-xs text-ink-600" role="status" data-testid="directory-contact-match">{{ contactMatchText(contactMatch.match) }}</p>
         <ConsoleTable
           :columns="columns"
           :rows="rows"
@@ -404,6 +490,11 @@ onBeforeUnmount(() => {
               {{ row.fullName }}
             </button>
             <span class="block truncate font-num text-xs text-ink-500">{{ row.code }}</span>
+            <span
+              v-if="row.highRisk"
+              class="mt-1 inline-flex items-center gap-1 rounded-full border border-warning-200 bg-warning-50 px-2 py-0.5 text-xs font-medium text-warning-800"
+              data-testid="customer-row-high-risk"
+            ><span aria-hidden="true">⚠</span> Rủi ro cao</span>
           </template>
           <template #cell-contact="{ row }">
             <span class="block truncate font-num text-ink-700">{{ row.maskedPhone ?? '—' }}</span>
@@ -433,19 +524,36 @@ onBeforeUnmount(() => {
       <Transition name="fh-drawer">
         <div
           v-if="drawerOpen && selected"
+          ref="customerDrawerDialog"
           class="fixed inset-0 z-50 flex justify-end bg-ink-950/45 backdrop-blur-[1px]"
           role="dialog"
           aria-modal="true"
           aria-labelledby="sm-customer-title"
           data-testid="customer-drawer"
           @click.self="closeDrawer"
-          @keydown.esc="closeDrawer"
+          @keydown="onCustomerDrawerKeydown"
         >
           <section class="fh-drawer-panel flex h-full w-full max-w-2xl flex-col overflow-y-auto overscroll-contain border-l border-ink-200 bg-white shadow-(--shadow-e3)">
             <header class="sticky top-0 z-10 flex items-start justify-between gap-3 border-b border-ink-200/80 bg-ink-25/95 px-6 py-4 backdrop-blur">
               <div class="min-w-0">
                 <h2 id="sm-customer-title" class="truncate text-lg font-semibold text-ink-900">{{ selected.fullName }}</h2>
-                <p class="mt-0.5 font-num text-xs text-ink-500">{{ selected.code }}</p>
+                <p class="mt-1 flex flex-wrap items-center gap-1.5 text-xs" data-testid="customer-drawer-badges">
+                  <span class="font-num text-ink-500">{{ selected.code }}</span>
+                  <span
+                    v-for="badge in headerBadges"
+                    :key="badge.key"
+                    class="rounded-full px-2 py-0.5 font-medium"
+                    :class="badge.good ? 'bg-success-50 text-success-800' : 'bg-ink-100 text-ink-700'"
+                  >{{ badge.text }}</span>
+                </p>
+                <ContactRevealLine
+                  v-if="contact"
+                  kind="customer"
+                  :person-id="selected.id"
+                  :masked-phone="contact.phone"
+                  :masked-email="contact.email"
+                  data-testid="customer-drawer-contact"
+                />
               </div>
               <button type="button" class="cursor-pointer rounded-lg p-1.5 text-ink-400 transition-colors hover:bg-ink-100 hover:text-ink-900" aria-label="Đóng" @click="closeDrawer">
                 <X :size="18" aria-hidden="true" />
@@ -458,17 +566,13 @@ onBeforeUnmount(() => {
 
               <template v-else-if="detail">
                 <section aria-label="Thông tin chung">
-                  <dl class="grid grid-cols-1 gap-x-5 gap-y-2 rounded-[var(--radius-sm)] border border-ink-200/80 bg-ink-50/70 px-4 py-3 text-xs sm:grid-cols-2">
-                    <div><dt class="text-ink-500">Điện thoại (đã che)</dt><dd class="font-num text-ink-900">{{ detail.maskedPhone ?? '—' }}</dd></div>
-                    <div><dt class="text-ink-500">Email (đã che)</dt><dd class="break-all text-ink-900">{{ detail.maskedEmail ?? '—' }}</dd></div>
-                    <div><dt class="text-ink-500">Tài khoản</dt><dd class="text-ink-900">{{ label(ACCOUNT_LABELS, detail.accountStatus) }}</dd></div>
-                    <div><dt class="text-ink-500">Danh tính</dt><dd class="text-ink-900">{{ label(IDENTITY_LABELS, detail.identityStatus) }}</dd></div>
+                  <dl class="grid grid-cols-2 gap-x-5 gap-y-2 rounded-[var(--radius-sm)] border border-ink-200/80 bg-ink-50/70 px-4 py-3 text-xs">
                     <div><dt class="text-ink-500">Điểm uy tín</dt><dd class="font-num text-ink-900">{{ detail.reputationPoints }}</dd></div>
                     <div><dt class="text-ink-500">Đơn đang mở</dt><dd class="font-num text-ink-900">{{ detail.activeOrdersCount ?? '—' }}</dd></div>
                     <div><dt class="text-ink-500">Lịch đang mở</dt><dd class="font-num text-ink-900">{{ detail.activeBookingsCount ?? '—' }}</dd></div>
                     <div><dt class="text-ink-500">Đơn gần nhất</dt><dd class="font-num text-ink-900">{{ detail.latestOrderAt ? vnDateTimeString(detail.latestOrderAt) : '—' }}</dd></div>
                     <div><dt class="text-ink-500">Ngày tạo</dt><dd class="font-num text-ink-900">{{ vnDateTimeString(detail.createdAt) }}</dd></div>
-                    <div><dt class="text-ink-500">Mã tài khoản</dt><dd class="break-all font-num text-xs text-ink-600">{{ detail.id }}</dd></div>
+                    <div class="min-w-0"><dt class="text-ink-500">Mã tài khoản</dt><dd class="break-all font-num text-xs text-ink-600">{{ detail.id }}</dd></div>
                   </dl>
                   <p v-if="detail.bookingSuspendedUntil" class="mt-2 text-xs text-danger-700">
                     Tạm khoá đặt lịch tới <span class="font-num">{{ vnDateTimeString(detail.bookingSuspendedUntil) }}</span>
@@ -482,66 +586,74 @@ onBeforeUnmount(() => {
                   </div>
                 </section>
 
-                <section v-if="detail.availableSections.bookings">
-                  <h3 class="font-semibold text-ink-900">Lịch đặt gần đây</h3>
-                  <ul v-if="detail.recentBookings?.length" class="mt-1 divide-y divide-ink-100 text-xs">
-                    <li v-for="booking in detail.recentBookings" :key="booking.id" class="flex flex-wrap items-center justify-between gap-2 py-2">
-                      <span class="font-num text-ink-800">{{ booking.code ?? 'Lịch chưa có mã' }}</span>
-                      <span class="text-ink-500">{{ bookingStatusLabel(booking.status) }}<template v-if="booking.scheduledAt"> · {{ vnDateTimeString(booking.scheduledAt) }}</template></span>
-                    </li>
-                  </ul>
-                  <p v-else class="mt-1 text-xs text-ink-500">Chưa có lịch gần đây.</p>
-                </section>
+                <div class="divide-y divide-ink-100">
+                  <DirectorySection v-if="detail.availableSections.bookings" title="Lịch đặt gần đây" :count="detail.recentBookings?.length ?? 0" default-open data-testid="directory-section-bookings">
+                    <ul v-if="detail.recentBookings?.length" class="divide-y divide-ink-100 text-xs">
+                      <li v-for="booking in shownRows(detail.recentBookings, 'bookings')" :key="booking.id" class="py-2" data-testid="directory-booking-row">
+                        <span class="block truncate font-medium text-ink-800">{{ bookingRowText(booking).title }}</span>
+                        <span class="block text-ink-500">{{ bookingRowText(booking).meta }}</span>
+                      </li>
+                    </ul>
+                    <p v-else class="pb-2 text-xs text-ink-500">Chưa có lịch gần đây.</p>
+                    <button v-if="(detail.recentBookings?.length ?? 0) > DIRECTORY_ROWS_SHOWN" type="button" class="mb-2 inline-flex min-h-11 cursor-pointer items-center text-xs font-medium text-brand-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500" :aria-expanded="expandedLists.includes('bookings')" data-testid="directory-more-bookings" @click="toggleRows('bookings')">{{ expandedLists.includes('bookings') ? 'Thu gọn' : `Xem thêm ${(detail.recentBookings?.length ?? 0) - DIRECTORY_ROWS_SHOWN} lịch` }}</button>
+                  </DirectorySection>
 
-                <section v-if="detail.availableSections.orders">
-                  <h3 class="font-semibold text-ink-900">Đơn sửa chữa gần đây</h3>
-                  <ul v-if="detail.recentOrders?.length" class="mt-1 divide-y divide-ink-100 text-xs">
-                    <li v-for="order in detail.recentOrders" :key="order.id" class="flex flex-wrap items-center justify-between gap-2 py-2" data-testid="directory-order-row">
-                      <router-link :to="`/console/orders/${encodeURIComponent(order.id)}`" class="font-num text-brand-700 hover:underline">{{ order.code ?? 'Đơn chưa có mã' }}</router-link>
-                      <span class="text-ink-500">{{ orderStatusLabel(order.status) }}<template v-if="order.createdAt"> · {{ vnDateString(order.createdAt) }}</template></span>
-                      <!-- V3 A02: each order row filters the queue by its own ID; opening the link creates nothing. -->
-                      <router-link
-                        v-if="detail.availableSections.support"
-                        :to="`/console/support?serviceOrderId=${encodeURIComponent(order.id)}`"
-                        class="basis-full font-medium text-brand-700 hover:underline"
-                        data-testid="directory-order-support"
-                      >
-                        Xem yêu cầu liên quan
-                      </router-link>
-                    </li>
-                  </ul>
-                  <p v-else class="mt-1 text-xs text-ink-500">Chưa có đơn gần đây.</p>
-                </section>
+                  <DirectorySection v-if="detail.availableSections.orders" title="Đơn sửa chữa" :count="detail.recentOrders?.length ?? 0" default-open data-testid="directory-section-orders">
+                    <ul v-if="detail.recentOrders?.length" class="divide-y divide-ink-100 text-xs">
+                      <li v-for="order in shownRows(detail.recentOrders, 'orders')" :key="order.id" class="flex flex-wrap items-center justify-between gap-2 py-2" data-testid="directory-order-row">
+                        <div class="min-w-0">
+                          <router-link :to="`/console/orders/${encodeURIComponent(order.id)}`" class="block truncate font-medium text-brand-700 hover:underline">{{ orderRowText(order).title }}</router-link>
+                          <span class="block text-ink-500">{{ orderRowText(order).meta }}</span>
+                        </div>
+                        <!-- V3 A02: each order row filters the queue by its own ID; opening the link creates nothing. -->
+                        <router-link
+                          v-if="detail.availableSections.support"
+                          :to="`/console/support?serviceOrderId=${encodeURIComponent(order.id)}`"
+                          class="basis-full font-medium text-brand-700 hover:underline"
+                          data-testid="directory-order-support"
+                        >
+                          Xem yêu cầu liên quan
+                        </router-link>
+                      </li>
+                    </ul>
+                    <p v-else class="pb-2 text-xs text-ink-500">Chưa có đơn gần đây.</p>
+                    <button v-if="(detail.recentOrders?.length ?? 0) > DIRECTORY_ROWS_SHOWN" type="button" class="mb-2 inline-flex min-h-11 cursor-pointer items-center text-xs font-medium text-brand-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500" :aria-expanded="expandedLists.includes('orders')" data-testid="directory-more-orders" @click="toggleRows('orders')">{{ expandedLists.includes('orders') ? 'Thu gọn' : `Xem thêm ${(detail.recentOrders?.length ?? 0) - DIRECTORY_ROWS_SHOWN} đơn` }}</button>
+                  </DirectorySection>
 
-                <section v-if="detail.availableSections.support">
-                  <h3 class="font-semibold text-ink-900">Yêu cầu hỗ trợ</h3>
-                  <ul v-if="detail.supportCases?.length" class="mt-1 divide-y divide-ink-100 text-xs">
-                    <li v-for="item in detail.supportCases" :key="item.id" class="flex flex-wrap items-center justify-between gap-2 py-2">
-                      <router-link :to="`/console/support/${item.id}`" class="font-num text-brand-700 hover:underline">{{ item.code ?? 'Yêu cầu chưa có mã' }}</router-link>
-                      <span class="text-ink-500">{{ item.status }}</span>
-                    </li>
-                  </ul>
-                  <p v-else class="mt-1 text-xs text-ink-500">Chưa có yêu cầu hỗ trợ.</p>
-                </section>
+                  <DirectorySection v-if="detail.availableSections.support" title="Yêu cầu hỗ trợ" :count="detail.supportCases?.length ?? 0" data-testid="directory-section-support">
+                    <ul v-if="detail.supportCases?.length" class="divide-y divide-ink-100 text-xs">
+                      <li v-for="item in shownRows(detail.supportCases, 'support')" :key="item.id" class="py-2" data-testid="directory-support-row">
+                        <router-link :to="`/console/support/${encodeURIComponent(item.id)}`" class="block truncate font-medium text-brand-700 hover:underline">{{ supportRowText(item).title }}</router-link>
+                        <span class="block text-ink-500">{{ supportRowText(item).meta }}</span>
+                        <span v-if="supportCodesText(item)" class="block text-ink-500" data-testid="directory-support-codes">{{ supportCodesText(item) }}</span>
+                        <DirectoryContextLine :context="item.context" :can-open-order="detail.availableSections.orders" />
+                      </li>
+                    </ul>
+                    <p v-else class="pb-2 text-xs text-ink-500">Chưa có yêu cầu hỗ trợ.</p>
+                    <button v-if="(detail.supportCases?.length ?? 0) > DIRECTORY_ROWS_SHOWN" type="button" class="mb-2 inline-flex min-h-11 cursor-pointer items-center text-xs font-medium text-brand-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500" :aria-expanded="expandedLists.includes('support')" data-testid="directory-more-support" @click="toggleRows('support')">{{ expandedLists.includes('support') ? 'Thu gọn' : `Xem thêm ${(detail.supportCases?.length ?? 0) - DIRECTORY_ROWS_SHOWN} yêu cầu` }}</button>
+                  </DirectorySection>
 
-                <section v-if="detail.availableSections.warranty">
-                  <h3 class="font-semibold text-ink-900">Bảo hành</h3>
-                  <ul v-if="detail.warrantyClaims?.length" class="mt-1 divide-y divide-ink-100 text-xs">
-                    <li v-for="claim in detail.warrantyClaims" :key="claim.id" class="flex flex-wrap items-center justify-between gap-2 py-2">
-                      <router-link :to="`/console/warranty/${claim.id}`" class="font-num text-brand-700 hover:underline">{{ claim.code ?? 'Phiếu chưa có mã' }}</router-link>
-                      <span class="text-ink-500">{{ claim.status }}</span>
-                    </li>
-                  </ul>
-                  <p v-else class="mt-1 text-xs text-ink-500">Chưa có phiếu bảo hành.</p>
-                </section>
+                  <DirectorySection v-if="detail.availableSections.warranty" title="Bảo hành" :count="detail.warrantyClaims?.length ?? 0" default-open data-testid="directory-section-warranty">
+                    <ul v-if="detail.warrantyClaims?.length" class="divide-y divide-ink-100 text-xs">
+                      <li v-for="claim in shownRows(detail.warrantyClaims, 'warranty')" :key="claim.id" class="py-2" data-testid="directory-warranty-row">
+                        <router-link :to="`/console/warranty/${encodeURIComponent(claim.id)}`" class="block truncate font-medium text-brand-700 hover:underline">{{ warrantyRowText(claim).title }}</router-link>
+                        <span class="block text-ink-500">{{ warrantyRowText(claim).meta }}</span>
+                        <DirectoryContextLine :context="claim.context" :can-open-order="detail.availableSections.orders" />
+                      </li>
+                    </ul>
+                    <p v-else class="pb-2 text-xs text-ink-500">Chưa có phiếu bảo hành.</p>
+                    <button v-if="(detail.warrantyClaims?.length ?? 0) > DIRECTORY_ROWS_SHOWN" type="button" class="mb-2 inline-flex min-h-11 cursor-pointer items-center text-xs font-medium text-brand-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500" :aria-expanded="expandedLists.includes('warranty')" data-testid="directory-more-warranty" @click="toggleRows('warranty')">{{ expandedLists.includes('warranty') ? 'Thu gọn' : `Xem thêm ${(detail.warrantyClaims?.length ?? 0) - DIRECTORY_ROWS_SHOWN} phiếu` }}</button>
+                  </DirectorySection>
 
-                <section v-if="detail.availableSections.reputation">
-                  <h3 class="flex items-center justify-between gap-2 font-semibold text-ink-900">
-                    Điểm uy tín
-                    <router-link v-if="canOpenReputation" to="/console/reputation" class="text-xs font-medium text-brand-700 hover:underline">Trang điểm uy tín</router-link>
-                  </h3>
-                  <p class="mt-1 font-num text-xs text-ink-700">{{ detail.reputationPoints }} điểm</p>
-                </section>
+                  <CustomerRiskSection v-if="canReadRisk" :customer-id="detail.id" />
+
+                  <DirectorySection v-if="detail.availableSections.reputation" title="Điểm uy tín" :summary="`${detail.reputationPoints} điểm`" data-testid="directory-section-reputation">
+                    <template #action>
+                      <router-link v-if="canOpenReputation" to="/console/reputation" class="inline-flex min-h-11 shrink-0 items-center text-xs font-medium text-brand-700 hover:underline">Trang điểm uy tín</router-link>
+                    </template>
+                    <p class="pb-2 font-num text-xs text-ink-700">{{ detail.reputationPoints }} điểm</p>
+                  </DirectorySection>
+                </div>
               </template>
             </div>
           </section>

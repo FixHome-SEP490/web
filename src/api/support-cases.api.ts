@@ -1,5 +1,7 @@
 import apiClient from './client';
 import type { PaginationMeta } from '../types';
+import { readGuarantee, type GuaranteeView } from '../utils/guarantee';
+import { readGuaranteeReview, readQuoteDisputeDetail, type GuaranteeReview, type QuoteDisputeDetail } from './quote-dispute.api';
 
 export type SupportCaseType =
   | 'matching_exhausted'
@@ -14,6 +16,8 @@ export type SupportCaseType =
   | 'property_damage'
   | 'quality'
   | 'pricing_dispute'
+  /** A reported or refused quotation the manager concludes on. */
+  | 'quote_dispute'
   | 'conduct'
   | 'other'
   | 'technician_replacement';
@@ -104,6 +108,10 @@ export interface SupportCaseSummary {
   amount?: number | null;
   voucherGrossRefundVnd?: number | null;
   contactSource?: SupportCaseContactSource | null;
+  /** N01/L03 on staff reads: GENERAL, HISTORICAL_APPEAL or ORDER; missing on an older server. */
+  scope?: SupportCaseScope;
+  /** N01: topic of a general case; null otherwise. */
+  category?: SupportGeneralCategory | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -141,8 +149,68 @@ export interface MySupportCase {
   rebookProposal: MyRebookProposal | null;
   /** B03: the new order, only when nextStep is VIEW_NEW_ORDER. */
   rebookServiceOrderId: string | null;
+  /**
+   * N01/L03 (Backend 123187d): GENERAL = asked with no order, HISTORICAL_APPEAL = a technician's appeal of a cancelled
+   * order, ORDER = every order-flow case. Missing on an older server.
+   */
+  scope?: SupportCaseScope;
+  /** N01: topic of a general case; null otherwise. */
+  category?: SupportGeneralCategory | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export const SUPPORT_CASE_SCOPES = ['ORDER', 'GENERAL', 'HISTORICAL_APPEAL'] as const;
+export type SupportCaseScope = (typeof SUPPORT_CASE_SCOPES)[number];
+export const SUPPORT_GENERAL_CATEGORIES = ['account_login', 'profile_kyc', 'app_issue', 'wallet_payment', 'booking_help', 'other'] as const;
+export type SupportGeneralCategory = (typeof SUPPORT_GENERAL_CATEGORIES)[number];
+
+/** N01 `POST /support/cases/general`: a case with no order; the message is also the first chat message. */
+export interface CreateGeneralCasePayload {
+  requestId: string;
+  category: SupportGeneralCategory;
+  message: string;
+}
+
+/** L03 `POST /support/cases/historical-appeals` (technician only). */
+export interface CreateHistoricalAppealPayload {
+  requestId: string;
+  serviceOrderId: string;
+  reason: string;
+  /** 0 to 3 links from the media upload. Left out of the request when empty, so a server without the field still takes it. */
+  evidenceRefs?: string[];
+}
+
+/**
+ * N01 `GET /support/cases/mine/threads`: one of my cases on my own side, with its newest message and the number of
+ * FixHome messages after my read cursor. Newest activity first. The server filters by scope only, never by status.
+ */
+export interface MySupportThread {
+  caseId: string;
+  caseType: SupportCaseType;
+  scope: SupportCaseScope;
+  category: SupportGeneralCategory | null;
+  caseStatus: SupportCaseStatus;
+  serviceOrderId: string | null;
+  orderCode: string | null;
+  bookingId: string | null;
+  lastMessage: { id: string; preview: string; createdAt: string; mine: boolean; fromFixHome: boolean } | null;
+  unreadCount: number;
+  activityAt: string;
+}
+
+export interface MySupportThreadQuery {
+  page?: number;
+  limit?: number;
+  scope?: SupportCaseScope;
+}
+
+export interface ScopedCaseResult {
+  case: MySupportCase;
+  /** L03: the open appeal of this order already existed and is returned instead. */
+  reused: boolean;
+  /** The same requestId and content was sent before (`meta.replayed`). */
+  replayed: boolean;
 }
 
 export type RebookProposalStatus = 'PENDING' | 'ACCEPTED' | 'DECLINED';
@@ -328,6 +396,11 @@ export interface SupportCaseDetail extends SupportCaseSummary {
   parentCaseId?: string | null;
   /** C06: follow-up cases of this closed case, oldest first. Only on GET /support/cases/:id. */
   followUpCaseIds?: string[];
+  /** quote_dispute cases: the quotation, both reasons and what the manager may conclude. */
+  quoteDispute?: QuoteDisputeDetail | null;
+  /** cancellation_review cases with a held guarantee. */
+  guaranteeReview?: GuaranteeReview | null;
+  guarantee?: GuaranteeView | null;
 }
 
 export interface FollowUpPayload {
@@ -473,6 +546,12 @@ export interface SupportCaseQuery {
   unassigned?: boolean;
   overdue?: boolean;
   status?: SupportCaseStatus;
+  /** resolved + rejected, as the "Đã đóng" card counts them. The server refuses it together with `status`. */
+  statusGroup?: 'closed';
+  /** Case scope: about an order, general help, or a technician's appeal of a cancelled order. */
+  scope?: SupportCaseScope;
+  /** Topic; only GENERAL cases carry one. */
+  category?: SupportGeneralCategory;
   bookingId?: string;
   serviceOrderId?: string;
   assignedManagerId?: string;
@@ -483,6 +562,20 @@ export interface SupportCaseQuery {
   /** V4b B1c: "Đến lượt bạn" (SM with support:read_all + support:resolve). Sent only as `actionable=true`. */
   actionable?: boolean;
 }
+
+/** Hồ sơ tab cards (Backend 5c30b4b): counts for the same filters as the list; status, page, limit and sort are ignored. */
+export interface SupportCaseCounts {
+  total: number;
+  open: number;
+  inReview: number;
+  resolved: number;
+  rejected: number;
+  /** resolved + rejected, as the server sent it. */
+  closed: number;
+  appliedScope: 'actionable' | null;
+}
+
+export type SupportCaseCountsQuery = Omit<SupportCaseQuery, 'status' | 'statusGroup' | 'page' | 'limit' | 'sort'>;
 
 export interface SupportCaseResolvePayload {
   commandId?: string;
@@ -563,6 +656,7 @@ const CASE_TYPES: readonly SupportCaseType[] = [
   'property_damage',
   'quality',
   'pricing_dispute',
+  'quote_dispute',
   'conduct',
   'other',
   'technician_replacement',
@@ -722,6 +816,7 @@ function normalizeSummary(payload: unknown): SupportCaseSummary {
     voucherGrossRefundVnd: optionalNumber(payload, 'voucherGrossRefundVnd', 'Invalid voucher refund source.'),
     contactSource: optionalEnum(payload, 'contactSource', SUPPORT_CASE_CONTACT_SOURCES, 'Backend returned an unsupported support case contact source.'),
     serviceOrderCode: typeof payload.serviceOrderCode === 'string' && payload.serviceOrderCode.trim() ? payload.serviceOrderCode.trim() : null,
+    ...readScope(payload),
     createdAt: requiredString(payload.createdAt, 'Backend returned an invalid support case response.'),
     updatedAt: requiredString(payload.updatedAt, 'Backend returned an invalid support case response.'),
   };
@@ -816,8 +911,68 @@ function normalizeMine(payload: unknown): MySupportCase {
     rebookServiceOrderId: isRecord(payload) && payload.nextStep === 'VIEW_NEW_ORDER'
       && typeof payload.rebookServiceOrderId === 'string' && SAFE_ID.test(payload.rebookServiceOrderId)
       ? payload.rebookServiceOrderId : null,
+    ...readScope(payload),
     createdAt: base.createdAt,
     updatedAt: base.updatedAt,
+  };
+}
+
+/** scope/category as the server sends them; an unknown value is dropped rather than guessed. */
+function readScope(payload: unknown): Pick<MySupportCase, 'scope' | 'category'> {
+  if (!isRecord(payload)) return {};
+  const scope = (SUPPORT_CASE_SCOPES as readonly unknown[]).includes(payload.scope) ? payload.scope as SupportCaseScope : undefined;
+  const category = (SUPPORT_GENERAL_CATEGORIES as readonly unknown[]).includes(payload.category)
+    ? payload.category as SupportGeneralCategory : null;
+  return scope ? { scope, category: scope === 'GENERAL' ? category : null } : {};
+}
+
+function normalizeThread(payload: unknown): MySupportThread {
+  const message = 'Backend returned an invalid support thread row.';
+  if (!isRecord(payload)) invalid(message);
+  const caseId = requiredString(payload.caseId, message);
+  if (!(CASE_TYPES as readonly unknown[]).includes(payload.caseType)) invalid(message);
+  if (!(CASE_STATUSES as readonly unknown[]).includes(payload.caseStatus)) invalid(message);
+  if (!(SUPPORT_CASE_SCOPES as readonly unknown[]).includes(payload.scope)) invalid(message);
+  const scope = payload.scope as SupportCaseScope;
+  const context = isRecord(payload.context) ? payload.context : {};
+  const unread = payload.unreadCount;
+  if (typeof unread !== 'number' || !Number.isSafeInteger(unread) || unread < 0) invalid(message);
+  const last = payload.lastMessage;
+  let lastMessage: MySupportThread['lastMessage'] = null;
+  if (isRecord(last)) {
+    lastMessage = {
+      id: requiredString(last.id, message),
+      preview: typeof last.preview === 'string' ? last.preview : '',
+      createdAt: requiredString(last.createdAt, message),
+      mine: last.mine === true,
+      fromFixHome: last.senderRole === 'manager',
+    };
+  } else if (last !== null && last !== undefined) invalid(message);
+  const category = (SUPPORT_GENERAL_CATEGORIES as readonly unknown[]).includes(payload.category)
+    ? payload.category as SupportGeneralCategory : null;
+  return {
+    caseId,
+    caseType: payload.caseType as SupportCaseType,
+    scope,
+    category: scope === 'GENERAL' ? category : null,
+    caseStatus: payload.caseStatus as SupportCaseStatus,
+    serviceOrderId: optionalString(context, 'serviceOrderId', message) ?? null,
+    orderCode: optionalString(context, 'orderCode', message) ?? null,
+    bookingId: optionalString(context, 'bookingId', message) ?? null,
+    lastMessage,
+    unreadCount: unread,
+    activityAt: requiredString(payload.activityAt, message),
+  };
+}
+
+function scopedResult(payload: unknown, scope: SupportCaseScope, message: string): ScopedCaseResult {
+  const envelope = unwrapEnvelope(payload, message);
+  const row = normalizeMine(envelope.data);
+  if (row.scope !== scope) invalid(message);
+  return {
+    case: row,
+    reused: isRecord(envelope.data) && envelope.data.reused === true,
+    replayed: isRecord(envelope.meta) && envelope.meta.replayed === true,
   };
 }
 
@@ -923,6 +1078,9 @@ function normalizeDetail(payload: unknown): SupportCaseDetail {
     cashSettlement: normalizeNullableContext(payload, 'cashSettlement', normalizeCashSettlementContext),
     technicianDelay: normalizeNullableContext(payload, 'technicianDelay', normalizeTechnicianDelay),
     parentCaseId: typeof payload.parentCaseId === 'string' && SAFE_ID.test(payload.parentCaseId) ? payload.parentCaseId : null,
+    ...(payload.quoteDispute == null ? {} : { quoteDispute: readQuoteDisputeDetail(payload.quoteDispute) }),
+    ...(payload.guaranteeReview == null ? {} : { guaranteeReview: readGuaranteeReview(payload.guaranteeReview) }),
+    ...(payload.guarantee == null ? {} : { guarantee: readGuarantee(payload.guarantee) }),
     followUpCaseIds: Array.isArray(payload.followUpCaseIds)
       ? payload.followUpCaseIds.filter((id): id is string => typeof id === 'string' && SAFE_ID.test(id)) : [],
   };
@@ -1170,6 +1328,8 @@ function normalizeQuery(query: SupportCaseQuery): Record<string, unknown> {
     'limit',
     'caseType',
     'status',
+    'scope',
+    'category',
     'bookingId',
     'serviceOrderId',
     'assignedManagerId',
@@ -1180,6 +1340,7 @@ function normalizeQuery(query: SupportCaseQuery): Record<string, unknown> {
     const value = query[key];
     if (value !== undefined && value !== null && value !== '') params[key] = value;
   }
+  if (query.statusGroup === 'closed' && params.status === undefined) params.statusGroup = 'closed';
   if (query.unassigned === true) params.unassigned = true;
   if (query.actionable === true) params.actionable = true;
   if (query.overdue === true) params.overdue = true;
@@ -1257,6 +1418,31 @@ export const supportCasesApi = {
       data: envelope.data.map(normalizeSummary),
       meta: normalizePagination(envelope.meta),
       appliedScope: isRecord(envelope.meta) && envelope.meta.appliedScope === 'actionable' ? 'actionable' : null,
+    };
+  },
+
+  async countCases(query: SupportCaseCountsQuery = {}): Promise<SupportCaseCounts> {
+    // The counts ignore status, page, limit and sort: never send them, even if a caller passes them.
+    const params = normalizeQuery(query);
+    for (const key of ['status', 'statusGroup', 'page', 'limit', 'sort']) delete params[key];
+    const response = await apiClient.get<unknown>('/support/cases/counts', { params });
+    const data = unwrapEnvelope(response.data, 'Backend returned an invalid support case counts response.').data;
+    if (!isRecord(data)) invalid('Backend returned an invalid support case counts response.');
+    const count = (key: string): number => {
+      const value = data[key];
+      if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
+        invalid('Backend returned an invalid support case counts response.');
+      }
+      return value;
+    };
+    return {
+      total: count('total'),
+      open: count('open'),
+      inReview: count('inReview'),
+      resolved: count('resolved'),
+      rejected: count('rejected'),
+      closed: count('closed'),
+      appliedScope: data.appliedScope === 'actionable' ? 'actionable' : null,
     };
   },
 
@@ -1514,6 +1700,61 @@ export const supportCasesApi = {
       invalid('Backend returned an invalid support case list response.');
     }
     return { data: envelope.data.map(normalizeMine), meta: normalizePagination(envelope.meta) };
+  },
+
+  /** N01: a customer or technician asks FixHome for help with no order. Same requestId + same content = same case. */
+  async createGeneral(payload: CreateGeneralCasePayload): Promise<ScopedCaseResult> {
+    const message = typeof payload?.message === 'string' ? payload.message.trim() : '';
+    if (!isUuidV4(payload?.requestId) || !(SUPPORT_GENERAL_CATEGORIES as readonly string[]).includes(payload.category)
+      || message.length < 10 || message.length > 2000) invalid('Invalid general support request.');
+    const response = await apiClient.post<unknown>('/support/cases/general', {
+      requestId: payload.requestId, category: payload.category, message,
+    });
+    return scopedResult(response.data, 'GENERAL', 'Backend returned an invalid general support case response.');
+  },
+
+  /** L03: a technician who no longer holds a cancelled order asks for its cancellation to be reviewed. */
+  async createHistoricalAppeal(payload: CreateHistoricalAppealPayload): Promise<ScopedCaseResult> {
+    const reason = typeof payload?.reason === 'string' ? payload.reason.trim() : '';
+    if (!isUuidV4(payload?.requestId) || reason.length < 10 || reason.length > 2000 || (payload.evidenceRefs?.length ?? 0) > 3) invalid('Invalid historical appeal.');
+    const response = await apiClient.post<unknown>('/support/cases/historical-appeals', {
+      requestId: payload.requestId, serviceOrderId: assertId(payload.serviceOrderId), reason,
+      ...(payload.evidenceRefs?.length ? { evidenceRefs: [...payload.evidenceRefs] } : {}),
+    });
+    return scopedResult(response.data, 'HISTORICAL_APPEAL', 'Backend returned an invalid historical appeal response.');
+  },
+
+  /**
+   * N01 `GET /support/cases/mine/threads` (no-store): my cases with the newest message and the unread count of each,
+   * newest activity first, server paging (limit at most 50).
+   */
+  async listMineThreads(query: MySupportThreadQuery = {}): Promise<{ data: MySupportThread[]; meta: PaginationMeta & { unreadThreads: number } }> {
+    const params: Record<string, unknown> = {};
+    if (query.page !== undefined) params.page = query.page;
+    if (query.limit !== undefined) params.limit = Math.min(query.limit, 50);
+    if (query.scope) params.scope = query.scope;
+    const response = await apiClient.get<unknown>('/support/cases/mine/threads', { params });
+    const envelope = unwrapEnvelope(response.data, 'Backend returned an invalid support thread list response.');
+    if (!Array.isArray(envelope.data) || !isRecord(envelope.meta)) invalid('Backend returned an invalid support thread list response.');
+    const unread = envelope.meta.unreadThreads;
+    if (typeof unread !== 'number' || !Number.isSafeInteger(unread) || unread < 0) {
+      invalid('Backend returned an invalid support thread list response.');
+    }
+    return { data: envelope.data.map(normalizeThread), meta: { ...normalizePagination(envelope.meta), unreadThreads: unread } };
+  },
+
+  /**
+   * N01 `GET /support/cases/mine/threads`: only `meta.unreadThreads` is read here, the number of my cases with a
+   * message from FixHome I have not read yet.
+   */
+  async mineUnreadThreads(): Promise<number> {
+    const response = await apiClient.get<unknown>('/support/cases/mine/threads', { params: { page: 1, limit: 1 } });
+    const envelope = unwrapEnvelope(response.data, 'Backend returned an invalid support thread list response.');
+    const unread = isRecord(envelope.meta) ? envelope.meta.unreadThreads : undefined;
+    if (typeof unread !== 'number' || !Number.isSafeInteger(unread) || unread < 0) {
+      invalid('Backend returned an invalid support thread list response.');
+    }
+    return unread;
   },
 
   async getMine(id: string): Promise<MySupportCase> {

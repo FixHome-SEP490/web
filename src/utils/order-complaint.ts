@@ -11,6 +11,7 @@ export const complaintTypeLabels: Record<SupportCaseType, string> = {
   parts_dispute: 'Tranh chấp về linh kiện',
   mid_job_interruption: 'Công việc bị gián đoạn giữa chừng',
   pricing_dispute: 'Tranh chấp về chi phí',
+  quote_dispute: 'Xem xét báo giá',
   property_damage: 'Hư hại hoặc mất tài sản',
   quality: 'Chất lượng sửa chữa chưa đạt',
   cash_mismatch: 'Số tiền mặt không khớp',

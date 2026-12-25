@@ -2,7 +2,7 @@
 // One customer's identity check for the admin (PO 14/10/2026): the details the
 // customer confirmed as on the card, both sides of the card (short-lived
 // signed links) and, while pending, Approve or Reject.
-import { computed, ref, watch } from 'vue';
+import { computed, ref, watch, useTemplateRef } from 'vue';
 import {
   X,
   CheckCircle2,
@@ -22,6 +22,7 @@ import { formatDayKey } from '../../utils/formatters';
 import { vnDateTimeString } from '../../utils/vn-time';
 import { verificationStatusPill } from './customer-verification-labels';
 import { useCanDecideReview } from '../../composables/useCanDecideReview';
+import { useDialogFocus } from '../../composables/useDialogFocus';
 
 const canDecide = useCanDecideReview();
 
@@ -31,6 +32,10 @@ const emit = defineEmits<{
   (e: 'approve', verification: CustomerVerification): void;
   (e: 'reject', verification: CustomerVerification): void;
 }>();
+
+// F10: focus moves into the drawer, Tab stays inside, Escape closes, focus returns to the opener.
+const dialogEl = useTemplateRef<HTMLElement>('dialog-root');
+const { onDialogKeydown } = useDialogFocus(dialogEl, () => !!props.verification, () => emit('close'));
 
 const SIDES = [
   { type: 'citizen_id_front', label: 'CCCD mặt trước' },
@@ -84,7 +89,8 @@ const recordCode = computed(() => {
         v-if="verification"
         class="fixed inset-0 z-50 flex justify-end bg-ink-950/50 backdrop-blur-[2px]"
         @click.self="emit('close')"
-        @keydown.esc="emit('close')"
+        ref="dialog-root"
+        @keydown="onDialogKeydown"
       >
         <section
           role="dialog"

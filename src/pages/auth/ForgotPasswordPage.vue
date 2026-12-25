@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onUnmounted, nextTick } from 'vue';
+import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue';
 import { useRouter } from 'vue-router';
 import { useAuthStore } from '../../stores/auth';
 import {
@@ -28,6 +28,8 @@ const authStore = useAuthStore();
 const currentStep = ref<1 | 2 | 3 | 4>(1);
 
 const email = ref('');
+const emailInput = ref<HTMLInputElement | null>(null);
+const newPasswordInput = ref<HTMLInputElement | null>(null);
 const captcha = ref<InstanceType<typeof TurnstileBox> | null>(null);
 const captchaToken = () => (captcha.value ? captcha.value.token() : Promise.resolve(undefined));
 const otpDigits = ref<string[]>(['', '', '', '', '', '']);
@@ -107,6 +109,18 @@ const startExpireTimer = () => {
   }, 1000);
 };
 
+const focusStepInput = (step: 1 | 2 | 3) => {
+  void nextTick(() => {
+    if (step === 1) emailInput.value?.focus({ preventScroll: true });
+    else if (step === 2) otpInputRefs.value[0]?.focus({ preventScroll: true });
+    else if (step === 3) newPasswordInput.value?.focus({ preventScroll: true });
+  });
+};
+
+onMounted(() => {
+  focusStepInput(1);
+});
+
 onUnmounted(() => {
   if (cooldownInterval) clearInterval(cooldownInterval);
   if (expireInterval) clearInterval(expireInterval);
@@ -114,11 +128,7 @@ onUnmounted(() => {
 
 const goToStep = (step: 1 | 2 | 3) => {
   currentStep.value = step;
-  if (step === 2) {
-    nextTick(() => {
-      otpInputRefs.value[0]?.focus();
-    });
-  }
+  focusStepInput(step);
 };
 
 // Step 1: Request OTP
@@ -216,6 +226,7 @@ const handleConfirmOtp = () => {
   }
   // Proceed to Step 3 (Set New Password); BE validates actual OTP expiry on submit.
   currentStep.value = 3;
+  focusStepInput(3);
 };
 
 // Resend OTP in Step 2
@@ -379,13 +390,16 @@ const handleResetPassword = async () => {
     <!-- STEP 1: Enter Email Form -->
     <form v-if="currentStep === 1" class="space-y-4" @submit.prevent="handleRequestOtp">
       <div class="space-y-1.5">
-        <label class="block text-[13px] font-bold text-slate-700">
+        <label for="forgot-email" class="block text-[13px] font-bold text-slate-700">
           Email tài khoản <span class="text-red-500">*</span>
         </label>
         <input
+          id="forgot-email"
+          ref="emailInput"
           v-model="email"
           @blur="touchedEmail = true"
           type="email"
+          autocomplete="email"
           required
           placeholder="customer@example.com"
           class="w-full h-12 px-4 text-sm bg-slate-50/50 border rounded-xl text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500 transition-all duration-200"
@@ -527,13 +541,16 @@ const handleResetPassword = async () => {
 
       <!-- New Password -->
       <div class="space-y-1.5">
-        <label class="block text-[13px] font-bold text-slate-700">
+        <label for="forgot-new-password" class="block text-[13px] font-bold text-slate-700">
           Mật khẩu mới <span class="text-red-500">*</span>
         </label>
         <div class="relative">
           <input
+            id="forgot-new-password"
+            ref="newPasswordInput"
             v-model="newPassword"
             :type="showPassword ? 'text' : 'password'"
+            autocomplete="new-password"
             @focus="isPasswordFocused = true"
             @blur="isPasswordFocused = false; touchedNewPassword = true"
             required

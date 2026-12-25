@@ -34,6 +34,9 @@ import { isOrderWorkStopped } from '../../utils/order-work-stopped';
 import { getCustomerOrderDisplayStatus } from '../../utils/customer-order-display-status';
 import { visitGroupsApi, type VisitGroupPageDevice, type VisitGroupPageItem } from '../../api/visit-groups.api';
 import RebookDialog from '../../components/customer/RebookDialog.vue';
+import CancelPreviewSummary from '../../components/common/CancelPreviewSummary.vue';
+import { cancelPreviewApi } from '../../api/cancel-preview.api';
+import { useCancelPreview } from '../../composables/useCancelPreview';
 import { bookingsApi, type BookingItem } from '../../api/bookings.api';
 import { slicePage, type PageResult } from '../../api/paging';
 import { usePagedList } from '../../composables/usePagedList';
@@ -57,7 +60,7 @@ const activeTab = useQueryChoice<Tab>('tab', TAB_KEYS, 'ALL');
 const filterParam = useQueryState<string | null>('filter', (raw) => raw ?? null, (value) => value ?? undefined);
 
 // "Đặt lại thợ" from a completed or cancelled order, or a booking cancelled before any technician accepted.
-const rebookFor = ref<{ bookingId: string; serviceName?: string } | null>(null);
+const rebookFor = ref<{ bookingId: string; serviceName?: string; serviceId?: string | null } | null>(null);
 const canRebookOrder = (order: ServiceOrderItem) => ['COMPLETED', 'CANCELLED'].includes(String(order.status).toUpperCase());
 // Searches on the server (order code, service, technician; accents ignored), kept as ?q=.
 const { input: searchQuery, search } = useQuerySearch();
@@ -525,6 +528,14 @@ function openBulkCancelDialog() {
   showCancelDialog.value = true;
 }
 
+// L02: the whole-visit cancel shows the server's preview; a failed one keeps the dialog as it was.
+const visitPreview = useCancelPreview(() => cancelPreviewApi.visit(targetVisit.value?.id ?? ''));
+watch(() => (showCancelDialog.value ? targetVisit.value?.id ?? null : null), (groupId) => {
+  if (groupId) void visitPreview.open();
+  else visitPreview.reset();
+});
+const visitPreviewWaiting = computed(() => !!targetVisit.value && (visitPreview.pending.value || visitPreview.locked.value));
+
 function openVisitCancel(group: VisitGroupPageItem) {
   targetSingleBooking.value = null;
   targetVisit.value = group;
@@ -569,12 +580,14 @@ const cancelDialogConsequence = computed(() => {
 async function confirmVisitCancel(group: VisitGroupPageItem, reason: string) {
   bulkCancelling.value = true;
   try {
-    await visitGroupsApi.cancel(group.id, reason);
+    await visitGroupsApi.cancel(group.id, reason, visitPreview.token.value);
     toast.success('Đã huỷ lượt sửa.');
     showCancelDialog.value = false;
     targetVisit.value = null;
     await Promise.all([retryVisitGroups(), retryBookings()]);
-  } catch {
+  } catch (err) {
+    // The preview changed since it was shown: the new one is on screen, confirm again.
+    if (await visitPreview.handleStale(err)) return;
     toast.error('Chưa huỷ được lượt sửa. Vui lòng thử lại.');
   } finally {
     bulkCancelling.value = false;
@@ -583,7 +596,7 @@ async function confirmVisitCancel(group: VisitGroupPageItem, reason: string) {
 
 async function confirmCancel() {
   if (targetVisit.value) {
-    if (bulkCancelling.value) return;
+    if (bulkCancelling.value || visitPreviewWaiting.value) return;
     const visitReason = cancelReasonSelected.value === 'Lý do khác'
       ? (customCancelReason.value.trim() || 'Khách hàng huỷ lượt sửa')
       : cancelReasonSelected.value;
@@ -1185,7 +1198,7 @@ function cancelStale() {
                     variant="secondary"
                     size="sm"
                     :data-testid="`rebook-booking-${booking.id}`"
-                    @click.stop="rebookFor = { bookingId: booking.id, serviceName: booking.serviceName }"
+                    @click.stop="rebookFor = { bookingId: booking.id, serviceName: booking.serviceName, serviceId: booking.serviceId }"
                   >
                     Đặt lại
                   </FhButton>
@@ -1350,6 +1363,7 @@ function cancelStale() {
       :open="!!rebookFor"
       :booking-id="rebookFor?.bookingId ?? ''"
       :service-name="rebookFor?.serviceName"
+      :service-id="rebookFor?.serviceId"
       @close="rebookFor = null"
     />
 
@@ -1402,9 +1416,17 @@ function cancelStale() {
       cancel-text="Quay lại"
       :danger="true"
       :loading="bulkCancelling"
+      :confirm-disabled="visitPreviewWaiting"
       @confirm="confirmCancel"
       @cancel="closeCancelDialog"
     >
+      <CancelPreviewSummary
+        v-if="targetVisit"
+        :preview="visitPreview.preview.value"
+        :state="visitPreview.state.value"
+        :stale="visitPreview.stale.value"
+        audience="customer"
+      />
       <div class="space-y-3 pt-2 text-sm text-ink-700">
         <label class="block font-medium text-ink-900">Lý do huỷ:</label>
         <div class="space-y-2">

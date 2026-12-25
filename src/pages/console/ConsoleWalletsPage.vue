@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useLiveReload } from '../../composables/useLiveReload';
 import { ref, computed, onMounted, watch } from 'vue';
 import { useAuthStore } from '../../stores/auth';
 import {
@@ -11,7 +12,11 @@ import {
   History,
   RotateCcw,
   Search,
+  Download,
 } from 'lucide-vue-next';
+import ConsolePeriodFilter, { type PeriodRange } from '../../components/console/ConsolePeriodFilter.vue';
+import { downloadCsv, readAllPages } from '../../utils/csv-export';
+import { periodLabel } from '../../utils/period-presets';
 import { toast } from 'vue-sonner';
 import {
   walletApi,
@@ -20,7 +25,11 @@ import {
   type WalletTransaction,
   type WalletConfig,
   type PayoutOverview,
+  type WalletSummary,
+  type WalletLedgerFilters,
+  type WalletLedgerSummary,
 } from '../../api/wallet.api';
+import { EMPTY_LEDGER_PICK, ledgerFilters, type WalletLedgerPick } from '../../utils/wallet-ledger-filters';
 import { FhButton, FhSkeleton } from '../../components';
 import ConsoleLoadError from '../../components/console/ConsoleLoadError.vue';
 import ConsoleStatCard from '../../components/console/ConsoleStatCard.vue';
@@ -41,10 +50,15 @@ import { extractApiErrorMessage } from '../../utils/input-validation';
 import { consoleCustomerWithdrawalsApi } from '../../api/console-customer-withdrawals.api';
 import { useCacheUpdates, useCachedQuery } from '../../composables/useCachedQuery';
 import { useQueryChoice } from '../../composables/useQueryState';
+import { useDialogFocus } from '../../composables/useDialogFocus';
 import { queryKeys } from '../../lib/query-keys';
 
 const authStore = useAuthStore();
 const isAdmin = computed(() => authStore.userRole === 'ADMIN');
+/** L08-9: a wallet line opens its order only for a viewer who may read both the order and its invoice. */
+const canOpenOrder = computed(() => typeof authStore.hasPermission === 'function'
+  && authStore.hasPermission('order:read_related')
+  && authStore.hasPermission('invoice:read_related'));
 
 // Withdrawals of technicians and of customers (PO 16/10/2026) are two lists
 // with their own totals, never mixed; only the payOS source balance is shared
@@ -119,6 +133,12 @@ const payoutTabs = computed(() => [
 
 // Admin Adjust Modal
 const showAdjustModal = ref(false);
+const adjustDialog = ref<HTMLElement | null>(null);
+const { onDialogKeydown: onAdjustKeydown } = useDialogFocus(
+  adjustDialog,
+  () => showAdjustModal.value,
+  () => { showAdjustModal.value = false; },
+);
 const selectedWalletForAdjust = ref<WalletListItem | null>(null);
 const adjustType = ref<'CREDIT' | 'DEBIT'>('CREDIT');
 const adjustAmount = ref<number>(100000);
@@ -128,10 +148,33 @@ const adjustError = ref<string | null>(null);
 
 // View Tech Transactions Drawer / Modal
 const showTxModal = ref(false);
-const selectedTech = ref<{ id: string; name: string; balance: number; accountNumber?: string | null } | null>(null);
+const selectedTech = ref<{ id: string; name: string; accountNumber?: string | null } | null>(null);
 const techTransactions = ref<WalletTransaction[]>([]);
 const techTxLoading = ref(false);
 const techTxError = ref(false);
+/**
+ * F01: the balance shown in the history is read from that technician's own wallet, never from a withdrawal amount,
+ * so both ways in (wallet list, withdrawal row) show the same numbers. Unknown stays unknown ('error').
+ */
+const techWallet = ref<WalletSummary | 'loading' | 'error' | null>(null);
+let historyRun = 0;
+/** L08-1: the history pages as the server counts them; total is the server's, never the rows on screen. */
+const TECH_TX_PAGE_SIZE = 20;
+const techTxPage = ref(1);
+const techTxTotal = ref<number | null>(null);
+const techTxTotalPages = ref<number | null>(null);
+/** L08-2: one transaction type at a time, as the server filters it; 'ALL' sends none. */
+const techTxType = ref<string>('ALL');
+let techTxRun = 0;
+/** L08: dates (Vietnam days) and order picked for the history; each change starts again at page 1. */
+const techTxPick = ref<WalletLedgerPick>({ ...EMPTY_LEDGER_PICK });
+/** A plain Vietnamese reason for a refused read (bad dates, order), '' for the generic one. */
+const techTxErrorMessage = ref('');
+/** L08: the period summary of the list on screen; unknown stays unknown, never 0. */
+const techLedgerSummary = ref<WalletLedgerSummary | 'loading' | 'error' | null>(null);
+/** The summary's snapshot time: later pages are read up to it so new lines do not shift the pages. */
+const techTxAsOf = ref<string | null>(null);
+let techSummaryRun = 0;
 
 const tabs = computed(() => [
   { key: 'wallets' as const, label: 'Ví kỹ thuật viên', count: walletsTotal.value },
@@ -151,9 +194,12 @@ const refreshActiveTab = () => {
   } else void loadConfig();
 };
 
-const loadWallets = async () => {
-  walletsLoading.value = true;
-  walletsError.value = false;
+const loadWallets = async (options?: { quiet?: boolean }) => {
+  const quiet = options?.quiet === true;
+  if (!quiet) {
+    walletsLoading.value = true;
+    walletsError.value = false;
+  }
   try {
     const res = await walletApi.listWallets({
       page: walletsPage.value,
@@ -165,39 +211,82 @@ const loadWallets = async () => {
     walletsTotal.value = res.meta.total;
     walletsTotalPages.value = res.meta.totalPages || 1;
   } catch {
-    walletsError.value = true;
+    if (!quiet) walletsError.value = true;
   } finally {
-    walletsLoading.value = false;
+    if (!quiet) walletsLoading.value = false;
   }
 };
 
-const loadWithdrawals = async () => {
-  wdLoading.value = true;
-  wdError.value = false;
+const wdPeriod = ref<PeriodRange>({});
+const wdExporting = ref(false);
+
+/** Every technician withdrawal of the filters (status, period), for Excel (PO 23/12/2026). */
+async function exportWithdrawals() {
+  if (wdExporting.value) return;
+  if (wdTotal.value === 0) {
+    toast.error('Không có yêu cầu rút tiền phù hợp để xuất file.');
+    return;
+  }
+  wdExporting.value = true;
+  try {
+    const status = wdStatusFilter.value === 'ALL' ? undefined : wdStatusFilter.value;
+    const { rows, total } = await readAllPages(async (p) => {
+      const res = await walletApi.listWithdrawals({ page: p, limit: 100, status, ...wdPeriod.value });
+      return { rows: res.data, total: res.meta.total, totalPages: res.meta.totalPages || Math.ceil(res.meta.total / 100) };
+    }, 50);
+    const shown = wdPeriod.value.from || wdPeriod.value.to ? periodLabel(wdPeriod.value.from ?? '…', wdPeriod.value.to ?? '…') : 'Mọi thời gian';
+    downloadCsv(`fixhome-rut-tien-tho-${wdPeriod.value.from ?? 'all'}_${wdPeriod.value.to ?? 'all'}.csv`, [
+      ['FixHome - Yêu cầu rút tiền của kỹ thuật viên', `Kỳ: ${shown}`],
+      [],
+      // D4: a service manager only gets masked phone numbers, so their file has no phone column.
+      ['Kỹ thuật viên', ...(isAdmin.value ? ['Số điện thoại'] : []), 'Số tiền (VNĐ)', 'Ngân hàng', 'Chủ tài khoản', 'Trạng thái', 'Yêu cầu lúc', 'Xử lý lúc', 'Mã chuyển khoản', 'Lý do'],
+      ...rows.map((w) => [
+        w.technician?.fullName ?? '', ...(isAdmin.value ? [w.technician?.phoneNumber ?? ''] : []), Number(w.amount), w.bankName ?? '', w.bankAccountName ?? '',
+        formatWithdrawalStatus(w.status).label, formatDateTimeVN(w.requestedAt), w.processedAt ? formatDateTimeVN(w.processedAt) : '',
+        w.payoutBankReference ?? '', w.rejectReason ?? w.failureReason ?? '',
+      ]),
+      [`Tổng ${rows.length} yêu cầu`, ...(isAdmin.value ? [''] : []), rows.reduce((acc, w) => acc + Number(w.amount || 0), 0)],
+    ]);
+    toast.success(rows.length < total ? `Đã xuất ${rows.length} trên ${total} yêu cầu. Thu hẹp kỳ để xuất phần còn lại.` : `Đã xuất ${rows.length} yêu cầu (CSV).`);
+  } catch (reason) {
+    toast.error(extractApiErrorMessage(reason, 'Chưa xuất được file. Vui lòng thử lại.'));
+  } finally {
+    wdExporting.value = false;
+  }
+}
+
+const loadWithdrawals = async (options?: { quiet?: boolean }) => {
+  const quiet = options?.quiet === true;
+  if (!quiet) {
+    wdLoading.value = true;
+    wdError.value = false;
+  }
   try {
     const res = await walletApi.listWithdrawals({
       page: wdPage.value,
       limit: 15,
       status: wdStatusFilter.value === 'ALL' ? undefined : wdStatusFilter.value,
+      ...wdPeriod.value,
     });
     withdrawals.value = res.data;
     wdTotal.value = res.meta.total;
     wdTotalPages.value = res.meta.totalPages || 1;
   } catch {
-    wdError.value = true;
+    if (!quiet) wdError.value = true;
   } finally {
-    wdLoading.value = false;
+    if (!quiet) wdLoading.value = false;
   }
 };
 
-const loadPayoutOverview = async () => {
-  payoutOverviewLoading.value = true;
+const loadPayoutOverview = async (options?: { quiet?: boolean }) => {
+  const quiet = options?.quiet === true;
+  if (!quiet) payoutOverviewLoading.value = true;
   try {
     payoutOverview.value = await walletApi.getPayoutOverview();
   } catch {
-    payoutOverview.value = null;
+    if (!quiet) payoutOverview.value = null;
   } finally {
-    payoutOverviewLoading.value = false;
+    if (!quiet) payoutOverviewLoading.value = false;
   }
 };
 
@@ -305,48 +394,144 @@ const handleAdjust = async () => {
   }
 };
 
-const viewTransactions = async (item: WalletListItem) => {
-  selectedTech.value = {
-    id: item.technicianId,
-    name: item.technician.fullName,
-    balance: item.balance,
-  };
-  showTxModal.value = true;
+function httpStatus(err: unknown): number | null {
+  const status = (err as { response?: { status?: unknown } } | null)?.response?.status;
+  return typeof status === 'number' ? status : null;
+}
+
+/** L08: a refused filter gets a sentence the SM can act on; anything else keeps the generic message. */
+function ledgerErrorMessage(err: unknown, filters: WalletLedgerFilters): string {
+  const status = httpStatus(err);
+  const byOrder = Boolean(filters.serviceOrderId || filters.orderCode);
+  if (status === 400 && (filters.dateFrom || filters.dateTo)) {
+    return 'Khoảng ngày lọc không hợp lệ. Hãy chọn lại “Từ ngày” và “Đến ngày”; ngày bắt đầu không được sau ngày kết thúc.';
+  }
+  if (status === 400 && byOrder) return 'Mã đơn không hợp lệ. Hãy nhập đúng mã đơn hoặc mã định danh của đơn.';
+  if (status === 403 && byOrder) return 'Bạn cần quyền xem đơn và hóa đơn liên quan để lọc theo đơn.';
+  return '';
+}
+
+/** Reads the period summary for a new list. A newer list, opening or close drops the older answer. */
+const loadTechLedgerSummary = (technicianId: string, filters: WalletLedgerFilters) => {
+  const own = ++techSummaryRun;
+  const opening = historyRun;
+  const current = () => own === techSummaryRun && opening === historyRun;
+  techLedgerSummary.value = 'loading';
+  techTxAsOf.value = null;
+  Promise.resolve()
+    .then(() => walletApi.getWalletTransactionSummary(technicianId, filters))
+    .then((summary) => {
+      if (!current()) return;
+      if (!summary || typeof summary !== 'object' || summary.technicianId !== technicianId) {
+        techLedgerSummary.value = 'error';
+        return;
+      }
+      techLedgerSummary.value = summary;
+      techTxAsOf.value = typeof summary.asOf === 'string' && Number.isFinite(Date.parse(summary.asOf)) ? summary.asOf : null;
+    })
+    .catch(() => { if (current()) techLedgerSummary.value = 'error'; });
+};
+
+/**
+ * L08: once the summary is known, other pages stop at its snapshot (dateTo = asOf) so lines added since do not
+ * shift them. Only when asOf falls inside the picked range; the picked end otherwise stays.
+ */
+function pinnedFilters(filters: WalletLedgerFilters): WalletLedgerFilters {
+  const asOf = techTxAsOf.value ? Date.parse(techTxAsOf.value) : NaN;
+  if (!Number.isFinite(asOf)) return filters;
+  if (filters.dateTo && Date.parse(filters.dateTo) <= asOf) return filters;
+  if (filters.dateFrom && Date.parse(filters.dateFrom) >= asOf) return filters;
+  return { ...filters, dateTo: techTxAsOf.value! };
+}
+
+/** Reads one page of the open history. A newer page, opening or close drops the older answer. */
+const loadTechTransactions = (page: number, fresh = false) => {
+  const technicianId = selectedTech.value?.id;
+  if (!technicianId) return;
+  const own = ++techTxRun;
+  const opening = historyRun;
+  const current = () => own === techTxRun && opening === historyRun;
+  techTxPage.value = page;
   techTxLoading.value = true;
   techTxError.value = false;
+  techTxErrorMessage.value = '';
   techTransactions.value = [];
-  try {
-    const res = await walletApi.getWalletTransactions(item.technicianId, { limit: 50 });
-    techTransactions.value = res.data;
-  } catch {
-    techTxError.value = true;
-  } finally {
-    techTxLoading.value = false;
+  const filters = ledgerFilters(techTxPick.value, techTxType.value);
+  // Another page of the same list keeps the pager; a new list starts unknown, with its own summary.
+  if (fresh) {
+    techTxTotal.value = null;
+    techTxTotalPages.value = null;
+    loadTechLedgerSummary(technicianId, filters);
+  } else if (techLedgerSummary.value === 'error') {
+    // "Thử lại" reads a failed summary again too.
+    loadTechLedgerSummary(technicianId, filters);
   }
+  const query = fresh ? filters : pinnedFilters(filters);
+  walletApi.getWalletTransactions(technicianId, { page, limit: TECH_TX_PAGE_SIZE, ...query })
+    .then((res) => {
+      if (!current()) return;
+      techTransactions.value = res.data;
+      const total = res.meta?.total;
+      techTxTotal.value = typeof total === 'number' && Number.isFinite(total) && total >= 0 ? total : null;
+      const pages = res.meta?.totalPages;
+      techTxTotalPages.value = typeof pages === 'number' && Number.isFinite(pages) && pages >= 0 ? pages : null;
+    })
+    .catch((err: unknown) => {
+      if (!current()) return;
+      techTxError.value = true;
+      techTxErrorMessage.value = ledgerErrorMessage(err, query);
+      // A failed new list has no known total; a failed other page keeps the pager so the SM can go back or try again.
+      if (fresh) {
+        techTxTotal.value = null;
+        techTxTotalPages.value = null;
+      }
+    })
+    .finally(() => { if (current()) techTxLoading.value = false; });
+};
+
+/** Another type is another list: back to page 1 with its own total. */
+const changeTechTxType = (type: string) => {
+  if (type === techTxType.value) return;
+  techTxType.value = type;
+  loadTechTransactions(1, true);
+};
+
+/** L08: new dates or order is another list too: back to page 1 with its own total and summary. */
+const changeTechTxPick = (pick: WalletLedgerPick) => {
+  techTxPick.value = { ...pick };
+  loadTechTransactions(1, true);
+};
+
+/** One path for both ways in. A newer opening or a close drops the older answers. */
+const openTechHistory = (technicianId: string, name: string, accountNumber?: string | null) => {
+  const own = ++historyRun;
+  selectedTech.value = { id: technicianId, name, accountNumber };
+  showTxModal.value = true;
+  techWallet.value = 'loading';
+  techTxType.value = 'ALL';
+  techTxPick.value = { ...EMPTY_LEDGER_PICK };
+  loadTechTransactions(1, true);
+  walletApi.getWalletDetail(technicianId)
+    .then((wallet) => {
+      if (own !== historyRun) return;
+      // An answer for another technician is never shown as this one's balance.
+      techWallet.value = wallet?.technicianId === technicianId ? wallet : 'error';
+    })
+    .catch(() => { if (own === historyRun) techWallet.value = 'error'; });
+};
+
+const viewTransactions = (item: WalletListItem) => {
+  openTechHistory(item.technicianId, item.technician.fullName);
 };
 
 const viewTransactionsFromWd = (wd: WithdrawalRequest) => {
   if (!wd.technician) return;
-  selectedTech.value = {
-    id: wd.technicianId,
-    name: wd.technician.fullName,
-    balance: wd.amount,
-    accountNumber: wd.bankAccountNumber,
-  };
-  showTxModal.value = true;
-  techTxLoading.value = true;
-  techTxError.value = false;
-  techTransactions.value = [];
-  walletApi.getWalletTransactions(wd.technicianId, { limit: 50 })
-    .then((res) => {
-      techTransactions.value = res.data;
-    })
-    .catch(() => {
-      techTxError.value = true;
-    })
-    .finally(() => {
-      techTxLoading.value = false;
-    });
+  openTechHistory(wd.technicianId, wd.technician.fullName, wd.bankAccountNumber);
+};
+
+const closeTechHistory = () => {
+  ++historyRun;
+  showTxModal.value = false;
 };
 
 function getInitials(name: string): string {
@@ -363,7 +548,7 @@ watch(walletEligibilityFilter, () => {
   loadWallets();
 });
 
-watch(wdStatusFilter, () => {
+watch([wdStatusFilter, wdPeriod], () => {
   wdPage.value = 1;
   loadWithdrawals();
 });
@@ -383,6 +568,11 @@ watch(payoutTab, (tab) => {
     loadPayoutOverview();
   }
 });
+
+// PO 23/12/2026: balances, withdrawals and the payout overview follow wallet moves and settled orders live.
+useLiveReload(async () => {
+  await Promise.all([loadWallets({ quiet: true }), loadWithdrawals({ quiet: true }), loadPayoutOverview({ quiet: true })]);
+}, { orderKinds: ['status', 'cash'], wallets: true });
 
 onMounted(() => {
   loadWallets();
@@ -437,7 +627,7 @@ onMounted(() => {
             v-model="walletSearch"
             type="search"
             maxlength="100"
-            placeholder="Tìm theo tên, email, số điện thoại..."
+            :placeholder="isAdmin ? 'Tìm theo tên, email, số điện thoại...' : 'Tìm theo họ tên...'"
             aria-label="Tìm kiếm ví kỹ thuật viên"
             class="h-9 w-full rounded-xl border border-ink-200 bg-white pl-9 pr-3 text-xs text-ink-800 transition-colors focus:border-brand-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
             @input="walletsPage = 1; loadWallets()"
@@ -464,10 +654,10 @@ onMounted(() => {
             <thead>
               <tr class="border-b border-ink-100 bg-ink-50/70">
                 <th scope="col" class="whitespace-nowrap px-4 py-3.5 text-xs font-semibold text-ink-500">Kỹ thuật viên</th>
-                <th scope="col" class="whitespace-nowrap px-4 py-3.5 text-right text-xs font-semibold text-ink-500">Số dư ví</th>
-                <th scope="col" class="whitespace-nowrap px-4 py-3.5 text-xs font-semibold text-ink-500">Điều kiện nhận việc</th>
-                <th scope="col" class="whitespace-nowrap px-4 py-3.5 text-xs font-semibold text-ink-500">Thời gian cập nhật</th>
-                <th scope="col" class="whitespace-nowrap px-4 py-3.5 text-right text-xs font-semibold text-ink-500">Thao tác</th>
+                <th scope="col" class="hidden sm:table-cell whitespace-nowrap px-4 py-3.5 text-right text-xs font-semibold text-ink-500">Số dư ví</th>
+                <th scope="col" class="hidden sm:table-cell whitespace-nowrap px-4 py-3.5 text-xs font-semibold text-ink-500">Điều kiện nhận việc</th>
+                <th scope="col" class="hidden lg:table-cell whitespace-nowrap px-4 py-3.5 text-xs font-semibold text-ink-500">Thời gian cập nhật</th>
+                <th scope="col" class="whitespace-nowrap px-4 py-3.5 text-right text-xs font-semibold text-ink-500"><span class="max-sm:sr-only">Thao tác</span></th>
               </tr>
             </thead>
 
@@ -506,11 +696,11 @@ onMounted(() => {
                       v-if="row.technician.avatarUrl"
                       :src="row.technician.avatarUrl"
                       :alt="row.technician.fullName"
-                      class="h-9 w-9 rounded-full object-cover border border-ink-100"
+                      class="h-9 w-9 rounded-full object-cover max-sm:hidden border border-ink-100"
                     />
                     <div
                       v-else
-                      class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-blue-100/80 text-xs font-bold text-brand-700"
+                      class="flex h-9 w-9 shrink-0 items-center justify-center max-sm:hidden rounded-full bg-blue-100/80 text-xs font-bold text-brand-700"
                     >
                       {{ getInitials(row.technician.fullName) }}
                     </div>
@@ -519,17 +709,22 @@ onMounted(() => {
                       <div class="font-semibold text-ink-900 text-xs sm:text-sm">
                         {{ row.technician.fullName }}
                       </div>
-                      <div class="truncate text-[11px] text-ink-500" :title="row.technician.email">
-                        <span class="whitespace-nowrap font-num text-ink-600">{{ row.technician.phoneNumber }}</span>
+                      <div class="max-w-28 truncate text-[11px] text-ink-500 sm:max-w-none" :title="row.technician.email ?? undefined">
+                        <span class="whitespace-nowrap font-num text-ink-600">{{ row.technician.phoneNumber || '—' }}</span>
                         <span class="text-ink-300"> · </span>
-                        <span>{{ row.technician.email }}</span>
+                        <span>{{ row.technician.email || '—' }}</span>
+                      </div>
+                      <!-- On phones the balance and condition columns are hidden: both stay on the row. -->
+                      <div class="mt-1 text-xs sm:hidden" data-testid="wallet-row-compact">
+                        <span class="font-num font-bold" :class="row.balance < 0 ? 'text-danger-600' : 'text-ink-900'">{{ formatCurrencyVND(row.balance) }}</span>
+                        <span class="block" :class="row.eligibleForJobs ? 'text-emerald-700' : 'text-rose-700'">{{ row.eligibleForJobs ? 'Đủ điều kiện' : 'Dưới mức ký quỹ' }}</span>
                       </div>
                     </div>
                   </div>
                 </td>
 
                 <!-- 2. Số dư -->
-                <td class="px-4 py-3.5 text-right align-middle">
+                <td class="hidden sm:table-cell px-4 py-3.5 text-right align-middle">
                   <span
                     class="whitespace-nowrap font-num text-xs font-bold sm:text-sm"
                     :class="row.balance < 0 ? 'text-danger-600' : 'text-ink-900'"
@@ -539,7 +734,7 @@ onMounted(() => {
                 </td>
 
                 <!-- 3. Điều kiện nhận việc -->
-                <td class="px-4 py-3.5 align-middle">
+                <td class="hidden sm:table-cell px-4 py-3.5 align-middle">
                   <span
                     v-if="row.eligibleForJobs"
                     class="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-700"
@@ -557,22 +752,22 @@ onMounted(() => {
                 </td>
 
                 <!-- 4. Thời gian cập nhật -->
-                <td class="px-4 py-3.5 align-middle">
+                <td class="hidden lg:table-cell px-4 py-3.5 align-middle">
                   <span class="whitespace-nowrap font-num text-xs text-ink-500">
                     {{ formatDateTimeVN(row.updatedAt) }}
                   </span>
                 </td>
 
-                <!-- 5. Thao tác -->
-                <td class="px-4 py-3.5 text-right align-middle">
+                <!-- 5. Thao tác (icon only on phones, so it stays inside the screen) -->
+                <td class="px-4 py-3.5 text-right align-middle max-sm:pl-0">
                   <div class="flex items-center justify-end gap-2">
                     <button
                       type="button"
-                      class="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-ink-200 bg-white px-3 py-1.5 text-xs font-semibold text-ink-700 shadow-2xs transition-colors hover:bg-ink-50 active:bg-ink-100"
+                      class="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap max-sm:h-11 max-sm:w-11 max-sm:justify-center rounded-xl border border-ink-200 bg-white px-3 py-1.5 text-xs font-semibold text-ink-700 shadow-2xs transition-colors hover:bg-ink-50 active:bg-ink-100"
                       @click="viewTransactions(row)"
                     >
                       <History :size="13" class="text-ink-500" />
-                      <span>Lịch sử</span>
+                      <span class="max-sm:sr-only">Lịch sử</span>
                     </button>
 
                     <ConsoleMoreMenu v-if="isAdmin" label="Thao tác khác với ví">
@@ -721,6 +916,17 @@ onMounted(() => {
             <option value="FAILED">Chuyển thất bại</option>
             <option value="REJECTED">Đã từ chối</option>
           </select>
+          <ConsolePeriodFilter @change="wdPeriod = $event" />
+          <button
+            type="button"
+            class="ml-auto inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-ink-200 bg-white px-3.5 text-xs font-semibold text-ink-700 shadow-2xs transition-colors hover:bg-ink-50 disabled:cursor-not-allowed disabled:opacity-60"
+            :disabled="wdExporting || wdLoading || wdError"
+            data-testid="withdrawals-export"
+            @click="exportWithdrawals"
+          >
+            <Download :size="15" aria-hidden="true" />
+            <span>{{ wdExporting ? 'Đang xuất…' : 'Xuất file' }}</span>
+          </button>
         </div>
 
         <ConsoleLoadError v-if="wdError" @retry="loadWithdrawals" />
@@ -990,12 +1196,13 @@ onMounted(() => {
     <Transition name="fh-modal">
       <div
         v-if="showAdjustModal && selectedWalletForAdjust"
+        ref="adjustDialog"
         class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-ink-950/50 backdrop-blur-xs"
         role="dialog"
         aria-modal="true"
         aria-labelledby="adjust-title"
         @click.self="showAdjustModal = false"
-        @keydown.esc="showAdjustModal = false"
+        @keydown="onAdjustKeydown"
       >
         <div class="fh-modal-panel bg-white rounded-2xl border border-ink-100 max-w-md w-full p-6 shadow-2xl space-y-5">
           <div class="flex items-center justify-between border-b border-ink-100 pb-3">
@@ -1051,6 +1258,7 @@ onMounted(() => {
               <span>Số tiền (₫)</span>
               <input
                 v-model.number="adjustAmount"
+                data-autofocus
                 type="number"
                 min="1"
                 max="100000000"
@@ -1109,10 +1317,24 @@ onMounted(() => {
     <TechnicianWalletHistoryModal
       :open="showTxModal"
       :technician="selectedTech"
+      :wallet="techWallet"
       :transactions="techTransactions"
       :loading="techTxLoading"
       :error="techTxError"
-      @close="showTxModal = false"
+      :page="techTxPage"
+      :page-size="TECH_TX_PAGE_SIZE"
+      :total="techTxTotal"
+      :total-pages="techTxTotalPages"
+      :tx-type="techTxType"
+      :can-open-order="canOpenOrder"
+      :access-token="authStore.token ?? ''"
+      :pick="techTxPick"
+      :error-message="techTxErrorMessage"
+      :ledger-summary="techLedgerSummary"
+      @update:page="(page: number) => loadTechTransactions(page)"
+      @update:tx-type="changeTechTxType"
+      @update:pick="changeTechTxPick"
+      @close="closeTechHistory"
     />
   </div>
 </template>

@@ -94,38 +94,194 @@ export function technicianClaimDisplayMeta(claim: {
 }
 
 /**
- * One label for the service manager: what the claim is waiting for, which is also what they can do
- * about it. "Sent" is the customer's word; for a manager it is waiting for a technician.
+ * Why a claim waits for a service manager, as the server decides it (first matching rule). The queue
+ * view, the count on its card, the badge and the action button all use this one server rule.
  */
-export function managerClaimDisplayMeta(claim: {
+export type WarrantyNeedsActionReason =
+  | 'disputed'
+  | 'inspected'
+  | 'no_show'
+  | 'no_response'
+  | 'declined'
+  | 'unfixable'
+  | 'no_technician'
+  | 'technician_locked'
+  | 'customer_agreed';
+
+const NEEDS_ACTION_REASONS: readonly WarrantyNeedsActionReason[] = [
+  'disputed', 'inspected', 'no_show', 'no_response', 'declined', 'unfixable', 'no_technician', 'technician_locked', 'customer_agreed',
+];
+
+export function isNeedsActionReason(value: unknown): value is WarrantyNeedsActionReason {
+  return typeof value === 'string' && (NEEDS_ACTION_REASONS as readonly string[]).includes(value);
+}
+
+/** The technician's own reason for refusing, in a few words (the system flags no_response / no_show are not refusals). */
+export const refusalReasonShortLabels: Record<string, string> = {
+  busy: 'bận',
+  sick: 'ốm',
+  on_leave: 'nghỉ phép',
+  out_of_area: 'ngoài khu vực',
+  other: 'lý do khác',
+};
+
+/** What the manager is asked to do, by reason: the first words of the wait chip. */
+export const needsActionWaitLabels: Record<WarrantyNeedsActionReason, string> = {
+  disputed: 'Chờ xem xét phản đối',
+  inspected: 'Chờ duyệt kết luận',
+  no_show: 'Chờ xét thợ không đến',
+  no_response: 'Chờ xét thợ không phản hồi',
+  declined: 'Chờ xét thợ từ chối',
+  unfixable: 'Chờ giao thợ khác',
+  no_technician: 'Chờ giao kỹ thuật viên',
+  technician_locked: 'Chờ giao lại kỹ thuật viên',
+  customer_agreed: 'Chờ đóng yêu cầu',
+};
+
+type ManagerClaimLike = {
   status: string;
   customerResponse?: 'agreed' | 'disputed' | null;
   technician?: unknown;
   declineReview?: 'pending' | 'valid' | 'invalid' | null;
+  declineReasonCode?: string | null;
   noShowFlaggedAt?: string | null;
   outcomeCode?: 'fixed' | 'unfixed' | 'rejected' | null;
-}): { label: string; tone: ClaimTone } {
-  if (claim.declineReview === 'pending') return { label: claim.noShowFlaggedAt ? 'Chờ xét không đến' : 'Chờ xét không phản hồi', tone: 'warning' };
+  /** Absent on an older server; null when the server says nothing waits for a manager. */
+  needsActionReason?: WarrantyNeedsActionReason | string | null;
+  visit?: { status?: string | null } | null;
+  visitCheckedInAt?: string | null;
+};
+
+/**
+ * The reason a claim waits for a manager. A server that sends `needsActionReason` decides it; an older
+ * one does not, so a pending decline review is read from its reason code: a technician's refusal
+ * (busy, on leave...) is never told as "no response" (SM UAT L05).
+ */
+export function managerNeedsActionReason(claim: ManagerClaimLike): WarrantyNeedsActionReason | null {
+  if (claim.needsActionReason !== undefined) return isNeedsActionReason(claim.needsActionReason) ? claim.needsActionReason : null;
+  if (claim.declineReview !== 'pending') return null;
+  if (claim.declineReasonCode === 'no_show' || (!claim.declineReasonCode && claim.noShowFlaggedAt)) return 'no_show';
+  if (claim.declineReasonCode === 'no_response') return 'no_response';
+  return 'declined';
+}
+
+function refusalLabel(code: string | null | undefined): string {
+  const reason = code ? refusalReasonShortLabels[code] : undefined;
+  return reason ? `Chờ xét thợ từ chối (${reason})` : 'Chờ xét thợ từ chối';
+}
+
+/** What a pending decline review judges: the technician's own refusal, a missed response or a no-show. */
+export type DeclineReviewKind = 'declined' | 'no_response' | 'no_show';
+
+/**
+ * The same reason source as the queue: the server's `needsActionReason` when it names a decline review,
+ * else the claim's own reason code. Only `no_response` is "không phản hồi"; busy, on leave, out of area...
+ * are the technician refusing (SM UAT L05).
+ */
+export function declineReviewKind(claim: ManagerClaimLike): DeclineReviewKind {
+  const reason = managerNeedsActionReason(claim);
+  if (reason === 'declined' || reason === 'no_response' || reason === 'no_show') return reason;
+  const code = claim.declineReasonCode;
+  if (code === 'no_show' || (!code && claim.noShowFlaggedAt)) return 'no_show';
+  if (code === 'no_response') return 'no_response';
+  return 'declined';
+}
+
+/** The words every screen uses for one pending decline review: the button, the modal title and the banner. */
+export function declineReviewCopy(claim: ManagerClaimLike): { kind: DeclineReviewKind; button: string; title: string; banner: string } {
+  const kind = declineReviewKind(claim);
+  if (kind === 'no_show') {
+    return { kind, button: 'Xét không đến', title: 'Xét việc không đến kiểm tra', banner: 'Quản lý dịch vụ cần xét kỹ thuật viên không đến' };
+  }
+  if (kind === 'no_response') {
+    return { kind, button: 'Xét không phản hồi', title: 'Xét việc không phản hồi', banner: 'Quản lý dịch vụ cần xét kỹ thuật viên không phản hồi' };
+  }
+  const reason = claim.declineReasonCode ? refusalReasonShortLabels[claim.declineReasonCode] : undefined;
+  const suffix = reason ? ` (${reason})` : '';
+  return {
+    kind,
+    button: 'Xét thợ từ chối',
+    title: `Xét việc thợ từ chối${suffix}`,
+    banner: `Quản lý dịch vụ cần xét kỹ thuật viên từ chối${suffix}`,
+  };
+}
+
+/**
+ * One label for the service manager: what the claim is waiting for, which is also what they can do
+ * about it. "Sent" is the customer's word; for a manager it is waiting for a technician.
+ */
+export function managerClaimDisplayMeta(claim: ManagerClaimLike): { label: string; tone: ClaimTone } {
+  // A closed claim says how it ended, whatever was pending before.
+  if (CLOSED_STATUSES.includes(claim.status as WarrantyClaimStatus)) {
+    return claim.outcomeCode === 'unfixed' ? { label: 'Không khắc phục được, đã hoàn tiền', tone: 'neutral' } : claimDisplayMeta(claim);
+  }
+  const reason = managerNeedsActionReason(claim);
+  switch (reason) {
+    case 'declined': return { label: refusalLabel(claim.declineReasonCode), tone: 'warning' };
+    case 'no_response': return { label: 'Chờ xét thợ không phản hồi', tone: 'warning' };
+    case 'no_show': return { label: 'Chờ xét thợ không đến', tone: 'warning' };
+    case 'customer_agreed': return { label: 'Khách đồng ý – chờ đóng', tone: 'warning' };
+    case 'disputed': return { label: 'Khách phản đối – chờ xem xét', tone: 'warning' };
+    case 'inspected': return { label: 'Chờ duyệt kết luận', tone: 'warning' };
+    case 'unfixable': return { label: 'Thợ báo không sửa được – chờ giao thợ khác', tone: 'warning' };
+    case 'no_technician': return { label: 'Chưa có kỹ thuật viên – chờ giao', tone: 'warning' };
+    case 'technician_locked': return { label: 'Kỹ thuật viên bị khóa – chờ giao lại', tone: 'warning' };
+    default: break;
+  }
   if (claim.outcomeCode === 'unfixed') return { label: 'Không khắc phục được, đã hoàn tiền', tone: 'neutral' };
+  // The server sent its rule and nothing waits for a manager: say where the claim is, never "chờ đóng".
+  const serverDecided = claim.needsActionReason !== undefined;
   switch (claim.status) {
     case 'submitted': return claim.technician ? { label: 'Chờ kỹ thuật viên nhận', tone: 'info' } : { label: 'Kỹ thuật viên không còn hoạt động', tone: 'warning' };
-    case 'accepted': return { label: 'Kỹ thuật viên đã nhận', tone: 'info' };
+    case 'accepted': {
+      const checkedIn = claim.visit ? claim.visit.status === 'checked_in' : !!claim.visitCheckedInAt;
+      return checkedIn ? { label: 'Đã đến nơi – đang kiểm tra', tone: 'info' } : { label: 'Kỹ thuật viên đã nhận', tone: 'info' };
+    }
     case 'inspected': return { label: 'Chờ duyệt kết luận', tone: 'warning' };
     case 'awaiting_customer':
-      return claim.customerResponse === 'agreed' ? { label: 'Khách đồng ý, chờ đóng', tone: 'info' } : { label: 'Chờ khách phản hồi', tone: 'warning' };
+      if (claim.customerResponse === 'agreed') return serverDecided ? { label: 'Khách đã đồng ý', tone: 'info' } : { label: 'Khách đồng ý, chờ đóng', tone: 'info' };
+      return { label: 'Chờ khách phản hồi', tone: 'warning' };
     case 'disputed': return { label: 'Khách phản đối, chờ xem xét', tone: 'warning' };
     default: return claimDisplayMeta(claim);
   }
 }
 
+/** "3 giờ", "2 ngày", "dưới 1 giờ": how long since a moment; '' when the moment is unknown. */
+export function waitDurationLabel(since: string | null | undefined, now = Date.now()): string {
+  const at = since ? Date.parse(since) : NaN;
+  if (!Number.isFinite(at)) return '';
+  const hours = Math.max(0, Math.floor((now - at) / 3_600_000));
+  if (hours < 1) return 'dưới 1 giờ';
+  return hours < 48 ? `${hours} giờ` : `${Math.floor(hours / 24)} ngày`;
+}
+
+/**
+ * The wait chip of a claim that needs the manager, honest about its start: "Chờ xét thợ không đến · 3 giờ"
+ * counts from when that wait began (server `needsActionSince`); an older server gives no such moment, so the
+ * chip says it counts from the submission instead ("Gửi cách đây 5 giờ").
+ */
+export function managerWaitLabel(
+  claim: ManagerClaimLike & { needsAction?: boolean; needsActionSince?: string | null; submittedAt?: string | null },
+  now = Date.now(),
+): string {
+  if (!claim.needsAction) return '';
+  const reason = managerNeedsActionReason(claim);
+  const since = waitDurationLabel(claim.needsActionSince, now);
+  // For these two the server has no moment the step began (a lock is not stamped on the claim), so it sends the submission.
+  const fromSubmission = reason === 'no_technician' || reason === 'technician_locked';
+  if (since) return reason ? `${needsActionWaitLabels[reason]} · ${fromSubmission ? `gửi cách đây ${since}` : since}` : `Chờ quản lý dịch vụ · ${since}`;
+  const sinceSubmitted = waitDurationLabel(claim.submittedAt, now);
+  return sinceSubmitted ? `Gửi cách đây ${sinceSubmitted}` : '';
+}
+
 export type InspectionResult = 'covered_workmanship' | 'covered_part' | 'not_covered';
 
-/** What a technician can choose on the web. `covered_part` (a faulty part, with the part named) comes from the mobile app, so the web only offers it to a manager approving that proposal. */
+/** What a technician chooses: covered or not. A covered conclusion is sent as `covered_part` when only parts were ticked as faulty, as on the app. */
 export type SelectableInspectionResult = Exclude<InspectionResult, 'covered_part'>;
 
 export const inspectionResultLabels: Record<InspectionResult, string> = {
   covered_workmanship: 'Được bảo hành: lỗi do công sửa chữa',
-  covered_part: 'Được bảo hành: lỗi do linh kiện',
+  covered_part: 'Được xử lý miễn phí: lỗi do linh kiện',
   not_covered: 'Không được bảo hành',
 };
 
@@ -133,6 +289,14 @@ export const selectableInspectionLabels: Record<SelectableInspectionResult, stri
   covered_workmanship: inspectionResultLabels.covered_workmanship,
   not_covered: inspectionResultLabels.not_covered,
 };
+
+/** Shown to the technician after the conclusion is sent. BUG DETECTOR 157: a covered fault in time goes straight to re-service, without a manager. */
+export function proposeNotice(claim: { status: string; visit?: { faultyPartIds?: string[] | null } | null }): string {
+  if (claim.status !== 'in_progress') return 'Đã gửi kết luận. Quản lý dịch vụ sẽ duyệt trước khi thông báo cho khách hàng.';
+  return claim.visit?.faultyPartIds?.length
+    ? 'Đã ghi nhận kết luận được bảo hành. Bạn thay linh kiện và ghi hồ sơ linh kiện mới trước khi báo hoàn tất, yêu cầu này không cần quản lý dịch vụ duyệt.'
+    : 'Đã ghi nhận lỗi do tay nghề. Bạn tiến hành sửa lại cho khách, yêu cầu này không cần quản lý dịch vụ duyệt.';
+}
 
 export type NotCoveredReason =
   | 'customer_misuse'
@@ -198,7 +362,7 @@ export const claimOutcomeLabels: Record<ClaimOutcome, string> = {
 /** The inspection result in the customer's words (the labels above are the technician's and the manager's). */
 export const customerInspectionLabels: Record<InspectionResult, string> = {
   covered_workmanship: 'Được bảo hành miễn phí: lỗi do công sửa chữa',
-  covered_part: 'Được bảo hành: lỗi do linh kiện',
+  covered_part: 'Được xử lý miễn phí: lỗi do linh kiện',
   not_covered: 'Không thuộc phạm vi bảo hành',
 };
 
@@ -223,8 +387,12 @@ export function customerNextStep(claim: {
   visitCheckedInAt?: string | null;
   outcomeCode?: ClaimOutcome | null;
   refundAmount?: number | null;
+  customerSlotRequired?: boolean;
 }): NextStep {
   const step = (title: string, text: string, tone: ClaimTone, urgent = false): NextStep => ({ title, text, tone, urgent });
+  if (claim.customerSlotRequired && ['submitted', 'accepted'].includes(claim.status)) {
+    return step('Hãy chọn buổi hẹn mới', 'Buổi hẹn trước không còn phù hợp. Bạn chọn buổi mới trong ứng dụng FixHome theo lịch của kỹ thuật viên phụ trách; yêu cầu tự đóng nếu quá hạn.', 'warning', true);
+  }
   switch (claim.status) {
     case 'submitted':
       return step('Chờ kỹ thuật viên nhận', 'Kỹ thuật viên sẽ nhận yêu cầu và hẹn lịch kiểm tra với bạn.', 'info');

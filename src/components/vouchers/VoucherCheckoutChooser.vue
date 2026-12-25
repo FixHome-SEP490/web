@@ -19,6 +19,7 @@ import {
   type VoucherOffer,
 } from './voucher-model';
 import { useAuthStore } from '../../stores/auth';
+import { voucherPreviewDue } from '../../utils/guarantee';
 import { userFacingError } from '../../utils/user-facing-error';
 import { syncServerVoucherHold, type SavedVoucherAttempt } from '../../utils/voucher-hold-recovery';
 
@@ -620,9 +621,10 @@ onBeforeUnmount(() => {
           <div class="flex justify-between gap-3"><dt>Tổng hóa đơn gốc</dt><dd class="font-num"><FhMoney :amount="preview.originalGrossVnd" /></dd></div>
           <div class="flex justify-between gap-3"><dt>Cơ sở đủ điều kiện</dt><dd class="font-num"><FhMoney :amount="preview.eligibleBaseVnd" /></dd></div>
           <div class="flex justify-between gap-3"><dt>Trợ giá FixHome dự kiến</dt><dd class="font-num text-success-700">-<FhMoney :amount="preview.fixHomeDiscountSubsidyVnd" /></dd></div>
-          <div class="flex justify-between gap-3 border-t border-ink-200/70 pt-1.5 font-semibold text-ink-900"><dt>Khách hàng dự kiến thanh toán</dt><dd class="font-num"><FhMoney :amount="preview.customerDueVnd" /></dd></div>
+          <div v-if="preview.guaranteeAppliedVnd" class="flex justify-between gap-3" data-testid="voucher-preview-guarantee"><dt>Đã trừ khoản đảm bảo</dt><dd class="font-num text-success-700">-<FhMoney :amount="preview.guaranteeAppliedVnd" /></dd></div>
+          <div class="flex justify-between gap-3 border-t border-ink-200/70 pt-1.5 font-semibold text-ink-900"><dt>Khách hàng dự kiến thanh toán</dt><dd class="font-num"><FhMoney :amount="voucherPreviewDue(preview)" /></dd></div>
         </dl>
-        <p v-if="reservation && remainingSeconds !== null" class="mt-2 text-xs leading-5 text-warning-800" role="status">Còn {{ Math.floor(remainingSeconds / 60) }} phút {{ String(remainingSeconds % 60).padStart(2, '0') }} giây để hoàn tất thanh toán. {{ preview.customerDueVnd === 0 ? 'Chờ bạn bấm Xác nhận tất toán 0 ₫ ở màn thanh toán.' : 'Chưa ghi nhận thanh toán.' }}</p>
+        <p v-if="reservation && remainingSeconds !== null" class="mt-2 text-xs leading-5 text-warning-800" role="status">Còn {{ Math.floor(remainingSeconds / 60) }} phút {{ String(remainingSeconds % 60).padStart(2, '0') }} giây để hoàn tất thanh toán. {{ voucherPreviewDue(preview) === 0 ? 'Chờ bạn bấm Xác nhận tất toán 0 ₫ ở màn thanh toán.' : 'Chưa ghi nhận thanh toán.' }}</p>
         <p v-else class="mt-2 text-xs leading-5 text-ink-600">Số tiền này chỉ để xem trước. Hóa đơn và thanh toán hiện tại vẫn dùng tổng gốc.</p>
       </div>
 

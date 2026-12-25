@@ -103,8 +103,10 @@ export interface WarrantyLocationEvent {
 /** A booking changed (taken, closed, invitations moved on). */
 export interface BookingUpdatedEvent {
   bookingId: string;
+  /** Lower-case database status; a wake-up only, never shown or compared (read the booking again). */
   status: string;
-  serviceOrderId: string | null;
+  /** Sent to the booking's customer; the staff copy (SM UAT L01) has no order id. */
+  serviceOrderId?: string | null;
 }
 
 /** One of my invitations changed (new, accepted, expired, cancelled). */
@@ -139,6 +141,8 @@ export interface SupportChatReadEvent {
   channel: 'customer' | 'technician';
   side: 'manager' | 'party';
   lastReadAt: string;
+  /** FINAL F06: the message the read stops at; absent on older servers. */
+  lastReadMessageId?: string | null;
 }
 
 export interface ChatSocketHandlers {
@@ -150,6 +154,8 @@ export interface ChatSocketHandlers {
   onInvitationUpdated?: (event: InvitationUpdatedEvent) => void;
   onNotificationNew?: (event: NotificationNewEvent) => void;
   onWalletUpdated?: (event: { scope: 'technician' | 'customer' }) => void;
+  /** Staff only (PO 23/12/2026): a payment attempt changed; no ids, no amounts. */
+  onPaymentUpdated?: () => void;
   /** The server missed changes while reconnecting to its database: read open screens once. */
   onRealtimeResync?: () => void;
   onMessageNew?: (message: ChatMessage) => void;
@@ -302,6 +308,7 @@ class ChatSocketService {
       socket.on('support-case:updated', (e: { caseId: string; version: number; at: string }) => this.emitToHandlers('onSupportCaseUpdated', e));
       socket.on('notification:new', (e: NotificationNewEvent) => this.emitToHandlers('onNotificationNew', e));
       socket.on('wallet:updated', (e: { scope: 'technician' | 'customer' }) => this.emitToHandlers('onWalletUpdated', e));
+      socket.on('payment:updated', () => this.emitToHandlers('onPaymentUpdated'));
       socket.on('realtime:resync', () => this.emitToHandlers('onRealtimeResync'));
 
       socket.on(

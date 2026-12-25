@@ -4,6 +4,11 @@ import OrderWarrantyLinks from '../../components/common/OrderWarrantyLinks.vue';
 import { getServiceArtworkUrl } from '../../utils/service-presentation';
 import TechnicianPrivateNote from '../../components/technician/TechnicianPrivateNote.vue';
 import InspectionFeeCollectCard from '../../components/technician/InspectionFeeCollectCard.vue';
+import GuaranteeIndicator from '../../components/technician/GuaranteeIndicator.vue';
+import QuoteDeclinedActions from '../../components/technician/QuoteDeclinedActions.vue';
+import QuoteDisputeNotice from '../../components/common/QuoteDisputeNotice.vue';
+import { invoiceGuaranteeLines, readQuoteDeclined, readTechnicianGuarantee } from '../../utils/guarantee';
+import CustomerHighRiskBadge from '../../components/technician/CustomerHighRiskBadge.vue';
 import { cancelledInspectionInvoice, readVisitInspectionFee } from '../../utils/inspection-fee';
 import { canDepartNow, sessionLabel } from '../../utils/booking-session';
 import TechnicianJobStepper from '../../components/technician/TechnicianJobStepper.vue';
@@ -80,10 +85,14 @@ import { useChatStore } from '../../stores/chat.store';
 import OrderComplaintPanel from '../../components/customer/OrderComplaintPanel.vue';
 import PartySupportChat from '../../components/support/PartySupportChat.vue';
 import AiSummaryDialog from '../../components/technician/AiSummaryDialog.vue';
+import TechnicianHistoricalAppeal from '../../components/technician/TechnicianHistoricalAppeal.vue';
 import CameraCapture from '../../components/technician/CameraCapture.vue';
 import TechnicianVisitDeviceNavigator from '../../components/technician/TechnicianVisitDeviceNavigator.vue';
 import RoutePreviewCard from '../../components/technician/RoutePreviewCard.vue';
 import TravelRouteSection from '../../components/common/TravelRouteSection.vue';
+import CancelPreviewSummary from '../../components/common/CancelPreviewSummary.vue';
+import { cancelPreviewApi } from '../../api/cancel-preview.api';
+import { useCancelPreview } from '../../composables/useCancelPreview';
 import { getBestPosition } from '../../utils/best-position';
 import { useQueryClient } from '@tanstack/vue-query';
 import { useCacheUpdates, useCachedQuery } from '../../composables/useCachedQuery';
@@ -91,6 +100,7 @@ import { affectedBy, queryKeys } from '../../lib/query-keys';
 import { afterRunningRead, onOrderChange, onResync, whileOffline } from '../../services/live-updates';
 import type { OrderChangeKind } from '../../services/chat-socket.service';
 import { billingAmount, orderBilling } from '../../utils/order-billing';
+import { isAwaitingNewQuotation, isQuotationUnderReview } from '../../utils/quotation-decision';
 import { userFacingError } from '../../utils/user-facing-error';
 import { allowedComplaintTypes } from '../../utils/order-complaint';
 import { vnDateString, vnDateTimeString } from '../../utils/vn-time';
@@ -260,7 +270,7 @@ async function loadVisitCheckout() {
     if (version !== visitCheckoutReadVersion || orderId !== jobIdRef.value || groupId !== visitGroupId.value) return;
     visitCheckout.value = result?.visitGroupId === groupId ? result : null;
     if (visitCheckout.value) {
-      if (visitCheckout.value.ready) declaredCashAmount.value = visitCheckout.value.total;
+      if (visitCheckout.value.ready) declaredCashAmount.value = invoiceGuaranteeLines(visitCheckout.value)?.due ?? visitCheckout.value.total;
       prefetchVisitSiblingOrders(visitCheckout.value, orderId, groupId);
     }
   })();
@@ -381,11 +391,13 @@ async function declareInspectionCash() {
     inspectionCollectState.value = 'declared';
   } catch (error) {
     inspectionCollectState.value = 'idle';
-    // A single cancelled order: the former holder cannot read the cash-first flag (403), so a 409 is the signal.
+    // A cancelled order or visit the technician no longer holds: the cash-first flag may be unreadable (403), so a 409 is the signal.
     // Read the fee again; still due means cash cannot be declared here and the customer pays through the invoice.
-    if (!visit && getHttpStatus(error) === 409 && historicalJob.value?.id === orderId) {
-      await loadInspectionCollection(orderId, null);
-      if (inspectionCollectShownState.value === 'idle' && inspectionCollect.value) {
+    if (getHttpStatus(error) === 409 && historicalJob.value?.id === orderId) {
+      // A visit's fee too, as on mobile: the checkout is read again and a fee still due means the invoice.
+      await loadInspectionCollection(orderId, visit ? visit.groupId : null);
+      const stillDue = visit ? !!inspectionVisitDue.value : !!inspectionCollect.value;
+      if (inspectionCollectShownState.value === 'idle' && stillDue) {
         inspectionCashFirst.value = true;
         return;
       }
@@ -622,6 +634,14 @@ watch(
   { immediate: true },
 );
 
+// L02: a single order's cancel shows the server's preview; leaving a whole visit has none and sends no token.
+const withdrawPreview = useCancelPreview(() => cancelPreviewApi.order(jobId));
+watch(showWithdrawModal, (open) => {
+  if (open && !visitGroupId.value) void withdrawPreview.open();
+  else withdrawPreview.reset();
+});
+const withdrawWaiting = computed(() => !visitGroupId.value && (withdrawPreview.pending.value || withdrawPreview.locked.value));
+
 const openWithdraw = () => {
   moreOpen.value = false;
   withdrawError.value = '';
@@ -639,18 +659,24 @@ const handleWithdrawOrder = async () => {
     return;
   }
 
+  if (withdrawWaiting.value) return;
   withdrawing.value = true;
   actionLoading.value = true;
   withdrawError.value = '';
   try {
     // A visit is left as a whole: every device's order goes back to matching together.
     if (visitGroupId.value) await visitGroupsApi.withdraw(visitGroupId.value, reason);
-    else await ordersApi.cancelOrder(jobId, reason);
+    else {
+      const previewToken = withdrawPreview.token.value;
+      await ordersApi.cancelOrder(jobId, reason, previewToken ? { previewToken } : undefined);
+    }
     void cache.refresh(affectedBy.orderChange);
     showWithdrawModal.value = false;
     toast.success(visitGroupId.value ? 'Đã rút khỏi cả lượt sửa.' : 'Đã huỷ đơn.');
     await router.push('/tech/jobs');
   } catch (err: unknown) {
+    // The preview changed since it was shown: the new one is on screen, confirm again.
+    if (!visitGroupId.value && await withdrawPreview.handleStale(err)) return;
     withdrawError.value = userFacingError(err, 'Chưa huỷ được đơn. Vui lòng thử lại.');
     notifyError(withdrawError.value);
   } finally {
@@ -682,6 +708,10 @@ const hasBeforePhoto = computed(() => beforePhotoUploaded.value || beforeEvidenc
 const hasAfterPhoto = computed(() => afterPhotoUploaded.value || afterEvidences.value.length > 0);
 const canRecoverFixedPriceRepair = computed(() => skipsQuote.value && statusUpper.value === 'EN_ROUTE' &&
   gpsCheckedIn.value && hasBeforePhoto.value && !pendingEvidenceUpload.value && uploadingPhase.value === null);
+/** The customer refused the quote: acknowledge it, or ask a manager to look at it. */
+const quoteDeclined = computed(() => historicalJob.value?.quoteDeclined ?? readQuoteDeclined(job.value?.quoteDeclined));
+/** A manager is looking at the quote: no other quote may be sent until the conclusion. */
+const quoteUnderReview = computed(() => isQuotationUnderReview(job.value?.quotation));
 const quotationRejected = computed(() => String(job.value?.quotation?.status ?? '').toLowerCase() === 'rejected');
 const isRepairing = computed(() => statusUpper.value === 'UNDER_REPAIR' || statusUpper.value === 'IN_PROGRESS');
 const completionBlockers = computed(() => {
@@ -733,12 +763,12 @@ const QUOTATION_STATUS: Record<string, string> = {
 
 /** Show the quotation form while there is none, it was refused, or the technician reopens it. */
 const showQuotationForm = computed(
-  () => currentStepNumber.value === 3 && !completionRequested.value && !jobInvoice.value && !skipsQuote.value && !quoteEditorDismissed.value && (!quotationSubmitted.value || quotationRejected.value || editingQuotation.value),
+  () => currentStepNumber.value === 3 && !completionRequested.value && !jobInvoice.value && !skipsQuote.value && !quoteEditorDismissed.value && !quoteUnderReview.value && (!quotationSubmitted.value || quotationRejected.value || editingQuotation.value),
 );
 /** The payment step asks how the customer pays until a cash declaration exists. */
 const showPaymentChoice = computed(
   () => completionRequested.value && !isCompleted.value && !isPaid.value && !cashSettled.value
-    && cashIntentCapability.value?.cashFirstEnabled === false,
+    && cashIntentCapability.value?.cashFirstEnabled === false && guaranteeLines.value?.due !== 0,
 );
 
 interface PrimaryAction {
@@ -949,6 +979,13 @@ const nowStep = computed<NowStep | null>(() => {
           disabled: !beforePhotoUploaded.value || actionLoading.value || !quotationValid.value,
           loading: actionLoading.value,
         },
+      };
+    }
+    if (quoteUnderReview.value) {
+      return {
+        title: 'Báo giá đang được xem xét',
+        hint: 'Quản lý dịch vụ sẽ phản hồi. Bạn chưa cần gửi báo giá mới.',
+        action: { label: 'Kiểm tra lại', run: () => loadJob(jobId, { silent: true }), icon: RefreshCw, disabled: actionLoading.value, loading: actionLoading.value },
       };
     }
     if (!quotationSubmitted.value || quotationRejected.value) {
@@ -1329,8 +1366,8 @@ function applyJobBundle(bundle: TechnicianJobBundle) {
   afterPhotoUploaded.value = afterEvidences.value.length > 0 || Number(data.afterEvidenceCount) > 0;
   isCompleted.value = data.status === 'COMPLETED';
   completionRequested.value = !!data.completionRequestedAt;
-  quotationSubmitted.value = !!data.quotation;
-  declaredCashAmount.value = Number(data.grandTotal);
+  quotationSubmitted.value = !!data.quotation && !isAwaitingNewQuotation(data.quotation);
+  declaredCashAmount.value = invoiceGuaranteeLines(jobInvoice.value)?.due ?? Number(data.grandTotal);
   // Assigned group jobs need sibling navigation before completion too.
   void loadVisitCheckout();
   bookingForMedia.value = bundle.booking;
@@ -1736,6 +1773,10 @@ function costLineLabel(item: { type: string; description: string; quantity: numb
 }
 const quotationStatusLabel = computed(() => ({ approved: 'Khách đã duyệt', accepted: 'Khách đã duyệt', sent: 'Chờ khách duyệt', pending: 'Chờ khách duyệt', rejected: 'Khách từ chối', superseded: 'Đã thay bằng bản mới', draft: 'Bản nháp' } as Record<string, string>)[String(job.value?.quotation?.status ?? '').toLowerCase()] ?? '');
 const jobBilling = computed(() => orderBilling(job.value, jobInvoice.value, additionalCosts.value));
+/** The customer's guarantee paid part of the bill: the server says what is left to collect. Null: the whole bill, as before. */
+const guaranteeLines = computed(() => invoiceGuaranteeLines(visitGroupId.value ? visitCheckout.value : jobInvoice.value));
+const guaranteeBillPaid = computed(() => isPaid.value || (!!visitGroupId.value && visitCheckout.value?.paid === true));
+const cashDue = computed(() => guaranteeLines.value?.due ?? jobBilling.value.total);
 const financialStage = computed(() => jobInvoice.value ? (isPaid.value ? 'Hóa đơn · Đã thanh toán' : 'Hóa đơn cuối cùng')
   : String(job.value?.quotation?.status).toLowerCase() === 'approved' ? 'Báo giá đã duyệt · Tạm tính' : 'Báo giá dự kiến');
 const quotationValid = computed(() => quotationItems.value.length > 0 && quotationItems.value.every(item =>
@@ -2310,9 +2351,13 @@ const toggleMore = async () => {
         :amount="inspectionCollectAmount"
         :state="inspectionCollectShownState"
         :cash-first="inspectionCollectCashFirst"
+        :visit="!!inspectionVisitDue"
         :error="inspectionCollectError"
         @declare="declareInspectionCash"
       />
+      <QuoteDeclinedActions v-if="quoteDeclined" :key="quoteDeclined.quotationId" :declined="quoteDeclined" @changed="loadJob(jobId)" />
+      <!-- L03: the only way in to an appeal of the cancellation (PO default 0.2.2). -->
+      <TechnicianHistoricalAppeal v-if="historicalJob.status === 'CANCELLED'" :key="historicalJob.id" :order-id="historicalJob.id" />
       <nav class="flex flex-wrap gap-2" aria-label="Tiếp tục công việc">
         <FhButton v-for="sibling in historicalSiblingLinks" :key="sibling.id" size="md" :data-testid="`historical-sibling-${sibling.sequence}`" @click="router.push({ path: `/tech/jobs/${sibling.id}` })">Tiếp tục máy {{ sibling.sequence }}</FhButton>
         <FhButton variant="secondary" size="md" data-testid="historical-jobs" @click="router.push({ path: '/tech/jobs' })">Danh sách công việc</FhButton>
@@ -2374,6 +2419,8 @@ const toggleMore = async () => {
                   <span aria-hidden="true">·</span>
                   <span>{{ sessionLabel({ bookingMode: job.bookingMode, slot: job.slot, start: job.scheduledAt }) }}</span>
                 </p>
+                <CustomerHighRiskBadge v-if="job.customerHighRisk === true" stage="assigned" class="mt-2.5" />
+                <GuaranteeIndicator :guarantee="readTechnicianGuarantee(job)" :high-risk="job.customerHighRisk === true" class="mt-2" />
               </div>
             </div>
             <div class="flex flex-wrap items-center gap-2 shrink-0">
@@ -2382,6 +2429,8 @@ const toggleMore = async () => {
           </div>
         </div>
       </div>
+      <QuoteDeclinedActions v-if="quoteDeclined" :key="quoteDeclined.quotationId" :declined="quoteDeclined" :items="job.quotation?.items" @changed="loadJob(jobId)" />
+      <QuoteDisputeNotice v-if="job.quotation?.dispute" :dispute="job.quotation.dispute" audience="technician" />
       <section
         v-if="visitGroupId"
         class="rounded-2xl bg-white border border-ink-200 p-4 flex flex-wrap items-center gap-3 text-sm"
@@ -2522,7 +2571,7 @@ const toggleMore = async () => {
         <div v-if="showQuotationForm" class="mt-4 space-y-3" data-testid="quotation-form">
           <details class="text-xs text-ink-600 rounded-xl border border-ink-200/70 bg-ink-50/75 px-3 py-2">
             <summary class="cursor-pointer font-medium text-brand-700"><Info :size="15" aria-hidden="true" class="inline-block align-middle mr-1" /> Thông tin báo giá</summary>
-            <p class="mt-2">Báo giá chỉ gồm tiền công. Linh kiện và vật tư do bạn thỏa thuận và thanh toán trực tiếp với khách, ngoài FixHome.</p>
+            <p class="mt-2">Báo giá chỉ gồm tiền công. Linh kiện bạn thay được khai trong ứng dụng di động, có giá và tính chung vào hóa đơn khách trả qua FixHome.</p>
           </details>
           <div
             v-for="(item, idx) in quotationItems"
@@ -2591,7 +2640,7 @@ const toggleMore = async () => {
           </dl>
         </div>
         <button
-          v-else-if="currentStepNumber === 3 && !skipsQuote && quotationSubmitted && !quotationRejected"
+          v-else-if="currentStepNumber === 3 && !skipsQuote && quotationSubmitted && !quotationRejected && !quoteUnderReview"
           type="button"
           class="mt-2 h-10 -ml-1 px-1 text-sm font-medium text-brand-700 hover:underline whitespace-nowrap"
           @click="editingQuotation = true"
@@ -2637,9 +2686,17 @@ const toggleMore = async () => {
           :amount="inspectionVisitDue.total"
           :state="inspectionCollectShownState"
           :cash-first="inspectionCollectCashFirst"
+          :visit="!!inspectionVisitDue"
           :error="inspectionCollectError"
           @declare="declareInspectionCash"
         />
+
+        <p v-if="guaranteeLines" class="mt-3 text-sm text-ink-700" data-testid="technician-guarantee-due">
+          Hóa đơn đã trừ <span class="font-num whitespace-nowrap"><FhMoney :amount="guaranteeLines.applied" /></span> đảm bảo.
+          <template v-if="guaranteeBillPaid" />
+          <template v-else-if="guaranteeLines.due === 0">Khách không cần trả thêm.</template>
+          <template v-else>Khách còn trả <strong class="font-num whitespace-nowrap"><FhMoney :amount="guaranteeLines.due" /></strong>.</template>
+        </p>
 
         <!-- Payment: how the customer pays, then the cash amount -->
         <div v-if="showPaymentChoice" class="mt-4 space-y-3" data-testid="payment-choice">
@@ -2650,7 +2707,7 @@ const toggleMore = async () => {
               :aria-checked="hasCashPayment === 'YES'"
               class="h-11 px-3 rounded-xl border text-sm font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap transition-[background-color,border-color,color,box-shadow] duration-150 cursor-pointer"
               :class="hasCashPayment === 'YES' ? 'border-brand-600 bg-brand-50 text-brand-700 shadow-2xs' : 'border-ink-200 bg-white text-ink-700 hover:bg-ink-50'"
-              @click="hasCashPayment = 'YES'; if (!declaredCashAmount && jobBilling.total) declaredCashAmount = jobBilling.total"
+              @click="hasCashPayment = 'YES'; if (!declaredCashAmount && cashDue) declaredCashAmount = cashDue"
             >
               <Banknote :size="16" /> Có thu tiền mặt
             </button>
@@ -2671,10 +2728,10 @@ const toggleMore = async () => {
                 <div class="flex items-center justify-between mb-1">
                   <span class="font-medium text-ink-700">Số tiền đã thu (₫)</span>
                   <button
-                    v-if="jobBilling.total && declaredCashAmount !== jobBilling.total"
+                    v-if="cashDue && declaredCashAmount !== cashDue"
                     type="button"
                     class="text-xs text-brand-700 hover:underline font-medium"
-                    @click="declaredCashAmount = jobBilling.total"
+                    @click="declaredCashAmount = cashDue"
                   >
                     Thu đủ theo hóa đơn
                   </button>
@@ -2698,9 +2755,9 @@ const toggleMore = async () => {
                 />
               </label>
             </div>
-            <p v-if="jobBilling.total && declaredCashAmount === jobBilling.total" class="text-xs text-brand-800 font-medium flex items-center gap-1.5">
+            <p v-if="cashDue && declaredCashAmount === cashDue" class="text-xs text-brand-800 font-medium flex items-center gap-1.5">
               <CheckCircle2 :size="14" class="text-success-600 shrink-0" />
-              <span>Đã tự động điền số tiền theo hóa đơn ({{ jobBilling.total.toLocaleString('vi-VN') }} ₫).</span>
+              <span>Đã tự động điền số tiền theo hóa đơn ({{ cashDue.toLocaleString('vi-VN') }} ₫).</span>
             </p>
           </div>
         </div>
@@ -3253,7 +3310,7 @@ const toggleMore = async () => {
           <div class="flex items-start justify-between gap-3">
             <div>
               <h3 id="cancel-order-title" class="text-lg font-bold text-ink-900">Huỷ đơn sửa chữa?</h3>
-              <p class="mt-1 text-sm text-danger-700">Huỷ đơn sẽ bị trừ điểm uy tín.</p>
+              <p v-if="visitGroupId || !withdrawPreview.preview.value?.allowed" class="mt-1 text-sm text-danger-700" data-testid="withdraw-points-warning">Huỷ đơn sẽ bị trừ điểm uy tín.</p>
             </div>
             <button type="button" class="shrink-0 -m-1 p-2 rounded-lg text-ink-400 hover:text-ink-700" aria-label="Đóng" :disabled="withdrawing" @click="showWithdrawModal = false">
               <X :size="18" />
@@ -3281,11 +3338,19 @@ const toggleMore = async () => {
             ></textarea>
           </fieldset>
 
+          <CancelPreviewSummary
+            v-if="!visitGroupId"
+            :preview="withdrawPreview.preview.value"
+            :state="withdrawPreview.state.value"
+            :stale="withdrawPreview.stale.value"
+            audience="technician"
+          />
+
           <p v-if="withdrawError" role="alert" class="text-sm text-danger-700">{{ withdrawError }}</p>
 
           <div class="flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
             <FhButton variant="secondary" :disabled="withdrawing" @click="showWithdrawModal = false">Giữ lại đơn</FhButton>
-            <FhButton variant="danger" :loading="withdrawing" :disabled="withdrawing" @click="handleWithdrawOrder">Huỷ đơn sửa chữa</FhButton>
+            <FhButton variant="danger" :loading="withdrawing" :disabled="withdrawing || withdrawWaiting" data-testid="cancel-order-confirm" @click="handleWithdrawOrder">Huỷ đơn sửa chữa</FhButton>
           </div>
         </div>
       </div>

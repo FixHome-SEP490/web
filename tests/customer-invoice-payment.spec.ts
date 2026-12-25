@@ -486,4 +486,69 @@ describe('customer invoice payment UI', () => {
       expect(api.post).not.toHaveBeenCalled(); expect(funded.zero).not.toHaveBeenCalled(); expect(funded.wallet).not.toHaveBeenCalled();
     } finally { w.unmount(); }
   });
+
+  // Optional guarantee (PO 24/12/2026): the server says how much it paid and what is left.
+  it('asks only for what is left after the guarantee, and for nothing when it covers the bill', async () => {
+    state.invoice = { id: 'i1', laborTotal: 300000, partsTotal: 0, grandTotal: 300000, items: [], guaranteeAppliedVnd: 50000, amountDueVnd: 250000 };
+    let w = await mountPage();
+    expect(w.get('[data-testid="guarantee-invoice"]').text().replace(/\s/g, ' ')).toMatch(/50\.000 ?₫.*250\.000 ?₫/);
+    expect(w.get('[data-testid="pay-after-completion"]').text()).toMatch(/250\.000\s?₫/);
+    w.unmount();
+    state.invoice = { ...state.invoice, guaranteeAppliedVnd: 300000, amountDueVnd: 0 };
+    w = await mountPage();
+    expect(w.get('[data-testid="pay-after-completion"]').text()).toContain('bạn không cần trả thêm');
+    expect(w.findAll('button').some(b => b.text() === 'Thanh toán ngay')).toBe(false);
+    w.unmount();
+    // A small rest: VNPay cannot take it, whatever the bill was.
+    state.invoice = { ...state.invoice, guaranteeAppliedVnd: 298000, amountDueVnd: 2000 };
+    w = await mountPage();
+    expect(w.get('[data-testid="pay-after-completion"]').text()).toContain('Trả bằng ví hoặc tiền mặt cho kỹ thuật viên.');
+    w.unmount();
+  });
+
+  it.each([[250000, 'Thực trả'], [0, null]])('a paid bill with a guarantee owes nothing (server reports %i)', async (amountDueVnd, label) => {
+    paidOrder = true;
+    try {
+      state.invoice = { id: 'i1', laborTotal: 300000, partsTotal: 0, grandTotal: 300000, items: [], guaranteeAppliedVnd: 50000, amountDueVnd };
+      const w = await mountPage();
+      const lines = w.get('[data-testid="guarantee-invoice"]').text();
+      expect(lines).toContain('Đã trừ khoản đảm bảo');
+      expect(lines).not.toContain('Còn phải trả');
+      expect(w.get('[data-testid="order-costs"] button').text()).toMatch(label ? /250\.000/ : /300\.000/);
+      if (label) expect(lines).toContain(label);
+      else expect(w.find('[data-testid="guarantee-invoice-due"]').exists()).toBe(false);
+      w.unmount();
+    } finally { paidOrder = false; }
+  });
+
+  it('voucher and guarantee on one bill: one amount to pay, in the header and on the last line', async () => {
+    state.invoice = { id: 'i1', laborTotal: 500000, partsTotal: 0, grandTotal: 500000, items: [], voucherDiscount: 50000, amountDue: 450000, guaranteeAppliedVnd: 50000, amountDueVnd: 400000 };
+    let w = await mountPage();
+    const subtotal = w.get('[data-testid="invoice-amount-due"]').text();
+    expect(subtotal).toContain('Sau khi giảm voucher');
+    expect(subtotal).not.toContain('Cần trả');
+    expect(w.get('[data-testid="guarantee-invoice-due"]').text()).toMatch(/400\.000/);
+    expect(w.get('[data-testid="order-costs"] button').text()).toMatch(/400\.000/);
+    w.unmount();
+    // Voucher alone: as before.
+    state.invoice = { id: 'i1', laborTotal: 500000, partsTotal: 0, grandTotal: 500000, items: [], voucherDiscount: 50000, amountDue: 450000 };
+    w = await mountPage();
+    expect(w.get('[data-testid="invoice-amount-due"]').text()).toContain('Cần trả');
+    w.unmount();
+  });
+
+  it('a held voucher asks for what the server leaves after the guarantee, down to a zero confirmation', async () => {
+    const w = await openPayment(300000);
+    try {
+      const chooser = w.findComponent('[data-testid="solo-voucher-picker"]');
+      chooser.vm.$emit('applied', { ...reservationEvent, preview: { ...reservationEvent.preview, guaranteeAppliedVnd: 50000, amountDueVnd: 200000 } });
+      await flushPromises();
+      expect(w.get('[data-testid="pay-voucher-guarantee"]').text()).toMatch(/50\.000/);
+      expect(w.get('[data-testid="pay-with-wallet"]').element.closest('[role="dialog"]')!.textContent).toMatch(/200\.000/);
+      chooser.vm.$emit('applied', { ...reservationEvent, preview: { ...reservationEvent.preview, guaranteeAppliedVnd: 250000, amountDueVnd: 0 } });
+      await flushPromises();
+      expect(w.find('[data-testid="order-confirm-zero"]').exists()).toBe(true);
+      expect(w.find('[data-testid="pay-with-wallet"]').exists()).toBe(false);
+    } finally { w.unmount(); }
+  });
 });

@@ -33,6 +33,7 @@ import {
   Zap,
 } from 'lucide-vue-next';
 import { FhButton, FhMoney, FhSkeleton } from '../../components';
+import { partWarrantyLabel } from '../../utils/part-warranty';
 import FhTimeline, { type TimelineStep } from '../../components/FhTimeline.vue';
 import ConsoleLoadError from '../../components/console/ConsoleLoadError.vue';
 import ConsoleMoreMenu from '../../components/console/ConsoleMoreMenu.vue';
@@ -49,6 +50,7 @@ import {
   managerClaimDisplayMeta,
   claimOutcomeLabels,
   declineReasonLabels,
+  declineReviewCopy,
   inspectionResultLabels,
   coverageStanding,
   invoiceLineTypeLabels,
@@ -78,6 +80,8 @@ const error = ref('');
 const notice = ref('');
 const orderPhotos = ref<OrderEvidenceRecord[]>([]);
 const proofEvidences = ref<WarrantyEvidenceItem[]>([]);
+// F04: "the technician sent no photo" and "the photos did not load" are different answers.
+const proofEvidenceState = ref<'idle' | 'loading' | 'ok' | 'error'>('idle');
 const modalMode = ref<WarrantyDecisionMode | null>(null);
 const activeTab = ref<'general' | 'history'>('general');
 let activeController: AbortController | null = null;
@@ -90,6 +94,13 @@ const detail = computed(() => claim.value?.detail ?? null);
 const visit = computed(() => claim.value?.visit ?? claim.value?.detail.visits?.[0] ?? null);
 const recordedVisits = computed(() => claim.value?.detail.visits ?? []);
 const partObservations = computed(() => claim.value?.originalPartRecords ?? []);
+const lineName = (id: string) => (detail.value?.originalJob.lines ?? []).find((l) => l.id === id)?.description ?? 'Hạng mục công';
+const lineFindingRows = computed(() => (visit.value?.lineFindings ?? []).map((f) => ({
+  ...f,
+  name: f.kind === 'part'
+    ? (claim.value?.originalPartRecords ?? []).find((p) => p.id === f.id)?.name ?? 'Linh kiện'
+    : (detail.value?.originalJob.lines ?? []).find((l) => l.id === f.id)?.description ?? 'Hạng mục công',
+})));
 const partChecks = computed(() => claim.value?.partChecks ?? []);
 const visitProof = computed(() => visit.value?.proof ?? null);
 const proofFaceUrls = computed(() => proofEvidences.value.filter((e) => e.type === 'checkin_face').map((e) => e.url));
@@ -101,23 +112,30 @@ const reasonLabel = (code: string | null | undefined) =>
   code ? notCoveredReasonLabels[code as NotCoveredReason] ?? declineReasonLabels[code as DeclineReason] ?? 'Khác' : '';
 const resultLabel = (result: string | null | undefined) => (result ? inspectionResultLabels[result as InspectionResult] ?? 'Khác' : '—');
 const date = (value: string | null | undefined) => formatSupportDate(value);
-const partSourceLabel = (source: string | null) => (source === 'fixhome' ? 'FixHome' : source === 'technician' ? 'Kỹ thuật viên tự mua' : '');
+const partSourceLabel = (source: string | null) => (source === 'fixhome' ? 'FixHome' : source === 'technician' ? 'Thợ khai' : '');
 const safePhotos = (urls: string[] | null | undefined) => (urls ?? []).filter(isSafeEvidenceLink);
 
+
+/** What a pending decline review judges, from the queue's reason source; the claim's code, else the recorded decline's. */
+const reviewCopy = computed(() => {
+  const c = claim.value;
+  return declineReviewCopy({ ...(c ?? { status: '' }), declineReasonCode: c?.declineReasonCode ?? detail.value?.declined?.reasonCode ?? null });
+});
 
 /** The one thing a manager is most likely to do next with this claim. */
 const primary = computed<{ mode: WarrantyDecisionMode; label: string } | null>(() => {
   const current = claim.value;
   if (!current || !canDecide.value || closed.value) return null;
-  if (current.declineReview === 'pending') return { mode: 'review', label: current.noShowFlaggedAt ? 'Xét không đến' : 'Xét không phản hồi' };
-  if (current.technicianLocked && canAssign.value) return { mode: 'assign', label: 'Giao lại kỹ thuật viên' };
+  if (current.declineReview === 'pending') return { mode: 'review', label: reviewCopy.value.button };
+  if ((current.technicianLocked || current.unfixableReportedAt) && canAssign.value) return { mode: 'assign', label: 'Giao lại kỹ thuật viên khác' };
   if (current.status === 'inspected') return { mode: 'approve', label: 'Duyệt kết luận' };
   if (['in_progress', 'awaiting_customer', 'disputed'].includes(current.status) && !closeBlocked.value) return { mode: 'close', label: 'Đóng yêu cầu' };
   return null;
 });
 // The backend refuses to let the manager who approved a disputed claim close it; another manager has to.
 const closeBlocked = computed(() => claim.value?.status === 'disputed' && detail.value?.decision.reviewedBy?.id === authStore.user?.id);
-const canAssign = computed(() => canDecide.value && ['submitted', 'accepted', 'inspected'].includes(claim.value?.status ?? ''));
+// A manager may also hand over a claim the customer disputed or has not answered, or one the technician cannot fix (reassignment is the exception: the technician of the order normally does the warranty).
+const canAssign = computed(() => canDecide.value && ['submitted', 'accepted', 'inspected', 'in_progress', 'awaiting_customer', 'disputed'].includes(claim.value?.status ?? ''));
 const canReject = computed(() => canDecide.value && ['submitted', 'accepted', 'inspected'].includes(claim.value?.status ?? ''));
 
 const serviceArtwork = computed(() => getServiceArtworkUrl({ name: claim.value?.order.serviceName }));
@@ -177,7 +195,7 @@ const hasDecision = computed(() => !!detail.value?.decision.reviewedAt || !!clai
 const hasOutcome = computed(() => {
   const c = claim.value;
   const d = detail.value;
-  return !!(c?.awaitingPrompt || c?.customerResponse || c?.resolvedAt || visit.value?.reServiceNotes || d?.decision.escalatedSupportCaseId);
+  return !!(c?.awaitingPrompt || c?.customerResponse || c?.resolvedAt || visit.value?.reServiceNotes || visit.value?.lineCompletions?.length || d?.decision.escalatedSupportCaseId);
 });
 
 function waited(since: string | null | undefined): string {
@@ -195,6 +213,14 @@ const nextStep = computed<{ title: string; text: string; tone: 'warning' | 'info
   if (!c) return null;
   if (c.status === 'resolved') return { title: 'Yêu cầu đã đóng', text: !hasDecision.value && c.resolutionNotes ? c.resolutionNotes : 'Bảo hành đã hoàn tất.', tone: 'success', since: '' };
   if (c.status === 'rejected') return { title: 'Yêu cầu không được bảo hành', text: !hasDecision.value && c.resolutionNotes ? c.resolutionNotes : '', tone: 'neutral', since: '' };
+  if (c.unfixableReportedAt && ['inspected', 'in_progress'].includes(c.status)) {
+    return {
+      title: 'Kỹ thuật viên báo không khắc phục được',
+      text: `${c.unfixableNote ?? ''} Hãy giao cho kỹ thuật viên khác; chỉ hoàn tiền khi kỹ thuật viên đó cũng không khắc phục được.`.trim(),
+      tone: 'warning',
+      since: c.unfixableReportedAt,
+    };
+  }
   if (c.technicianLocked && ['submitted', 'accepted', 'inspected'].includes(c.status)) {
     return { title: 'Tài khoản kỹ thuật viên đã bị khóa', text: 'Giao yêu cầu cho kỹ thuật viên khác để khách không phải chờ.', tone: 'warning', since: c.submittedAt };
   }
@@ -203,7 +229,7 @@ const nextStep = computed<{ title: string; text: string; tone: 'warning' | 'info
   }
   if (c.declineReview === 'pending') {
     return {
-      title: c.noShowFlaggedAt ? 'Quản lý dịch vụ cần xét kỹ thuật viên không đến' : 'Quản lý dịch vụ cần xét kỹ thuật viên không phản hồi',
+      title: reviewCopy.value.banner,
       text: 'Xét lý do để quyết định có tính vào uy tín của kỹ thuật viên hay không.',
       tone: 'warning',
       since: c.noShowFlaggedAt ?? '',
@@ -288,6 +314,15 @@ const historySteps = computed<TimelineStep[]>(() => {
   if (d.declined) {
     steps.push({ key: 'declined', label: 'Kỹ thuật viên không nhận yêu cầu', timestamp: d.declined.at ? date(d.declined.at) : undefined, actor: d.declined.by?.fullName, note: d.declined.note || reasonLabel(d.declined.reasonCode) || undefined, completed: true });
   }
+  if (c.declineReview === 'valid' || c.declineReview === 'invalid') {
+    steps.push({ key: 'decline-review', label: c.declineReview === 'valid' ? 'Quản lý chấp nhận lý do của kỹ thuật viên' : 'Quản lý không chấp nhận lý do (trừ điểm, tạm ngưng đơn mới)', actor: d.decision.reviewedBy?.fullName, completed: true });
+  }
+  if ((c.handoverCount ?? 0) > 0) {
+    steps.push({ key: 'handover', label: `Đã giao lại cho kỹ thuật viên khác (${c.handoverCount} lần)`, note: c.technician?.fullName ? `Đang giữ: ${c.technician.fullName}` : undefined, completed: true });
+  }
+  if (c.unfixableReportedAt) {
+    steps.push({ key: 'unfixable', label: 'Kỹ thuật viên báo không khắc phục được', timestamp: date(c.unfixableReportedAt), actor: c.technician?.fullName, note: c.unfixableNote || undefined, completed: true });
+  }
   if (v?.scheduledAt) {
     steps.push({ key: 'scheduled', label: 'Kỹ thuật viên nhận và hẹn kiểm tra', timestamp: date(v.scheduledAt), actor: c.technician?.fullName, completed: true });
   }
@@ -322,7 +357,8 @@ const historySteps = computed<TimelineStep[]>(() => {
       label: c.status === 'resolved' ? 'Đóng yêu cầu' : 'Không được bảo hành',
       timestamp: date(c.resolvedAt),
       actor: d.decision.reviewedBy?.fullName,
-      note: c.resolutionNotes || (c.outcomeCode ? claimOutcomeLabels[c.outcomeCode] : undefined),
+      note: [c.resolutionNotes || (c.outcomeCode ? claimOutcomeLabels[c.outcomeCode] : ''),
+        c.refundAmount ? `Hoàn khách ${c.refundAmount.toLocaleString('vi-VN')} ₫${c.technicianDebit ? `, thợ gốc bị trừ ${c.technicianDebit.toLocaleString('vi-VN')} ₫` : ''}` : ''].filter(Boolean).join(' · ') || undefined,
       completed: true,
     });
   } else if (nextStep.value) {
@@ -366,6 +402,7 @@ function clearDetailScope(message = '') {
   claim.value = null;
   orderPhotos.value = [];
   proofEvidences.value = [];
+  proofEvidenceState.value = 'idle';
   modalMode.value = null;
   notice.value = '';
   loading.value = false;
@@ -376,17 +413,32 @@ async function loadProofEvidence(id: string, scope: { accessToken: string; signa
   const session = sessionKey.value;
   if (!visitProof.value?.proofRequired) {
     proofEvidences.value = [];
+    proofEvidenceState.value = 'idle';
     return;
   }
+  proofEvidenceState.value = 'loading';
   try {
     const evidence = await warrantyManagerApi.listEvidence(id, scope);
-    if (!scope.signal.aborted && session === sessionKey.value && claim.value?.id === id) proofEvidences.value = evidence;
+    if (!scope.signal.aborted && session === sessionKey.value && claim.value?.id === id) {
+      proofEvidences.value = evidence;
+      proofEvidenceState.value = 'ok';
+    }
   } catch (reason) {
     if (!scope.signal.aborted && session === sessionKey.value && claim.value?.id === id) {
       if (getHttpStatus(reason) === 401) clearDetailScope('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
-      else proofEvidences.value = [];
+      else {
+        proofEvidences.value = [];
+        proofEvidenceState.value = 'error';
+      }
     }
   }
+}
+
+function retryProofEvidence() {
+  const token = authStore.token;
+  const controller = activeController;
+  if (!claim.value || !token || !controller || controller.signal.aborted) return;
+  void loadProofEvidence(claim.value.id, { accessToken: token, signal: controller.signal });
 }
 
 async function load() {
@@ -442,9 +494,15 @@ function openModal(mode: WarrantyDecisionMode) {
 }
 
 async function onDone() {
+  const wasReview = modalMode.value === 'review';
   modalMode.value = null;
   notice.value = 'Đã ghi nhận quyết định của bạn.';
   await load();
+  // A reason judged not justified usually ends in handing the claim to someone else: offer it straight away.
+  if (wasReview && canAssign.value && claim.value?.declineReview === 'invalid' && ['submitted', 'accepted'].includes(claim.value.status)) {
+    openModal('assign');
+    notice.value = 'Đã ghi nhận quyết định của bạn. Chọn kỹ thuật viên khác nếu muốn giao lại ngay.';
+  }
 }
 
 watch(() => [claimId.value, sessionKey.value], () => {
@@ -743,6 +801,11 @@ onUnmounted(() => { loadGeneration++; activeController?.abort(); });
                 </div>
               </div>
               <div class="space-y-3">
+                <div v-for="f in lineFindingRows" :key="f.kind + f.id" data-testid="warranty-line-finding">
+                  <div class="text-xs text-ink-500">{{ f.kind === 'part' ? 'Linh kiện' : 'Công' }}: <span class="font-semibold text-ink-900">{{ f.name }}</span></div>
+                  <p class="mt-1 whitespace-pre-line rounded-lg bg-slate-50 px-3 py-2 text-ink-800 text-pretty">{{ f.reason }}</p>
+                  <WarrantyPhotoStrip v-if="safePhotos(f.evidenceRefs).length" class="mt-1.5" :urls="f.evidenceRefs" :label="'Ảnh ' + f.name" />
+                </div>
                 <div v-if="visit?.findings">
                   <div class="text-xs text-ink-500">Nhận xét của kỹ thuật viên</div>
                   <p class="mt-1 whitespace-pre-line rounded-lg bg-slate-50 px-3 py-2 text-ink-800 text-pretty">{{ visit.findings }}</p>
@@ -816,9 +879,14 @@ onUnmounted(() => { loadGeneration++; activeController?.abort(); });
                 <dd class="mt-0.5 font-num text-ink-900">{{ date(claim.resolvedAt) }}</dd>
               </div>
             </dl>
-            <div v-if="visit?.reServiceNotes || safePhotos(visit?.reServiceEvidenceRefs).length" class="mt-3.5 border-t border-ink-100 pt-3">
+            <div v-if="visit?.reServiceNotes || visit?.lineCompletions?.length || safePhotos(visit?.reServiceEvidenceRefs).length" class="mt-3.5 border-t border-ink-100 pt-3">
               <div class="text-xs font-medium text-ink-500">Ghi chú hoàn tất bảo hành</div>
-              <p v-if="visit?.reServiceNotes" class="mt-1 whitespace-pre-line text-[13px] text-ink-800 text-pretty">{{ visit.reServiceNotes }}</p>
+              <div v-for="c in visit?.lineCompletions ?? []" :key="c.id" class="mt-1.5" data-testid="warranty-line-completion">
+                <div class="text-xs text-ink-500">Công: <span class="font-semibold text-ink-900">{{ lineName(c.id) }}</span></div>
+                <p class="mt-0.5 whitespace-pre-line text-[13px] text-ink-800 text-pretty">{{ c.notes }}</p>
+                <WarrantyPhotoStrip v-if="safePhotos(c.evidenceRefs).length" class="mt-1.5" :urls="c.evidenceRefs" :label="'Ảnh sau ' + lineName(c.id)" />
+              </div>
+              <p v-if="visit?.reServiceNotes && !visit?.lineCompletions?.length" class="mt-1 whitespace-pre-line text-[13px] text-ink-800 text-pretty">{{ visit.reServiceNotes }}</p>
               <div class="mt-2"><WarrantyPhotoStrip :urls="visit?.reServiceEvidenceRefs" label="Ảnh sau bảo hành" /></div>
             </div>
             <router-link
@@ -904,7 +972,7 @@ onUnmounted(() => { loadGeneration++; activeController?.abort(); });
               </div>
               <dl v-if="claim.detailLoaded" class="mt-2.5 flex flex-wrap justify-end gap-x-5 gap-y-1 text-xs">
                 <div class="flex gap-1.5"><dt class="text-ink-500">Tiền công:</dt><dd class="font-num"><FhMoney :amount="detail.originalJob.laborTotal" /></dd></div>
-                <div class="flex gap-1.5"><dt class="text-ink-500">Vật tư:</dt><dd class="font-num"><FhMoney :amount="detail.originalJob.partsTotal" /></dd></div>
+                <div class="flex gap-1.5"><dt class="text-ink-500">Linh kiện:</dt><dd class="font-num"><FhMoney :amount="detail.originalJob.partsTotal" /></dd></div>
                 <div class="flex gap-1.5"><dt class="font-semibold text-ink-600">Tổng:</dt><dd class="font-num font-semibold text-ink-900"><FhMoney :amount="detail.originalJob.grandTotal" /></dd></div>
               </dl>
               <div v-if="orderPhotos.length" class="mt-3 border-t border-ink-100 pt-2.5">
@@ -982,6 +1050,12 @@ onUnmounted(() => { loadGeneration++; activeController?.abort(); });
                 </div>
                 <div v-if="visitProof.completeDistanceMeters !== null" class="flex justify-between gap-2"><dt class="text-ink-500">Cách điểm hẹn</dt><dd class="font-num text-ink-900 text-right">{{ Math.round(visitProof.completeDistanceMeters) }} m</dd></div>
               </dl>
+              <p v-if="proofEvidenceState === 'loading'" class="text-ink-500" data-testid="warranty-proof-loading">Đang tải ảnh minh chứng…</p>
+              <div v-else-if="proofEvidenceState === 'error'" class="flex flex-wrap items-center gap-x-2 rounded-lg bg-danger-50 px-3 py-2 text-danger-800" role="alert" data-testid="warranty-proof-error">
+                <span>Chưa tải được ảnh minh chứng.</span>
+                <button type="button" class="min-h-11 cursor-pointer font-semibold text-brand-700 hover:underline" @click="retryProofEvidence">Thử lại</button>
+              </div>
+              <p v-else-if="proofEvidenceState === 'ok' && !proofEvidences.length" class="text-ink-500" data-testid="warranty-proof-empty">Kỹ thuật viên chưa gửi ảnh minh chứng.</p>
               <div v-if="proofFaceUrls.length" class="pt-1" data-testid="warranty-face-photos">
                 <div class="mb-1 text-ink-500">Ảnh khuôn mặt check-in ({{ proofFaceUrls.length }})</div>
                 <WarrantyPhotoStrip :urls="proofFaceUrls" label="Ảnh khuôn mặt check-in" />
@@ -1032,7 +1106,7 @@ onUnmounted(() => { loadGeneration++; activeController?.abort(); });
         <ul v-if="partObservations.length" class="space-y-2 text-sm">
           <li v-for="part in partObservations" :key="part.id" class="rounded-lg border border-ink-100 p-3">
             <div class="flex flex-wrap justify-between gap-2"><strong class="text-ink-900">{{ part.name }}<span v-if="part.brandModel" class="font-normal text-ink-600"> · {{ part.brandModel }}</span></strong><span class="text-xs text-ink-600">{{ part.status === 'installed' ? 'Đã lắp' : part.status === 'approved' ? 'Đã duyệt' : part.status === 'not_used' ? 'Không sử dụng' : part.status === 'declared' ? 'Đã khai báo' : 'Chưa rõ trạng thái' }}</span></div>
-            <p class="mt-1 text-xs text-ink-700">Số lượng {{ part.quantity }} · Mã sê-ri gốc: {{ part.noSerial ? 'Không có' : part.serial || 'Chưa ghi nhận' }}</p>
+            <p class="mt-1 text-xs text-ink-700">Số lượng {{ part.quantity }} · Mã sê-ri gốc: {{ part.noSerial ? 'Không có' : part.serial || 'Chưa ghi nhận' }}<template v-if="partWarrantyLabel({ source: part.source ?? 'technician_bought', warrantyDays: part.warrantyDays })"> · {{ partWarrantyLabel({ source: part.source ?? 'technician_bought', warrantyDays: part.warrantyDays }) }} (cam kết của thợ, FixHome chỉ bảo hành tiền công)</template></p>
           </li>
         </ul>
         <ul v-if="partChecks.length" class="mt-3 space-y-2 text-sm" aria-label="Quan sát linh kiện tại lượt kiểm tra">
@@ -1073,6 +1147,7 @@ onUnmounted(() => { loadGeneration++; activeController?.abort(); });
       class="mt-4"
       :order-id="claim.order.id"
       :claim-id="claim.id"
+      :refresh-key="[claim.status, claim.refundAmount ?? '', claim.handoverCount ?? 0, claim.technicianDebit ?? ''].join('|')"
       :access-token="authStore.token"
       :session-key="sessionKey"
       :can-read="canRead && authStore.hasPermission('order:read_related') && authStore.hasPermission('invoice:read_related')"
@@ -1085,6 +1160,7 @@ onUnmounted(() => { loadGeneration++; activeController?.abort(); });
       :read-scope="{ accessToken: authStore.token, sessionKey, canRead, active: canDecide && canRead && !!modalMode && !!claim }"
       @close="modalMode = null"
       @done="onDone"
+      @unsure="void load()"
     />
   </div>
 </template>

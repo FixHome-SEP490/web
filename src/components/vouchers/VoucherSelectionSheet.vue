@@ -14,6 +14,7 @@ import FhButton from '../FhButton.vue';
 import FhMoney from '../FhMoney.vue';
 import VoucherStatePanel from './VoucherStatePanel.vue';
 import type { VoucherCheckoutPreview } from '../../api/vouchers.api';
+import { voucherPreviewDue } from '../../utils/guarantee';
 import {
   filterCustomerVoucherOffers,
   formatVoucherCountdown,
@@ -646,7 +647,8 @@ onBeforeUnmount(() => {
                     <div class="flex justify-between gap-3"><dt>Tổng hóa đơn gốc</dt><dd class="shrink-0 font-num"><FhMoney :amount="serverPreview.originalGrossVnd" /></dd></div>
                     <div class="flex justify-between gap-3"><dt>Cơ sở đủ điều kiện</dt><dd class="shrink-0 font-num"><FhMoney :amount="serverPreview.eligibleBaseVnd" /></dd></div>
                     <div class="flex justify-between gap-3"><dt>Trợ giá FixHome dự kiến</dt><dd class="shrink-0 font-num text-success-700">-<FhMoney :amount="serverPreview.fixHomeDiscountSubsidyVnd" /></dd></div>
-                    <div class="flex justify-between gap-3 border-t border-ink-100 pt-2 text-sm font-semibold text-ink-900"><dt>Khách hàng dự kiến thanh toán</dt><dd class="shrink-0 font-num"><FhMoney :amount="serverPreview.customerDueVnd" /></dd></div>
+                    <div v-if="serverPreview.guaranteeAppliedVnd" class="flex justify-between gap-3" data-testid="voucher-preview-guarantee"><dt>Đã trừ khoản đảm bảo</dt><dd class="shrink-0 font-num text-success-700">-<FhMoney :amount="serverPreview.guaranteeAppliedVnd" /></dd></div>
+                    <div class="flex justify-between gap-3 border-t border-ink-100 pt-2 text-sm font-semibold text-ink-900"><dt>Khách hàng dự kiến thanh toán</dt><dd class="shrink-0 font-num"><FhMoney :amount="voucherPreviewDue(serverPreview)" /></dd></div>
                   </dl>
                   <p v-if="activeReservation" class="mt-2.5 text-xs leading-5 text-warning-800">
                     Máy chủ đã giữ chỗ voucher. Việc giữ chỗ chưa xác nhận thanh toán; thời hạn do máy chủ quyết định.

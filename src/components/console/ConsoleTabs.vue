@@ -38,6 +38,10 @@ function updateTabIndicator() {
     return;
   }
   const width = activeEl.offsetWidth;
+  // On a phone the open tab can sit past the edge: bring it in, moving this strip only, never the page.
+  const right = activeEl.offsetLeft + width;
+  if (right > container.scrollLeft + container.clientWidth) container.scrollLeft = right - container.clientWidth;
+  else if (activeEl.offsetLeft < container.scrollLeft) container.scrollLeft = activeEl.offsetLeft;
   indicatorStyle.value = {
     transform: `translate3d(${activeEl.offsetLeft}px, ${activeEl.offsetTop}px, 0)`,
     width: `${width}px`,

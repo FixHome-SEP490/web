@@ -23,6 +23,7 @@ vi.mock('../src/api/client', async (importOriginal) => ({
 
 import { supportCasesApi, type SupportCaseDetail, type SupportWorkbench } from '../src/api/support-cases.api';
 import { supportChatApi } from '../src/api/support-chat.api';
+import { RESOLUTION_CODES } from '../src/pages/console/support-cases.utils';
 import SupportDetailPage from '../src/pages/console/SupportDetailPage.vue';
 import SupportQueuePage from '../src/pages/console/SupportQueuePage.vue';
 import { supportQueueHref } from '../src/pages/console/support-cases.utils';
@@ -145,7 +146,7 @@ describe('SupportDetailPage for a complaint', () => {
 
   let adviceSpy: { mockRestore: () => void } | null = null;
   afterEach(() => { adviceSpy?.mockRestore(); adviceSpy = null; });
-  const mountPage = async (data = baseCase(), { advise = !apiClientMock.get.getMockImplementation() } = {}) => {
+  const mountPage = async (data = baseCase(), { advise = !apiClientMock.get.getMockImplementation(), hash = '' } = {}) => {
     if (advise) adviceSpy = vi.spyOn(supportCasesApi, 'getWorkbench').mockImplementation(async row => serverAdvice(row));
     const router = createRouter({
       history: createMemoryHistory(),
@@ -156,7 +157,7 @@ describe('SupportDetailPage for a complaint', () => {
       ],
     });
     apiClientMock.get.mockResolvedValueOnce(envelope(data));
-    await router.push('/console/support/case-1');
+    await router.push(`/console/support/case-1${hash}`);
     const wrapper = mount({ template: '<router-view />' }, { global: { plugins: [router] }, attachTo: document.body });
     mounted.push(wrapper);
     await router.isReady();
@@ -186,6 +187,19 @@ describe('SupportDetailPage for a complaint', () => {
     ...changes,
   });
   const allowRead = () => useAuthStore().user!.permissions!.push('booking:read_all', 'order:read_related', 'user:read_all');
+
+  it('N02: the responsibility conclusion is confirmed in plain words, without a technical term', async () => {
+    const pending = claimedCase({ caseType: 'quality', reasonClass: 'technician_skill_gap', reasonCode: 'skill_gap', responsibility: 'pending', workflowVersion: 2 });
+    apiClientMock.post.mockResolvedValueOnce(envelope({ ...pending, responsibility: 'inconclusive', workflowVersion: 3 }));
+    const wrapper = await mountPage(pending);
+    await wrapper.get('[data-testid="responsibility-decision"]').setValue('inconclusive');
+    await wrapper.get('[data-testid="responsibility-reason"]').setValue('Chưa đủ ảnh trước và sau khi sửa để kết luận.');
+    await wrapper.get('[data-testid="responsibility-form"]').trigger('submit');
+    await flushPromises();
+    expect(apiClientMock.post).toHaveBeenCalledWith('/support/cases/case-1/responsibility', expect.objectContaining({ decision: 'inconclusive', workflowVersion: 2 }));
+    expect(wrapper.text()).toContain('Đã ghi nhận kết luận trách nhiệm.');
+    expect(wrapper.text()).not.toContain('Backend');
+  });
 
   it('shows verified scope, actor, evidence and only versioned escalation after a recorded stop', async () => {
     allowRead();
@@ -531,6 +545,17 @@ describe('SupportDetailPage for a complaint', () => {
     expect(apiClientMock.post).not.toHaveBeenCalled();
     expect(wrapper.find('form').exists()).toBe(false);
     wrapper.unmount();
+  });
+
+  it.each([
+    ['quote_reasonable', 'Báo giá hợp lý'], ['quote_unreasonable', 'Báo giá không hợp lý'], ['quote_revision_requested', 'Yêu cầu gửi báo giá mới'],
+    ['guarantee_released', 'Trả khoản đảm bảo cho khách'], ['guarantee_retained', 'Giữ lại khoản đảm bảo'],
+  ])('names the closed quote or guarantee decision %s', async (resolutionCode, label) => {
+    const wrapper = await mountPage(claimedCase({ status: 'resolved', resolutionCode }));
+    expect(wrapper.findAll('dd').map((cell) => cell.text())).toContain(label);
+    expect(wrapper.text()).not.toContain('Kết quả khác');
+    // The server refuses these codes in the general resolve, so its picker is built without them.
+    expect(RESOLUTION_CODES).not.toContain(resolutionCode);
   });
 
   describe('D02 Admin response', () => {
@@ -887,6 +912,31 @@ describe('SupportDetailPage for a complaint', () => {
     await flushPromises();
   });
 
+  it.each([
+    ['quoteDispute', { quotationId: 'q1', quotationNo: 'BG-1', orderClosed: false, items: [], guarantee: null, allowedDecisions: ['REASONABLE', 'UNREASONABLE'] }],
+    ['guaranteeReview', { guarantee: { id: 'g1', status: 'REVIEW_PENDING', amountVnd: 50000 }, allowedDecisions: ['RELEASE', 'RETAIN'] }],
+  ])('PO 24/12: an open %s is the next step, not the form it locks', async (block, value) => {
+    const wrapper = await mountPage(claimedCase({ [block]: value }));
+    expect(wrapper.find('[data-testid="next-step-resolve"]').exists()).toBe(false);
+    const next = wrapper.get('[data-testid="next-step-decision"]');
+    expect(next.attributes('href')).toBe('#case-quote-dispute');
+    expect(wrapper.find('#case-quote-dispute').exists()).toBe(true);
+    // The reason the form is locked is read before the fields.
+    const form = wrapper.get('#case-resolve form').element;
+    expect(form.firstElementChild?.getAttribute('data-testid')).toBe('resolve-decision-hint');
+  });
+
+  it.each([[['REASONABLE'], 'case-quote-dispute'], [[], 'case-resolve']])('the inbox link to the result form lands on the part to act on (%j)', async (allowedDecisions, part) => {
+    await mountPage(claimedCase({ quoteDispute: { quotationId: 'q1', quotationNo: 'BG-1', orderClosed: false, items: [], guarantee: null, allowedDecisions } }), { hash: '#case-resolve' });
+    expect(document.activeElement?.id).toBe(part);
+  });
+
+  it('once concluded, the next step is the result again', async () => {
+    const wrapper = await mountPage(claimedCase({ quoteDispute: { quotationId: 'q1', quotationNo: 'BG-1', orderClosed: false, items: [], guarantee: null, allowedDecisions: [] } }));
+    expect(wrapper.find('[data-testid="next-step-decision"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="next-step-resolve"]').attributes('href')).toBe('#case-resolve');
+  });
+
   it('D01: a safety pause blocks closing the case and points to the release first', async () => {
     adviceSpy = vi.spyOn(supportCasesApi, 'getWorkbench').mockImplementation(async row => ({ ...serverAdvice(row),
       safetyPause: { id: 'pause-1', pausedAt: '2026-12-18T10:00:00.000Z', reason: 'Kiểm tra an toàn điện', pausedByName: 'Quản lý A' },
@@ -1135,43 +1185,19 @@ describe('SupportDetailPage for a complaint', () => {
     wrapper.unmount();
   });
 
-  it('submits an approved funded gross separately from customer NET, including 0 wallet due', async () => {
-    const wrapper = await mountPage(claimedCase({ caseType: 'parts_dispute' }));
-    await wrapper.findAll('select')[1].setValue('refund_to_wallet');
-    await flushPromises();
-    expect(wrapper.find('[data-testid="funded-gross-refund-field"]').exists()).toBe(true);
-    const amounts = wrapper.findAll('input[type="number"]');
-    await amounts[0].setValue('0');
-    await wrapper.get('[data-testid="funded-gross-refund-input"]').setValue('150000');
-    await wrapper.get('textarea').setValue('Đã xác minh hoàn phần tiền gốc được FixHome tài trợ theo voucher.');
-    await wrapper.get('form').trigger('submit');
-    await flushPromises();
-
-    const confirm = Array.from(document.body.querySelectorAll('button'))
-      .find((b) => b.textContent?.includes('Gửi kết quả'));
-    expect(confirm).toBeDefined();
-    apiClientMock.post.mockResolvedValueOnce(envelope(baseCase({ status: 'resolved', resolutionCode: 'refund_to_wallet' })));
-    confirm!.click();
-    await flushPromises();
-
-    expect(apiClientMock.post).toHaveBeenCalledWith('/support/cases/case-1/resolve',
-      expect.objectContaining({ expectedVersion: 1, resolutionCode: 'refund_to_wallet', amount: 0, grossRefundVnd: 150000, liableParty: 'platform' }));
-    wrapper.unmount();
-  });
-
-  it('offers a wallet refund only for a faulty part or a warranty, borne by FixHome', async () => {
-    const quality = await mountPage(claimedCase({ caseType: 'quality' }));
-    expect(quality.findAll('select')[1].findAll('option').map((o) => o.attributes('value'))).not.toContain('refund_to_wallet');
-    quality.unmount();
-
-    for (const caseType of ['parts_dispute', 'warranty_dispute']) {
-      const wrapper = await mountPage(claimedCase({ caseType }));
-      const selects = wrapper.findAll('select');
-      expect(selects[1].findAll('option').map((o) => o.attributes('value'))).toContain('refund_to_wallet');
-      await selects[1].setValue('refund_to_wallet');
-      await flushPromises();
-      expect(wrapper.get('[data-testid="refund-wallet-hint"]').text()).toContain('FixHome chịu khoản hoàn');
-      expect((wrapper.findAll('select')[2].element as HTMLSelectElement).value).toBe('platform');
+  it('never offers a wallet refund in the resolve form (PO 24/12/2026: proposal, then Admin)', async () => {
+    for (const caseType of ['quality', 'parts_dispute', 'warranty_dispute']) {
+      if (caseType === 'warranty_dispute') {
+        apiClientMock.get.mockImplementation(async (url: string) => {
+          if (url === '/support/cases/case-1/refund-proposals') return envelope([]);
+          throw new Error(`unexpected GET ${url}`);
+        });
+      }
+      const wrapper = await mountPage(claimedCase({ caseType }), { advise: true });
+      const codes = wrapper.findAll('select')[1].findAll('option').map((o) => o.attributes('value'));
+      expect(codes).toContain('no_action');
+      expect(codes).not.toContain('refund_to_wallet');
+      expect(wrapper.find('[data-testid="funded-gross-refund-field"]').exists()).toBe(false);
       wrapper.unmount();
     }
   });
@@ -1252,6 +1278,13 @@ describe('SupportDetailPage for a complaint', () => {
 });
 
 describe('SupportQueuePage', () => {
+  // The Hồ sơ cards read /support/cases/counts beside the list; these checks are about the list reads only.
+  function listGet() {
+    const list = vi.fn();
+    for (const call of apiClientMock.get.mock.calls) if (call[0] !== '/support/cases/counts') list(...call);
+    return list;
+  }
+
   it('V3 A03 (S03): refreshes while visible, shows a first unread before a claim, keeps rows on a failed refresh', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
     try {
@@ -1261,15 +1294,15 @@ describe('SupportQueuePage', () => {
       await router.push('/console/support?status=open&page=2');
       const wrapper = mount(SupportQueuePage, { global: { plugins: [router] } });
       await flushPromises();
-      expect(apiClientMock.get).toHaveBeenCalledTimes(1);
+      expect(listGet()).toHaveBeenCalledTimes(1);
       expect(wrapper.text()).not.toContain('Có tin mới');
 
       // A customer's first message, before anyone claims: no event reaches this manager, the periodic read finds it.
       apiClientMock.get.mockResolvedValue(envelope([baseCase({ assignedManagerId: null, unreadMessageCount: 1 })], meta));
       await vi.advanceTimersByTimeAsync(30_000 + 200);
       await flushPromises();
-      expect(apiClientMock.get).toHaveBeenCalledTimes(2);
-      expect(apiClientMock.get).toHaveBeenLastCalledWith('/support/cases', { params: { page: 2, limit: 10, status: 'open', sort: 'priority' } });
+      expect(listGet()).toHaveBeenCalledTimes(2);
+      expect(listGet()).toHaveBeenLastCalledWith('/support/cases', { params: { page: 2, limit: 10, status: 'open', sort: 'priority' } });
       expect(wrapper.text()).toContain('Có tin mới · Chưa có người nhận');
       expect(router.currentRoute.value.query).toEqual({ status: 'open', page: '2' });
 
@@ -1278,10 +1311,10 @@ describe('SupportQueuePage', () => {
       window.dispatchEvent(new Event('focus'));
       window.dispatchEvent(new Event('online'));
       await vi.advanceTimersByTimeAsync(1_000);
-      expect(apiClientMock.get).toHaveBeenCalledTimes(2);
+      expect(listGet()).toHaveBeenCalledTimes(2);
       await vi.advanceTimersByTimeAsync(5_000);
       await flushPromises();
-      expect(apiClientMock.get).toHaveBeenCalledTimes(3);
+      expect(listGet()).toHaveBeenCalledTimes(3);
       expect(wrapper.get('[data-testid="support-queue-refresh-error"]').text()).toContain('Đang hiển thị kết quả lần tải trước');
       expect(wrapper.text()).toContain('Có tin mới · Chưa có người nhận');
       // Nothing is marked read from the queue.
@@ -1303,8 +1336,8 @@ describe('SupportQueuePage', () => {
     await router.push('/console/support?scope=overdue&status=open&q=g%E1%BA%A1ch&page=2&evil=https://x.test');
     const wrapper = mount({ template: '<router-view />' }, { global: { plugins: [router] } });
     await flushPromises();
-    expect(apiClientMock.get).toHaveBeenCalledTimes(1);
-    expect(apiClientMock.get).toHaveBeenLastCalledWith('/support/cases', { params: {
+    expect(listGet()).toHaveBeenCalledTimes(1);
+    expect(listGet()).toHaveBeenLastCalledWith('/support/cases', { params: {
       page: 2, limit: 10, status: 'open', overdue: true, search: 'gạch', sort: 'priority',
     } });
     expect((wrapper.get('input').element as HTMLInputElement).value).toBe('gạch');
@@ -1338,7 +1371,7 @@ describe('SupportQueuePage', () => {
       await wrapper.get('input').setValue(typed);
       await wrapper.get('form[role="search"]').trigger('submit');
       await flushPromises();
-      expect(apiClientMock.get).toHaveBeenLastCalledWith('/support/cases', { params: { page: 1, limit: 10, sort: 'priority', ...params } });
+      expect(listGet()).toHaveBeenLastCalledWith('/support/cases', { params: { page: 1, limit: 10, sort: 'priority', ...params } });
     }
     wrapper.unmount();
   });
@@ -1352,8 +1385,8 @@ describe('SupportQueuePage', () => {
     apiClientMock.get.mockClear();
     await wrapper.findAll('select')[1].setValue('in_review');
     await flushPromises();
-    expect(apiClientMock.get).toHaveBeenCalledTimes(1);
-    expect(apiClientMock.get).toHaveBeenLastCalledWith('/support/cases', { params: { page: 1, limit: 10, status: 'in_review', sort: 'priority' } });
+    expect(listGet()).toHaveBeenCalledTimes(1);
+    expect(listGet()).toHaveBeenLastCalledWith('/support/cases', { params: { page: 1, limit: 10, status: 'in_review', sort: 'priority' } });
     expect(router.currentRoute.value.query).toEqual({ status: 'in_review' });
     expect(supportQueueHref('//evil.test/?scope=mine')).toBe('/console/support');
     expect(supportQueueHref('scope=nope&status=open&page=-2&caseType=x')).toBe('/console/support?status=open');
@@ -1370,7 +1403,7 @@ describe('SupportQueuePage', () => {
     for (const [scope, params] of [['mine', { assignedManagerId: 'sm-1' }], ['unassigned', { unassigned: true }], ['overdue', { overdue: true }]] as const) {
       await wrapper.get('[data-testid="support-scope-' + scope + '"]').trigger('click');
       await flushPromises();
-      expect(apiClientMock.get).toHaveBeenLastCalledWith('/support/cases', { params: {
+      expect(listGet()).toHaveBeenLastCalledWith('/support/cases', { params: {
         page: 1, limit: 10, stopOrReplace: true, sort: 'priority', ...params,
       } });
     }
@@ -1396,7 +1429,7 @@ describe('SupportQueuePage', () => {
     expect(reset).toBeDefined();
     await reset!.trigger('click');
     await flushPromises();
-    expect(apiClientMock.get).toHaveBeenCalledTimes(1);
+    expect(listGet()).toHaveBeenCalledTimes(1);
     expect(wrapper.text()).toContain('Yêu cầu A');
     expect(wrapper.text()).not.toContain('Kết quả tìm kiếm');
     wrapper.unmount();
@@ -1411,8 +1444,8 @@ describe('SupportQueuePage', () => {
     apiClientMock.get.mockClear();
     await wrapper.findAll('button').find(b => b.text().includes('Xoá lọc'))!.trigger('click');
     await flushPromises();
-    expect(apiClientMock.get).toHaveBeenCalledTimes(1);
-    expect(apiClientMock.get).toHaveBeenLastCalledWith('/support/cases', { params: { page: 1, limit: 10, sort: 'priority' } });
+    expect(listGet()).toHaveBeenCalledTimes(1);
+    expect(listGet()).toHaveBeenLastCalledWith('/support/cases', { params: { page: 1, limit: 10, sort: 'priority' } });
     wrapper.unmount();
   });
 
@@ -1427,7 +1460,7 @@ describe('SupportQueuePage', () => {
     const wrapper = mount(SupportQueuePage, { global: { plugins: [router] } });
     await flushPromises();
     expect(wrapper.find('[data-testid="support-scope-mine"]').exists()).toBe(false);
-    expect(apiClientMock.get).toHaveBeenLastCalledWith('/support/cases', { params: expect.not.objectContaining({ assignedManagerId: expect.anything() }) });
+    expect(listGet()).toHaveBeenLastCalledWith('/support/cases', { params: expect.not.objectContaining({ assignedManagerId: expect.anything() }) });
     const compact = wrapper.get('[data-testid="support-row-order-compact"]');
     expect(compact.attributes('href')).toBe('/console/orders/order-1');
     expect(compact.classes()).toContain('xl:hidden');
@@ -1441,7 +1474,7 @@ describe('SupportQueuePage', () => {
     await router.push('/console/support?caseType=technician_delay&serviceOrderId=order-1');
     const wrapper = mount({ template: '<router-view />' }, { global: { plugins: [router] } });
     await flushPromises();
-    expect(apiClientMock.get).toHaveBeenCalledWith('/support/cases', { params: expect.objectContaining({ caseType: 'technician_delay', serviceOrderId: 'order-1' }) });
+    expect(listGet()).toHaveBeenCalledWith('/support/cases', { params: expect.objectContaining({ caseType: 'technician_delay', serviceOrderId: 'order-1' }) });
     expect(wrapper.text()).toContain('Kỹ thuật viên đến trễ');
     expect(wrapper.find('a[href="/console/orders/order-1"]').exists()).toBe(true);
     expect(apiClientMock.post).not.toHaveBeenCalled();
@@ -1519,7 +1552,7 @@ describe('SupportQueuePage', () => {
     await router.isReady();
     await flushPromises();
 
-    expect(apiClientMock.get).toHaveBeenCalledWith('/support/cases', {
+    expect(listGet()).toHaveBeenCalledWith('/support/cases', {
       params: expect.objectContaining({ sort: 'priority' }),
     });
     const text = wrapper.text();
@@ -1541,7 +1574,7 @@ describe('SupportQueuePage', () => {
     const wrapper = mount({ template: '<router-view />' }, { global: { plugins: [router] } });
     await router.isReady();
     await flushPromises();
-    expect(apiClientMock.get).toHaveBeenCalledWith('/support/cases', {
+    expect(listGet()).toHaveBeenCalledWith('/support/cases', {
       params: expect.objectContaining({ caseType: 'technician_replacement', status: 'open' }),
     });
     expect(wrapper.text()).toContain('Cần thay đổi thợ (ngoài kỹ năng)');
@@ -1562,7 +1595,7 @@ describe('SupportQueuePage', () => {
     const wrapper = mount({ template: '<router-view />' }, { global: { plugins: [router] } });
     await router.isReady();
     await flushPromises();
-    expect(apiClientMock.get).toHaveBeenCalledWith('/support/cases', {
+    expect(listGet()).toHaveBeenCalledWith('/support/cases', {
       params: expect.objectContaining({ stopOrReplace: true, status: 'open' }),
     });
     expect(wrapper.text()).toContain('Khách yêu cầu dừng sửa / Đổi thợ');

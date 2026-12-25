@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vnPresetRange } from '../../utils/vn-date-filter';
 // Admin: customers' identity checks (PO 14/10/2026), the tab "Khách hàng" of
 // the review page. Waiting ones first by default; the server filters, searches
 // (name without accents, email, phone, CCCD) and pages.
@@ -106,14 +107,18 @@ onUnmounted(() => {
   window.removeEventListener('click', onDocClick);
 });
 
+// F09: the date preset is asked of the server (00:00 Vietnam time), so it covers every page.
+const dateRange = computed(() => vnPresetRange(dateFilter.value));
+
 const { page, items, total, loading, error, load, changingPage, prefetch } = usePagedList<CustomerVerification>({
-  key: () => queryKeys.identity.adminCustomers({ status: status.value, search: search.value }),
+  key: () => queryKeys.identity.adminCustomers({ status: status.value, search: search.value, dateFrom: dateRange.value.dateFrom }),
   pageSize: PAGE_SIZE,
   page: useQueryPage('cpage'),
   fetch: (p, size) =>
     adminCustomerVerificationsApi.list({
       status: status.value === 'all' ? undefined : status.value,
       search: search.value,
+      dateFrom: dateRange.value.dateFrom,
       page: p,
       limit: size,
     }),
@@ -128,36 +133,8 @@ const selected = ref<CustomerVerification | null>(null);
 
 const nameOf = (v: CustomerVerification) => v.customer?.fullName || v.fullName || 'Khách hàng';
 
-function matchesDateFilter(dateStr?: string | null): boolean {
-  if (!dateStr || dateFilter.value === 'ALL') return true;
-  const d = new Date(dateStr);
-  if (Number.isNaN(d.getTime())) return true;
 
-  const now = new Date();
-  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-
-  if (dateFilter.value === 'TODAY') {
-    return d >= startOfToday;
-  }
-  if (dateFilter.value === '7_DAYS') {
-    const sevenDaysAgo = new Date(startOfToday.getTime() - 7 * 24 * 60 * 60 * 1000);
-    return d >= sevenDaysAgo;
-  }
-  if (dateFilter.value === '30_DAYS') {
-    const thirtyDaysAgo = new Date(startOfToday.getTime() - 30 * 24 * 60 * 60 * 1000);
-    return d >= thirtyDaysAgo;
-  }
-  if (dateFilter.value === 'THIS_MONTH') {
-    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-    return d >= startOfMonth;
-  }
-  return true;
-}
-
-const displayItems = computed(() => {
-  if (dateFilter.value === 'ALL') return items.value;
-  return items.value.filter((v) => matchesDateFilter(v.submittedAt));
-});
+const displayItems = items;
 
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)));
 

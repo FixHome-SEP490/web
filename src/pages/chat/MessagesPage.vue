@@ -5,6 +5,8 @@ import { useRoute, useRouter } from 'vue-router';
 import { useChatStore } from '../../stores/chat.store';
 import { useAuthStore } from '../../stores/auth';
 import ChatThread from '../../components/chat/ChatThread.vue';
+import MySupportCasesPanel from '../../components/support/MySupportCasesPanel.vue';
+import { supportCasesApi } from '../../api/support-cases.api';
 import { FhButton, FhSkeleton } from '../../components';
 import {
   MessageSquare,
@@ -132,6 +134,47 @@ function handleBackFromThread() {
 
 const isTechnician = computed(() => authStore.user?.role?.toUpperCase() === 'TECHNICIAN');
 
+// N01: "Hỗ trợ FixHome" tab beside the order chat. Kept in the query (?tab=support), so no new route.
+type PageTab = 'orders' | 'support';
+const pageTab = computed<PageTab>(() => (route.query.tab === 'support' ? 'support' : 'orders'));
+const pageTabs: { key: PageTab; label: string }[] = [
+  { key: 'orders', label: 'Tin nhắn đơn hàng' },
+  { key: 'support', label: 'Hỗ trợ FixHome' },
+];
+const pageTabRefs = ref<Partial<Record<PageTab, HTMLElement | null>>>({});
+
+// N01: my support cases with a message from FixHome I have not read (GET mine/threads, meta.unreadThreads). Shown only
+// when the server gave a number; a failed read shows nothing rather than a guess. Read again when the open case changes.
+const supportUnread = ref<number | null>(null);
+let supportUnreadRun = 0;
+async function loadSupportUnread() {
+  const run = ++supportUnreadRun;
+  try {
+    const count = await supportCasesApi.mineUnreadThreads();
+    if (run === supportUnreadRun) supportUnread.value = count;
+  } catch {
+    if (run === supportUnreadRun) supportUnread.value = null;
+  }
+}
+watch(() => [pageTab.value, route.query.caseId], () => void loadSupportUnread(), { immediate: true });
+function pageTabName(key: PageTab): string | undefined {
+  return key === 'support' && supportUnread.value ? `Hỗ trợ FixHome, ${supportUnread.value} yêu cầu có tin chưa đọc` : undefined;
+}
+
+function selectPageTab(key: PageTab) {
+  if (key === pageTab.value) return;
+  // The support tab's own query (caseId, page, status) belongs to it; the order chat keeps none of it.
+  void router.push({ query: key === 'support' ? { tab: 'support' } : {} });
+}
+
+function onPageTabKeydown(event: KeyboardEvent) {
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+  event.preventDefault();
+  const next: PageTab = pageTab.value === 'orders' ? 'support' : 'orders';
+  selectPageTab(next);
+  void nextTick(() => pageTabRefs.value[next]?.focus());
+}
+
 watch(activeFilter, () => {
   void nextTick(updateTabIndicator);
 });
@@ -163,7 +206,8 @@ onMounted(async () => {
     await chatStore.openConversationForBooking(bookingId);
     if (isMobile.value) mobileShowThread.value = true;
   } else if (chatStore.conversations.length > 0 && !chatStore.activeConversationId) {
-    if (!isMobile.value) {
+    // On the support tab no order thread is opened (and so none is marked read) behind the person's back.
+    if (!isMobile.value && pageTab.value === 'orders') {
       await chatStore.selectConversation(chatStore.conversations[0].id);
     }
   }
@@ -188,9 +232,40 @@ watch(
 </script>
 
 <template>
-  <div ref="pageRoot" :class="fillHeight === null ? 'h-[calc(100dvh-9rem)] min-h-[420px]' : ''" :style="fillHeight === null ? undefined : { height: `${fillHeight}px` }" data-testid="messages-page">
+  <div ref="pageRoot" class="flex flex-col gap-3" :class="fillHeight === null ? 'h-[calc(100dvh-9rem)] min-h-[420px]' : ''" :style="fillHeight === null ? undefined : { height: `${fillHeight}px` }" data-testid="messages-page">
+    <div class="flex w-full shrink-0 gap-1 rounded-xl bg-ink-100 p-1 sm:w-fit" role="tablist" aria-label="Loại tin nhắn" data-testid="messages-page-tabs">
+      <button
+        v-for="tab in pageTabs"
+        :id="`messages-tab-${tab.key}`"
+        :key="tab.key"
+        :ref="(el) => { pageTabRefs[tab.key] = el as HTMLElement | null }"
+        type="button"
+        role="tab"
+        :aria-selected="pageTab === tab.key"
+        aria-controls="messages-tabpanel"
+        :tabindex="pageTab === tab.key ? 0 : -1"
+        class="min-h-11 flex-1 cursor-pointer rounded-lg px-4 text-sm font-medium transition-colors focus-visible:ring-2 focus-visible:ring-brand-500 sm:flex-none"
+        :class="pageTab === tab.key ? 'bg-white font-semibold text-ink-900 shadow-xs' : 'text-ink-600 hover:text-ink-900'"
+        :data-testid="`messages-tab-${tab.key}`"
+        @click="selectPageTab(tab.key)"
+        :aria-label="pageTabName(tab.key)"
+        @keydown="onPageTabKeydown"
+      >{{ tab.label }}<span
+        v-if="tab.key === 'support' && supportUnread"
+        class="ml-1.5 inline-flex min-w-5 items-center justify-center rounded-full bg-brand-600 px-1.5 font-num text-[11px] font-semibold text-white"
+        aria-hidden="true"
+        data-testid="messages-tab-support-unread"
+      >{{ supportUnread > 99 ? '99+' : supportUnread }}</span></button>
+    </div>
     <!-- Main Messenger Interface Surface -->
-    <div class="h-full rounded-3xl bg-white border border-ink-200/90 shadow-(--shadow-e1) overflow-hidden flex flex-col md:flex-row">
+    <div
+      id="messages-tabpanel"
+      role="tabpanel"
+      :aria-labelledby="`messages-tab-${pageTab}`"
+      class="min-h-0 flex-1 rounded-3xl bg-white border border-ink-200/90 shadow-(--shadow-e1) overflow-hidden flex flex-col md:flex-row"
+    >
+      <MySupportCasesPanel v-if="pageTab === 'support'" class="w-full" :role="isTechnician ? 'technician' : 'customer'" />
+      <template v-else>
       <!-- Left Panel: Conversation List -->
       <aside
         class="w-full md:w-80 lg:w-96 bg-ink-25/50 border-r border-ink-200/80 flex flex-col shrink-0 h-full transition-all"
@@ -477,6 +552,7 @@ watch(
           </div>
         </div>
       </main>
+      </template>
     </div>
   </div>
 </template>

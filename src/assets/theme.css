@@ -333,6 +333,18 @@
   transform: translateY(-4px);
 }
 
+.fh-menu-enter-active {
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), opacity 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.fh-menu-leave-active {
+  transition: transform 160ms cubic-bezier(0.4, 0, 0.2, 1), opacity 160ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+.fh-menu-enter-from,
+.fh-menu-leave-to {
+  opacity: 0;
+  transform: translate3d(0, -6px, 0) scale(0.96);
+}
+
 .fh-pop-enter-active {
   transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), opacity 150ms cubic-bezier(0.16, 1, 0.3, 1);
 }
@@ -414,6 +426,8 @@
   .fh-dock-leave-active,
   .fh-fade-slide-enter-active,
   .fh-fade-slide-leave-active,
+  .fh-menu-enter-active,
+  .fh-menu-leave-active,
   .fh-pop-enter-active,
   .fh-pop-leave-active,
   .fh-list-move,
@@ -429,6 +443,8 @@
   .fh-dock-leave-to,
   .fh-fade-slide-enter-from,
   .fh-fade-slide-leave-to,
+  .fh-menu-enter-from,
+  .fh-menu-leave-to,
   .fh-pop-enter-from,
   .fh-pop-leave-to,
   .fh-list-enter-from,

@@ -7,7 +7,8 @@ import { defineComponent, h } from 'vue';
  * the bottom tabs on phones, and the avatar menu only for what the tabs lack.
  */
 
-const { route, push, toast, wallet, profileApi, orders } = vi.hoisted(() => ({
+const { route, push, toast, wallet, profileApi, orders, cooperation } = vi.hoisted(() => ({
+  cooperation: { getMine: vi.fn() },
   orders: { getTechnicianJobs: vi.fn(), getTechnicianJobsPage: vi.fn() },
   route: { meta: {} as Record<string, unknown> },
   push: vi.fn(),
@@ -33,6 +34,7 @@ vi.mock('../src/api/technician-profile.api', () => ({ technicianProfileApi: prof
 vi.mock('../src/api/technician-onboarding.api', () => ({
   technicianOnboardingApi: { getStatus: vi.fn().mockResolvedValue({ onboardingStatus: 'approved', verificationStatus: 'verified' }) },
 }));
+vi.mock('../src/api/technician-cooperation.api', () => ({ technicianCooperationSelfApi: cooperation }));
 vi.mock('../src/api/wallet.api', () => ({
   walletApi: { getMyWallet: vi.fn(async () => ({ ...wallet })) },
 }));
@@ -71,6 +73,7 @@ describe('TechnicianLayout menus', () => {
     profileApi.getMyProfile.mockResolvedValue({ isAvailable: true });
     profileApi.updateMyProfile.mockResolvedValue({});
     orders.getTechnicianJobsPage.mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 1 });
+    cooperation.getMine.mockResolvedValue({ state: 'ACTIVE' });
   });
 
   it('counts the jobs being worked on with one small request, not the whole job list', async () => {
@@ -124,7 +127,7 @@ describe('TechnicianLayout menus', () => {
     expect(menu.findAll('a[href="/tech/messages"]')).toHaveLength(0);
     // Wallet, warranty and identity are only there for phones, where the tabs lack them.
     const phoneOnly = menu.get('.lg\\:hidden');
-    expect(phoneOnly.findAll('a').map((a) => a.attributes('href'))).toEqual(['/tech/wallet', '/tech/warranty', '/tech/kyc']);
+    expect(phoneOnly.findAll('a').map((a) => a.attributes('href'))).toEqual(['/tech/wallet', '/tech/warranty', '/tech/kyc', '/tech/cooperation']);
     expect(menu.text()).toContain('Ví của tôi');
     expect(menu.text()).not.toContain('Ví & Rút tiền');
     wrapper.unmount();
@@ -141,5 +144,43 @@ describe('TechnicianLayout menus', () => {
     expect(withBar.get('div').classes()).toContain('[--fh-dock:10rem]');
     withBar.unmount();
     route.meta = {};
+  });
+
+  // L06: the cooperation page is reachable on every width, and stopping changes the header and the wallet notice.
+  it('lists "Hợp tác với FixHome" in the sidebar group "Tài khoản" and below lg in the avatar menu', async () => {
+    const wrapper = await mountLayout();
+    expect(wrapper.findAll('a[href="/tech/cooperation"]').some((a) => a.text().includes('Hợp tác với FixHome'))).toBe(true);
+    await wrapper.get('button[aria-label="Tài khoản"]').trigger('click');
+    const phoneOnly = wrapper.get('.absolute.right-0.mt-2').get('.lg\\:hidden');
+    expect(phoneOnly.find('a[href="/tech/cooperation"]').text()).toContain('Hợp tác với FixHome');
+    wrapper.unmount();
+  });
+
+  it('after stopping, the header says "Đã dừng hợp tác" and cannot be pressed; the deposit notice is gone', async () => {
+    Object.assign(wallet, { balance: 0, eligibleForJobs: false });
+    cooperation.getMine.mockResolvedValue({ state: 'EXITED' });
+    const wrapper = await mountLayout();
+    const state = wrapper.get('[data-testid="availability-exited"]');
+    // A real disabled control in the switch's place (announced as unavailable), not a live region.
+    expect(state.element.tagName).toBe('BUTTON');
+    expect((state.element as HTMLButtonElement).disabled).toBe(true);
+    expect(state.attributes('role')).toBeUndefined();
+    expect(state.text()).toContain('Đã dừng hợp tác');
+    const hint = wrapper.get(`#${state.attributes('aria-describedby')}`);
+    expect(hint.text()).toBe('Không nhận việc mới vì bạn đã dừng hợp tác với FixHome');
+    expect(textOf(wrapper, 'Đang nhận việc')).toHaveLength(0);
+    expect(wrapper.text()).not.toContain('Nạp tiền');
+    expect(wrapper.text()).not.toContain('ngưỡng nhận việc');
+    wrapper.unmount();
+  });
+
+  it('a failed cooperation read changes nothing: the switch and the deposit notice stay', async () => {
+    Object.assign(wallet, { balance: 0, eligibleForJobs: false });
+    cooperation.getMine.mockRejectedValue(new Error('Network Error'));
+    const wrapper = await mountLayout();
+    expect(wrapper.find('[data-testid="availability-exited"]').exists()).toBe(false);
+    expect(wrapper.findAll('button').some((b) => b.text().includes('Đang nhận việc'))).toBe(true);
+    expect(wrapper.text()).toContain('dưới ngưỡng nhận việc (ký quỹ)');
+    wrapper.unmount();
   });
 });

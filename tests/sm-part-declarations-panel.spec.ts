@@ -35,6 +35,16 @@ describe('SM part declarations panel', () => {
     expect((list.mock.calls[0]?.[1] as { signal: AbortSignal }).signal.aborted).toBe(true);
   });
 
+  it('shows what the technician promised for the part, and nothing for a customer-supplied one', async () => {
+    list.mockResolvedValue([part({ id: 'b', name: 'Tụ', source: 'technician_bought', warrantyDays: 90 }), part({ id: 'z', name: 'Ốc', source: 'technician_bought', warrantyDays: 0 }), part({ id: 'c', name: 'Van' })]);
+    const wrapper = mountPanel();
+    await wrapper.get('button').trigger('click');
+    await flushPromises();
+    expect(wrapper.get('[data-testid="part-declaration-b"]').text()).toContain('Thợ bảo hành 90 ngày');
+    expect(wrapper.get('[data-testid="part-declaration-z"]').text()).toContain('Thợ không bảo hành');
+    expect(wrapper.get('[data-testid="part-declaration-c"]').text()).not.toContain('Bảo hành của thợ');
+  });
+
   it('does not request when permission is denied and drops a late response after a session switch', async () => {
     const denied = mountPanel({ canRead: false });
     await denied.get('button').trigger('click');

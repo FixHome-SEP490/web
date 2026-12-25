@@ -591,6 +591,8 @@ describe('Technician Order Receiving & Execution Workspace', () => {
     const withdrawBtn = wrapper.findAll('[role="menuitem"]').find((b) => b.text().includes('Huỷ đơn'));
     expect(withdrawBtn).toBeDefined();
     await withdrawBtn!.trigger('click');
+    // L02: the confirm waits for the cancel preview (here unreadable, so the dialog keeps its old text).
+    await flushPromises();
 
     const dialog = wrapper.get('[data-testid="cancel-order-dialog"]');
     expect(dialog.text()).toContain('Huỷ đơn sửa chữa?');
@@ -607,6 +609,84 @@ describe('Technician Order Receiving & Execution Workspace', () => {
       reason: expect.any(String),
     }));
 
+    wrapper.unmount();
+  });
+
+  it('L02: shows the cancel preview and sends its token; leaving a visit asks no preview and sends no token', async () => {
+    const preview = {
+      scope: 'order', allowed: true, blockedReason: null, technicianHolds: true, ordersAffected: 1, orders: [],
+      penalty: { penaltyKnown: true, applies: true, subject: 'technician', rule: 'TECHNICIAN_WITHDRAWAL', configuredPoints: 15, pointsBefore: 90, delta: -15, pointsAfter: 75, consequence: { kind: 'none' } },
+      waivers: [], priorityBoostIfOnBehalf: null, snapshot: null, previewToken: 'f'.repeat(64),
+    };
+    let current: Record<string, unknown> = activeOrder;
+    mockGet.mockImplementation(async (path: string) => {
+      if (path === '/service-orders/job-test-101') return { data: { data: current } };
+      if (path === '/service-orders/job-test-101/cancel-preview') return { data: { data: preview } };
+      if (path === '/service-orders/job-test-101/cash-settlement') return { data: { data: null } };
+      return { data: { data: [] } };
+    });
+    mockPost.mockResolvedValue({ data: { success: true } });
+
+    const cancelFrom = async () => {
+      const wrapper = mount(TechnicianJobDetailPage, { global: { stubs } });
+      await flushPromises();
+      await openMoreMenu(wrapper);
+      await wrapper.findAll('[role="menuitem"]').find((b) => b.text().includes('Huỷ đơn'))!.trigger('click');
+      await flushPromises();
+      return wrapper;
+    };
+
+    const single = await cancelFrom();
+    const dialog = single.get('[data-testid="cancel-order-dialog"]');
+    expect(dialog.get('[data-testid="cancel-preview-points"]').text()).toBe('Trừ 15 điểm uy tín: 90 → 75.');
+    expect(dialog.find('[data-testid="withdraw-points-warning"]').exists()).toBe(false);
+    await dialog.get('[data-testid="cancel-order-confirm"]').trigger('click');
+    await flushPromises();
+    expect(mockPost).toHaveBeenCalledWith('/service-orders/job-test-101/cancel', expect.objectContaining({ previewToken: 'f'.repeat(64) }));
+    single.unmount();
+
+    mockGet.mockClear();
+    mockPost.mockClear();
+    current = { ...activeOrder, visitGroupId: 'visit-9' };
+    const visit = await cancelFrom();
+    expect(mockGet.mock.calls.some(([path]) => String(path).endsWith('/cancel-preview'))).toBe(false);
+    expect(visit.find('[data-testid="cancel-preview"]').exists()).toBe(false);
+    await visit.get('[data-testid="cancel-order-confirm"]').trigger('click');
+    await flushPromises();
+    expect(mockPost).toHaveBeenCalledWith('/visit-groups/visit-9/withdraw', { reason: expect.any(String) });
+    visit.unmount();
+  });
+
+  it('L02 review: a manager-review refusal keeps the points warning and sends no token', async () => {
+    // Paid order, the technician withdraws before arriving: the server previews allowed=false, MANAGER_REVIEW_REQUIRED,
+    // with no points (a blocked preview). The confirm stays open and the server decides, as before previews.
+    const preview = {
+      scope: 'order', allowed: false, blockedReason: 'MANAGER_REVIEW_REQUIRED', technicianHolds: true, ordersAffected: 1, orders: [],
+      penalty: { penaltyKnown: true, applies: false, subject: null, rule: 'NO_POINTS', configuredPoints: null, pointsBefore: null, delta: null, pointsAfter: null, consequence: null },
+      waivers: [], priorityBoostIfOnBehalf: null, snapshot: null, previewToken: 'e'.repeat(64),
+    };
+    mockGet.mockImplementation(async (path: string) => {
+      if (path === '/service-orders/job-test-101') return { data: { data: activeOrder } };
+      if (path === '/service-orders/job-test-101/cancel-preview') return { data: { data: preview } };
+      if (path === '/service-orders/job-test-101/cash-settlement') return { data: { data: null } };
+      return { data: { data: [] } };
+    });
+    mockPost.mockResolvedValue({ data: { success: true } });
+    const wrapper = mount(TechnicianJobDetailPage, { global: { stubs } });
+    await flushPromises();
+    await openMoreMenu(wrapper);
+    await wrapper.findAll('[role="menuitem"]').find((b) => b.text().includes('Huỷ đơn'))!.trigger('click');
+    await flushPromises();
+    const dialog = wrapper.get('[data-testid="cancel-order-dialog"]');
+    expect(dialog.get('[data-testid="cancel-preview-blocked"]').text()).toBe('Đơn cần quản lý xem xét trước khi huỷ.');
+    expect(dialog.get('[data-testid="withdraw-points-warning"]').text()).toBe('Huỷ đơn sẽ bị trừ điểm uy tín.');
+    const confirm = dialog.get('[data-testid="cancel-order-confirm"]');
+    expect(confirm.attributes('disabled')).toBeUndefined();
+    await confirm.trigger('click');
+    await flushPromises();
+    const body = mockPost.mock.calls.find(([path]) => path === '/service-orders/job-test-101/cancel')?.[1] as Record<string, unknown>;
+    expect(body).toBeDefined();
+    expect(body).not.toHaveProperty('previewToken');
     wrapper.unmount();
   });
 
@@ -690,6 +770,73 @@ describe('Technician Order Receiving & Execution Workspace', () => {
 
     expect(mockPost).toHaveBeenCalledWith(`/service-orders/${orderId}/cash-settlement/declare`, expect.objectContaining({ declaredAmount: 150000 }));
     expect(wrapper.get('[data-testid="job-now"]').text()).toContain('Chờ khách xác nhận tiền mặt');
+    wrapper.unmount();
+  });
+
+  it.each([[50000, 100000], [150000, 0]])('collects only what is left after a guarantee of %i', async (applied, due) => {
+    const orderId = '33333333-3333-4333-8333-333333333333';
+    mockRouteControl.current!.params.id = orderId;
+    mockGet.mockImplementation(async (path: string) => {
+      if (path === `/service-orders/${orderId}`) return { data: { data: { ...activeOrder, id: orderId, status: 'UNDER_REPAIR', arrivalVerified: true, beforeEvidenceCount: 1, afterEvidenceCount: 1, completionRequestedAt: '2026-10-01T10:00:00Z' } } };
+      if (path === `/service-orders/${orderId}/invoice`) return { data: { data: { id: 'i1', grandTotal: 150000, laborTotal: 150000, partsTotal: 0, items: [], guaranteeAppliedVnd: applied, amountDueVnd: due } } };
+      if (path === `/service-orders/${orderId}/cash-settlement`) return { data: { data: null } };
+      if (path === `/finance/cash-intents/SOLO/${orderId}`) return { data: { success: true, statusCode: 200, message: 'Success', data: null, meta: { cashFirstEnabled: false } } };
+      if (path === `/finance/funded/solo/${orderId}/cash/reservation`) return { data: { success: true, data: { voucherReservationId: null, customerDueVnd: null } } };
+      return { data: { data: [] } };
+    });
+    mockPost.mockResolvedValueOnce({ data: { data: { status: 'pending_confirmation' } } });
+    const wrapper = mount(TechnicianJobDetailPage, { global: { stubs } });
+    await flushPromises();
+    const cash = wrapper.findAll('button').find((b) => b.text().includes('Có thu tiền mặt'));
+    if (due === 0) {
+      expect(wrapper.get('[data-testid="technician-guarantee-due"]').text()).toContain('Khách không cần trả thêm');
+      expect(cash).toBeUndefined();
+    } else {
+      expect(wrapper.find('[data-testid="technician-guarantee-due"]').exists()).toBe(true);
+      await cash!.trigger('click');
+      await wrapper.findAll('button').find((b) => b.text().includes('Khai báo đã thu tiền mặt'))!.trigger('click');
+      await flushPromises();
+      expect(mockPost).toHaveBeenCalledWith(`/service-orders/${orderId}/cash-settlement/declare`, expect.objectContaining({ declaredAmount: due }));
+    }
+    wrapper.unmount();
+  });
+
+  it('once the bill is paid, the guarantee line no longer says the customer still pays', async () => {
+    mockGet.mockImplementation(async (path: string) => {
+      if (path === '/service-orders/job-test-101') return { data: { data: { ...activeOrder, status: 'COMPLETED', paymentStatus: 'PAID', arrivalVerified: true, beforeEvidenceCount: 1, afterEvidenceCount: 1, completionRequestedAt: '2026-10-01T10:00:00Z' } } };
+      if (path === '/service-orders/job-test-101/invoice') return { data: { data: { id: 'i1', grandTotal: 150000, laborTotal: 150000, partsTotal: 0, items: [], guaranteeAppliedVnd: 50000, amountDueVnd: 100000 } } };
+      return { data: { data: [] } };
+    });
+    const wrapper = mount(TechnicianJobDetailPage, { global: { stubs } });
+    await flushPromises();
+    const line = wrapper.get('[data-testid="technician-guarantee-due"]').text();
+    expect(line).toContain('Hóa đơn đã trừ');
+    expect(line).not.toContain('Khách còn trả');
+    expect(line).not.toContain('Khách không cần trả thêm');
+    wrapper.unmount();
+  });
+
+  it.each([
+    ['superseded', 'REVISION_REQUESTED', true],
+    ['superseded', null, false],
+    ['sent', 'OPEN', false],
+    ['rejected', 'OPEN', false],
+  ])('quote %s with a report %s: a new quote is asked for: %s', async (status, dispute, asksNew) => {
+    mockGet.mockImplementation(async (path: string) => {
+      if (path === '/service-orders/job-test-101') return { data: { data: { ...activeOrder, status: 'EN_ROUTE', pricingMode: 'inspection_required', arrivalVerified: true, faceVerified: true, beforeEvidenceCount: 1,
+        quotation: { id: 'q1', status, laborTotal: 100000, partsTotal: 0, items: [{ type: 'LABOR', description: 'Thay tụ', quantity: 1, unitPrice: 100000, lineTotal: 100000 }],
+          ...(dispute ? { dispute: { supportCaseId: 's1', caseCode: '#A', status: dispute, conclusionText: null, decidedAt: null } } : {}) } } } };
+      return { data: { data: [] } };
+    });
+    const wrapper = mount(TechnicianJobDetailPage, { global: { stubs } });
+    await flushPromises();
+    const now = wrapper.get('[data-testid="job-now"]').text();
+    expect(now.includes('Tạo báo giá cho khách')).toBe(asksNew);
+    if (dispute === 'OPEN') {
+      expect(now).toContain('Báo giá đang được xem xét');
+      expect(wrapper.text()).not.toContain('Gửi lại báo giá khác');
+      expect(wrapper.find('[data-testid="quotation-form"]').exists()).toBe(false);
+    }
     wrapper.unmount();
   });
 

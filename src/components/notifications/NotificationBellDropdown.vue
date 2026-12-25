@@ -14,7 +14,7 @@ import NotificationSemanticIcon from './NotificationSemanticIcon.vue';
 import { useAuthStore } from '../../stores/auth';
 import { useNotificationsStore } from '../../stores/notifications.store';
 import { useNotificationClickGuard } from '../../composables/useNotificationClickGuard';
-import { resolveCustomerNotificationPath, resolveTechnicianSupportPath, getNotificationCategory, type NotificationItem } from '../../api/notifications.api';
+import { resolveCustomerNotificationPath, resolveTechnicianSupportPath, staffHighRiskNotificationPath, staffSupportNotificationPath, getNotificationCategory, type NotificationItem } from '../../api/notifications.api';
 import { vnRelativeTime } from '../../utils/vn-time';
 
 const router = useRouter();
@@ -107,7 +107,7 @@ const handleItemClick = async (item: NotificationItem) => {
   // Customers and technicians have no console access; do not fetch private staff context.
   if (refType === 'SUPPORT_CASE') {
     if (role === 'SERVICE_MANAGER' || role === 'ADMIN') {
-      router.push(item.referenceId ? `/console/support/${encodeURIComponent(item.referenceId)}` : '/console/support');
+      router.push(staffSupportNotificationPath(item));
     } else if (role === 'TECHNICIAN') {
       // A case the technician can no longer read keeps the job list, never a blank page.
       const path = await resolveTechnicianSupportPath(item);
@@ -125,6 +125,12 @@ const handleItemClick = async (item: NotificationItem) => {
 
   // 1. TECHNICIAN navigation
   if (role === 'TECHNICIAN') {
+    // A return decision carries the exit, never an order; REJECTED/NEEDS_INFO notices carry the manager's own note as
+    // the message, so this goes before the message-text check below.
+    if (refType === 'TECHNICIAN_COOPERATION' || itemType === 'TECHNICIAN_RETURN_DECIDED') {
+      router.push('/tech/cooperation');
+      return;
+    }
     // Warranty notices carry the order, not the claim: the warranty list is where the claim to act on is.
     if (itemType.startsWith('WARRANTY_')) {
       router.push('/tech/warranty');
@@ -143,7 +149,8 @@ const handleItemClick = async (item: NotificationItem) => {
       router.push('/tech/profile');
       return;
     }
-    if (refType === 'CONVERSATION' || itemType.includes('CHAT') || item.message?.toLowerCase().includes('tin nhắn')) {
+    // The words are a guess for notices without a reference: a reason typed by a person may say "tin nhắn" too.
+    if (refType === 'CONVERSATION' || itemType.includes('CHAT') || (!refType && item.message?.toLowerCase().includes('tin nhắn'))) {
       router.push('/tech/messages');
       return;
     }
@@ -165,12 +172,17 @@ const handleItemClick = async (item: NotificationItem) => {
 
   // 2. SERVICE_MANAGER or ADMIN navigation
   if (role === 'SERVICE_MANAGER' || role === 'ADMIN') {
+    const highRiskPath = staffHighRiskNotificationPath(item);
+    if (highRiskPath) {
+      router.push(highRiskPath);
+      return;
+    }
     if (itemType.startsWith('WARRANTY_')) {
       router.push('/console/warranty');
       return;
     }
     if (refType === 'SUPPORT_CASE') {
-      router.push(item.referenceId ? `/console/support/${encodeURIComponent(item.referenceId)}` : '/console/support');
+      router.push(staffSupportNotificationPath(item));
       return;
     }
     if (itemType === 'OFFICE_VISIT_BOOKED') {
@@ -214,7 +226,7 @@ const handleItemClick = async (item: NotificationItem) => {
     router.push('/403');
     return;
   }
-  if (refType === 'CONVERSATION' || itemType.includes('CHAT') || item.message?.toLowerCase().includes('tin nhắn')) {
+  if (refType === 'CONVERSATION' || itemType.includes('CHAT') || (!refType && item.message?.toLowerCase().includes('tin nhắn'))) {
     router.push('/app/messages');
     return;
   }
@@ -275,20 +287,13 @@ const handleViewAll = () => {
     </button>
 
     <!-- Dropdown Popover -->
-    <Transition
-      enter-active-class="transition ease-out duration-200 motion-reduce:transition-none"
-      enter-from-class="transform opacity-0 scale-95 -translate-y-2"
-      enter-to-class="transform opacity-100 scale-100 translate-y-0"
-      leave-active-class="transition ease-in duration-150 motion-reduce:transition-none"
-      leave-from-class="transform opacity-100 scale-100 translate-y-0"
-      leave-to-class="transform opacity-0 scale-95 -translate-y-2"
-    >
+    <Transition name="fh-menu">
       <div
         v-if="isOpen"
         id="fixhome-notifications-panel"
         role="region"
         aria-label="Thông báo"
-        class="fixed inset-x-4 top-16 z-50 flex max-h-[calc(100dvh-6rem)] flex-col overflow-hidden rounded-2xl bg-white text-ink-900 shadow-(--shadow-e3) ring-1 ring-ink-900/[0.06] sm:absolute sm:inset-x-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-96"
+        class="origin-top-right fixed inset-x-4 top-16 z-50 flex max-h-[calc(100dvh-6rem)] flex-col overflow-hidden rounded-2xl bg-white text-ink-900 shadow-(--shadow-e3) ring-1 ring-ink-900/[0.06] sm:absolute sm:inset-x-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-96"
       >
         <!-- Header -->
         <div class="p-3.5 px-4 bg-white border-b border-ink-100 flex items-center justify-between">

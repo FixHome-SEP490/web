@@ -11,6 +11,10 @@ import {
   FhSkeleton,
 } from '../../components';
 import AiSummaryDialog from '../../components/technician/AiSummaryDialog.vue';
+import CustomerHighRiskBadge from '../../components/technician/CustomerHighRiskBadge.vue';
+import GuaranteeIndicator from '../../components/technician/GuaranteeIndicator.vue';
+import InvitationAcceptDialog from '../../components/technician/InvitationAcceptDialog.vue';
+import { useInvitationAccept } from '../../composables/useInvitationAccept';
 import PhoneVerifyNotice from '../../components/account/PhoneVerifyNotice.vue';
 import { isPhoneNotVerified } from '../../utils/phone-verification';
 import { bookingsApi, type InvitationItem } from '../../api/bookings.api';
@@ -68,7 +72,8 @@ const toggleAutoAccept = async () => {
 const detailInvitation = ref<InvitationItem | null>(null);
 
 const onKeydown = (event: KeyboardEvent) => {
-  if (event.key !== 'Escape' || !detailInvitation.value || responding.value) return;
+  // The accept popup opens over the detail and handles Escape itself.
+  if (event.key !== 'Escape' || !detailInvitation.value || responding.value || acceptInvitation.value) return;
   // The AI summary opens over the detail; Escape closes it first.
   if (aiSummaryOpen.value) aiSummaryOpen.value = false;
   else detailInvitation.value = null;
@@ -103,29 +108,46 @@ const urgencyLabel = (urgency?: string) => {
   }
 };
 
+const { invitation: acceptInvitation, gone: acceptGone, ask: askAccept, confirm: confirmAccept, close: closeAccept } = useInvitationAccept(invitations);
+const decliningId = ref('');
+
+/** Every accept button goes through here: the shared popup first, or straight on with an older backend. */
+const requestAccept = (inv: InvitationItem) => {
+  if (responding.value || askAccept(inv)) return;
+  void handleAccept(inv);
+};
+
 const handleAccept = async (inv: InvitationItem) => {
+  if (responding.value) return;
   responding.value = true;
   try {
     const result = await bookingsApi.respondInvitation(inv.id, 'ACCEPT');
     if (!result.serviceOrderId) throw new Error('Missing ServiceOrder ID');
+    closeAccept();
     void cache.refresh(affectedBy.invitationResponse);
     await router.push({ name: 'tech-job-detail', params: { id: result.serviceOrderId } });
   } catch (error) {
     if (isPhoneNotVerified(error)) return; // the global notice already tells them
     toast.error('Chưa xác nhận được trạng thái nhận đơn. Hãy kiểm tra danh sách công việc trước khi thử nhận lại.');
+    if (acceptInvitation.value) void loadInvitations();
   } finally {
     responding.value = false;
   }
 };
 
 const handleDecline = async (inv: InvitationItem) => {
+  if (decliningId.value === inv.id) return;
+  decliningId.value = inv.id;
   try {
     await bookingsApi.respondInvitation(inv.id, 'DECLINE');
     if (invitationsQuery.data.value) invitationsQuery.setData(invitationsQuery.data.value.filter((i) => i.id !== inv.id));
     cache.markChanged(affectedBy.invitationResponse);
     if (detailInvitation.value?.id === inv.id) detailInvitation.value = null;
+    if (acceptInvitation.value?.id === inv.id) closeAccept();
   } catch {
     toast.error('Chưa thể từ chối lời mời. Vui lòng thử lại.');
+  } finally {
+    decliningId.value = '';
   }
 };
 
@@ -241,6 +263,8 @@ const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible
               <span class="font-semibold text-brand-700 whitespace-nowrap">Ưu tiên số {{ inv.priorityOrder }}</span>
               <FhCountdown :expires-at="inv.expiresAt" />
             </span>
+            <CustomerHighRiskBadge v-if="inv.customerHighRisk === true" stage="invite" />
+            <GuaranteeIndicator :guarantee="inv.guarantee" :high-risk="inv.customerHighRisk === true" />
             <span class="block font-semibold text-lg text-ink-900 text-balance">
               {{ inv.visitDevices ? `Lượt sửa ${inv.visitDevices.length} thiết bị` : inv.booking?.serviceName }}
             </span>
@@ -268,7 +292,7 @@ const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible
           <FhButton variant="secondary" size="md" @click.stop="handleDecline(inv)">
             Từ chối
           </FhButton>
-          <FhButton variant="primary" size="md" :loading="responding" @click.stop="handleAccept(inv)">
+          <FhButton variant="primary" size="md" :loading="responding" @click.stop="requestAccept(inv)">
             <Check :size="16" /> Chấp nhận đơn này
           </FhButton>
         </div>
@@ -317,6 +341,9 @@ const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible
             Số lượng: {{ detailInvitation.booking.quantity }}
           </span>
         </div>
+
+        <CustomerHighRiskBadge v-if="detailInvitation.customerHighRisk === true" stage="invite" />
+        <GuaranteeIndicator :guarantee="detailInvitation.guarantee" :high-risk="detailInvitation.customerHighRisk === true" />
 
         <div class="space-y-1.5 text-sm">
           <p class="text-ink-700 flex items-start gap-1.5">
@@ -386,20 +413,34 @@ const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible
         />
 
         <p class="rounded-xl bg-warning-50 border border-warning-200 px-3 py-2 text-sm text-warning-800 text-pretty" data-testid="invitation-detail-privacy">
-          Địa chỉ cụ thể, số điện thoại và ghi chú riêng của khách hiện sau khi bạn nhận đơn.
+          {{ detailInvitation.contactAvailable
+            ? 'Địa chỉ cụ thể và ghi chú riêng của khách hiện sau khi bạn nhận đơn. Bạn có thể gọi hoặc nhắn khách ở bước nhận đơn.'
+            : 'Địa chỉ cụ thể, số điện thoại và ghi chú riêng của khách hiện sau khi bạn nhận đơn.' }}
         </p>
 
         <div class="grid grid-cols-2 gap-2.5 pt-4 border-t border-ink-100">
           <FhButton variant="secondary" size="md" @click="handleDecline(detailInvitation)">
             Từ chối
           </FhButton>
-          <FhButton variant="primary" size="md" :loading="responding" @click="handleAccept(detailInvitation)">
+          <FhButton variant="primary" size="md" :loading="responding" @click="requestAccept(detailInvitation)">
             <Check :size="16" /> Chấp nhận đơn này
           </FhButton>
         </div>
       </div>
     </div>
     </Transition>
+
+    <InvitationAcceptDialog
+      :invitation="acceptInvitation"
+      :gone="acceptGone"
+      :accepting="responding"
+      :declining="!!acceptInvitation && decliningId === acceptInvitation.id"
+      :refreshing="invitationsQuery.refreshing.value"
+      @accept="(inv) => { confirmAccept(inv); handleAccept(inv); }"
+      @decline="handleDecline"
+      @refresh="loadInvitations()"
+      @close="closeAccept"
+    />
 
     <AiSummaryDialog
       v-if="detailInvitation?.booking?.aiSummary"

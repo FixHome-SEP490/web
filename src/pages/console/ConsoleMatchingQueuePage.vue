@@ -3,8 +3,11 @@
 // diagnostics (R4-41). Every request pins the captured staff token + signal,
 // drops stale state on principal/focus/tab-hide, withholds unpermitted order or
 // support links, and never displays raw PII, free-form notes or manual assign.
+// SM UAT L01: booking events, a resync, an offline poll and invitation deadlines
+// re-read the queue and the open unit quietly over REST (see "Live refresh").
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { X } from 'lucide-vue-next';
+import GuaranteeIndicator from '../../components/technician/GuaranteeIndicator.vue';
 import ConsoleLoadError from '../../components/console/ConsoleLoadError.vue';
 import ConsolePageHeader from '../../components/console/ConsolePageHeader.vue';
 import ConsolePagination from '../../components/console/ConsolePagination.vue';
@@ -33,6 +36,7 @@ import {
   type MatchingDistanceBand,
   type MatchingInvitationStatus,
   type MatchingQueueBucket,
+  type MatchingQueueCounts,
   type MatchingQueueRow,
   type MatchingQueueSort,
   type MatchingState,
@@ -42,7 +46,11 @@ import {
 } from '../../api/sm-matching.api';
 import type { CandidateEmptyReason } from '../../api/bookings.api';
 import { getHttpStatus } from '../../api/client';
+import { useLiveReload } from '../../composables/useLiveReload';
+import { customerDirectoryLink, matchingRiskLineText } from '../../utils/customer-risk';
 import { useQueryChoice, useQueryPage, useQueryState } from '../../composables/useQueryState';
+import { chatSocketService, type BookingUpdatedEvent } from '../../services/chat-socket.service';
+import { whileOffline } from '../../services/live-updates';
 import { useAuthStore } from '../../stores/auth';
 import { userFacingError } from '../../utils/user-facing-error';
 import { vnDateTimeString, vnTimeString } from '../../utils/vn-time';
@@ -65,6 +73,7 @@ const BUCKET_LABELS: Record<MatchingQueueBucket, string> = {
   exhausted: 'Hết danh sách gợi ý',
   closed_other: 'Đã đóng (lý do khác)',
   overdue: 'Quá hạn cửa sổ hẹn',
+  high_risk: 'Khách rủi ro cao',
   all: 'Tất cả đơn vị',
 };
 
@@ -219,6 +228,8 @@ function supportStatusLabel(status: string): string {
 }
 
 const auth = useAuthStore();
+// Part A: "Mở khách ›" goes to the customer look-up, which needs its own read permission.
+const canOpenCustomer = computed(() => auth.hasPermission('user:read_all'));
 const canRead = computed(() => auth.hasPermission('booking:read_all'));
 const canReadOrders = computed(() => auth.hasPermission('order:read_related'));
 const canReadSupport = computed(() => auth.hasPermission('support:read_all'));
@@ -280,6 +291,11 @@ let diagnosticsGeneration = 0;
 let diagnosticsController: AbortController | null = null;
 let suppressFilterWatch = false;
 let suppressPageWatch = false;
+// Live refresh (L01): own counters so a quiet detail read never moves the openDetail guards.
+let liveDetailRun = 0;
+let liveDetailController: AbortController | null = null;
+// Set when the page is clamped after the total shrank, so the page watcher reads quietly.
+let quietPageLoad = false;
 
 const drawerOpen = ref(false);
 const selected = ref<MatchingQueueRow | null>(null);
@@ -334,6 +350,97 @@ let inviteIntentKey = '';
 function resetInviteRequestId() {
   inviteRequestId = '';
   inviteIntentKey = '';
+}
+
+/**
+ * F08: an invitation whose result never came back (network, timeout, 5xx, or the SM moved to another unit while it
+ * was on the way) is remembered per unit (one booking or visit group) with its requestId, even when the unit leaves the
+ * filter. Opening that unit again says "đang kiểm tra" and never makes a new requestId; the history read settles it,
+ * or "Kiểm tra lại" sends the same requestId, which the server answers with the original invitation.
+ */
+interface UnconfirmedInvite {
+  unitId: string;
+  principal: string;
+  technicianId: string;
+  technicianName: string;
+  reason: string;
+  requestId: string;
+}
+const unconfirmedInvites = new Map<string, UnconfirmedInvite>();
+const unconfirmed = ref<UnconfirmedInvite | null>(null);
+const checkingInvite = ref(false);
+let checkRun = 0;
+let checkController: AbortController | null = null;
+
+function rememberUnconfirmed(target: InviteTarget, reason: string, requestId: string) {
+  if (!requestId || !reason) return;
+  unconfirmedInvites.set(target.unitId, {
+    unitId: target.unitId, principal: principal.value, technicianId: target.technicianId,
+    technicianName: target.technicianName, reason, requestId,
+  });
+}
+
+function settleUnconfirmed(unitId: string) {
+  unconfirmedInvites.delete(unitId);
+  if (unconfirmed.value?.unitId === unitId) unconfirmed.value = null;
+}
+
+/** After a fresh detail: the history may already show the invitation; otherwise the unit shows "đang kiểm tra". */
+function syncUnconfirmed(fresh: { unitId: string; invitations: MatchingUnitInvitation[] }) {
+  const entry = unconfirmedInvites.get(fresh.unitId);
+  if (!entry || entry.principal !== principal.value) {
+    if (entry) unconfirmedInvites.delete(fresh.unitId);
+    unconfirmed.value = null;
+    return;
+  }
+  const recorded = fresh.invitations.some((invitation) => invitation.source === 'staff_manual'
+    && invitation.technician?.id === entry.technicianId);
+  if (recorded) {
+    settleUnconfirmed(fresh.unitId);
+    inviteNotice.value = `Lời mời tới ${entry.technicianName} đã được ghi nhận trên máy chủ. Không gửi lại.`;
+    return;
+  }
+  unconfirmed.value = entry;
+}
+
+async function recheckInvite() {
+  const entry = unconfirmed.value;
+  const accessToken = auth.token ?? '';
+  if (!entry || checkingInvite.value || !accessToken || entry.principal !== principal.value) return;
+  const run = ++checkRun;
+  checkController?.abort();
+  const controller = new AbortController();
+  checkController = controller;
+  checkingInvite.value = true;
+  inviteError.value = '';
+  try {
+    const sent = await smMatchingApi.sendInvitation(
+      entry.unitId,
+      { technicianId: entry.technicianId, reason: entry.reason, requestId: entry.requestId },
+      { accessToken, signal: controller.signal },
+    );
+    if (run !== checkRun || entry.principal !== principal.value) return;
+    settleUnconfirmed(entry.unitId);
+    inviteNotice.value = `Lời mời tới ${entry.technicianName}: ${INVITATION_STATUS_LABELS[sent.status]}.`;
+    if (selected.value?.unitId === entry.unitId) await refreshAfterInvite();
+  } catch (failure) {
+    if (run !== checkRun || controller.signal.aborted) return;
+    const status = getHttpStatus(failure);
+    if (status === 401 || status === 403) {
+      clearAll();
+      state.value = 'denied';
+      return;
+    }
+    // Still unknown: keep the same requestId; a definite refusal ends the check with the server's reason.
+    if (status !== undefined && status !== 408 && status < 500) {
+      settleUnconfirmed(entry.unitId);
+      inviteNotice.value = userFacingError(failure, `Lời mời tới ${entry.technicianName} không được ghi nhận.`);
+    } else {
+      inviteError.value = 'Vẫn chưa xác nhận được lời mời. Thử kiểm tra lại sau; hệ thống không gửi trùng.';
+    }
+  } finally {
+    if (run === checkRun) checkingInvite.value = false;
+  }
 }
 
 /** `crypto.randomUUID` with a UUIDv4 fallback for older embedded webviews. */
@@ -411,6 +518,13 @@ const canSubmitInviteTarget = computed(() => {
 });
 
 function clearInviteState() {
+  // Leaving while an invitation is on the way: its result is unknown, so it is remembered for that unit.
+  if (inviteSubmitting.value && inviteTarget.value) rememberUnconfirmed(inviteTarget.value, inviteReasonTrimmed.value, inviteRequestId);
+  checkRun += 1;
+  checkController?.abort();
+  checkController = null;
+  checkingInvite.value = false;
+  unconfirmed.value = null;
   inviteGeneration += 1;
   inviteController?.abort();
   inviteController = null;
@@ -490,6 +604,11 @@ function openInvite(candidate: MatchingDiagnosticCandidate) {
   if (!canSendInvite.value || !isInvitableCandidate(candidate) || inviteSubmitting.value) return;
   const unitId = detail.value?.unitId ?? selected.value?.unitId ?? '';
   if (!unitId) return;
+  const pending = unconfirmedInvites.get(unitId);
+  if (pending && pending.principal === principal.value && pending.technicianId === candidate.userId) {
+    inviteNotice.value = `Lời mời trước đó tới ${pending.technicianName} đang chờ xác nhận. Bấm "Kiểm tra lại" thay vì gửi lời mời mới.`;
+    return;
+  }
   inviteTarget.value = {
     unitId,
     technicianId: candidate.userId,
@@ -581,6 +700,7 @@ async function submitInvite() {
       return;
     }
     const technicianName = target.technicianName;
+    settleUnconfirmed(target.unitId);
     resetInviteRequestId();
     inviteOpen.value = false;
     inviteTarget.value = null;
@@ -608,6 +728,7 @@ async function submitInvite() {
       state.value = 'denied';
       return;
     }
+    if (status === undefined || status === 408 || (status ?? 0) >= 500) rememberUnconfirmed(target, reason, requestId);
     if (status === 409) {
       // A failed list refresh must not leave the previous detail or candidates usable.
       abortReads();
@@ -627,10 +748,67 @@ async function submitInvite() {
   }
 }
 
+function abortLiveDetail() {
+  liveDetailRun += 1;
+  liveDetailController?.abort();
+  liveDetailController = null;
+}
+
+// ---- L07(c): units per bucket for the same filters as the list. null = not read yet; 'failed' = could not be read
+// (a 503 included): the options then carry no number and a line says so, never 0.
+const bucketCounts = ref<MatchingQueueCounts | null | 'failed'>(null);
+let countsGeneration = 0;
+let countsController: AbortController | null = null;
+let countsKey = '';
+function countsFilters() {
+  return {
+    status: bucket.value === 'all' && status.value ? status.value : undefined,
+    bookingMode: bookingMode.value || undefined,
+    unitType: unitType.value || undefined,
+    overdue: overdue.value ? true : undefined,
+    search: search.value.trim() || undefined,
+  };
+}
+/** Read with each list read whose filters changed, on a live re-read, and while the last read failed. */
+async function loadCounts(force: boolean) {
+  const accessToken = auth.token ?? '';
+  if (!canRead.value || !accessToken) return;
+  const filters = countsFilters();
+  const key = `${principal.value}|${JSON.stringify(filters)}`;
+  if (!force && key === countsKey && bucketCounts.value !== 'failed') return;
+  countsKey = key;
+  const run = ++countsGeneration;
+  countsController?.abort();
+  const controller = new AbortController();
+  countsController = controller;
+  if (bucketCounts.value === 'failed') bucketCounts.value = null;
+  try {
+    const result = await smMatchingApi.queueCounts(filters, { accessToken, signal: controller.signal });
+    if (run !== countsGeneration || controller.signal.aborted) return;
+    bucketCounts.value = result;
+  } catch {
+    if (run !== countsGeneration || controller.signal.aborted) return;
+    bucketCounts.value = 'failed';
+    countsKey = '';
+  } finally {
+    if (countsController === controller) countsController = null;
+  }
+}
+function bucketOptionLabel(key: MatchingQueueBucket): string {
+  const counts = bucketCounts.value;
+  const n = counts && counts !== 'failed' ? counts.counts[key] : null;
+  return n === null ? BUCKET_LABELS[key] : `${BUCKET_LABELS[key]} (${n})`;
+}
+
 function abortReads() {
+  countsGeneration += 1;
+  countsController?.abort();
+  countsController = null;
+  countsKey = '';
   listGeneration += 1;
   listController?.abort();
   listController = null;
+  abortLiveDetail();
   detailGeneration += 1;
   detailController?.abort();
   detailController = null;
@@ -640,6 +818,7 @@ function abortReads() {
 }
 
 function clearDrawerState() {
+  abortLiveDetail();
   detailGeneration += 1;
   detailController?.abort();
   detailController = null;
@@ -659,6 +838,7 @@ function clearDrawerState() {
 
 function clearVisibleData() {
   abortReads();
+  bucketCounts.value = null;
   rows.value = [];
   total.value = null;
   state.value = 'idle';
@@ -668,6 +848,7 @@ function clearVisibleData() {
 
 function clearAll() {
   inviteStash = null;
+  unconfirmedInvites.clear();
   clearVisibleData();
   if (page.value !== 1) {
     suppressPageWatch = true;
@@ -676,7 +857,7 @@ function clearAll() {
   }
 }
 
-async function loadList() {
+async function loadList(options: { quiet?: boolean } = {}) {
   const accessToken = auth.token ?? '';
   if (!canRead.value || !accessToken) {
     clearAll();
@@ -688,8 +869,14 @@ async function loadList() {
   const controller = new AbortController();
   listController = controller;
   const signature = principal.value;
-  state.value = 'loading';
-  loadError.value = '';
+  // A live re-read keeps the rows on screen (no skeleton) and stays silent if it fails.
+  // Only a list already shown can stay: otherwise it is an ordinary read.
+  const quiet = options.quiet === true && state.value === 'ready';
+  void loadCounts(options.quiet === true);
+  if (!quiet) {
+    state.value = 'loading';
+    loadError.value = '';
+  }
   try {
     const result = await smMatchingApi.listQueue(
       {
@@ -706,19 +893,28 @@ async function loadList() {
       { accessToken, signal: controller.signal },
     );
     if (run !== listGeneration || signature !== principal.value || controller.signal.aborted) return;
-    rows.value = result.items;
+    // A quiet read past the new last page keeps the rows until the clamped page lands: no empty flash.
+    const pastEnd =
+      quiet &&
+      result.items.length === 0 &&
+      result.total !== null &&
+      result.total > 0 &&
+      page.value > Math.ceil(result.total / pageSize);
+    if (!pastEnd) rows.value = result.items;
     total.value = result.total;
     state.value = 'ready';
     return run;
   } catch (reason) {
     if (run !== listGeneration || signature !== principal.value || controller.signal.aborted) return;
-    rows.value = [];
-    total.value = null;
     if ([401, 403].includes(getHttpStatus(reason) ?? 0)) {
       clearAll();
       state.value = 'denied';
       return;
     }
+    // Quiet: the next change, focus or resync reads again.
+    if (quiet) return;
+    rows.value = [];
+    total.value = null;
     state.value = 'error';
     loadError.value = userFacingError(reason, CONSOLE_LOAD_ERROR);
   } finally {
@@ -774,6 +970,7 @@ async function openDetail(row: MatchingQueueRow | string) {
   if (!canRead.value || !accessToken) return;
   if (selected.value && selected.value.unitId !== unitId) clearInviteState();
   if (inviteStash && inviteStash.unitId !== unitId) inviteStash = null;
+  abortLiveDetail();
   const run = ++detailGeneration;
   detailController?.abort();
   diagnosticsGeneration += 1;
@@ -814,6 +1011,7 @@ async function openDetail(row: MatchingQueueRow | string) {
       diagnosticsPromise = loadDiagnostics(unitId, signature, accessToken);
     }
     detail.value = fresh;
+    syncUnconfirmed(fresh);
     if (viaLink) void nextTick(() => document.getElementById('sm-matching-unit-title')?.focus());
   } catch (reason) {
     if (run !== detailGeneration || signature !== principal.value || controller.signal.aborted) return;
@@ -880,6 +1078,7 @@ async function revalidate() {
     }
   } finally {
     revalidating = false;
+    settleLiveRecheck();
   }
 }
 
@@ -897,6 +1096,206 @@ function onVisibilityChange() {
   void revalidate();
 }
 
+// --- Live refresh (SM UAT L01) -------------------------------------------------------
+// Socket events are wake-up signals only: their status is never read. The queue and the open
+// unit are read again over REST, quietly (no skeleton; rows, filters and page kept), and a closed
+// drawer is never reopened. Never clearAll()/clearVisibleData() here: they are the privacy reset
+// (401/403, principal change, tab hide) and would drop the F08 unconfirmed invitations.
+//
+// Not followed: order events. Since backend 0e3c637 staff get a booking event for every booking
+// change, accept included (the order insert also announces its booking), while the staff room
+// hears every order of the system and useLiveReload cannot filter orders by booking.
+const LIVE_OFFLINE_POLL_MS = 30_000;
+/** The server expires an invitation by a sweep that can lag; read a little after the deadline. */
+const EXPIRY_GRACE_MS = 2_000;
+/** A deadline further away than this is bad data; focus, resync and events cover the rest. */
+const EXPIRY_HORIZON_MS = 24 * 60 * 60 * 1000;
+
+let liveRun = 0;
+let liveRecheck = false;
+// One live read at a time: a new one would abort the read in flight, so a steady flow of
+// events would restart it forever and nothing would ever land.
+let liveInFlight = false;
+let liveDisposed = false;
+let expiryTimer: ReturnType<typeof setTimeout> | null = null;
+let stopOfflinePoll: (() => void) | null = null;
+
+/** Booking ids on screen: each row's lead booking, and the open unit's devices. */
+function shownBookingIds(): Set<string> {
+  const ids = new Set(rows.value.map((row) => row.leadBookingId));
+  if (drawerOpen.value) {
+    if (selected.value) ids.add(selected.value.leadBookingId);
+    for (const device of detail.value?.devices ?? []) ids.add(device.bookingId);
+  }
+  return ids;
+}
+
+/**
+ * Staff hear every booking change in the system. A change to a shown booking is read again. A page
+ * with room left also follows the others, since a unit entering this filter (a new booking, or an
+ * invitation from another SM tab) would appear on it. A full page ignores them to bound the load;
+ * a new unit there shows on focus, resync or the next change to a shown booking.
+ */
+function wantsBookingEvents(events: BookingUpdatedEvent[]): boolean {
+  if (rows.value.length < pageSize) return true;
+  const ids = shownBookingIds();
+  return events.some((event) => ids.has(event.bookingId));
+}
+
+/** Work a live read must not cut across (an invitation or its F08 check, a focus reload, a detail opening). */
+function liveBusy(): boolean {
+  return revalidating || inviteSubmitting.value || checkingInvite.value || detailLoading.value;
+}
+
+/** A change heard while busy is read once the work settles. */
+function settleLiveRecheck() {
+  if (liveRecheck && !liveBusy()) void quietRefresh();
+}
+
+async function quietRefresh() {
+  if (liveDisposed || !canRead.value || !(auth.token ?? '')) return;
+  // A hidden tab has no rows on purpose; coming back reads everything again.
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+  // Follow a list that is shown or being read; denied, error and idle stay as they are, and their
+  // next ordinary read is fresh anyway, so a pending re-read is dropped.
+  if (state.value !== 'ready' && state.value !== 'loading') {
+    liveRecheck = false;
+    return;
+  }
+  // Never cut across a read in flight (live, or an ordinary one: mount, filter, page): read once it lands.
+  if (liveBusy() || liveInFlight || state.value === 'loading') {
+    liveRecheck = true;
+    return;
+  }
+  liveRecheck = false;
+  liveInFlight = true;
+  try {
+    const run = ++liveRun;
+    const signature = principal.value;
+    const openUnitId = drawerOpen.value ? selected.value?.unitId ?? null : null;
+    const detailRun = detailGeneration;
+    const inviteRun = inviteGeneration;
+    const listRun = await loadList({ quiet: true });
+    if (liveDisposed || run !== liveRun || listRun === undefined || listRun !== listGeneration || signature !== principal.value) return;
+    // Units left the filter and this page no longer exists: move to the last one, quietly. The page
+    // watcher runs after this read is marked done, so its read is not deferred.
+    if (totalPages.value !== null && page.value > totalPages.value) {
+      quietPageLoad = true;
+      page.value = totalPages.value;
+      return;
+    }
+    // Same guards as refreshAfterInvite: a closed drawer or a newer selection wins.
+    if (
+      !openUnitId ||
+      detailRun !== detailGeneration ||
+      inviteRun !== inviteGeneration ||
+      !canRead.value ||
+      !drawerOpen.value ||
+      selected.value?.unitId !== openUnitId
+    ) return;
+    if (liveBusy()) {
+      liveRecheck = true;
+      return;
+    }
+    await refreshOpenDetail(openUnitId, signature);
+  } finally {
+    liveInFlight = false;
+    // After a page clamp the page watcher's read also covers a pending re-read.
+    if (!quietPageLoad) settleLiveRecheck();
+  }
+}
+
+/** Re-reads the open unit in place: no "đang tải", no reset of diagnostics or of the invite dialog. */
+async function refreshOpenDetail(unitId: string, signature: string) {
+  const accessToken = auth.token ?? '';
+  if (!accessToken) return;
+  const detailRun = detailGeneration;
+  const inviteRun = inviteGeneration;
+  const run = ++liveDetailRun;
+  liveDetailController?.abort();
+  const controller = new AbortController();
+  liveDetailController = controller;
+  const stale = () =>
+    run !== liveDetailRun ||
+    controller.signal.aborted ||
+    detailRun !== detailGeneration ||
+    inviteRun !== inviteGeneration ||
+    signature !== principal.value ||
+    !canRead.value ||
+    !drawerOpen.value ||
+    selected.value?.unitId !== unitId;
+  try {
+    const fresh = await smMatchingApi.getUnitDetail(unitId, { accessToken, signal: controller.signal });
+    if (stale() || fresh.unitId !== unitId) return;
+    const before = detail.value?.unitId === unitId ? detail.value : null;
+    detail.value = fresh;
+    // The header shows the unit's state too.
+    selected.value = fresh;
+    detailError.value = '';
+    syncUnconfirmed(fresh);
+    if (before && before.matchingState !== 'matched' && fresh.matchingState === 'matched') {
+      // Accepting is only an answer; the order is named only once the server returns it.
+      inviteNotice.value = !canReadOrders.value
+        ? 'Kỹ thuật viên vừa nhận việc.'
+        : hasLinkedOrder.value
+          ? 'Kỹ thuật viên vừa nhận việc. Đơn sửa chữa liên quan ở bên dưới.'
+          : 'Kỹ thuật viên vừa nhận việc · đang cập nhật đơn sửa chữa.';
+    }
+  } catch (failure) {
+    if (stale()) return;
+    if ([401, 403].includes(getHttpStatus(failure) ?? 0)) {
+      clearAll();
+      state.value = 'denied';
+    }
+    // Any other failure keeps the detail on screen; the next change, focus or resync reads again.
+  } finally {
+    if (liveDetailController === controller) liveDetailController = null;
+  }
+}
+
+/** Earliest future deadline on screen: rows' current invitation, and the open unit's live manual invitation. */
+function nextInvitationDeadline(): number | null {
+  const deadlines: Array<string | null | undefined> = rows.value.map((row) => row.invitationSummary?.currentExpiresAt);
+  if (drawerOpen.value && detail.value) {
+    deadlines.push(detail.value.invitationSummary?.currentExpiresAt);
+    for (const invitation of detail.value.invitations) {
+      if (invitation.source === 'staff_manual' && invitation.status === 'pending' && invitation.isExpiredAtRead !== true) {
+        deadlines.push(invitation.expiresAt);
+      }
+    }
+  }
+  const now = Date.now();
+  let earliest: number | null = null;
+  for (const value of deadlines) {
+    const at = value ? Date.parse(value) : Number.NaN;
+    if (!Number.isFinite(at) || at <= now || at > now + EXPIRY_HORIZON_MS) continue;
+    if (earliest === null || at < earliest) earliest = at;
+  }
+  return earliest;
+}
+
+/**
+ * One timer for the next invitation deadline: an expiry reaches staff only after the sweep, so the
+ * row would keep "đang chờ" until then. A past deadline is ignored, so a read cannot loop.
+ */
+function scheduleExpiryRefresh() {
+  if (expiryTimer) clearTimeout(expiryTimer);
+  expiryTimer = null;
+  if (liveDisposed) return;
+  const deadline = nextInvitationDeadline();
+  if (deadline === null) return;
+  expiryTimer = setTimeout(() => {
+    expiryTimer = null;
+    void quietRefresh();
+  }, deadline - Date.now() + EXPIRY_GRACE_MS);
+}
+
+useLiveReload(quietRefresh, { bookings: wantsBookingEvents });
+// `state`: an ordinary read that lands (or fails) settles a re-read deferred while it ran.
+watch([inviteSubmitting, checkingInvite, detailLoading, state], settleLiveRecheck);
+// Every list or detail read replaces these refs, so the deadline timer follows each read.
+watch([rows, detail, drawerOpen], scheduleExpiryRefresh);
+
 watch(linkedUnit, unit => {
   if (!unit) inviteStash = null;
   clearDrawerState();
@@ -911,6 +1310,11 @@ onMounted(() => {
   else state.value = 'denied';
   if (typeof window !== 'undefined') window.addEventListener('focus', onWindowFocus);
   if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibilityChange);
+  // whileOffline also polls once on reconnect/resync, which useLiveReload's onResync already reads:
+  // keep only the ticks while the socket is down, so a reconnect costs one read.
+  stopOfflinePoll = whileOffline(() => {
+    if (!chatSocketService.connected) void quietRefresh();
+  }, LIVE_OFFLINE_POLL_MS);
 });
 
 watch(principal, () => {
@@ -936,13 +1340,20 @@ watch([bucket, status, bookingMode, unitType, overdue, sort, search], () => {
 });
 
 watch(page, (nextPage, previousPage) => {
+  const quiet = quietPageLoad;
+  quietPageLoad = false;
   if (suppressPageWatch) return;
-  if (nextPage !== previousPage) void loadList();
+  if (nextPage !== previousPage) void (quiet ? quietRefresh() : loadList());
 });
 
 onBeforeUnmount(() => {
   if (typeof window !== 'undefined') window.removeEventListener('focus', onWindowFocus);
   if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibilityChange);
+  liveDisposed = true;
+  stopOfflinePoll?.();
+  stopOfflinePoll = null;
+  if (expiryTimer) clearTimeout(expiryTimer);
+  expiryTimer = null;
   abortReads();
   inviteStash = null;
   clearInviteState();
@@ -980,9 +1391,10 @@ onBeforeUnmount(() => {
         placeholder="Mã đơn vị, dịch vụ hoặc tên khách hàng"
         label="Tìm đơn vị điều phối"
       />
-      <select v-model="bucket" :class="consoleField" aria-label="Nhóm trạng thái">
-        <option v-for="(labelText, key) in BUCKET_LABELS" :key="key" :value="key">{{ labelText }}</option>
+      <select v-model="bucket" :class="consoleField" aria-label="Nhóm trạng thái" data-testid="matching-bucket">
+        <option v-for="key in MATCHING_QUEUE_BUCKETS" :key="key" :value="key">{{ bucketOptionLabel(key) }}</option>
       </select>
+      <span v-if="bucketCounts === 'failed'" class="text-xs text-ink-600" role="status" data-testid="matching-counts-failed">Chưa tải được số theo nhóm</span>
       <select v-if="bucket === 'all'" v-model="status" :class="consoleField" aria-label="Trạng thái đặt lịch">
         <option value="">Tất cả trạng thái đặt lịch</option>
         <option v-for="bookingStatus in MATCHING_BOOKING_STATUSES" :key="bookingStatus" :value="bookingStatus">
@@ -1061,6 +1473,22 @@ onBeforeUnmount(() => {
               >
                 Khẩn cấp
               </span>
+            </div>
+            <GuaranteeIndicator :guarantee="row.guarantee" high-risk class="mt-1" />
+            <div
+              v-if="row.customerHighRisk"
+              class="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-[var(--radius-sm)] border border-warning-200 bg-warning-50 px-2 py-1 text-xs text-warning-800"
+              role="note"
+              data-testid="matching-row-high-risk"
+            >
+              <span><span aria-hidden="true">⚠ </span>{{ matchingRiskLineText(row) }}</span>
+              <router-link
+                v-if="row.customer && canOpenCustomer"
+                :to="customerDirectoryLink(row.customer)"
+                class="inline-flex min-h-6 items-center font-medium text-brand-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+                :aria-label="`Mở khách ${row.customer.fullName}`"
+                data-testid="matching-row-open-customer"
+              >Mở khách ›</router-link>
             </div>
           </template>
 
@@ -1203,6 +1631,23 @@ onBeforeUnmount(() => {
                 {{ inviteNotice }}
               </p>
 
+              <div
+                v-if="unconfirmed && detail && detail.unitId === unconfirmed.unitId"
+                role="status"
+                class="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-sm)] border border-warning-200 bg-warning-50 px-3.5 py-2 text-xs text-warning-900"
+                data-testid="matching-invite-checking"
+              >
+                <span>Đang kiểm tra lời mời đã gửi tới {{ unconfirmed.technicianName }}: chưa có xác nhận từ máy chủ. Hệ thống không tự gửi lại.</span>
+                <button
+                  type="button"
+                  class="min-h-11 cursor-pointer rounded-[var(--radius-sm)] border border-ink-200 bg-white px-3 text-xs font-semibold text-ink-800 hover:bg-ink-50 disabled:cursor-wait disabled:opacity-60"
+                  :disabled="checkingInvite"
+                  :aria-busy="checkingInvite"
+                  data-testid="matching-invite-recheck"
+                  @click="recheckInvite"
+                >{{ checkingInvite ? 'Đang kiểm tra…' : 'Kiểm tra lại' }}</button>
+              </div>
+
               <p v-if="detailLoading" class="text-sm text-ink-500" role="status">Đang tải chi tiết đơn vị điều phối…</p>
               <p
                 v-else-if="detailError"
@@ -1245,6 +1690,16 @@ onBeforeUnmount(() => {
                         <template v-if="detail.customer">
                           {{ detail.customer.fullName }}
                           <span class="block font-num text-ink-500">{{ detail.customer.code ?? '—' }} · {{ detail.customer.maskedPhone ?? '—' }}</span>
+                          <GuaranteeIndicator :guarantee="detail.guarantee" high-risk class="mt-1" />
+                          <span v-if="detail.customerHighRisk" class="mt-1 block text-warning-800" data-testid="matching-detail-high-risk">
+                            <span aria-hidden="true">⚠ </span>{{ matchingRiskLineText(detail) }}
+                            <router-link
+                              v-if="canOpenCustomer"
+                              :to="customerDirectoryLink(detail.customer)"
+                              class="ml-1 font-medium text-brand-700 hover:underline"
+                              data-testid="matching-detail-open-customer"
+                            >Mở khách ›</router-link>
+                          </span>
                         </template>
                         <template v-else>—</template>
                       </dd>

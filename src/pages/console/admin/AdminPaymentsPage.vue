@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // Admin: every payment attempt (PO 09/10/2026): invoices paid by VNPay or the
 // customer wallet, technician dues, wallet top-ups. Read only, for reconciling.
+import { useLiveReload } from '../../../composables/useLiveReload';
 import { computed, onMounted, ref } from 'vue';
 import {
   Wallet,
@@ -11,7 +12,6 @@ import {
   Search,
   RotateCcw,
   Download,
-  Plus,
   Copy,
   ReceiptText,
   CreditCard,
@@ -20,7 +20,6 @@ import {
   MoreHorizontal,
   Calendar,
   Filter,
-  Info,
 } from 'lucide-vue-next';
 import { toast } from 'vue-sonner';
 import { FhButton, FhMoney, FhPagination } from '../../../components';
@@ -31,6 +30,7 @@ import {
   adminPaymentsApi,
   type AdminPaymentRow,
   type AdminPaymentSummary,
+  type AdminPaymentTrendDay,
   type PaymentPurpose,
   type PaymentStatus,
 } from '../../../api/admin-payments.api';
@@ -87,7 +87,9 @@ const provider = ref('');
 const from = ref('');
 const to = ref('');
 const rows = ref<AdminPaymentRow[]>([]);
-const summary = ref<AdminPaymentSummary>({ verifiedAmount: 0, verified: 0, pending: 0, failed: 0 });
+const summary = ref<AdminPaymentSummary>({ verifiedAmount: 0, verified: 0, pending: 0, failed: 0, refunded: 0, cancelled: 0 });
+const trend = ref<AdminPaymentTrendDay[]>([]);
+const exporting = ref(false);
 const total = ref(0);
 const page = ref(1);
 const totalPages = ref(0);
@@ -97,7 +99,6 @@ const error = ref('');
 // Modals
 const selectedPayment = ref<AdminPaymentRow | null>(null);
 const detailModalOpen = ref(false);
-const createNoticeModalOpen = ref(false);
 const copiedRowId = ref<string | null>(null);
 
 // Pagination label
@@ -122,13 +123,16 @@ const failedPercent = computed(() => {
   return Number(((summary.value.failed / total.value) * 100).toFixed(1));
 });
 
-async function load(next = 1) {
+async function load(next = 1, options: { quiet?: boolean } = {}) {
   if (from.value && to.value && from.value > to.value) {
     error.value = 'Ngày bắt đầu phải trước ngày kết thúc.';
     return;
   }
-  loading.value = true;
-  error.value = '';
+  // A live re-read keeps the rows on screen and stays silent if it fails.
+  if (!options.quiet) {
+    loading.value = true;
+    error.value = '';
+  }
   try {
     const result = await adminPaymentsApi.list({
       search: search.value.trim() || undefined,
@@ -142,13 +146,14 @@ async function load(next = 1) {
     });
     rows.value = result.data;
     summary.value = result.meta.summary;
+    trend.value = result.meta.trend;
     total.value = result.meta.total;
     page.value = result.meta.page;
     totalPages.value = result.meta.totalPages;
   } catch (err) {
-    error.value = userFacingError(err, CONSOLE_LOAD_ERROR);
+    if (!options.quiet) error.value = userFacingError(err, CONSOLE_LOAD_ERROR);
   } finally {
-    loading.value = false;
+    if (!options.quiet) loading.value = false;
   }
 }
 
@@ -176,10 +181,32 @@ function copyCode(code: string, id: string) {
   }, 2000);
 }
 
-function handleExportFile() {
-  if (rows.value.length === 0) {
+// Exports every payment matching the filters, not only the 20 rows on screen.
+async function handleExportFile() {
+  if (exporting.value) return;
+  if (total.value === 0) {
     toast.error('Không có dữ liệu giao dịch để xuất file.');
     return;
+  }
+  exporting.value = true;
+  let all: AdminPaymentRow[];
+  let matched = 0;
+  try {
+    const result = await adminPaymentsApi.listAll({
+      search: search.value.trim() || undefined,
+      status: status.value,
+      purpose: purpose.value,
+      provider: provider.value || undefined,
+      from: from.value || undefined,
+      to: to.value || undefined,
+    });
+    all = result.rows;
+    matched = result.total;
+  } catch (err) {
+    toast.error(userFacingError(err, 'Chưa xuất được file. Vui lòng thử lại.'));
+    return;
+  } finally {
+    exporting.value = false;
   }
 
   // Create CSV client-side with UTF-8 BOM
@@ -199,7 +226,7 @@ function handleExportFile() {
 
   const csvRows = [
     headers.join(','),
-    ...rows.value.map((r) => {
+    ...all.map((r) => {
       const code = r.orderCode ?? `FD-${r.id.slice(0, 8).toUpperCase()}`;
       const purposeStr = PURPOSE[r.purpose] ?? 'Khác';
       const payer = `"${r.payerName.replace(/"/g, '""')}"`;
@@ -225,10 +252,15 @@ function handleExportFile() {
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
 
-  toast.success('Đã xuất file giao dịch thành công (CSV).');
+  toast.success(all.length < matched
+    ? `Đã xuất ${all.length.toLocaleString('vi-VN')} trên ${matched.toLocaleString('vi-VN')} giao dịch. Thu hẹp bộ lọc để xuất phần còn lại.`
+    : `Đã xuất ${all.length.toLocaleString('vi-VN')} giao dịch (CSV).`);
 }
 
 onMounted(() => load(1));
+// A paid order, a cash settlement, a wallet top-up or a VNPay attempt that is pending, failed or
+// cancelled (PO 23/12/2026) shows up here without reloading the page.
+useLiveReload(() => load(page.value, { quiet: true }), { orderKinds: ['order', 'invoice', 'cash'], wallets: true, payments: true });
 </script>
 
 <template>
@@ -249,20 +281,13 @@ onMounted(() => load(1));
         <button
           type="button"
           class="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-ink-200 bg-white px-3.5 py-2 text-xs font-semibold text-ink-700 shadow-2xs transition-colors hover:bg-ink-50 active:bg-ink-100"
+          :disabled="exporting"
           @click="handleExportFile"
         >
           <Download :size="15" aria-hidden="true" />
-          <span>Xuất file</span>
+          <span>{{ exporting ? 'Đang xuất…' : 'Xuất file' }}</span>
         </button>
 
-        <button
-          type="button"
-          class="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-brand-600 px-4 py-2 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-brand-700 active:bg-brand-800"
-          @click="createNoticeModalOpen = true"
-        >
-          <Plus :size="15" :stroke-width="2.5" aria-hidden="true" />
-          <span>Tạo giao dịch</span>
-        </button>
       </div>
     </header>
 
@@ -331,11 +356,7 @@ onMounted(() => load(1));
     <div class="animate-slide-up-delay-2 grid grid-cols-1 gap-4 lg:grid-cols-12">
       <!-- 1. Tổng tiền giao dịch (5 cols) -->
       <div class="lg:col-span-5">
-        <PaymentTrendMiniChart
-          :amount="summary.verifiedAmount"
-          :payments="rows"
-          subtext="Doanh thu đã đối soát thực tế"
-        />
+        <PaymentTrendMiniChart :trend="trend" />
       </div>
 
       <!-- 2. Tỷ lệ giao dịch (3 cols) -->
@@ -344,6 +365,7 @@ onMounted(() => load(1));
           :verified="summary.verified"
           :pending="summary.pending"
           :failed="summary.failed"
+          :other="summary.refunded + summary.cancelled"
           :total="total"
         />
       </div>
@@ -674,46 +696,5 @@ onMounted(() => load(1));
       @close="detailModalOpen = false"
     />
 
-    <!-- Create Payment Notice Modal (Backend Constraint Explanation) -->
-    <Teleport to="body">
-      <Transition name="fh-modal">
-        <div
-          v-if="createNoticeModalOpen"
-          class="fixed inset-0 z-50 flex items-center justify-center bg-ink-950/40 p-4 backdrop-blur-xs"
-          @click.self="createNoticeModalOpen = false"
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            class="w-full max-w-md overflow-hidden rounded-2xl border border-ink-100 bg-white p-6 shadow-2xl"
-          >
-            <div class="flex items-start gap-3.5">
-              <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-brand-600">
-                <Info :size="20" />
-              </div>
-              <div class="space-y-1">
-                <h3 class="text-base font-bold text-ink-900">Quy định tạo giao dịch thanh toán</h3>
-                <p class="text-xs leading-relaxed text-ink-600">
-                  Giao dịch tài chính trên FixHome được bảo đảm và khởi tạo tự động khi khách hàng hoặc kỹ thuật viên thực hiện qua Cổng thanh toán (VNPay) hoặc Ví FixHome nhằm đảm bảo tính toàn vẹn và đối soát dòng tiền.
-                </p>
-                <p class="mt-2 text-xs leading-relaxed text-ink-500">
-                  Để đảm bảo an toàn tài chính, Backend hệ thống hiện không mở cổng tạo giao dịch thủ công trực tiếp từ Console Quản trị viên.
-                </p>
-              </div>
-            </div>
-
-            <div class="mt-6 flex justify-end">
-              <button
-                type="button"
-                class="cursor-pointer rounded-xl bg-brand-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-brand-700"
-                @click="createNoticeModalOpen = false"
-              >
-                Đã hiểu
-              </button>
-            </div>
-          </div>
-        </div>
-      </Transition>
-    </Teleport>
   </div>
 </template>

@@ -1,4 +1,5 @@
-import type { ManagerOpenableCaseType, SupportCaseContactSource, SupportCaseStatus, SupportCaseType, SupportCaseSummary, TechnicianReportReasonCode } from '../../api/support-cases.api';
+import { SUPPORT_CASE_SCOPES, SUPPORT_GENERAL_CATEGORIES } from '../../api/support-cases.api';
+import type { ManagerOpenableCaseType, SupportCaseScope, SupportCaseContactSource, SupportCaseStatus, SupportCaseType, SupportCaseSummary, TechnicianReportReasonCode } from '../../api/support-cases.api';
 import { userFacingError } from '../../utils/user-facing-error';
 import { vnDateTimeString } from '../../utils/vn-time';
 
@@ -28,6 +29,7 @@ export const supportCaseTypeLabels: Record<SupportCaseType, string> = {
   property_damage: 'Hư hại hoặc mất tài sản',
   quality: 'Chất lượng sửa chữa',
   pricing_dispute: 'Tranh chấp chi phí',
+  quote_dispute: 'Tranh chấp báo giá',
   conduct: 'Thái độ hoặc hành vi',
   other: 'Trường hợp khác',
   technician_replacement: 'Cần thay đổi thợ (ngoài kỹ năng)',
@@ -54,6 +56,15 @@ export const resolutionCodeLabels: Record<string, string> = {
 };
 
 export const RESOLUTION_CODES = Object.keys(resolutionCodeLabels);
+
+/** Written only by the quote and guarantee decision; never offered in the general resolve picker above. */
+export const guaranteeDecisionCodeLabels: Record<string, string> = {
+  quote_reasonable: 'Báo giá hợp lý',
+  quote_unreasonable: 'Báo giá không hợp lý',
+  quote_revision_requested: 'Yêu cầu gửi báo giá mới',
+  guarantee_released: 'Trả khoản đảm bảo cho khách',
+  guarantee_retained: 'Giữ lại khoản đảm bảo',
+};
 
 /** D02: the Admin's conclusion on an escalated case, as the manager and the Admin read it. */
 export const adminConclusionLabels: Record<string, string> = {
@@ -82,9 +93,6 @@ export const cashResolutionCodeLabels: Record<string, string> = {
   no_action: 'Đóng hồ sơ, không chốt tiền mặt',
 };
 
-// Money goes back into the customer's wallet only for a faulty part or a warranty failure (PO 09/10/2026).
-export const REFUND_CASE_TYPES: readonly SupportCaseType[] = ['parts_dispute', 'warranty_dispute'];
-
 const delayReasonLabels: Record<string, string> = {
   new_fault_found: 'Phát hiện thêm lỗi', waiting_parts: 'Chờ linh kiện', repair_longer: 'Sửa lâu hơn dự kiến', other: 'Lý do khác',
 };
@@ -107,6 +115,22 @@ export const liablePartyLabels: Record<string, string> = {
   platform: 'Nền tảng',
   shared: 'Chia sẻ trách nhiệm',
 };
+
+/** D3: a refund proposal's state in plain words, and the pill it wears. */
+export const refundProposalStatusLabels: Record<string, string> = {
+  PENDING: 'Chờ duyệt',
+  EXECUTED: 'Đã thực hiện',
+  REJECTED: 'Bị từ chối',
+  WITHDRAWN: 'Đã rút',
+  EXPIRED: 'Hết hạn',
+  FAILED: 'Thất bại',
+};
+export const refundProposalPillStatus: Record<string, string> = {
+  PENDING: 'PENDING', EXECUTED: 'SUCCESS', REJECTED: 'REJECTED', WITHDRAWN: 'INACTIVE', EXPIRED: 'INACTIVE', FAILED: 'FAILED',
+};
+/** The liable party in Vietnamese; an unknown or missing value never shows the raw code. */
+export const refundLiablePartyLabel = (party: string | null | undefined): string =>
+  (party ? liablePartyLabels[party] : undefined) ?? 'Chưa xác định';
 
 /** A case still waiting for the manager after the promised response time. */
 export function isResponseOverdue(
@@ -215,11 +239,19 @@ export const SUPPORT_QUEUE_CASE_TYPES: readonly SupportCaseType[] = [
   'property_damage',
   'quality',
   'pricing_dispute',
+  'quote_dispute',
   'conduct',
   'other',
   'technician_replacement',
 ];
 export const SUPPORT_QUEUE_STATUSES: readonly SupportCaseStatus[] = ['open', 'in_review', 'resolved', 'rejected'];
+/** The queue's status filter: one status, or "Đã đóng" (resolved and rejected together, statusGroup=closed). */
+export type SupportQueueStatus = SupportCaseStatus | 'closed';
+export const SUPPORT_CASE_SCOPE_LABELS: Record<SupportCaseScope, string> = {
+  ORDER: 'Gắn đơn hoặc lịch',
+  GENERAL: 'Hỗ trợ chung',
+  HISTORICAL_APPEAL: 'Khiếu nại sau hủy',
+};
 export const SUPPORT_QUEUE_SCOPES = ['all', 'actionable', 'mine', 'unassigned', 'overdue'] as const;
 const QUEUE_SEARCH_MAX = 100;
 const QUEUE_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
@@ -243,7 +275,12 @@ export function normalizeSupportQueueQuery(query: Record<string, unknown>): Reco
   if (stop === '1' || stop === 'true') out.stopOrReplace = '1';
   else if (caseType && (SUPPORT_QUEUE_CASE_TYPES as readonly string[]).includes(caseType)) out.caseType = caseType;
   const status = firstString(query.status);
-  if (status && (SUPPORT_QUEUE_STATUSES as readonly string[]).includes(status)) out.status = status;
+  if (status === 'closed' || (status && (SUPPORT_QUEUE_STATUSES as readonly string[]).includes(status))) out.status = status;
+  // `scope` in the address is who holds the case, so the kind of case has its own key.
+  const caseScope = firstString(query.caseScope);
+  if (caseScope && (SUPPORT_CASE_SCOPES as readonly string[]).includes(caseScope)) out.caseScope = caseScope;
+  const category = firstString(query.category);
+  if (caseScope === 'GENERAL' && category && (SUPPORT_GENERAL_CATEGORIES as readonly string[]).includes(category)) out.category = category;
   const q = (firstString(query.q) ?? '').trim().slice(0, QUEUE_SEARCH_MAX);
   if (q) out.q = q;
   const page = Number(firstString(query.page));
@@ -310,4 +347,16 @@ export function supportQueueSearchParams(text: string): { code?: string; search?
     return { code: value };
   }
   return { search: value };
+}
+
+/** D3 approver queue: how long a proposal still waits before it expires, in hours and minutes. */
+export function refundTimeLeft(expiresAt: string | null | undefined, now = Date.now()): string {
+  const deadline = expiresAt ? Date.parse(expiresAt) : NaN;
+  if (!Number.isFinite(deadline)) return 'Chưa rõ hạn';
+  const minutes = Math.floor((deadline - now) / 60_000);
+  if (minutes <= 0) return 'Đã hết hạn';
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  if (hours === 0) return `Còn ${rest} phút`;
+  return rest ? `Còn ${hours} giờ ${rest} phút` : `Còn ${hours} giờ`;
 }

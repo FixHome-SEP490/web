@@ -99,6 +99,11 @@ export interface VerificationQuery {
   page?: number;
   limit?: number;
   status?: VerificationStatus;
+  /** F09: name (accents ignored), email or phone; ≤100 characters. */
+  search?: string;
+  /** F09: ISO instants, submitted_at >= dateFrom and < dateTo. */
+  dateFrom?: string;
+  dateTo?: string;
 }
 
 export interface VerificationsResponse {
@@ -303,6 +308,9 @@ export const adminVerificationsApi = {
     const params = {
       ...query,
       status: query.status ? toBackendStatus(query.status) : undefined,
+      search: query.search?.trim() || undefined,
+      dateFrom: query.dateFrom || undefined,
+      dateTo: query.dateTo || undefined,
     };
     const response = await apiClient.get<unknown>('/admin/technician-verifications', { params });
     return unwrapVerifications(response.data);

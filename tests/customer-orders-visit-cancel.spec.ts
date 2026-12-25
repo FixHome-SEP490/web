@@ -134,6 +134,53 @@ describe('CustomerOrdersPage: Huỷ lượt', () => {
   });
 });
 
+describe('CustomerOrdersPage: Huỷ lượt with the cancel preview (L02)', () => {
+  beforeEach(() => { mockPost.mockReset(); mockToast.success.mockReset(); mockToast.error.mockReset(); });
+
+  const preview = (token: string) => ({
+    scope: 'visit_group', allowed: true, blockedReason: null, technicianHolds: false, ordersAffected: 0, orders: [],
+    penalty: { penaltyKnown: true, applies: false, subject: null, rule: 'NO_TECHNICIAN_YET', configuredPoints: null, pointsBefore: null, delta: null, pointsAfter: null, consequence: null },
+    waivers: [], priorityBoostIfOnBehalf: null, snapshot: null, previewToken: token.repeat(64),
+  });
+  const serveWithPreview = (...tokens: string[]) => {
+    const queue = [...tokens];
+    mockGet.mockReset().mockImplementation(async (url: string) => {
+      if (url === '/visit-groups/my-page') return response([visit('vW', 'submitted')], 1);
+      if (url === '/visit-groups/vW/cancel-preview') return { data: { data: preview(queue.shift() ?? tokens.at(-1)!) } };
+      return response([], 0);
+    });
+  };
+
+  it('shows the server preview and sends its token', async () => {
+    serveWithPreview('d');
+    mockPost.mockResolvedValue({ data: { data: { id: 'vW', status: 'cancelled', items: [] } } });
+    const wrapper = await mountPage();
+    await wrapper.get('[data-testid="cancel-visit-btn-vW"]').trigger('click');
+    await flushPromises();
+    expect(document.body.textContent).toContain('Chưa có thợ nhận nên không trừ điểm.');
+    wrapper.findComponent(FhConfirmDialog).vm.$emit('confirm');
+    await flushPromises();
+    expect(mockPost).toHaveBeenCalledWith('/visit-groups/vW/cancel', { reason: 'Thay đổi nhu cầu / kế hoạch', previewToken: 'd'.repeat(64) });
+  });
+
+  it('on CANCEL_PREVIEW_STALE shows the new preview, keeps the dialog and sends the new token next time', async () => {
+    serveWithPreview('d', 'e');
+    mockPost.mockRejectedValueOnce({ response: { status: 409, data: { code: 'CANCEL_PREVIEW_STALE' } } });
+    const wrapper = await mountPage();
+    await wrapper.get('[data-testid="cancel-visit-btn-vW"]').trigger('click');
+    await flushPromises();
+    wrapper.findComponent(FhConfirmDialog).vm.$emit('confirm');
+    await flushPromises();
+    expect(mockToast.error).not.toHaveBeenCalled();
+    expect(wrapper.findComponent(FhConfirmDialog).props('open')).toBe(true);
+    expect(document.body.textContent).toContain('Thông tin vừa thay đổi');
+    mockPost.mockResolvedValue({ data: { data: { id: 'vW', status: 'cancelled', items: [] } } });
+    wrapper.findComponent(FhConfirmDialog).vm.$emit('confirm');
+    await flushPromises();
+    expect(mockPost).toHaveBeenLastCalledWith('/visit-groups/vW/cancel', { reason: 'Thay đổi nhu cầu / kế hoạch', previewToken: 'e'.repeat(64) });
+  });
+});
+
 describe('CustomerOrdersPage: waiting more than 24 hours', () => {
   it('shows a yellow reminder with Xem and Huỷ for the oldest waiting visit', async () => {
     serve([visit('vOld', 'no_technician', hoursAgo(30))]);

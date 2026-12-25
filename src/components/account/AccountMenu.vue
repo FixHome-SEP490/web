@@ -5,6 +5,7 @@ import {
   Bell,
   History,
   LayoutGrid,
+  LifeBuoy,
   LogOut,
   ShieldCheck,
   User,
@@ -43,6 +44,7 @@ const icons: Record<AccountMenuIcon, Component> = {
   notifications: Bell,
   profile: User,
   area: LayoutGrid,
+  support: LifeBuoy,
 };
 
 const links = computed(() => accountMenuLinks(authStore.userRole, props.context));
@@ -131,7 +133,7 @@ onUnmounted(() => {
     <button
       ref="triggerRef"
       type="button"
-      class="group flex h-11 w-11 items-center justify-center rounded-full transition-[background-color,transform] duration-150 ease-out hover:bg-ink-100/75 enabled:active:scale-[0.96] motion-reduce:transition-none motion-reduce:enabled:active:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-1"
+      class="group flex h-11 w-11 items-center justify-center rounded-full transition-[background-color,scale] duration-150 ease-out hover:bg-ink-100/75 enabled:active:scale-[0.96] motion-reduce:transition-none motion-reduce:enabled:active:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-1"
       aria-label="Tài khoản"
       aria-haspopup="menu"
       :aria-expanded="open"
@@ -146,14 +148,7 @@ onUnmounted(() => {
       />
     </button>
 
-    <Transition
-      enter-active-class="transition-[opacity,transform] ease-out duration-150 motion-reduce:transition-none"
-      enter-from-class="opacity-0 scale-95 -translate-y-1.5"
-      enter-to-class="opacity-100 scale-100 translate-y-0"
-      leave-active-class="transition-[opacity,transform] ease-in duration-100 motion-reduce:transition-none"
-      leave-from-class="opacity-100 scale-100 translate-y-0"
-      leave-to-class="opacity-0 scale-95 -translate-y-1.5"
-    >
+    <Transition name="fh-menu">
       <div
         v-if="open"
         ref="panelRef"
@@ -237,7 +232,7 @@ onUnmounted(() => {
           <button
             role="menuitem"
             type="button"
-            class="group/logout flex min-h-11 w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left text-sm font-medium text-danger-600 whitespace-nowrap transition-[background-color,color,transform] duration-150 ease-out hover:bg-danger-50 enabled:active:scale-[0.98] motion-reduce:transition-none motion-reduce:enabled:active:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-danger-600"
+            class="group/logout flex min-h-11 w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left text-sm font-medium text-danger-600 whitespace-nowrap transition-[background-color,color,scale] duration-150 ease-out hover:bg-danger-50 enabled:active:scale-[0.98] motion-reduce:transition-none motion-reduce:enabled:active:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-danger-600"
             data-testid="menu-logout"
             @click="logout"
           >

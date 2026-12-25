@@ -14,6 +14,15 @@ export interface WalletSummary {
   availableBalance: number;
   withdrawableBalance: number;
   eligibleForJobs: boolean;
+  /** V3 C03: security reserve held on the live wallet, already taken out of withdrawableBalance. null: unknown, never 0. */
+  securityReserveHeld?: number | null;
+}
+
+/** Keeps the summary as sent and reads securityReserveHeld strictly: an unusable value is unknown (null), not 0. */
+function readWalletSummary(summary: WalletSummary): WalletSummary {
+  if (!summary || typeof summary !== 'object') return summary;
+  const held: unknown = summary.securityReserveHeld;
+  return { ...summary, securityReserveHeld: typeof held === 'number' && Number.isFinite(held) && held >= 0 ? held : null };
 }
 
 export interface TopUpResult {
@@ -32,7 +41,9 @@ export type WalletTxType =
   | 'WITHDRAW_REFUND'
   | 'ONLINE_EARNING'
   | 'PLATFORM_FEE'
-  | 'ADJUSTMENT';
+  | 'ADJUSTMENT'
+  /** The technician's share of a guarantee kept by a manager's decision. */
+  | 'guarantee_compensation';
 
 export interface WalletTransaction {
   id: string;
@@ -47,7 +58,65 @@ export interface WalletTransaction {
   description?: string | null;
   metadata?: Record<string, unknown> | null;
   createdAt: string;
+  /** L08: sign read from the balance (balanceAfter − balanceBefore), not guessed from the type. */
+  direction?: 'credit' | 'debit' | null;
+  signedAmount?: number | null;
+  /** L08: what the line belongs to, resolved by the server. Order fields are null when the viewer may not read them. */
+  link?: WalletTransactionLink | null;
 }
+
+export interface WalletTransactionLink {
+  source: string;
+  serviceOrderId: string | null;
+  serviceOrderCode: string | null;
+  warrantyClaimId: string | null;
+  withdrawalRequestId: string | null;
+  withdrawalStatus: WithdrawalReqStatus | null;
+  voucherEntryKind: string | null;
+}
+
+/**
+ * L08 filters for one technician's ledger, as the server reads them.
+ * dateFrom/dateTo are ISO instants with a time zone, [dateFrom, dateTo). serviceOrderId and orderCode never travel together.
+ */
+export interface WalletLedgerFilters {
+  type?: string;
+  dateFrom?: string;
+  dateTo?: string;
+  serviceOrderId?: string;
+  orderCode?: string;
+}
+
+/** L08: period totals of one wallet. A figure the server is not sure of is null, never 0. */
+export interface WalletLedgerSummary {
+  walletId: string;
+  technicianId: string;
+  asOf: string;
+  currentBalance: number | null;
+  balanceBeforeLedger: number | null;
+  period: {
+    dateFrom: string | null;
+    dateTo: string | null;
+    count: number | null;
+    openingBalance: number | null;
+    credits: number | null;
+    debits: number | null;
+    net: number | null;
+    closingBalance: number | null;
+  };
+  /** The subset the filters pick (type, order, reference); null when nothing beyond the dates is filtered. */
+  filtered: {
+    filters: Record<string, string | null>;
+    count: number | null;
+    credits: number | null;
+    debits: number | null;
+    net: number | null;
+  } | null;
+  integrity: 'OK' | 'LEDGER_INCONSISTENT' | string;
+  inconsistentRows: number | null;
+}
+
+export type WalletLedgerQuery = WalletLedgerFilters & { page?: number; limit?: number };
 
 export type WithdrawalReqStatus =
   | 'PENDING'
@@ -81,8 +150,8 @@ export interface WithdrawalRequest {
   technician?: {
     id: string;
     fullName: string;
-    phoneNumber?: string;
-    email?: string;
+    phoneNumber?: string | null;
+    email?: string | null;
     avatarUrl?: string | null;
   } | null;
 }
@@ -128,8 +197,9 @@ export interface WalletListItem {
   technician: {
     id: string;
     fullName: string;
-    phoneNumber: string;
-    email: string;
+    /** D4: masked for a service manager, in full for an Admin; null when the account has none. */
+    phoneNumber: string | null;
+    email: string | null;
     avatarUrl?: string | null;
   };
 }
@@ -149,7 +219,7 @@ export const walletApi = {
   // ---- TECHNICIAN ENDPOINTS ----
   async getMyWallet(): Promise<WalletSummary> {
     const res = await apiClient.get<{ data: WalletSummary }>('/technician/wallet');
-    return res.data.data;
+    return readWalletSummary(res.data.data);
   },
 
   async getMyTransactions(query?: {
@@ -269,18 +339,30 @@ export const walletApi = {
     const res = await apiClient.get<{ data: WalletSummary }>(
       `/service-manager/wallets/${technicianId}`,
     );
-    return res.data.data;
+    return readWalletSummary(res.data.data);
   },
 
   async getWalletTransactions(
     technicianId: string,
-    query?: { page?: number; limit?: number; type?: string },
-  ): Promise<PaginatedResult<WalletTransaction>> {
+    query?: WalletLedgerQuery,
+  ): Promise<PaginatedResult<WalletTransaction> & { meta: PaginationMeta & { linksAvailable?: boolean } }> {
     const res = await apiClient.get<{
       data: WalletTransaction[];
-      meta: PaginationMeta;
+      meta: PaginationMeta & { linksAvailable?: boolean };
     }>(`/service-manager/wallets/${technicianId}/transactions`, { params: query });
     return res.data;
+  },
+
+  /** L08: period and filtered totals, same filters as the list without paging. */
+  async getWalletTransactionSummary(
+    technicianId: string,
+    filters?: WalletLedgerFilters,
+  ): Promise<WalletLedgerSummary> {
+    const res = await apiClient.get<{ data: WalletLedgerSummary }>(
+      `/service-manager/wallets/${technicianId}/transactions/summary`,
+      { params: filters },
+    );
+    return res.data.data;
   },
 
   async listWithdrawals(query?: {
@@ -288,6 +370,9 @@ export const walletApi = {
     limit?: number;
     status?: string;
     technicianId?: string;
+    /** Vietnam days, YYYY-MM-DD, both included: the day it was asked for (PO 23/12/2026). */
+    from?: string;
+    to?: string;
   }): Promise<PaginatedResult<WithdrawalRequest>> {
     const res = await apiClient.get<{
       data: WithdrawalRequest[];

@@ -20,9 +20,11 @@ import { visitGroupsApi, type VisitGroupAssignedPageItem, type VisitGroupPageDev
 import { usePagedList } from '../../composables/usePagedList';
 import { useCacheUpdates, useCachedQuery } from '../../composables/useCachedQuery';
 import { affectedBy, queryKeys } from '../../lib/query-keys';
+import { sharedQueries } from '../../lib/queries';
 import { useQueryChoice, useQueryPage } from '../../composables/useQueryState';
 import { useChatStore } from '../../stores/chat.store';
 import { userFacingError } from '../../utils/user-facing-error';
+import { HISTORICAL_APPEAL_ANCHOR } from '../../utils/my-support-case';
 import { vnDateString, vnDateTimeString } from '../../utils/vn-time';
 import { getServiceArtworkUrl } from '../../utils/service-presentation';
 import { isArrivedWaiting, isVisitArrived, VISIT_DEVICE_ARRIVED_LABEL, VISIT_GROUP_ARRIVED_LABEL } from '../../utils/visit-arrival';
@@ -269,6 +271,12 @@ onUnmounted(() => {
   }
   jobTabResizeObserver?.disconnect();
 });
+// L06: after stopping cooperation, one line says new jobs stopped. Only on a successful read: a failed one says nothing.
+// The layout hides its wallet notice in that state, so the two never stack. Read after the job list, which comes first.
+const cooperationQuery = useCachedQuery(sharedQueries.technicianCooperation);
+const cooperationExited = computed(
+  () => cooperationQuery.query.isSuccess.value && cooperationQuery.data.value?.state === 'EXITED',
+);
 </script>
 
 <template>
@@ -326,6 +334,16 @@ onUnmounted(() => {
       </div>
     </header>
 
+    <p
+      v-if="cooperationExited"
+      role="status"
+      class="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-2xl border border-ink-200 bg-ink-50 px-4 py-2.5 text-sm text-ink-700"
+      data-testid="jobs-cooperation-exited"
+    >
+      <span>Bạn đã dừng hợp tác: không nhận đơn mới, việc đã nhận vẫn làm tiếp.</span>
+      <router-link to="/tech/cooperation" class="font-semibold text-brand-700 hover:underline whitespace-nowrap">Xem chi tiết</router-link>
+    </p>
+
     <section v-if="listView === 'history'" class="animate-slide-up space-y-3" aria-label="Lịch sử đã rời công việc" data-testid="technician-withdrawn-history">
       <div class="flex flex-wrap items-baseline justify-between gap-2">
         <h2 class="text-base font-semibold text-ink-900">Đã rút, hủy</h2>
@@ -354,6 +372,8 @@ onUnmounted(() => {
             <FhStatusPill :status="historicalPill(entry).status" :label="historicalPill(entry).label" />
           </div>
           <span class="font-num text-xs text-ink-500">{{ vnDateString(entry.createdAt) }}</span>
+          <!-- The refusal actions (end the job, ask for a review) are on the job page. -->
+          <router-link v-if="entry.quoteDeclined" :to="`/tech/jobs/${entry.id}`" class="inline-flex min-h-9 basis-full items-center gap-1 rounded-lg text-sm font-medium text-brand-700 hover:text-brand-800" :class="focusRing" data-testid="technician-history-quote-declined">Khách đã từ chối báo giá, xem đơn <ChevronRight :size="16" aria-hidden="true" /></router-link>
         </li>
       </ul>
       <FhPagination v-model:page="historyPage" :page-size="PAGE_SIZE" :total="historyTotal" :disabled="historyLoading" @prefetch="prefetchHistory" />
@@ -560,10 +580,22 @@ onUnmounted(() => {
                   </span>
                   <span v-if="row.old.serviceName" class="block text-sm text-ink-700">{{ row.old.serviceName }}</span>
                   <span v-if="row.old.status === 'CANCELLED' && row.old.cancelledAt" class="block font-num text-xs text-ink-500">Hủy lúc: {{ vnDateTimeString(row.old.cancelledAt) }}</span>
+                  <span v-if="row.old.quoteDeclined" class="block text-sm font-medium text-ink-800" data-testid="technician-old-quote-declined">Khách đã từ chối báo giá.</span>
                   <span class="block text-sm text-ink-500">{{ historicalCancelNote(row.old) ?? (isReleasedJob(row.old) ? 'Bạn không còn phụ trách đơn này, chỉ xem tóm tắt.' : 'Đơn cũ, chỉ xem tóm tắt.') }}</span>
                 </span>
                 <ChevronRight :size="18" class="shrink-0 text-ink-400" aria-hidden="true" />
               </button>
+              <!-- L03, as on mobile: a cancelled job the technician no longer holds links straight to the appeal form. -->
+              <div v-if="row.old.status === 'CANCELLED'" class="border-t border-ink-100 px-4 py-2 sm:px-5">
+                <a
+                  :href="`/tech/jobs/${row.old.id}#${HISTORICAL_APPEAL_ANCHOR}`"
+                  class="inline-flex min-h-9 items-center gap-1 rounded-lg text-sm font-medium text-brand-700 hover:text-brand-800"
+                  :class="focusRing"
+                  :aria-label="`Khiếu nại sau hủy cho đơn ${row.old.code}`"
+                  data-testid="technician-historical-appeal-link"
+                  @click.prevent="router.push({ path: `/tech/jobs/${row.old.id}`, hash: `#${HISTORICAL_APPEAL_ANCHOR}` })"
+                >Khiếu nại sau hủy <ChevronRight :size="16" aria-hidden="true" /></a>
+              </div>
             </li>
 
             <!-- Active & completed job card: scannable 3-zone hierarchy -->

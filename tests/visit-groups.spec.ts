@@ -1154,6 +1154,37 @@ describe('customer visit page', () => {
     expect(visitApi.confirmCash).toHaveBeenCalledWith('v1', true, undefined);
   });
 
+  it('takes the visit guarantee off what is left to pay, as the server says', async () => {
+    visitApi.get.mockResolvedValue({ ...visit, guarantee: { id: 'g1', status: 'APPLIED', amountVnd: 50000, appliedVnd: 50000, releasedVnd: 0, retainedVnd: 0 } });
+    visitApi.checkout.mockResolvedValue(checkout({ guaranteeAppliedVnd: 50000, amountDueVnd: 200000 }));
+    let w = await mountPage();
+    expect(w.get('[data-testid="guarantee-card"]').text()).toContain('vào hóa đơn');
+    expect(w.get('[data-testid="guarantee-invoice-due"]').text()).toBe('200000');
+    w.unmount();
+    visitApi.checkout.mockResolvedValue(checkout({ total: 50000, guaranteeAppliedVnd: 50000, amountDueVnd: 0 }));
+    w = await mountPage();
+    expect(w.find('[data-testid="visit-zero-due"]').exists()).toBe(true);
+    w.unmount();
+  });
+
+  it('a held voucher on a visit with a guarantee charges what the server leaves after both', async () => {
+    visitApi.checkout.mockResolvedValue(checkout({ guaranteeAppliedVnd: 50000, amountDueVnd: 200000 }));
+    const w = await mountPage();
+    const picker = w.findComponent('[data-testid="visit-voucher-picker"]');
+    const reservation = { id: 'reservation-1', claimId: 'claim-1', scopeId: 'v1', attemptId: 'attempt-1', state: 'RESERVED', reservedAt: '2030-01-01T00:00:00.000Z', expiresAt: '2030-01-01T00:15:00.000Z' };
+    const preview = { scopeId: 'v1', claimId: 'claim-1', previewOnly: true, paymentAvailable: true, reason: null, originalGrossVnd: 250000, eligibleBaseVnd: 250000, fixHomeDiscountSubsidyVnd: 25000, customerDueVnd: 225000, guaranteeAppliedVnd: 50000, reasonCodes: [] };
+    picker.vm.$emit('applied', { reservation, preview: { ...preview, amountDueVnd: 175000 } });
+    await flushPromises();
+    const text = w.get('[data-testid="visit-checkout"]').text();
+    expect(text).toContain('175000');
+    expect(text).not.toContain('225000');
+    expect(w.get('[data-testid="visit-voucher-guarantee"]').text()).toContain('50000');
+    picker.vm.$emit('applied', { reservation, preview: { ...preview, amountDueVnd: 0 } });
+    await flushPromises();
+    expect(w.find('[data-testid="visit-confirm-zero"]').exists()).toBe(true);
+    w.unmount();
+  });
+
   it('shows zero due separately from paid and offers no payment action', async () => {
     visitApi.checkout.mockResolvedValue(checkout({ total: 0, ready: true, paid: false }));
     const w = await mountPage();

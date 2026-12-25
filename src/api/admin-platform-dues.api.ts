@@ -5,6 +5,8 @@ export interface PlatformDueRecord {
   id: string;
   invoiceId: string;
   serviceOrderId: string;
+  /** The order's code for display; null when the server did not send one. */
+  orderCode: string | null;
   laborTotalSnapshot: number;
   fixHomePartsTotalSnapshot: number;
   commissionRateSnapshot: number;
@@ -18,6 +20,9 @@ export interface PlatformDueQuery {
   page?: number;
   limit?: number;
   status?: string;
+  /** Vietnam days, YYYY-MM-DD, both included: the day the due was raised (PO 23/12/2026). */
+  from?: string;
+  to?: string;
 }
 
 export interface PlatformDueListResponse {
@@ -64,6 +69,7 @@ function normalizeDue(payload: unknown): PlatformDueRecord {
       payload.serviceOrderId,
       'Backend returned an invalid platform due response.',
     ),
+    orderCode: typeof payload.orderCode === 'string' && payload.orderCode.trim() ? payload.orderCode.trim() : null,
     laborTotalSnapshot: finiteNumber(
       payload.laborTotalSnapshot,
       'Backend returned an invalid platform due response.',
@@ -122,6 +128,8 @@ function normalizeQuery(query: PlatformDueQuery): Record<string, unknown> {
   if (query.page !== undefined) params.page = query.page;
   if (query.limit !== undefined) params.limit = query.limit;
   if (query.status !== undefined && query.status.trim() !== '') params.status = query.status.trim();
+  if (query.from) params.from = query.from;
+  if (query.to) params.to = query.to;
   return params;
 }
 

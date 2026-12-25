@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { foldForSearch } from '../../utils/formatters';
+import { vnPresetRange } from '../../utils/vn-date-filter';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import {
   Users,
@@ -172,12 +172,14 @@ const loadVerifications = async () => {
       page: page.value,
       limit: pageSize.value,
       status: statusFilter.value === 'ALL' ? undefined : statusFilter.value,
+      search: appliedSearch.value || undefined,
+      ...vnPresetRange(dateFilter.value),
     });
     if (requestId !== latestRequest) return;
     verifications.value = response.data;
     total.value = response.meta.total;
-    // Keep total count synced
-    if (statusFilter.value === 'ALL') {
+    // Keep total count synced (only the unfiltered queue is the card's number)
+    if (statusFilter.value === 'ALL' && !appliedSearch.value && dateFilter.value === 'ALL') {
       techStats.value.total = response.meta.total;
     }
   } catch (reason) {
@@ -288,55 +290,28 @@ watch(page, (nextPage, previousPage) => {
   if (nextPage !== previousPage) void loadVerifications();
 });
 
-function matchesDateFilter(dateStr?: string | null): boolean {
-  if (!dateStr || dateFilter.value === 'ALL') return true;
-  const d = new Date(dateStr);
-  if (Number.isNaN(d.getTime())) return true;
-
-  const now = new Date();
-  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-
-  if (dateFilter.value === 'TODAY') {
-    return d >= startOfToday;
-  }
-  if (dateFilter.value === '7_DAYS') {
-    const sevenDaysAgo = new Date(startOfToday.getTime() - 7 * 24 * 60 * 60 * 1000);
-    return d >= sevenDaysAgo;
-  }
-  if (dateFilter.value === '30_DAYS') {
-    const thirtyDaysAgo = new Date(startOfToday.getTime() - 30 * 24 * 60 * 60 * 1000);
-    return d >= thirtyDaysAgo;
-  }
-  if (dateFilter.value === 'THIS_MONTH') {
-    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-    return d >= startOfMonth;
-  }
-  return true;
-}
-
-const filteredVerifications = computed(() => {
-  let list = verifications.value;
-  const query = searchQuery.value.trim().toLowerCase();
-  if (query) {
-    list = list.filter((verification) => {
-      const technician = verification.technician;
-      return [
-        verification.id,
-        verification.technicianId,
-        technician?.fullName,
-        technician?.email,
-        technician?.phoneNumber,
-        ...verification.documents.map((document) => document.fileName),
-      ]
-        .filter(Boolean)
-        .some((value) => foldForSearch(value).includes(foldForSearch(query)));
-    });
-  }
-  if (dateFilter.value !== 'ALL') {
-    list = list.filter((v) => matchesDateFilter(v.submittedAt));
-  }
-  return list;
+// F09: search (after a short pause) and the date preset are asked of the server, so they cover every page.
+const appliedSearch = ref('');
+let searchTimer: ReturnType<typeof setTimeout> | undefined;
+watch(searchQuery, (value) => {
+  if (searchTimer) clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => {
+    appliedSearch.value = value.trim().slice(0, 100);
+  }, 300);
 });
+onUnmounted(() => {
+  if (searchTimer) clearTimeout(searchTimer);
+});
+watch([appliedSearch, dateFilter], () => {
+  successMessage.value = '';
+  if (page.value !== 1) {
+    page.value = 1;
+  } else {
+    void loadVerifications();
+  }
+});
+
+const filteredVerifications = verifications;
 
 const showRejectModal = ref(false);
 const verificationToReject = ref<TechnicianVerification | null>(null);

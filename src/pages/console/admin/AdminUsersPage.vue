@@ -11,6 +11,7 @@ import ConsolePagination from '../../../components/console/ConsolePagination.vue
 import ConsoleTable, { type ConsoleColumn } from '../../../components/console/ConsoleTable.vue';
 import { CONSOLE_LOAD_ERROR, consoleField, consoleLabel } from '../../../components/console/console-ui';
 import { userFacingError } from '../../../utils/user-facing-error';
+import { useDialogFocus } from '../../../composables/useDialogFocus';
 import { validateEmail, validateFullName } from '../../../utils/input-validation';
 import { adminControlsApi } from '../../../api/admin-controls.api';
 import {
@@ -210,6 +211,12 @@ const getInitial = (name: string, email: string) => {
 // ADMIN 3: one account's details, read fresh from the server.
 const detailUser = ref<AdminUserRecord | null>(null);
 const detailOpen = ref(false);
+const detailDialog = ref<HTMLElement | null>(null);
+const { onDialogKeydown: onDetailKeydown } = useDialogFocus(
+  detailDialog,
+  () => detailOpen.value,
+  () => { detailOpen.value = false; },
+);
 const detailLoading = ref(false);
 const detailError = ref('');
 let latestDetail = 0;
@@ -272,6 +279,12 @@ const formatDateTime = (value?: string | null) => {
 
 // Tạo tài khoản Kỹ thuật viên (chỉ Admin/SM mới onboard được, tech không tự đăng ký)
 const showCreateTechModal = ref(false);
+const createTechDialog = ref<HTMLElement | null>(null);
+const { onDialogKeydown: onCreateTechKeydown } = useDialogFocus(
+  createTechDialog,
+  () => showCreateTechModal.value,
+  () => { if (!createTechLoading.value) showCreateTechModal.value = false; },
+);
 const createTechForm = ref({ email: '', fullName: '', phoneNumber: '' });
 const createTechLoading = ref(false);
 const createTechError = ref('');
@@ -453,13 +466,14 @@ async function handleCreateTechnician() {
     <Transition name="fh-modal">
       <div
         v-if="detailOpen && detailUser"
+        ref="detailDialog"
         class="fixed inset-0 z-50 flex items-center justify-center bg-ink-950/50 p-4"
         role="dialog"
         aria-modal="true"
         aria-labelledby="user-detail-title"
         data-testid="user-detail"
         @click.self="detailOpen = false"
-        @keydown.esc="detailOpen = false"
+        @keydown="onDetailKeydown"
       >
         <div class="fh-modal-panel bg-white rounded-[var(--radius-lg)] border border-ink-200/90 max-w-md w-full max-h-[90dvh] flex flex-col overflow-hidden shadow-(--shadow-e3)">
           <div class="flex items-start justify-between gap-3 border-b border-ink-100 px-6 py-4">
@@ -519,12 +533,13 @@ async function handleCreateTechnician() {
     <Transition name="fh-modal">
       <div
         v-if="showCreateTechModal"
+        ref="createTechDialog"
         class="fixed inset-0 z-50 flex items-center justify-center bg-ink-950/50 p-4"
         role="dialog"
         aria-modal="true"
         aria-labelledby="create-tech-title"
         @click.self="!createTechLoading && (showCreateTechModal = false)"
-        @keydown.esc="showCreateTechModal = false"
+        @keydown="onCreateTechKeydown"
       >
         <div class="fh-modal-panel bg-white rounded-[var(--radius-lg)] border border-ink-200/90 max-w-sm w-full p-6 space-y-5 shadow-(--shadow-e3)">
           <template v-if="!createdTech">
@@ -540,7 +555,7 @@ async function handleCreateTechnician() {
             <form class="space-y-3" @submit.prevent="handleCreateTechnician">
               <label :class="consoleLabel">
                 Họ và tên
-                <input v-model="createTechForm.fullName" type="text" maxlength="200" autocomplete="name" :class="consoleField" class="h-10" />
+                <input v-model="createTechForm.fullName" data-autofocus type="text" maxlength="200" autocomplete="name" :class="consoleField" class="h-10" />
               </label>
               <label :class="consoleLabel">
                 Email đăng nhập

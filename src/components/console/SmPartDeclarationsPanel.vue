@@ -2,6 +2,7 @@
 import { onUnmounted, ref, watch } from 'vue';
 import { ChevronDown, ChevronUp, Image, RefreshCw } from 'lucide-vue-next';
 import FhMoney from '../FhMoney.vue';
+import { partWarrantyLabel } from '../../utils/part-warranty';
 import { smPartDeclarationsApi, type PartDeclarationView, type PartEvidenceView } from '../../api/sm-part-declarations.api';
 import type { ConsolePartRecordSummary } from '../../api/orders.api';
 
@@ -140,7 +141,7 @@ onUnmounted(invalidate);
       <template v-else>
         <dl class="grid gap-3 rounded-xl border border-ink-100 bg-ink-25/60 p-4 sm:grid-cols-2">
           <div>
-            <dt class="text-xs font-medium text-ink-600">Số tiền khách báo đã trả trực tiếp</dt>
+            <dt class="text-xs font-medium text-ink-600">Số tiền khách báo đã trả trực tiếp (dữ liệu cũ, trước 21/12/2026)</dt>
             <dd class="mt-1 font-num text-sm font-semibold text-ink-900">
               <FhMoney v-if="summary?.customerReportedPaidVnd !== null && summary?.customerReportedPaidVnd !== undefined" :amount="summary.customerReportedPaidVnd" />
               <span v-else>{{ summary?.customerReportedPaidVnd === null ? 'Chưa ghi nhận' : 'Dữ liệu chưa có trong bản đọc' }}</span>
@@ -176,6 +177,7 @@ onUnmounted(invalidate);
 
           <dl class="grid gap-2 border-t border-ink-100 pt-3 text-sm sm:grid-cols-2">
             <div><dt class="text-xs text-ink-600">Số tiền trên chứng từ</dt><dd class="mt-1 font-num font-medium text-ink-900"><FhMoney v-if="part.receiptAmountVnd !== null" :amount="part.receiptAmountVnd" /><span v-else>Chưa ghi nhận</span></dd></div>
+            <div v-if="partWarrantyLabel(part)"><dt class="text-xs text-ink-600">Bảo hành của thợ</dt><dd class="mt-1 text-ink-900">{{ partWarrantyLabel(part) }}<span class="block text-xs text-ink-600">Cam kết của thợ để đối chiếu tranh chấp, FixHome chỉ bảo hành tiền công.</span></dd></div>
             <div><dt class="text-xs text-ink-600">Mã sê-ri</dt><dd class="mt-1 text-ink-900">{{ part.noSerial ? 'Không có mã sê-ri' : (part.serial || 'Chưa ghi nhận') }}</dd></div>
           </dl>
 

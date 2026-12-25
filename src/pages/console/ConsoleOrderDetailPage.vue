@@ -39,6 +39,10 @@ import GroupStopIncidentsPanel from '../../components/console/GroupStopIncidents
 import StoppedWorkFinancePanel from '../../components/console/StoppedWorkFinancePanel.vue';
 import SmPartDeclarationsPanel from '../../components/console/SmPartDeclarationsPanel.vue';
 import SmFinanceTracePanel from '../../components/console/SmFinanceTracePanel.vue';
+import OrderAssignmentHistoryPanel from '../../components/console/OrderAssignmentHistoryPanel.vue';
+import CancelPreviewSummary from '../../components/common/CancelPreviewSummary.vue';
+import { cancelPreviewApi, isCancelPreviewStale } from '../../api/cancel-preview.api';
+import { useCancelPreview } from '../../composables/useCancelPreview';
 import ConsoleMoreMenu from '../../components/console/ConsoleMoreMenu.vue';
 import ConsoleMenuItem from '../../components/console/ConsoleMenuItem.vue';
 import { orderStatusLabel, paymentStatusLabel, roleLabel } from '../../components/console/console-labels';
@@ -69,6 +73,10 @@ const isAdminOrSm = computed(() => ['ADMIN', 'SERVICE_MANAGER'].includes(String(
 const canReadPartDeclarations = computed(() => isAdminOrSm.value
   && typeof authStore.hasPermission === 'function'
   && authStore.hasPermission('order:read_related'));
+// L02: GET /service-orders/:id/assignment-history is SM/Admin with order:read_related.
+const canReadAssignmentHistory = canReadPartDeclarations;
+const isOrderCancelled = computed(() => String(order.value?.status ?? '').toLowerCase() === 'cancelled');
+const assignmentHistoryRefreshKey = computed(() => `${String(order.value?.status ?? '')}:${String(order.value?.activeAssignmentId ?? '')}`);
 const canReadFinanceTrace = computed(() => isAdminOrSm.value
   && typeof authStore.hasPermission === 'function'
   && authStore.hasPermission('order:read_related')
@@ -404,6 +412,9 @@ let cancelSnapshot: CancelSnapshot | null = null;
 let cancelOpener: HTMLElement | null = null;
 let cancelRun = 0;
 const ORDER_CHANGED = 'Đơn đã thay đổi, vui lòng kiểm tra lại trước khi huỷ.';
+// L02: the server's preview of this cancel (holder, Boost if on behalf); a failed preview keeps the dialog as it was.
+let cancelPreviewOrderId = '';
+const cancelPreview = useCancelPreview(() => cancelPreviewApi.order(cancelPreviewOrderId));
 
 function matchesCancelSnapshot(snapshot: CancelSnapshot): boolean {
   return canCancel.value && order.value?.id === snapshot.orderId && order.value.status === snapshot.status
@@ -423,12 +434,15 @@ function openCancel() {
   cancelNotice.value = '';
   cancelOpener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   cancelOpen.value = true;
+  cancelPreviewOrderId = current.id;
+  void cancelPreview.open();
   void nextTick(() => cancelReasonInput.value?.focus());
 }
 
 function closeCancel() {
   cancelOpen.value = false;
   cancelSnapshot = null;
+  cancelPreview.reset();
   cancelOpener?.focus();
   cancelOpener = null;
 }
@@ -465,7 +479,7 @@ watch([() => order.value?.status, () => order.value?.activeAssignmentId, canCanc
 
 async function submitCancel() {
   const snapshot = cancelSnapshot;
-  if (cancelBusy.value || !snapshot) return;
+  if (cancelBusy.value || !snapshot || cancelPreview.pending.value || cancelPreview.locked.value) return;
   if (!matchesCancelSnapshot(snapshot)) {
     closeCancel();
     cancelNotice.value = ORDER_CHANGED;
@@ -483,10 +497,12 @@ async function submitCancel() {
   try {
     let refused = '';
     try {
+      const previewToken = cancelPreview.token.value;
       await ordersApi.cancelOrder(snapshot.orderId, reason, {
         onBehalfOfCustomer: cancelForCustomer.value,
         expectedAssignmentId: snapshot.assignmentId,
         expectedStatus: snapshot.status,
+        ...(previewToken ? { previewToken } : {}),
       });
     } catch (reasonError) {
       if (run !== cancelRun) return;
@@ -495,8 +511,11 @@ async function submitCancel() {
         cancelError.value = userFacingError(reasonError, 'Chưa huỷ được đơn. Vui lòng kiểm tra lại thông tin.');
         return;
       }
+      // What the preview showed changed: nothing was cancelled. A manager's cancel costs nobody points, so this means
+      // the order (status or technician) moved on: close, read the order again and say so, as for any changed order.
+      if (isCancelPreviewStale(reasonError)) refused = ORDER_CHANGED;
       // Same 409, two meanings: the order moved on, or this order may not be cancelled here at all.
-      if (status === 409) {
+      else if (status === 409) {
         const code = (reasonError as { response?: { data?: { code?: unknown } } }).response?.data?.code;
         refused = code === 'ORDER_INVALID_TRANSITION'
           ? 'Không thể huỷ đơn này tại đây. Đơn đang sửa hoặc thuộc lượt nhiều thiết bị cần xử lý ở Yêu cầu hỗ trợ.'
@@ -1038,6 +1057,17 @@ function scrollToAudit() {
             </a>
           </div>
 
+          <!-- L02: a cancelled order has no current technician and is no longer being dispatched -->
+          <div v-else-if="isOrderCancelled" class="flex flex-col items-center justify-center py-2 text-center space-y-1" data-testid="technician-card-cancelled">
+            <div class="flex h-9 w-9 items-center justify-center rounded-full bg-ink-100 text-ink-400">
+              <User :size="18" aria-hidden="true" />
+            </div>
+            <p class="text-xs font-semibold text-ink-800">Đơn đã huỷ</p>
+            <p class="text-[11px] text-ink-500">
+              {{ isAdminOrSm && canReadAssignmentHistory ? 'Không còn thợ phụ trách. Xem khối Thợ từng phụ trách bên dưới.' : 'Không còn thợ phụ trách.' }}
+            </p>
+          </div>
+
           <!-- When technician is NOT assigned -->
           <div v-else class="flex flex-col items-center justify-center py-2 text-center space-y-1">
             <div class="flex h-9 w-9 items-center justify-center rounded-full bg-ink-100 text-ink-400">
@@ -1078,6 +1108,16 @@ function scrollToAudit() {
         </div>
       </section>
 
+      <OrderAssignmentHistoryPanel
+        v-if="isAdminOrSm && canReadAssignmentHistory"
+        class="animate-slide-up-delay-1"
+        :order-id="order.id"
+        :access-token="authStore.token"
+        :session-key="staffSessionKey"
+        :can-read="canReadAssignmentHistory"
+        :refresh-key="assignmentHistoryRefreshKey"
+      />
+
       <!-- Cancel Dialog Modal -->
       <Transition name="fh-modal">
         <div
@@ -1098,6 +1138,13 @@ function scrollToAudit() {
             <p v-if="delayNoticeText" data-testid="order-cancel-delay-warning" class="rounded-lg border border-warning-200 bg-warning-50 px-3 py-2 text-sm text-warning-800">
               {{ delayNoticeText }} Hãy liên hệ khách trước khi huỷ.
             </p>
+            <CancelPreviewSummary
+              :preview="cancelPreview.preview.value"
+              :state="cancelPreview.state.value"
+              :stale="cancelPreview.stale.value"
+              audience="staff"
+              :on-behalf="cancelForCustomer"
+            />
             <label class="flex flex-col gap-1.5 text-sm font-medium text-ink-700">Lý do huỷ (10–2.000 ký tự)
               <textarea ref="cancelReasonInput" v-model="cancelReason" :disabled="cancelBusy" rows="3" maxlength="2000" :class="consoleTextarea" data-testid="order-cancel-reason" />
             </label>
@@ -1118,7 +1165,7 @@ function scrollToAudit() {
             </Transition>
             <div class="flex justify-end gap-2 border-t border-ink-100 pt-3">
               <FhButton variant="ghost" size="md" :disabled="cancelBusy" @click="closeCancel">Quay lại</FhButton>
-              <FhButton variant="danger" size="md" :loading="cancelBusy" :disabled="cancelBusy" data-testid="order-cancel-confirm" @click="submitCancel">Huỷ đơn</FhButton>
+              <FhButton variant="danger" size="md" :loading="cancelBusy" :disabled="cancelBusy || cancelPreview.pending.value || cancelPreview.locked.value" data-testid="order-cancel-confirm" @click="submitCancel">Huỷ đơn</FhButton>
             </div>
           </section>
         </div>

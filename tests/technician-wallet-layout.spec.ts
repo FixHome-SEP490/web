@@ -7,7 +7,8 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
  * plain words with a way to try again.
  */
 
-const { walletApi } = vi.hoisted(() => ({
+const { walletApi, cooperation } = vi.hoisted(() => ({
+  cooperation: { getMine: vi.fn() },
   walletApi: {
     getMyWallet: vi.fn(),
     getMyTransactions: vi.fn(),
@@ -21,6 +22,7 @@ const { walletApi } = vi.hoisted(() => ({
 }));
 
 vi.mock('../src/api/wallet.api', () => ({ walletApi }));
+vi.mock('../src/api/technician-cooperation.api', () => ({ technicianCooperationSelfApi: cooperation }));
 vi.mock('vue-sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 vi.mock('vue-router', () => ({
   useRoute: () => ({ query: {} }),
@@ -28,6 +30,7 @@ vi.mock('vue-router', () => ({
 }));
 
 import TechnicianWalletPage from '../src/pages/technician/TechnicianWalletPage.vue';
+import { createTestQueryClient, installQueryClient } from './support/query-client';
 
 const WALLET = {
   id: 'w-1',
@@ -71,6 +74,8 @@ describe('Ví kỹ thuật viên: bố cục gọn', () => {
     walletApi.getMyWithdrawals.mockResolvedValue({ data: [], meta: { total: 0, totalPages: 1 } });
     walletApi.getMyBankAccount.mockResolvedValue(null);
     walletApi.listBanks.mockResolvedValue([]);
+    cooperation.getMine.mockReset();
+    cooperation.getMine.mockResolvedValue({ state: 'ACTIVE' });
   });
 
   it('shows a skeleton, not a spinner line, while the wallet loads', async () => {
@@ -101,7 +106,7 @@ describe('Ví kỹ thuật viên: bố cục gọn', () => {
     const wrapper = await mountPage();
 
     expect(wrapper.text()).toContain('Số dư đang âm');
-    expect(wrapper.text()).not.toContain('Số dư dưới mức ký quỹ');
+    expect(wrapper.text()).not.toContain('Số dư dưới ngưỡng nhận việc (ký quỹ)');
     // The ledger filter chip "Nạp tiền" is a filter, not a top-up action.
     expect(buttonsWith(wrapper, 'Nạp tiền vào ví')).toHaveLength(1);
     expect(buttonsWith(wrapper, 'Nạp tiền ngay')).toHaveLength(0);
@@ -112,11 +117,32 @@ describe('Ví kỹ thuật viên: bố cục gọn', () => {
     walletApi.getMyWallet.mockResolvedValue({ ...WALLET, balance: 100_000, eligibleForJobs: false, withdrawableBalance: 0 });
     const wrapper = await mountPage();
 
-    expect(wrapper.text()).toContain('Số dư dưới mức ký quỹ');
+    expect(wrapper.text()).toContain('Số dư dưới ngưỡng nhận việc (ký quỹ)');
     expect(wrapper.text()).toContain('bạn tạm không nhận lời mời mới');
     // The ledger filter chip "Nạp tiền" is a filter, not a top-up action.
     expect(buttonsWith(wrapper, 'Nạp tiền vào ví')).toHaveLength(1);
     expect(buttonsWith(wrapper, 'Nạp tiền ngay')).toHaveLength(0);
+  });
+
+  it('after stopping cooperation, the below-threshold notice no longer asks to top up to take jobs again', async () => {
+    walletApi.getMyWallet.mockResolvedValue({ ...WALLET, balance: 100_000, eligibleForJobs: false, withdrawableBalance: 0 });
+    cooperation.getMine.mockResolvedValue({ state: 'EXITED' });
+    const wrapper = await mountPage();
+
+    expect(wrapper.find('[data-testid="wallet-below-threshold"]').exists()).toBe(false);
+    expect(wrapper.text()).not.toContain('Nạp thêm để nhận việc lại');
+    const exited = wrapper.get('[data-testid="wallet-cooperation-exited"]');
+    expect(exited.attributes('role')).toBe('status');
+    expect(exited.text()).toBe('Bạn đã dừng hợp tác với FixHome nên không nhận đơn mới.');
+  });
+
+  it('a failed cooperation read keeps the below-threshold notice (no guess)', async () => {
+    walletApi.getMyWallet.mockResolvedValue({ ...WALLET, balance: 100_000, eligibleForJobs: false, withdrawableBalance: 0 });
+    cooperation.getMine.mockRejectedValue(new Error('Network Error'));
+    const wrapper = await mountPage();
+
+    expect(wrapper.find('[data-testid="wallet-cooperation-exited"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="wallet-below-threshold"]').text()).toContain('Nạp thêm để nhận việc lại');
   });
 
   it('shows each balance figure once', async () => {
@@ -124,7 +150,7 @@ describe('Ví kỹ thuật viên: bố cục gọn', () => {
     const text = wrapper.text();
 
     expect(text.split('Có thể rút').length - 1).toBe(1);
-    expect(text.split('Ký quỹ tối thiểu').length - 1).toBe(1);
+    expect(text.split('Ngưỡng nhận việc (ký quỹ)').length - 1).toBe(1);
     expect(text.split('Đang chuyển về ngân hàng').length - 1).toBe(1);
   });
 
@@ -184,5 +210,37 @@ describe('Ví kỹ thuật viên: bố cục gọn', () => {
 
     expect(row).toHaveLength(1);
     expect(row[0].text()).toContain('Số dư sau');
+  });
+
+  // L06: the security reserve shows only when the server says a positive amount; the caption says what was taken out.
+  it('shows "Khoản bảo đảm đang giữ" only when securityReserveHeld > 0', async () => {
+    for (const securityReserveHeld of [undefined, null, 0]) {
+      walletApi.getMyWallet.mockResolvedValue({ ...WALLET, securityReserveHeld });
+      const wrapper = await mountPage();
+      expect(wrapper.find('[data-testid="wallet-security-reserve"]').exists()).toBe(false);
+      expect(wrapper.text()).not.toContain('Khoản bảo đảm đang giữ');
+      wrapper.unmount();
+      // Each case reads its own wallet, not the previous answer from the cache.
+      installQueryClient(createTestQueryClient());
+    }
+    walletApi.getMyWallet.mockResolvedValue({ ...WALLET, securityReserveHeld: 300_000 });
+    const wrapper = await mountPage();
+    const row = wrapper.get('[data-testid="wallet-security-reserve"]');
+    expect(row.text()).toContain('Khoản bảo đảm đang giữ');
+    expect(row.text()).toContain('300.000');
+    expect(wrapper.text()).toContain('Ngưỡng nhận việc (ký quỹ)');
+    wrapper.unmount();
+  });
+
+  it('the withdraw caption names the threshold and, when held, the security reserve', async () => {
+    walletApi.getMyBankAccount.mockResolvedValue({ bankBin: '970436', bankName: 'VCB', accountNumber: '0123456789', accountName: 'NGUYEN VAN A' });
+    walletApi.getMyWallet.mockResolvedValue({ ...WALLET, securityReserveHeld: 300_000 });
+    const wrapper = await mountPage();
+    await buttonsWith(wrapper, 'Rút tiền về ngân hàng')[0].trigger('click');
+    await flushPromises();
+    const caption = document.body.querySelector('[data-testid="withdraw-caption"]') ?? wrapper.find('[data-testid="withdraw-caption"]').element;
+    expect(caption?.textContent).toContain('Đã trừ ngưỡng nhận việc (ký quỹ) 200.000');
+    expect(caption?.textContent).toContain('khoản bảo đảm đang giữ 300.000');
+    wrapper.unmount();
   });
 });

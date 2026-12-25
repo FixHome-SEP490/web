@@ -24,6 +24,7 @@ import {
   Wallet,
   WalletCards,
   TicketPercent,
+  TrendingUp,
   Wrench,
   Building2,
   CalendarClock,
@@ -124,6 +125,7 @@ export function consoleNavigation(
       {
         group: 'Tài chính',
         items: [
+          item('Doanh thu sàn', '/console/admin/revenue', TrendingUp),
           item('Thanh toán', '/console/admin/payments', CreditCard),
           payouts,
           item('Ưu đãi voucher', '/console/admin/vouchers', TicketPercent),

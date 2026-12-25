@@ -70,6 +70,7 @@ describe('smConsoleApi.workSummary (B1b)', () => {
         actionableCases: { state: 'unavailable' },
         pendingProfileReviews: { state: 'ok', count: -1 },
         pendingReturns: { state: 'hidden' },
+        pendingWarrantyClaims: { state: 'ok', count: 5 },
       },
       items: [
         { kind: 'SUPPORT_CASE', refs: { caseId: 'case-1', serviceOrderId: 'order-1' }, label: 'Hỗ trợ · FH-3012', reason: 'Chưa có người phụ trách', dueAt: '2026-12-21T09:00:00.000Z', updatedAt: '2026-12-21T07:00:00.000Z' },
@@ -86,6 +87,7 @@ describe('smConsoleApi.workSummary (B1b)', () => {
       actionableCases: { state: 'unavailable' },
       pendingProfileReviews: { state: 'unavailable' },
       pendingReturns: { state: 'hidden' },
+      pendingWarrantyClaims: { state: 'ok', count: 5 },
     });
     expect(summary.items.map((item) => item.kind)).toEqual(['SUPPORT_CASE', 'RETURN_REQUEST']);
   });

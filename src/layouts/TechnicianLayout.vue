@@ -18,7 +18,9 @@ import {
   Loader2,
   ShieldAlert,
   BadgeCheck,
+  LifeBuoy,
   ChevronRight,
+  Handshake,
 } from 'lucide-vue-next';
 
 import { ChatFloatingWidget, AppSidebar } from '../components';
@@ -119,10 +121,17 @@ const walletSummary = computed<WalletSummary | null>(() =>
   walletQuery.error.value ? null : (walletQuery.data.value ?? null),
 );
 
-/** Approved, but the deposit is below the floor: no new jobs until topped up. */
+// L06: the technician's own cooperation state, read on success only (a failed read changes nothing on screen).
+const cooperationQuery = useCachedQuery(sharedQueries.technicianCooperation);
+const cooperationExited = computed(
+  () => cooperationQuery.query.isSuccess.value && cooperationQuery.data.value?.state === 'EXITED',
+);
+
+/** Approved, but the deposit is below the floor: no new jobs until topped up. Not shown after stopping cooperation. */
 const needsDeposit = computed(
   () =>
     onboardingStatus.value === 'approved' &&
+    !cooperationExited.value &&
     !!walletSummary.value &&
     !walletSummary.value.eligibleForJobs,
 );
@@ -183,7 +192,7 @@ const toggleAvailability = async () => {
   // The only availability switch of the technician area: below the deposit floor it points to the wallet.
   if (next && walletSummary.value && !walletSummary.value.eligibleForJobs) {
     toast.error('Ví chưa đủ mức ký quỹ để nhận việc', {
-      description: `Cần tối thiểu ${formatVnd(walletSummary.value.minimumBalance)}.`,
+      description: `Ngưỡng nhận việc (ký quỹ): ${formatVnd(walletSummary.value.minimumBalance)}.`,
       action: { label: 'Nạp tiền', onClick: () => void router.push('/tech/wallet') },
     });
     return;
@@ -277,6 +286,7 @@ const sidebarNavigation = computed<SidebarNavGroup[]>(() => [
     items: [
       { path: '/tech/profile', label: 'Hồ sơ kỹ thuật viên', icon: User },
       { path: '/tech/kyc', label: 'Xác minh danh tính', icon: BadgeCheck },
+      { path: '/tech/cooperation', label: 'Hợp tác với FixHome', icon: Handshake },
     ],
   },
 ]);
@@ -320,7 +330,23 @@ const tabItems: TabNavItem[] = [
           </div>
 
           <div class="flex items-center gap-2 sm:gap-2.5 shrink-0">
+            <!-- Stopped cooperating: the switch keeps its place but cannot be pressed (announced as unavailable). -->
+            <span v-if="cooperationExited" id="availability-exited-hint" class="sr-only">Không nhận việc mới vì bạn đã dừng hợp tác với FixHome</span>
             <button
+              v-if="cooperationExited"
+              type="button"
+              disabled
+              class="h-9 px-3.5 rounded-full border border-ink-200 bg-ink-100 text-ink-600 flex items-center gap-2 text-sm font-medium whitespace-nowrap cursor-not-allowed"
+              title="Bạn đã dừng hợp tác với FixHome"
+              aria-describedby="availability-exited-hint"
+              data-testid="availability-exited"
+            >
+              <span class="w-2 h-2 rounded-full bg-ink-400" aria-hidden="true" />
+              <span class="hidden min-[360px]:inline">Đã dừng hợp tác</span>
+              <span class="sr-only min-[360px]:hidden">Đã dừng hợp tác</span>
+            </button>
+            <button
+              v-else
               type="button"
               class="h-9 px-3.5 rounded-full border flex items-center gap-2 text-sm font-medium whitespace-nowrap transition-[background-color,border-color,transform] active:scale-[0.98]"
               :class="
@@ -344,7 +370,7 @@ const tabItems: TabNavItem[] = [
               <router-link
                 to="/tech/messages"
                 class="lg:hidden relative w-10 h-10 rounded-full text-ink-600 hover:text-ink-900 hover:bg-ink-100 flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
-                aria-label="Tin nhắn với khách hàng"
+                aria-label="Tin nhắn"
                 active-class="bg-brand-50 text-brand-700"
               >
                 <MessageSquare :size="19" :stroke-width="1.9" />
@@ -415,6 +441,18 @@ const tabItems: TabNavItem[] = [
                       <BadgeCheck :size="16" class="text-ink-500" />
                       Xác minh danh tính
                     </router-link>
+                    <router-link to="/tech/cooperation" class="mx-1.5 flex items-center gap-3 rounded-xl px-3 py-2 hover:bg-ink-50">
+                      <Handshake :size="16" class="text-ink-500" />
+                      Hợp tác với FixHome
+                    </router-link>
+                  </div>
+
+                  <!-- N01: the "Liên hệ hỗ trợ" form on the Messages page (a query, not a route of its own). -->
+                  <div class="py-1.5 text-ink-700">
+                    <router-link to="/tech/messages?tab=support&new=1" class="mx-1.5 flex items-center gap-3 rounded-xl px-3 py-2 hover:bg-ink-50" data-testid="tech-menu-support">
+                      <LifeBuoy :size="16" class="text-ink-500" />
+                      Liên hệ hỗ trợ
+                    </router-link>
                   </div>
 
                   <div class="pt-1.5 pb-0.5">
@@ -475,7 +513,7 @@ const tabItems: TabNavItem[] = [
         <div class="max-w-360 mx-auto flex items-center justify-between gap-3 text-xs">
           <p class="flex min-w-0 items-center gap-2 text-danger-700">
             <Wallet :size="14" class="shrink-0 text-danger-600" />
-            <span class="truncate">Ví dưới mức ký quỹ <strong class="font-semibold">{{ formatVnd(walletSummary.minimumBalance) }}</strong></span>
+            <span class="truncate">Ví dưới ngưỡng nhận việc (ký quỹ) <strong class="font-semibold">{{ formatVnd(walletSummary.minimumBalance) }}</strong></span>
           </p>
           <router-link to="/tech/wallet" class="shrink-0 inline-flex items-center gap-0.5 font-semibold text-danger-700 hover:underline whitespace-nowrap">
             Nạp tiền
@@ -494,9 +532,9 @@ const tabItems: TabNavItem[] = [
             <span>
               Ví còn
               <strong class="font-semibold whitespace-nowrap">{{ formatVnd(walletSummary.balance) }}</strong>,
-              cần tối thiểu
-              <strong class="font-semibold whitespace-nowrap">{{ formatVnd(walletSummary.minimumBalance) }}</strong>
-              để nhận đơn mới.
+              dưới ngưỡng nhận việc (ký quỹ)
+              <strong class="font-semibold whitespace-nowrap">{{ formatVnd(walletSummary.minimumBalance) }}</strong>.
+              Nạp thêm để nhận đơn mới.
             </span>
           </p>
           <router-link

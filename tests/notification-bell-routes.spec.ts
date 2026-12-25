@@ -50,6 +50,10 @@ describe('Notification bell role-safe references', () => {
     expect(get).not.toHaveBeenCalled();
   });
 
+  it('opens the case of a new refund proposal for an Admin', async () => {
+    await clickNotice('ADMIN', notification({ type: 'SUPPORT_REFUND_PROPOSED', title: 'Có đề xuất hoàn tiền' }), '/console/support/case-1');
+  });
+
   it.each([
     ['TECHNICIAN', '/tech/jobs/order-9?supportCaseId=case-1#order-support'], ['CUSTOMER', '/app/orders/order-9?supportCaseId=case-1#order-support'],
   ])('opens "Hỗ trợ đơn này" on the order of the case for %s', async (role, expected) => {
@@ -106,6 +110,13 @@ describe('Notification bell role-safe references', () => {
     ['SERVICE_MANAGER', 'WARRANTY_PROPOSAL_READY', 'SERVICE_ORDER', 'order-1', '/console/warranty'],
     ['SERVICE_MANAGER', 'WARRANTY_AUTO_APPROVED', 'SERVICE_ORDER', 'order-1', '/console/warranty'],
     ['CUSTOMER', 'WARRANTY_VISIT_RESCHEDULED', 'SERVICE_ORDER', 'order-1', '/app/orders/order-1'],
+    // Quote review and booking guarantee (PO 24/12/2026).
+    ['CUSTOMER', 'QUOTE_DISPUTE_DECIDED', 'SERVICE_ORDER', 'order-1', '/app/orders/order-1'],
+    ['CUSTOMER', 'GUARANTEE_RELEASED', 'BOOKING', 'booking-1', '/app/bookings/booking-1'],
+    ['CUSTOMER', 'GUARANTEE_APPLIED', 'SERVICE_ORDER', 'order-1', '/app/orders/order-1'],
+    ['TECHNICIAN', 'GUARANTEE_RETAINED', 'SERVICE_ORDER', 'order-1', '/tech/jobs/order-1'],
+    ['TECHNICIAN', 'QUOTE_DISPUTE_DECIDED', 'SERVICE_ORDER', 'order-1', '/tech/jobs/order-1'],
+    ['SERVICE_MANAGER', 'QUOTE_DISPUTE_OPENED', 'SUPPORT_CASE', 'case-1', '/console/support/case-1'],
   ])('keeps %s %s %s on an accessible target', async (role, type, referenceType, referenceId, expected) => {
     await clickNotice(role, notification({ type, referenceType, referenceId }), expected);
   });
@@ -131,6 +142,30 @@ describe('Notification bell role-safe references', () => {
     ['SKILL_NOT_CONFIRMED', '/tech/profile'],
   ])('sends the technician %s notice to %s, never to a job', async (type, expected) => {
     await clickNotice('TECHNICIAN', notification({ type, referenceType: 'technician_profile', referenceId: 'ref-1' }), expected);
+  });
+
+  // L06: a return decision carries the exit episode, never an order. REJECTED/NEEDS_INFO notices carry the manager's
+  // own note as the message, so a note that says "tin nhắn" must not send the technician to the messages page.
+  it.each([
+    ['TECHNICIAN_RETURN_DECIDED', 'TECHNICIAN_COOPERATION', 'Bạn có thể nhận việc mới với FixHome như trước.'],
+    ['TECHNICIAN_RETURN_DECIDED', 'TECHNICIAN_COOPERATION', 'Vui lòng gửi tin nhắn kèm lịch rảnh để FixHome xem lại.'],
+    ['TECHNICIAN_RETURN_DECIDED', 'TECHNICIAN_COOPERATION', 'Chưa duyệt. Bạn có tin nhắn mới từ quản lý dịch vụ.'],
+    ['TECHNICIAN_RETURN_DECIDED', null, 'Vui lòng bổ sung thông tin cho yêu cầu quay lại.'],
+    ['TECHNICIAN_COOPERATION_UPDATED', ' technician_cooperation ', 'Trạng thái hợp tác đã thay đổi.'],
+  ])('sends the technician %s (%s) notice to the cooperation page, never to a job or the chat', async (type, referenceType, message) => {
+    await clickNotice('TECHNICIAN', notification({ type, referenceType, referenceId: 'episode-1', title: 'Yêu cầu quay lại', message }), '/tech/cooperation');
+  });
+
+  // PO 24/12/2026: these notices carry a reason typed by a person; "tin nhắn" in it is not a chat notice.
+  it.each([
+    ['CUSTOMER', 'GUARANTEE_RETAINED', 'Khách không trả lời tin nhắn của kỹ thuật viên.', '/app/orders/order-1'],
+    ['TECHNICIAN', 'QUOTATION_REJECTED', 'Lý do: tôi đã gửi tin nhắn hẹn lại.', '/tech/jobs/order-1'],
+  ])('%s %s opens the order whatever the reason says', async (role, type, message, expected) => {
+    await clickNotice(role, notification({ type, referenceType: 'SERVICE_ORDER', referenceId: 'order-1', message }), expected);
+  });
+
+  it('a notice without a reference that speaks of a message still opens the chat', async () => {
+    await clickNotice('CUSTOMER', notification({ type: 'GENERAL', referenceType: null, referenceId: null, message: 'Bạn có tin nhắn mới' }), '/app/messages');
   });
 
   it('opens the skill review when a technician sends a refused skill back', async () => {

@@ -275,4 +275,35 @@ describe('technician incident form', () => {
     await flushPromises();
     expect(w.get('[data-testid="repair-failed-confirm"]').attributes('disabled')).toBeUndefined();
   });
+
+  it('FINAL F05: a paused area is not an uncertain result; "Chọn địa chỉ khác" goes back to the address step', async () => {
+    const api = { ...port(), confirm: vi.fn().mockRejectedValueOnce({ response: { status: 422, data: { success: false, statusCode: 422, code: 'SERVICE_AREA_PAUSED', message: 'Khu vực của địa chỉ này đang tạm dừng nhận đơn sửa chữa mới. Vui lòng chọn địa chỉ khác.' } } }).mockResolvedValue({ kind: 'booking', id: 'new' }) };
+    const w = mountForm(api); await flushPromises();
+    await w.get('[data-testid="choose-slot"]').trigger('click');
+    await w.get('[data-testid="failed-next"]').trigger('click');
+    await w.get('[data-testid="failed-final-confirm"]').trigger('click'); await flushPromises();
+    expect(w.get('[data-testid="failed-area-paused"]').text()).toContain('Khu vực của địa chỉ này đang tạm dừng nhận đơn sửa chữa mới. Vui lòng chọn địa chỉ khác.');
+    expect(w.get('[data-testid="failed-final-confirm"]').attributes('disabled')).toBeUndefined();
+    await w.get('[data-testid="failed-choose-address"]').trigger('click'); await flushPromises();
+    expect(w.find('[data-testid="failed-address"]').exists()).toBe(true);
+    expect(w.get('[data-testid="failed-area-paused"]').exists()).toBe(true);
+  });
+  it('FINAL F05: lists the server addresses, starts on one that is not paused and marks a paused one', async () => {
+    const data = { ...draft(), addressOptions: [
+      { id: 'addr', label: null, text: 'Địa chỉ fixture', isDefault: true, areaPaused: true },
+      { id: 'addr-2', label: 'Cơ quan', text: 'Số 2 đường thử', isDefault: false, areaPaused: false },
+    ] };
+    const api = port(data);
+    const w = mountForm(api); await flushPromises();
+    const select = w.get('[data-testid="failed-address"]');
+    expect((select.element as HTMLSelectElement).value).toBe('addr-2');
+    expect(select.findAll('option').map(o => o.text())).toEqual(['Địa chỉ fixture (khu vực tạm dừng)', 'Cơ quan · Số 2 đường thử']);
+    await select.setValue('addr');
+    expect(w.find('[data-testid="failed-address-paused"]').exists()).toBe(true);
+    await select.setValue('addr-2');
+    await w.get('[data-testid="choose-slot"]').trigger('click');
+    await w.get('[data-testid="failed-next"]').trigger('click');
+    await w.get('[data-testid="failed-final-confirm"]').trigger('click'); await flushPromises();
+    expect(api.confirm).toHaveBeenCalledWith(expect.objectContaining({ addressId: 'addr-2' }));
+  });
 });

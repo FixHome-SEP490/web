@@ -3,8 +3,8 @@ import { flushPromises, mount } from '@vue/test-utils';
 
 // Admin look-up of technicians (PO 08/10/2026): by name, email, phone, CCCD or
 // id, never by address; everything about one technician on the right.
-const { search, detail } = vi.hoisted(() => ({ search: vi.fn(), detail: vi.fn() }));
-vi.mock('../src/api/admin-technicians.api', () => ({ adminTechniciansApi: { search, detail } }));
+const { search, detail, clearJobBan } = vi.hoisted(() => ({ search: vi.fn(), detail: vi.fn(), clearJobBan: vi.fn() }));
+vi.mock('../src/api/admin-technicians.api', () => ({ adminTechniciansApi: { search, detail, clearJobBan } }));
 import AdminTechnicianDirectoryPage from '../src/pages/console/admin/AdminTechnicianDirectoryPage.vue';
 
 const row = {
@@ -50,6 +50,22 @@ describe('Admin technician directory', () => {
     expect(text).toContain('Nguyễn Văn Thợ');
     expect(text).toContain('KYC: Đã duyệt');
     expect(text).toContain('Điểm uy tín 90');
+  });
+
+  it('shows a ban on new jobs after an unjustified warranty decline and lets the admin lift it', async () => {
+    detail.mockResolvedValue({ ...full, profile: { ...full.profile, newJobBannedUntil: '2099-01-01T00:00:00Z' } });
+    clearJobBan.mockResolvedValue(undefined);
+    const w = mount(AdminTechnicianDirectoryPage, { global: { stubs: { RouterLink: true } } });
+    await w.get('[data-testid="tech-search"]').setValue('tho');
+    await w.get('form').trigger('submit');
+    await flushPromises();
+    await w.get('[data-testid="tech-row-u1"]').trigger('click');
+    await flushPromises();
+    expect(w.get('[data-testid="admin-job-ban"]').text()).toContain('bảo hành vẫn nhận bình thường');
+    await w.get('[data-testid="admin-clear-job-ban"]').trigger('click');
+    await flushPromises();
+    expect(clearJobBan).toHaveBeenCalledWith('u1');
+    expect(w.find('[data-testid="admin-job-ban"]').exists()).toBe(false);
   });
 
   it('opens everything about the technician', async () => {

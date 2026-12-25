@@ -112,4 +112,51 @@ describe('technician inspection fee collection', () => {
     await flushPromises();
     expect(mockPost).toHaveBeenCalledWith(`/visit-groups/${groupId}/checkout/cash/declare`, { declaredAmount: 50000 });
   });
+
+  describe('a visit fee, as on mobile', () => {
+    const groupId = '22222222-2222-4222-8222-222222222222';
+    const checkout = { visitGroupId: groupId, devices: [], total: 50000, waiting: 0, ready: true, paid: false, pendingCash: null,
+      inspectionFee: { status: 'due', amountVnd: 50000, serviceOrderId: 'old-order', invoiceId: null } };
+    const visitRoute = (cashFirst: boolean | 'unreadable') => mockGet.mockImplementation(async (path: string) => {
+      if (path === '/service-orders/old-order') return { data: { data: { ...historical, inspectionVisitGroupId: groupId } } };
+      if (path === `/visit-groups/${groupId}/checkout`) return { data: { data: checkout } };
+      if (path === `/finance/cash-intents/VISIT_GROUP/${groupId}`) {
+        if (cashFirst === 'unreadable') throw { response: { status: 403 } };
+        return { data: { success: true, data: null, meta: { cashFirstEnabled: cashFirst } } };
+      }
+      throw new Error('Unexpected endpoint ' + path);
+    });
+
+    it('cash-first on: the invoice sentence plus "no cash for this visit", and no declare button', async () => {
+      visitRoute(true);
+      const w = await mountPage();
+      expect(w.get('[data-testid="inspection-fee-cash-first"]').text()).toBe('Khách thanh toán qua hóa đơn FixHome.');
+      expect(w.get('[data-testid="inspection-fee-cash-first-visit"]').text()).toBe('Không nhận tiền mặt cho phí kiểm tra của lượt này.');
+      expect(w.find('[data-testid="inspection-fee-declare"]').exists()).toBe(false);
+    });
+
+    it('a 409 on the visit cash with the fee still due switches to the invoice sentence, not an error', async () => {
+      visitRoute('unreadable');
+      mockPost.mockRejectedValueOnce({ response: { status: 409, data: { error: { code: 'CASH_NOT_ALLOWED', message: 'x' } } } });
+      const w = await mountPage();
+      await w.get('[data-testid="inspection-fee-declare"]').trigger('click');
+      await flushPromises();
+      expect(mockPost).toHaveBeenCalledTimes(1);
+      expect(w.get('[data-testid="inspection-fee-cash-first"]').text()).toBe('Khách thanh toán qua hóa đơn FixHome.');
+      expect(w.find('[data-testid="inspection-fee-cash-first-visit"]').exists()).toBe(true);
+      expect(w.find('[data-testid="inspection-fee-collect-error"]').exists()).toBe(false);
+      expect(w.find('[data-testid="inspection-fee-declare"]').exists()).toBe(false);
+    });
+
+    it('a single order with cash-first on shows no visit line', async () => {
+      route(feeInvoice);
+      const single = mockGet.getMockImplementation()!;
+      mockGet.mockImplementation(async (path: string) => path === '/finance/cash-intents/SOLO/old-order'
+        ? { data: { success: true, data: null, meta: { cashFirstEnabled: true } } }
+        : single(path));
+      const w = await mountPage();
+      expect(w.find('[data-testid="inspection-fee-cash-first"]').exists()).toBe(true);
+      expect(w.find('[data-testid="inspection-fee-cash-first-visit"]').exists()).toBe(false);
+    });
+  });
 });

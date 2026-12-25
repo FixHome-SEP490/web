@@ -12,6 +12,7 @@ import PartySupportChat from '../../components/support/PartySupportChat.vue';
 import { readSupportCaseIdQuery, useOrderSupportAnchor } from '../../composables/useOrderSupportAnchor';
 import RebookDialog from '../../components/customer/RebookDialog.vue';
 import CustomerCancelledRebookAction from '../../components/customer/CustomerCancelledRebookAction.vue';
+import GuaranteeStatusCard from '../../components/customer/GuaranteeStatusCard.vue';
 import { bookingsApi, type BookingItem, type BookingMedia } from '../../api/bookings.api';
 import { ordersApi } from '../../api/orders.api';
 import { onBookingChange, whileOffline } from '../../services/live-updates';
@@ -861,6 +862,8 @@ const confirmMatchingExtension = async () => {
         </div>
       </section>
 
+      <GuaranteeStatusCard v-if="booking.guarantee" :guarantee="booking.guarantee" />
+
       <!-- Attached Photos Viewer -->
       <section
         v-if="booking.description?.trim() || bookingMedia.length"
@@ -998,6 +1001,7 @@ const confirmMatchingExtension = async () => {
       :open="showRebook"
       :booking-id="booking.id"
       :service-name="booking.serviceName"
+      :service-id="booking.serviceId"
       @close="showRebook = false"
     />
   </div>

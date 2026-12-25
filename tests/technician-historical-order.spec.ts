@@ -108,6 +108,20 @@ it('keeps only a well-formed inspectionVisitGroupId, never the plain visitGroupI
  expect(one).toMatchObject({ historical: true, inspectionVisitGroupId: group });
  expect(one).not.toHaveProperty('visitGroupId');
 });
+it('a refused quote is named in both lists and leads to the job; other rows stay as before', async () => {
+ const quoteDeclined = { quotationId: 'q1', declinedAt: null, reason: null, acknowledgedAt: null, canReport: true, supportCaseId: null };
+ const id = '11111111-1111-4111-8111-111111111111';
+ const rows = [{ ...historical, id, status: 'cancelled', quoteDeclined }, { ...historical, id: '22222222-2222-4222-8222-222222222222', status: 'cancelled' }];
+ mockGet.mockImplementation(async () => ({ data: { data: rows, meta: { total: 2 } } }));
+ const w = mount(TechnicianJobsPage, { global: { stubs: { RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' } } } }); await flushPromises();
+ expect(w.findAll('[data-testid="technician-old-quote-declined"]')).toHaveLength(1);
+ await w.get('[data-testid="jobs-list-switch-history"]').trigger('click'); await flushPromises();
+ const links = w.findAll('[data-testid="technician-history-quote-declined"]');
+ expect(links).toHaveLength(1);
+ expect(links[0].attributes('href')).toBe(`/tech/jobs/${id}`);
+ expect(links[0].text()).toContain('Khách đã từ chối báo giá');
+ w.unmount();
+});
 it.each([{ ...historical, id: '../private' }, { ...historical, status: 'new_state' }, { ...historical, historical: false }])('rejects an unverified withdrawn history row %o', async row => {
  mockGet.mockResolvedValue({ data: { data: [row], meta: { total: 1 } } });
  await expect(ordersApi.getTechnicianHistoryPage(1, 20)).rejects.toThrow();

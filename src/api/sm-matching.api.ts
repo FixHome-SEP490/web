@@ -5,6 +5,7 @@
 import apiClient, { staffKycRequestConfig } from './client';
 import { readPage } from './paging';
 import type { CandidateEmptyReason } from './bookings.api';
+import { readTechnicianGuarantee, type TechnicianGuarantee } from '../utils/guarantee';
 
 export type MatchingQueueBucket =
   | 'waiting'
@@ -12,6 +13,7 @@ export type MatchingQueueBucket =
   | 'exhausted'
   | 'closed_other'
   | 'overdue'
+  | 'high_risk'
   | 'all';
 
 export type MatchingBookingStatus =
@@ -119,6 +121,14 @@ export interface MatchingQueueRow {
   customer: MatchingQueueCustomer | null;
   area: MatchingQueueArea | null;
   linkedOrder: MatchingLinkedOrder | null;
+  /** Part A: present (true) only when technicians see the "high risk" label for this unit's customer. */
+  customerHighRisk?: true;
+  /** Absent on an older backend. */
+  guarantee?: TechnicianGuarantee;
+  /** Part A: technicians who declined this unit; absent when the server did not count. */
+  refusedCount?: number;
+  /** Part A: invitations that ran out without an answer; absent when the server did not count. */
+  expiredInviteCount?: number;
 }
 
 export interface MatchingUnitDevice {
@@ -257,6 +267,7 @@ export const MATCHING_QUEUE_BUCKETS: readonly MatchingQueueBucket[] = [
   'exhausted',
   'closed_other',
   'overdue',
+  'high_risk',
   'all',
 ];
 
@@ -439,6 +450,7 @@ function mapQueueArea(value: unknown): MatchingQueueArea {
 function mapQueueRow(value: unknown): MatchingQueueRow {
   const row = record(value, 'Backend returned an invalid matching queue row.');
   const ordersAllowed = sectionPermission(row, 'orders');
+  const guarantee = readTechnicianGuarantee(row);
   return {
     unitId: requiredString(row.unitId, 'Matching unit without a unitId.'),
     unitType: oneOfLower(row.unitType, MATCHING_UNIT_TYPES, 'Backend returned an unsupported matching unitType.'),
@@ -459,7 +471,16 @@ function mapQueueRow(value: unknown): MatchingQueueRow {
     customer: row.customer == null ? null : mapQueueCustomer(row.customer),
     area: row.area == null ? null : mapQueueArea(row.area),
     linkedOrder: ordersAllowed ? mapLinkedOrder(row.linkedOrder) : null,
+    ...(row.customerHighRisk === true ? { customerHighRisk: true as const } : {}),
+    ...(guarantee ? { guarantee } : {}),
+    ...countField('refusedCount', row.refusedCount),
+    ...countField('expiredInviteCount', row.expiredInviteCount),
   };
+}
+
+function countField<K extends 'refusedCount' | 'expiredInviteCount'>(key: K, value: unknown): Partial<Record<K, number>> {
+  const n = optionalNumber(value);
+  return n !== null && Number.isSafeInteger(n) && n >= 0 ? { [key]: n } as Partial<Record<K, number>> : {};
 }
 
 function mapUnitDevice(value: unknown, ordersAllowed: boolean): MatchingUnitDevice {
@@ -654,7 +675,43 @@ function sizeOf(pageSize: number | undefined): number {
   return Math.min(100, Math.max(1, parsed));
 }
 
+/** L07(c): units per bucket for the same filters as the queue; `null` for a bucket the server did not count. */
+export interface MatchingQueueCounts {
+  asOf: string | null;
+  counts: Record<MatchingQueueBucket, number | null>;
+}
+
+export type MatchingQueueCountsQuery = Omit<MatchingQueueQuery, 'bucket' | 'sort' | 'page' | 'pageSize'>;
+
+function mapQueueCounts(value: unknown): MatchingQueueCounts {
+  const body = record(value, 'Backend returned invalid matching queue counts.');
+  const counts = record(body.counts, 'Backend returned matching queue counts without counts.');
+  return {
+    asOf: optionalString(body.asOf),
+    counts: Object.fromEntries(MATCHING_QUEUE_BUCKETS.map((key) => {
+      const n = optionalNumber(counts[key]);
+      return [key, n !== null && Number.isSafeInteger(n) && n >= 0 ? n : null];
+    })) as Record<MatchingQueueBucket, number | null>,
+  };
+}
+
 export const smMatchingApi = {
+  /** L07(c): never sends bucket, sort or paging (the server answers 400 to those). */
+  async queueCounts(query: MatchingQueueCountsQuery, options: SmMatchingReadOptions): Promise<MatchingQueueCounts> {
+    const params: Record<string, string | boolean> = {};
+    const search = query.search?.trim().slice(0, 100);
+    if (search) params.search = search;
+    if (query.status && MATCHING_BOOKING_STATUSES.includes(query.status)) params.status = query.status;
+    if (query.bookingMode && MATCHING_BOOKING_MODES.includes(query.bookingMode)) params.bookingMode = query.bookingMode;
+    if (query.unitType && MATCHING_UNIT_TYPES.includes(query.unitType)) params.unitType = query.unitType;
+    if (query.overdue === true) params.overdue = true;
+    const response = await apiClient.get<unknown>(
+      '/service-manager/matching/queue/counts',
+      staffKycRequestConfig(options, { params }),
+    );
+    return mapQueueCounts(entityBody(response.data));
+  },
+
   async listQueue(
     query: MatchingQueueQuery = {},
     options: SmMatchingReadOptions,

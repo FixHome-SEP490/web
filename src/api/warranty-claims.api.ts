@@ -4,11 +4,11 @@ import type { PaginationMeta } from '../types';
 import type { WarrantyClaimView } from './orders.api';
 import type {
   ClaimOutcome,
-  DeclineReason,
   DeclineReview,
   InspectionResult,
   NotCoveredReason,
   WarrantyClaimStatus,
+  WarrantyNeedsActionReason,
 } from '../utils/warranty-claim';
 
 export interface WarrantyVisitProof {
@@ -59,8 +59,12 @@ export interface WarrantyVisitView {
   faultyInvoiceItemIds?: string[] | null;
   /** How many of each named line are faulty (line id → count); missing = the whole line. */
   faultyQuantities?: Record<string, number> | null;
-  /** covered_part: how many part records of the original job the technician found faulty (the web has no part records yet). */
+  /** Part records of the original job the technician found faulty; each needs a new part recorded before completion. */
   faultyPartIds?: string[] | null;
+  /** Reason and photos the technician gave for each faulty labour line and part; absent on older visits. */
+  lineFindings?: { kind: 'labor' | 'part'; id: string; reason: string; evidenceRefs: string[] }[] | null;
+  /** What was redone for each faulty labour line, with photos; absent on older visits. */
+  lineCompletions?: { id: string; notes: string; evidenceRefs: string[] }[] | null;
   reServiceNotes: string | null;
   reServiceEvidenceRefs: string[] | null;
   completedAt: string | null;
@@ -94,6 +98,20 @@ export interface StaffWarrantyClaim extends WarrantyClaimView {
   /** Whole VND returned to the customer wallet when the item could not be fixed. */
   refundAmount?: number | null;
   noShowFlaggedAt?: string | null;
+  /** The technician reported the item cannot be fixed: hand the claim to another technician before any refund. */
+  unfixableReportedAt?: string | null;
+  unfixableNote?: string | null;
+  unfixableEvidenceRefs?: string[] | null;
+  /** The claim waits for a manager now (server rule behind the "Cần SM xử lý" view, its count and the badge). */
+  needsAction?: boolean;
+  /** Why it waits (first matching server rule); null when nothing waits; absent on an older server. */
+  needsActionReason?: WarrantyNeedsActionReason | null;
+  /** When that wait began (ISO); null when nothing waits; absent on an older server. */
+  needsActionSince?: string | null;
+  /** What closing as "unfixed" would refund and cost (open claims after a handover, from the server). */
+  refundPreview?: { paid: number; refunded: number; maxRefund: number; technicianDebitIfAll: number } | null;
+  /** Whole VND charged to the technician who did the order when the claim ended unfixed. */
+  technicianDebit?: number | null;
   /** What the technician wrote when reporting they cannot come. */
   declineNote?: string | null;
   /** Photos or documents the technician attached to the reason for not coming. */
@@ -103,12 +121,17 @@ export interface StaffWarrantyClaim extends WarrantyClaimView {
   handoverCount?: number;
   /** A manager accepted the reason: the customer is choosing a new session with the same technician. */
   customerSlotRequired?: boolean;
+  /** The technician reported they cannot come and a manager has not judged the reason yet. */
+  unavailableReview?: boolean;
   /** A workmanship fault without parts, approved by the system instead of a manager. */
   autoApproved?: boolean;
   originalPartRecords?: {
     id: string; name: string; brandModel: string | null; quantity: number; status: string;
     serial: string | null; noSerial: boolean;
+    source?: string; warrantyDays?: number | null;
   }[];
+  /** Parts swapped during warranty visits (status replaced); originalPartRecords lists only the installed ones. Absent on an older server. */
+  replacedPartRecords?: { id: string; name: string; status: string }[];
   partChecks?: { declarationId: string; sealStatus: 'intact' | 'broken' | 'missing'; observedSerial: string | null; serialMatches: boolean | null; photoRef: string }[] | null;
   partSuggestion?: { result: 'not_covered'; reasonCode: 'third_party_repair' } | null;
 }
@@ -177,16 +200,59 @@ export interface ReplacementPart {
   quantity: number;
 }
 
+/** A faulty labour line or part at the conclusion, with its own reason: 0 to 3 photos for labour, 1 to 3 for a part. */
+export interface WarrantyLineFindingPayload { kind: 'labor' | 'part'; id: string; reason: string; evidenceRefs: string[] }
+/** What was redone for one faulty labour line, with 1 to 3 photos taken after. */
+export interface WarrantyLineCompletionPayload { id: string; notes: string; evidenceRefs: string[] }
+/** One installed part of the original job as the technician sees it now: seal, serial (when the part has one) and an uploaded photo. */
+export interface WarrantyPartCheckPayload { declarationId: string; sealStatus: 'intact' | 'broken' | 'missing'; observedSerial?: string; photoRef: string }
+
 export interface ProposeInspectionPayload {
   result: InspectionResult;
   notCoveredReasonCode?: NotCoveredReason;
-  findings: string;
+  /** General finding. Left out when every faulty line carries its own reason (lineFindings). */
+  findings?: string;
+  /** The warranty (labour) lines found faulty; each needs one entry in lineFindings. */
+  coveredCoverageIds?: string[];
+  lineFindings?: WarrantyLineFindingPayload[];
+  /** Required whenever the original job has installed parts: the seal and serial of each one, as seen now (any result). */
+  partChecks?: WarrantyPartCheckPayload[];
   evidenceRefs?: string[];
-  /** Required for covered_part: the part lines of the original invoice that are faulty. */
+  /** Installed part records of the original job found faulty (required for covered_part); each needs one entry in lineFindings. */
+  faultyPartIds?: string[];
+  /** Older form: part lines of the original invoice that are faulty. */
   faultyInvoiceItemIds?: string[];
   /** How many of each faulty line are faulty (1..quantity bought); omit for the whole line. */
   faultyQuantities?: Record<string, number>;
 }
+
+export type PartReplacementPhotoType = 'part_old' | 'part_new' | 'part_installed' | 'part_receipt';
+type PartPhoto = { id: string; mediaUrl: string };
+/** The record of a new part fitted during a warranty visit; unfinished until it is installed. */
+export interface PartReplacementView {
+  id: string;
+  name: string;
+  brandModel: string | null;
+  status: string;
+  serial: string | null;
+  noSerial: boolean;
+  noOldPart: boolean;
+  noOldPartReason: string | null;
+  oldPartDisposition: 'customer_kept' | 'technician_took' | null;
+  receiptRequired: boolean;
+  receiptAmountVnd: number | null;
+  photos: { partOld: PartPhoto[]; partNew: PartPhoto[]; partInstalled: PartPhoto[]; partReceipt: PartPhoto[] };
+}
+export interface PartReplacementPatch {
+  serial?: string | null;
+  noSerial?: boolean;
+  noOldPart?: boolean;
+  noOldPartReason?: string | null;
+  oldPartDisposition?: 'customer_kept' | 'technician_took' | null;
+  receiptAmountVnd?: number | null;
+}
+const replacementUrl = (claimId: string, recordId?: string) =>
+  `/warranty-claims/${encodeURIComponent(claimId)}/part-replacements${recordId ? `/${encodeURIComponent(recordId)}` : ''}`;
 
 async function post(claimId: string, action: string, body: object): Promise<StaffWarrantyClaim> {
   const res = await apiClient.post<{ data: StaffWarrantyClaim }>(
@@ -195,6 +261,9 @@ async function post(claimId: string, action: string, body: object): Promise<Staf
   );
   return res.data.data;
 }
+
+/** Why a technician cannot come to a warranty visit (same list as the app). */
+export type WarrantyUnavailableReason = 'busy' | 'sick' | 'on_leave' | 'other';
 
 export const warrantyClaimsApi = {
   /** One page of the claims assigned to me, optionally in one state. */
@@ -236,8 +305,15 @@ export const warrantyClaimsApi = {
   /** Moves the inspection time until check-in; the customer is told. */
   reschedule: (claimId: string, payload: { scheduledAt: string }) => post(claimId, 'reschedule', payload),
 
-  decline: (claimId: string, payload: { reasonCode: DeclineReason; note?: string }) =>
-    post(claimId, 'decline', payload),
+  /** The technician cannot come (before setting out): a manager judges the reason. A repeat answers 409. */
+  async reportUnavailable(claimId: string, payload: { reason: WarrantyUnavailableReason; note: string; evidenceRefs: string[] }): Promise<void> {
+    await apiClient.post(`/warranty-claims/${encodeURIComponent(claimId)}/report-unavailable`, { reason: payload.reason, note: payload.note.trim(), evidenceRefs: payload.evidenceRefs });
+  },
+
+  /** The item cannot be fixed: a manager hands the claim to another technician before any refund. A repeat answers 409. */
+  async reportUnfixable(claimId: string, payload: { note: string; evidenceRefs: string[] }): Promise<void> {
+    await apiClient.post(`/warranty-claims/${encodeURIComponent(claimId)}/report-unfixable`, { note: payload.note.trim(), evidenceRefs: payload.evidenceRefs });
+  },
 
   async depart(claimId: string): Promise<{ enRouteAt: string }> {
     const res = await apiClient.post<{ data: { enRouteAt: string } }>(
@@ -324,18 +400,83 @@ export const warrantyClaimsApi = {
 
   complete: (
     claimId: string,
-    payload: { notes: string; evidenceRefs?: string[]; lat?: number; lng?: number; accuracyMeters?: number },
+    payload: { notes?: string; lineCompletions?: WarrantyLineCompletionPayload[]; evidenceRefs?: string[]; lat?: number; lng?: number; accuracyMeters?: number },
   ) => post(claimId, 'complete', payload),
+
+  /** Opens the record of the new part; when one was left unfinished for the same old part, the server returns that one. */
+  async startPartReplacement(
+    claimId: string,
+    payload: { replacesId: string; name: string; brandModel: string | null; referencePriceVnd?: number; warrantyDays?: number },
+  ): Promise<PartReplacementView> {
+    const res = await apiClient.post<{ data: PartReplacementView }>(replacementUrl(claimId), payload);
+    return res.data.data;
+  },
+
+  async savePartReplacement(claimId: string, recordId: string, patch: PartReplacementPatch): Promise<void> {
+    await apiClient.patch(replacementUrl(claimId, recordId), patch);
+  },
+
+  async uploadPartReplacementPhoto(claimId: string, recordId: string, type: PartReplacementPhotoType, file: File): Promise<PartReplacementView> {
+    const form = new FormData();
+    form.append('type', type);
+    form.append('file', file);
+    const res = await apiClient.post<{ data: PartReplacementView }>(
+      `${replacementUrl(claimId, recordId)}/evidence`,
+      form,
+      { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 60_000 },
+    );
+    return res.data.data;
+  },
+
+  async deletePartReplacementPhoto(claimId: string, recordId: string, evidenceId: string): Promise<PartReplacementView> {
+    const res = await apiClient.delete<{ data: PartReplacementView }>(`${replacementUrl(claimId, recordId)}/evidence/${encodeURIComponent(evidenceId)}`);
+    return res.data.data;
+  },
+
+  /** Finishes the record: the new part counts as installed and the old one turns "replaced". */
+  async installPartReplacement(claimId: string, recordId: string, patch: PartReplacementPatch): Promise<void> {
+    await apiClient.post(`${replacementUrl(claimId, recordId)}/install`, patch);
+  },
+
+  async discardPartReplacement(claimId: string, recordId: string): Promise<void> {
+    await apiClient.delete(replacementUrl(claimId, recordId));
+  },
 };
+
+/** The four server views of the manager queue, each with its own order (SM UAT L05). */
+export type WarrantyQueueView = 'all' | 'needs_action' | 'following' | 'closed';
+export const WARRANTY_QUEUE_VIEWS: readonly WarrantyQueueView[] = ['all', 'needs_action', 'following', 'closed'];
 
 export interface WarrantyQueueQuery {
   page?: number;
   limit?: number;
   status?: WarrantyClaimStatus;
   technicianId?: string;
-  /** Only claims whose decline or missed response a manager still has to judge. */
+  /** Only claims whose refusal, missed response or no-show a manager still has to judge. */
   declineReview?: 'pending';
+  /** Older form of `view: 'needs_action'`, still understood by the server. */
+  needsAction?: boolean;
+  /** all: newest first; needs_action: longest wait first; following: open, nothing for a manager; closed: last closed first. */
+  view?: WarrantyQueueView;
   search?: string;
+}
+
+/** How many claims each view holds, counted in the same search and filters before paging (all = the other three). */
+export type WarrantyQueueCounts = Record<WarrantyQueueView, number>;
+
+/** `counts` is null when the server did not send them (an older backend): unknown, never 0. */
+export type WarrantyQueueMeta = PaginationMeta & { counts: WarrantyQueueCounts | null };
+
+function readQueueCounts(raw: unknown): WarrantyQueueCounts | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const source = raw as Record<string, unknown>;
+  const counts = {} as WarrantyQueueCounts;
+  for (const view of WARRANTY_QUEUE_VIEWS) {
+    const value = source[view];
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) return null;
+    counts[view] = value;
+  }
+  return counts;
 }
 
 export interface TechnicianWarrantyStat {
@@ -343,6 +484,8 @@ export interface TechnicianWarrantyStat {
   fullName: string;
   ordersWithWarranty: number;
   claims: number;
+  /** Orders with at least one claim: the rate is claimedOrders / ordersWithWarranty, never above 100%. */
+  claimedOrders?: number;
   claimRate: number | null;
   covered: number;
   notCovered: number;
@@ -368,15 +511,16 @@ async function managerPost(claimId: string, action: string, body: object, scope?
 }
 
 export const warrantyManagerApi = {
-  async listQueue(query: WarrantyQueueQuery = {}, scope?: StaffKycRequestScope): Promise<{ data: StaffWarrantyClaim[]; meta: PaginationMeta }> {
+  async listQueue(query: WarrantyQueueQuery = {}, scope?: StaffKycRequestScope): Promise<{ data: StaffWarrantyClaim[]; meta: WarrantyQueueMeta }> {
     const params: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(query)) {
       if (value !== undefined && value !== '' && value !== false) params[key] = value;
     }
     if (typeof params.search === 'string') params.search = params.search.trim().slice(0, 100) || undefined;
     const config = { params };
-    const res = await apiClient.get<{ data: StaffWarrantyClaim[]; meta: PaginationMeta }>(MANAGER_BASE, scope ? staffKycRequestConfig(scope, config) : config);
-    return { data: res.data.data, meta: res.data.meta };
+    const res = await apiClient.get<{ data: StaffWarrantyClaim[]; meta: PaginationMeta & { counts?: unknown } }>(MANAGER_BASE, scope ? staffKycRequestConfig(scope, config) : config);
+    const meta = res.data.meta;
+    return { data: res.data.data, meta: { ...meta, counts: readQueueCounts(meta?.counts) } };
   },
 
   async technicianStats(windowDays = 90, scope?: StaffKycRequestScope): Promise<TechnicianWarrantyStat[]> {
@@ -417,9 +561,25 @@ export const warrantyManagerApi = {
     managerPost(claimId, 'review-decline', payload, scope),
 
   /** Technicians a claim can be handed to (verified, taking jobs, offering the service, wallet above the minimum). */
-  async eligibleTechnicians(claimId: string, scope?: StaffKycRequestScope): Promise<{ id: string; fullName: string }[]> {
-    const res = await apiClient.get<{ data: { id: string; fullName: string }[] }>(`${MANAGER_BASE}/eligible-technicians`, { ...(scope ? staffKycRequestConfig(scope) : {}), params: { claimId } });
-    return Array.isArray(res.data?.data) ? res.data.data : [];
+  /** FINAL F04: searched by name and paged ({ data, meta: { total, limit, offset } }, limit at most 200). */
+  async eligibleTechnicians(
+    claimId: string,
+    scope?: StaffKycRequestScope,
+    query: { search?: string; limit?: number; offset?: number } = {},
+  ): Promise<{ items: { id: string; fullName: string; averageRating?: number | null; openClaims?: number }[]; total: number; limit: number; offset: number }> {
+    const search = query.search?.trim();
+    const params = { claimId, ...(search ? { search } : {}), ...(query.limit ? { limit: query.limit } : {}), ...(query.offset ? { offset: query.offset } : {}) };
+    const res = await apiClient.get<{ data: { id: string; fullName: string; averageRating?: number | null; openClaims?: number }[]; meta?: { total?: number; limit?: number; offset?: number } }>(
+      `${MANAGER_BASE}/eligible-technicians`, { ...(scope ? staffKycRequestConfig(scope) : {}), params },
+    );
+    const items = Array.isArray(res.data?.data) ? res.data.data : [];
+    const meta = res.data?.meta;
+    return {
+      items,
+      total: typeof meta?.total === 'number' ? meta.total : (query.offset ?? 0) + items.length,
+      limit: typeof meta?.limit === 'number' ? meta.limit : query.limit ?? items.length,
+      offset: typeof meta?.offset === 'number' ? meta.offset : query.offset ?? 0,
+    };
   },
 
   assign: (claimId: string, payload: { technicianId: string }, scope?: StaffKycRequestScope) => managerPost(claimId, 'assign', payload, scope),

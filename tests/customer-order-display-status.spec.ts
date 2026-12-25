@@ -55,6 +55,9 @@ describe('Bug #336 getCustomerOrderDisplayStatus', () => {
     expect(getCustomerOrderDisplayStatus({ status: 'en_route', technician: tech, arrivalVerified: false }).label).toBe('Đang di chuyển');
     expect(getCustomerOrderDisplayStatus({ status: 'EN_ROUTE', technician: tech, arrivalVerified: true }).label).toBe('Đã đến nơi');
     expect(getCustomerOrderDisplayStatus({ status: 'EN_ROUTE', technician: tech, arrivalVerified: true, quotation: { status: 'sent' } }).label).toBe('Chờ duyệt báo giá');
+    // Reported: nobody approves until the manager answers.
+    expect(getCustomerOrderDisplayStatus({ status: 'EN_ROUTE', technician: tech, arrivalVerified: true, quotation: { status: 'sent', dispute: { status: 'OPEN' } } }).label).toBe('Báo giá đang được xem xét');
+    expect(getCustomerOrderDisplayStatus({ status: 'EN_ROUTE', technician: tech, arrivalVerified: true, quotation: { status: 'sent', dispute: { status: 'REASONABLE' } } }).label).toBe('Chờ duyệt báo giá');
     expect(getCustomerOrderDisplayStatus({ status: 'UNDER_REPAIR', technician: tech }).label).toBe('Đang sửa chữa');
     expect(getCustomerOrderDisplayStatus({ status: 'UNDER_REPAIR', technician: tech, completionRequestedAt: '2026-12-03T10:00:00Z', customerConfirmed: false, paymentStatus: 'UNPAID' }).label).toBe('Chờ nghiệm thu');
     expect(getCustomerOrderDisplayStatus({ status: 'UNDER_REPAIR', technician: tech, completionRequestedAt: '2026-12-03T10:00:00Z', customerConfirmed: true, paymentStatus: 'UNPAID' }).label).toBe('Chờ thanh toán');

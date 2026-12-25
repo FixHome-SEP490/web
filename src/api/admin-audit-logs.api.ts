@@ -5,6 +5,9 @@ export interface AuditLogRecord {
   id: string;
   actorUserId: string | null;
   actorRole: string | null;
+  /** List rows only: the actor's name and email (null for system actions or a removed account). */
+  actorName?: string | null;
+  actorEmail?: string | null;
   action: string;
   resourceType: string;
   resourceId: string | null;
@@ -51,6 +54,11 @@ function optionalString(
   return requiredString(source[key], message);
 }
 
+// A display-only field: anything but a non-empty string is shown as missing, never an error.
+function looseString(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value.trim() : null;
+}
+
 function optionalJson(source: Record<string, unknown>, key: string): unknown {
   if (!(key in source) || source[key] === undefined) return undefined;
   return source[key] ?? null;
@@ -64,6 +72,8 @@ function normalizeLog(payload: unknown): AuditLogRecord {
       optionalString(payload, 'actorUserId', 'Backend returned an invalid audit log response.') ?? null,
     actorRole:
       optionalString(payload, 'actorRole', 'Backend returned an invalid audit log response.') ?? null,
+    actorName: looseString(payload.actorName),
+    actorEmail: looseString(payload.actorEmail),
     action: requiredString(payload.action, 'Backend returned an invalid audit log response.'),
     resourceType: requiredString(
       payload.resourceType,

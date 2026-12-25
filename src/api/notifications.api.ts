@@ -57,6 +57,14 @@ function toneOf(severity: NotificationSeverity): Pick<NotificationCategoryMeta, 
   }
 }
 
+const GUARANTEE_NOTICES: Record<string, { label: string; severity: NotificationSeverity; icon: NotificationCategoryMeta['iconName']; manager?: boolean } | undefined> = {
+  QUOTE_DISPUTE_OPENED: { label: 'Xem xét báo giá', severity: 'warning', icon: 'shield', manager: true },
+  QUOTE_DISPUTE_DECIDED: { label: 'Kết luận báo giá', severity: 'info', icon: 'shield', manager: true },
+  GUARANTEE_RELEASED: { label: 'Trả khoản đảm bảo', severity: 'success', icon: 'dollar' },
+  GUARANTEE_RETAINED: { label: 'Giữ lại khoản đảm bảo', severity: 'warning', icon: 'dollar' },
+  GUARANTEE_APPLIED: { label: 'Trừ đảm bảo vào hóa đơn', severity: 'info', icon: 'dollar' },
+};
+
 /**
  * Determine the visual sender category, severity and badge styling for a notification
  */
@@ -131,6 +139,17 @@ export function getNotificationCategory(item: NotificationItem): NotificationCat
       badgeClass: 'bg-ink-100 text-ink-600 border-ink-200',
       ...toneOf('warning'),
       iconName: 'clock',
+    };
+  }
+
+  // Quote review and booking guarantee: by type, before the title guesses below.
+  const guaranteeKind = GUARANTEE_NOTICES[t];
+  if (guaranteeKind) {
+    return {
+      category: guaranteeKind.manager ? 'SERVICE_MANAGER' : 'SYSTEM', severity: guaranteeKind.severity,
+      label: guaranteeKind.manager ? 'Quản lý dịch vụ' : 'Thông báo', eventLabel: guaranteeKind.label,
+      badgeClass: 'bg-ink-100 text-ink-600 border-ink-200',
+      ...toneOf(guaranteeKind.severity), iconName: guaranteeKind.icon,
     };
   }
 
@@ -323,26 +342,65 @@ export function customerNotificationPath(item: NotificationItem): string | null 
 /** Resolves notification targets that need their server-owned parent reference. */
 export async function resolveCustomerNotificationPath(item: NotificationItem): Promise<string | null> {
   if ((item.referenceType || '').toUpperCase() !== 'SUPPORT_CASE' || !item.referenceId) return customerNotificationPath(item);
+  // D2: a booking draft FixHome prepared is answered on the case in the "Hỗ trợ FixHome" tab, whatever the case is about.
+  if (isAssistedDraftNotification(item)) return mySupportTabPath('/app', item.referenceId);
   try {
     const found = await supportCasesApi.getMine(item.referenceId);
     if (found.id !== item.referenceId) return null;
     // Opens "Hỗ trợ đơn này" on the order at this exact case (A04, see useOrderSupportAnchor).
     if (found.serviceOrderId) return orderSupportPath(`/app/orders/${encodeURIComponent(found.serviceOrderId)}`, found.id);
-    return found.bookingId ? orderSupportPath(`/app/bookings/${encodeURIComponent(found.bookingId)}`, found.id) : null;
+    if (found.bookingId) return orderSupportPath(`/app/bookings/${encodeURIComponent(found.bookingId)}`, found.id);
+    // N01: a case about no order opens in the "Hỗ trợ FixHome" tab of Messages.
+    return mySupportTabPath('/app', found.id);
   } catch {
     return null;
   }
 }
 
+/** D2: ASSISTED_BOOKING_DRAFT_* notices (proposed, revised, withdrawn to the customer; accepted, declined to the manager). */
+export function isAssistedDraftNotification(item: Pick<NotificationItem, 'type'>): boolean {
+  return (item.type || '').toUpperCase().startsWith('ASSISTED_BOOKING_DRAFT_');
+}
+
 /**
- * A technician's support notification opens the job at "Hỗ trợ đơn này". Null when the case cannot be read
- * (404/403: not, or no longer, this technician's) or has no order: the caller keeps the job list.
+ * Where a service manager or admin lands from a support-case notice: the case page, at the "Soạn lịch hộ khách" block
+ * for the customer's answer to a booking draft (D2).
+ */
+export function staffSupportNotificationPath(item: Pick<NotificationItem, 'type' | 'referenceId'>): string {
+  if (!item.referenceId) return '/console/support';
+  const path = `/console/support/${encodeURIComponent(item.referenceId)}`;
+  const type = (item.type || '').toUpperCase();
+  return type === 'ASSISTED_BOOKING_DRAFT_ACCEPTED' || type === 'ASSISTED_BOOKING_DRAFT_DECLINED' ? `${path}#case-draft` : path;
+}
+
+/**
+ * Part A: BOOKING_HIGH_RISK_UNMATCHED (referenceId = bookingId) opens the matching queue on the "Khách rủi ro cao"
+ * bucket with that booking's unit open. Null for any other notice.
+ */
+export function staffHighRiskNotificationPath(item: Pick<NotificationItem, 'type' | 'referenceId'>): string | null {
+  if ((item.type || '').toUpperCase() !== 'BOOKING_HIGH_RISK_UNMATCHED') return null;
+  const id = (item.referenceId || '').trim();
+  if (!/^[a-zA-Z0-9_-]{1,96}$/.test(id)) return '/console/matching?bucket=high_risk';
+  return `/console/matching?bucket=high_risk&unitId=${encodeURIComponent(id)}`;
+}
+
+/** N01: one case in the "Hỗ trợ FixHome" tab of the Messages page. */
+function mySupportTabPath(base: '/app' | '/tech', caseId: string): string {
+  return `${base}/messages?tab=support&caseId=${encodeURIComponent(caseId)}`;
+}
+
+/**
+ * A technician's support notification opens the job at "Hỗ trợ đơn này", or the "Hỗ trợ FixHome" tab for a case
+ * about no job. Null when the case cannot be read (404/403: not, or no longer, this technician's): the caller keeps
+ * the job list.
  */
 export async function resolveTechnicianSupportPath(item: NotificationItem): Promise<string | null> {
   if ((item.referenceType || '').toUpperCase() !== 'SUPPORT_CASE' || !item.referenceId) return null;
   try {
     const found = await supportCasesApi.getMine(item.referenceId);
-    if (found.id !== item.referenceId || !found.serviceOrderId) return null;
+    if (found.id !== item.referenceId) return null;
+    // N01: a case about no job opens in the "Hỗ trợ FixHome" tab of Messages.
+    if (!found.serviceOrderId) return mySupportTabPath('/tech', found.id);
     return orderSupportPath(`/tech/jobs/${encodeURIComponent(found.serviceOrderId)}`, found.id);
   } catch {
     return null;

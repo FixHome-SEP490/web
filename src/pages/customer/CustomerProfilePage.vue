@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SupportContactCard from '../../components/support/SupportContactCard.vue';
 import { tidyAddressText } from '../../utils/address-text';
 import { addressFieldError, addressLocationError, normalizeAddressText } from '../../utils/address-input';
 import AvatarDialog from '../../components/account/AvatarDialog.vue';
@@ -26,6 +27,7 @@ import { validateFullName, validatePhoneNumber } from '../../utils/input-validat
 import { userFacingError } from '../../utils/user-facing-error';
 import { customerVerificationApi } from '../../api/customer-verification.api';
 import { useCachedQuery } from '../../composables/useCachedQuery';
+import { useDialogFocus } from '../../composables/useDialogFocus';
 import { queryKeys } from '../../lib/query-keys';
 import { formatDayKey } from '../../utils/formatters';
 
@@ -65,10 +67,23 @@ const loadingAddresses = ref(false);
 
 // Modals
 const showEditProfileModal = ref(false);
+const editProfileDialog = ref<HTMLElement | null>(null);
 const showAvatarModal = ref(false);
 
 // Address Modal
 const showAddressModal = ref(false);
+const addressDialog = ref<HTMLElement | null>(null);
+
+const { onDialogKeydown: onEditProfileKeydown } = useDialogFocus(
+  editProfileDialog,
+  () => showEditProfileModal.value,
+  () => { showEditProfileModal.value = false; },
+);
+const { onDialogKeydown: onAddressKeydown } = useDialogFocus(
+  addressDialog,
+  () => showAddressModal.value,
+  () => { closeAddressModal(); },
+);
 const editingAddressId = ref<string | null>(null);
 const originalAddress = ref<UserAddress | null>(null);
 const editLocationVerified = ref(false);
@@ -705,6 +720,8 @@ const handleSetDefaultAddress = async (addr: UserAddress) => {
       </section>
     </div>
 
+    <SupportContactCard role="customer" />
+
     <!-- Modals -->
 
     <!-- Edit Profile Modal -->
@@ -721,9 +738,16 @@ const handleSetDefaultAddress = async (addr: UserAddress) => {
         class="fixed inset-0 z-50 flex items-center justify-center bg-ink-950/50 backdrop-blur-xs p-4"
         @click.self="showEditProfileModal = false"
       >
-        <div class="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl space-y-5 border border-ink-100 animate-modal-in">
+        <div
+          ref="editProfileDialog"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="edit-profile-modal-title"
+          class="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl space-y-5 border border-ink-100 animate-modal-in"
+          @keydown="onEditProfileKeydown"
+        >
           <div class="flex items-center justify-between pb-2 border-b border-ink-100">
-            <h3 class="text-lg font-bold text-ink-900">
+            <h3 id="edit-profile-modal-title" class="text-lg font-bold text-ink-900">
               Chỉnh sửa thông tin
             </h3>
             <button
@@ -750,6 +774,7 @@ const handleSetDefaultAddress = async (addr: UserAddress) => {
               <input
                 v-model="fullName"
                 type="text"
+                data-autofocus
                 data-testid="profile-fullname"
                 class="w-full h-10 px-3.5 bg-white border border-ink-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600 text-ink-900 transition-all"
                 placeholder="Nhập họ và tên đầy đủ"
@@ -761,6 +786,7 @@ const handleSetDefaultAddress = async (addr: UserAddress) => {
               <input
                 v-model="phoneNumber"
                 type="text"
+                :data-autofocus="identityVerified ? '' : null"
                 data-testid="profile-phone"
                 class="w-full h-10 px-3.5 bg-white border border-ink-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600 font-num text-ink-900 transition-all"
                 placeholder="0912345678"
@@ -801,10 +827,17 @@ const handleSetDefaultAddress = async (addr: UserAddress) => {
         class="fixed inset-0 z-50 flex items-center justify-center bg-ink-950/50 backdrop-blur-xs p-4"
         @click.self="closeAddressModal"
       >
-        <div class="bg-white rounded-2xl max-w-lg w-full shadow-2xl flex flex-col max-h-[92vh] border border-ink-100 overflow-hidden animate-modal-in">
+        <div
+          ref="addressDialog"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="address-modal-title"
+          class="bg-white rounded-2xl max-w-lg w-full shadow-2xl flex flex-col max-h-[92vh] border border-ink-100 overflow-hidden animate-modal-in"
+          @keydown="onAddressKeydown"
+        >
           <div class="flex items-center justify-between px-6 pt-5 pb-3 border-b border-ink-100 shrink-0">
             <div>
-              <h3 class="text-lg font-bold text-ink-900">
+              <h3 id="address-modal-title" class="text-lg font-bold text-ink-900">
                 {{ editingAddressId ? 'Sửa địa chỉ đã lưu' : 'Thêm địa chỉ mới' }}
               </h3>
               <p class="text-xs text-ink-500 mt-0.5">Xác định vị trí chính xác để kỹ thuật viên phục vụ tận nhà</p>
@@ -837,6 +870,7 @@ const handleSetDefaultAddress = async (addr: UserAddress) => {
               </div>
               <input
                 v-model="addressForm.label"
+                data-autofocus
                 data-testid="saved-address-label"
                 type="text"
                 class="w-full h-10 px-3.5 bg-white border border-ink-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600 text-sm transition-all"

@@ -8,6 +8,16 @@ import type { BookingSlot, SessionOption } from '../utils/booking-session';
 import { readFailedWorkFinance } from './stopped-work-finance.api';
 import { isOrderWorkStopped } from '../utils/order-work-stopped';
 import { parseDayKey } from '../utils/vn-time';
+import { readQuoteDeclined, type QuoteDeclined } from '../utils/guarantee';
+import {
+  readAssignmentHistory,
+  readCancellationCounts,
+  readTechnicianAtCancel,
+  type AssignmentHistory,
+  type CancelActorKey,
+  type CancellationCounts,
+  type TechnicianAtCancel,
+} from '../utils/cancellation-history';
 
 export type ConsoleOrderBoardDateField = 'createdAt' | 'scheduledAt';
 
@@ -95,6 +105,8 @@ export interface HistoricalOrderItem {
   serviceName?: string | null;
   /** Only for the technician who quoted a visit whose inspection fee is due: where to collect it. */
   inspectionVisitGroupId?: string;
+  /** The customer refused this technician's quote. */
+  quoteDeclined?: QuoteDeclined;
 }
 
 export type TechnicianOrderItem = ServiceOrderItem | HistoricalOrderItem;
@@ -168,6 +180,15 @@ export interface TravelStats { trips: number; distanceMeters: number; durationSe
 /** Where the technician stood at the valid check-in; `distanceMeters` is the server's measure to the address, null when it had none. */
 export interface ArrivalCheckIn { lat: number; lng: number; accuracyMeters: number | null; distanceMeters: number | null; checkedInAt: string | null }
 export interface ServiceOrderItem {
+  /** Only true shows the technician's high-risk label; anything else hides it (user-approved 24/12/2026). */
+  customerHighRisk?: boolean;
+  /** Customer: the optional guarantee; read with readGuarantee. */
+  guarantee?: unknown;
+  /** Technician: whether a guarantee is held; read with readTechnicianGuarantee. */
+  guaranteeStatus?: unknown;
+  guaranteeAmountVnd?: unknown;
+  /** Technician: the customer refused the quote; read with readQuoteDeclined. */
+  quoteDeclined?: unknown;
   /** Only on the reported order, also inside a visit; null when an earlier technician sent it. */
   delayNotice?: DelayNoticeView | null;
   workStopped?: boolean;
@@ -245,7 +266,10 @@ export interface ServiceOrderItem {
     status: 'DRAFT' | 'SENT' | 'ACCEPTED' | 'REJECTED' | 'approved' | 'draft' | 'pending';
     laborTotal: number;
     partsTotal: number;
+    /** The customer's or technician's report about this quote; read with readQuoteDispute. Absent on an older backend. */
+    dispute?: unknown;
     items: {
+      id?: string;
       type: 'LABOR' | 'PARTS';
       description: string;
       quantity: number;
@@ -351,6 +375,19 @@ export interface CancellationRecord {
   reputationDelta?: number | null;
   /** The manager may still grant a Priority Boost for it (customer cancellation after check-in, not yet reviewed). */
   boostEligible?: boolean;
+  /** L02: the technician who held the order at cancel, from the recorded assignment only (never guessed). */
+  technicianAtCancel?: TechnicianAtCancel;
+}
+
+/** L02: the cancellations page's filters (its tabs). */
+export interface CancellationListFilter {
+  actor?: CancelActorKey | null;
+  boostPending?: boolean;
+}
+
+export interface CancellationPage extends PageResult<CancellationRecord> {
+  /** Whole-list counts for the tabs, or null when the server did not send all of them. */
+  counts: CancellationCounts | null;
 }
 
 export interface WarrantyItem {
@@ -478,6 +515,24 @@ export interface WarrantyClaimView {
   canReschedule?: boolean;
   /** Only on the single-claim read: the order the claim is about. */
   order?: { id: string; code: string; serviceName?: string } | null;
+  /** Parts installed on the original job (the technician warrants them himself); absent on an older server. */
+  originalPartRecords?: WarrantyClaimPartRecord[];
+  /** Parts swapped during warranty visits, each linked to the part it replaced. */
+  replacedPartRecords?: WarrantyClaimPartRecord[];
+  /** Seal checks the technician made on installed parts at the inspection. */
+  partChecks?: { declarationId: string; sealStatus: 'intact' | 'broken' | 'missing'; observedSerial?: string | null; serialMatches?: boolean | null; photoRef: string }[] | null;
+}
+
+/** The part record fields the customer's warranty view needs. */
+export interface WarrantyClaimPartRecord {
+  id: string;
+  name: string;
+  source?: string;
+  status: string;
+  warrantyDays?: number | null;
+  installedAt?: string | null;
+  warrantyClaimId?: string | null;
+  replacesId?: string | null;
 }
 
 export interface WarrantyInspectionResult {
@@ -488,8 +543,22 @@ export interface WarrantyInspectionResult {
   reServiceNotes: string | null;
   reServiceEvidenceRefs: string[] | null;
   faultyPartIds?: string[] | null;
+  /** Reason and photos the technician gave for each faulty labour line and part; absent on older visits. */
+  lineFindings?: { kind: 'labor' | 'part'; id: string; reason: string; evidenceRefs: string[] }[] | null;
+  /**
+   * What was redone on each faulty labour line, with its 1 to 3 after photos (id = the warranty coverage of
+   * that line); null or absent on older visits and older servers.
+   */
+  lineCompletions?: WarrantyLineCompletion[] | null;
   checkedInAt: string | null;
   completedAt: string | null;
+}
+
+/** One faulty labour line after the technician redid it, as the customer reads it. */
+export interface WarrantyLineCompletion {
+  id: string;
+  notes: string;
+  evidenceRefs: string[];
 }
 
 export interface CreateWarrantyClaimPayload {
@@ -661,7 +730,9 @@ export function readArrivalCheckIn(value: unknown): ArrivalCheckIn | null {
 }
 
 function normalizeOrder(order: ServiceOrderItem): ServiceOrderItem {
-  return { ...order, status: order.status.toUpperCase() as CanonicalOrderStatus,
+  const { customerHighRisk, ...rest } = order;
+  return { ...rest, ...(customerHighRisk === true ? { customerHighRisk: true } : {}),
+    status: order.status.toUpperCase() as CanonicalOrderStatus,
     ...(order.failedWorkFinance !== undefined ? { failedWorkFinance: readFailedWorkFinance(order.failedWorkFinance) } : {}),
     paymentStatus: order.paymentStatus.toUpperCase() as ServiceOrderItem['paymentStatus'],
     laborTotal: Number(order.laborTotal), partsTotal: Number(order.partsTotal), grandTotal: Number(order.grandTotal),
@@ -688,6 +759,7 @@ const inspectionVisitGroup = (value: unknown): { inspectionVisitGroupId: string 
 
 function normalizeTechnicianOrder(order: TechnicianOrderItem): TechnicianOrderItem {
   if (isHistoricalOrder(order)) {
+    const quoteDeclined = readQuoteDeclined((order as { quoteDeclined?: unknown }).quoteDeclined);
     // Fail closed: return only the history allowlist, even if an API adds fields unexpectedly.
     return {
       id: order.id, code: order.code,
@@ -697,6 +769,7 @@ function normalizeTechnicianOrder(order: TechnicianOrderItem): TechnicianOrderIt
       ...(order.workStopped === true && order.operationalDisposition === 'STOPPED'
         ? { workStopped: true, operationalDisposition: 'STOPPED' as const } : {}),
       ...inspectionVisitGroup((order as { inspectionVisitGroupId?: unknown }).inspectionVisitGroupId),
+      ...(quoteDeclined ? { quoteDeclined } : {}),
     };
   }
   return normalizeOrder(order);
@@ -713,10 +786,12 @@ function readWithdrawnOrder(value: unknown): HistoricalOrderItem {
     || !['ACCEPTED', 'EN_ROUTE', 'UNDER_REPAIR', 'COMPLETED', 'CANCELLED'].includes(status)
     || typeof row.createdAt !== 'string' || !Number.isFinite(Date.parse(row.createdAt))
     || ['completedAt', 'cancelledAt'].some(key => row[key] != null && (typeof row[key] !== 'string' || !Number.isFinite(Date.parse(row[key]))))) throw invalid();
+  const quoteDeclined = readQuoteDeclined(row.quoteDeclined);
   return {
     id: row.id, code: row.code, status: status as CanonicalOrderStatus, historical: true,
     createdAt: row.createdAt, completedAt: row.completedAt as string | null ?? null,
     cancelledAt: row.cancelledAt as string | null ?? null,
+    ...(quoteDeclined ? { quoteDeclined } : {}),
     ...(typeof row.cancelledBy === 'string' ? { cancelledBy: row.cancelledBy as HistoricalOrderItem['cancelledBy'] } : {}),
     ...(typeof row.cancelReason === 'string' && row.cancelReason ? { cancelReason: row.cancelReason.slice(0, 500) } : {}),
     ...(typeof row.serviceName === 'string' && row.serviceName ? { serviceName: row.serviceName.slice(0, 200) } : {}),
@@ -831,6 +906,70 @@ function warrantyGroup(order: ServiceOrderItem, coverages: WarrantyCoverageRecor
     hasActiveCoverage: hasActive,
     status: hasActive ? 'ACTIVE' : 'EXPIRED',
     claims,
+  };
+}
+
+/** One part of the order as "Hồ sơ linh kiện" shows it (same fields as the app's record). */
+export interface PartRecordView {
+  id: string;
+  name: string;
+  brandModel: string | null;
+  quantity: number;
+  source: string;
+  status: string;
+  note: string | null;
+  warrantyDays: number | null;
+  serial: string | null;
+  noSerial: boolean;
+  noOldPart: boolean;
+  oldPartDisposition: 'customer_kept' | 'technician_took' | null;
+  installedAt: string | null;
+  warrantyClaimId: string | null;
+  photos: { partOld: string[]; partNew: string[]; partInstalled: string[]; partReceipt: string[] };
+}
+
+function partText(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value.trim() : null;
+}
+
+function partPhotoUrls(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) => {
+    const url = item && typeof item === 'object' ? (item as { mediaUrl?: unknown }).mediaUrl : null;
+    return typeof url === 'string' && /^https?:\/\//i.test(url) ? [url] : [];
+  });
+}
+
+/** Reads one row of `/part-declarations`; a row without id or name is dropped. */
+export function toPartRecordView(value: unknown): PartRecordView | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const row = value as Record<string, unknown>;
+  const id = partText(row.id);
+  const name = partText(row.name);
+  if (!id || !name) return null;
+  const photos = (row.photos && typeof row.photos === 'object' ? row.photos : {}) as Record<string, unknown>;
+  const disposition = row.oldPartDisposition === 'customer_kept' || row.oldPartDisposition === 'technician_took' ? row.oldPartDisposition : null;
+  return {
+    id,
+    name,
+    brandModel: partText(row.brandModel),
+    quantity: typeof row.quantity === 'number' && row.quantity > 0 ? row.quantity : 1,
+    source: partText(row.source) ?? '',
+    status: partText(row.status) ?? '',
+    note: partText(row.note),
+    warrantyDays: typeof row.warrantyDays === 'number' && Number.isFinite(row.warrantyDays) ? row.warrantyDays : null,
+    serial: partText(row.serial),
+    noSerial: row.noSerial === true,
+    noOldPart: row.noOldPart === true,
+    oldPartDisposition: disposition,
+    installedAt: partText(row.installedAt),
+    warrantyClaimId: partText(row.warrantyClaimId),
+    photos: {
+      partOld: partPhotoUrls(photos.partOld),
+      partNew: partPhotoUrls(photos.partNew),
+      partInstalled: partPhotoUrls(photos.partInstalled),
+      partReceipt: partPhotoUrls(photos.partReceipt),
+    },
   };
 }
 
@@ -1094,9 +1233,12 @@ export const ordersApi = {
     /** Staff only: the assignment and status the manager confirmed. `null` means the order showed no technician. */
     expectedAssignmentId?: string | null;
     expectedStatus?: string;
+    /** L02: the token of the cancel preview the user confirmed; a changed preview is refused with 409 CANCEL_PREVIEW_STALE. */
+    previewToken?: string;
   }): Promise<Record<string, unknown>> {
     const body = {
       reason,
+      ...(options?.previewToken ? { previewToken: options.previewToken } : {}),
       ...(options?.onBehalfOfCustomer ? { onBehalfOfCustomer: true } : {}),
       ...(options?.expectedAssignmentId !== undefined ? { expectedAssignmentId: options.expectedAssignmentId } : {}),
       ...(options?.expectedStatus ? { expectedStatus: options.expectedStatus.toLowerCase() } : {}),
@@ -1111,10 +1253,11 @@ export const ordersApi = {
 
   async approveQuotation(quotationId: string): Promise<Record<string, unknown>> { const res = await apiClient.post<{data: Record<string,unknown>}>(`/quotations/${quotationId}/decision`, {action:'APPROVE'}); return res.data.data; },
 
-  async rejectQuotation(quotationId: string, reason?: string, options: { inspectionFeeAcknowledged?: boolean } = {}): Promise<Record<string, unknown>> {
-    void reason;
+  async rejectQuotation(quotationId: string, _label?: string, options: { inspectionFeeAcknowledged?: boolean; reason?: string } = {}): Promise<Record<string, unknown>> {
+    // Only what the customer typed is sent; the page's own label never goes out as their reason.
+    const note = options.reason?.trim().slice(0, 300);
     // The acknowledgement is sent only when the customer ticked it (booking agreed to the inspection fee).
-    const body = options.inspectionFeeAcknowledged ? { action: 'REJECT', inspectionFeeAcknowledged: true } : { action: 'REJECT' };
+    const body = { action: 'REJECT', ...(options.inspectionFeeAcknowledged ? { inspectionFeeAcknowledged: true } : {}), ...(note ? { reason: note } : {}) };
     const res = await apiClient.post<{data: Record<string,unknown>}>(`/quotations/${quotationId}/decision`, body);
     return res.data.data;
   },
@@ -1207,6 +1350,15 @@ export const ordersApi = {
 
   // ── Invoice & Warranties ──
 
+  async getPartDeclarations(orderId: string): Promise<{ id: string; name: string; quantity: number; source: string; status: string; warrantyDays?: number | null }[]> {
+    const res = await apiClient.get<{ data: { id: string; name: string; quantity: number; source: string; status: string; warrantyDays?: number | null }[] }>(`/service-orders/${orderId}/part-declarations`);
+    return Array.isArray(res.data.data) ? res.data.data : [];
+  },
+  /** The order's part records with serial and photos, read-only: "Hồ sơ linh kiện" opened from a warranty claim (customer and technician). */
+  async getPartRecords(orderId: string): Promise<PartRecordView[]> {
+    const res = await apiClient.get<{ data: unknown }>(`/service-orders/${orderId}/part-declarations`);
+    return Array.isArray(res.data?.data) ? res.data.data.flatMap((row) => { const part = toPartRecordView(row); return part ? [part] : []; }) : [];
+  },
   async getInvoice(orderId: string): Promise<Record<string, unknown>> { const res = await apiClient.get<{data: Record<string,unknown>}>(`/service-orders/${orderId}/invoice`); return res.data.data; },
 
   async payInvoice(invoiceId: string): Promise<Record<string, unknown>> {
@@ -1328,6 +1480,12 @@ export const ordersApi = {
     return res.data.data;
   },
 
+  /** The customer withdraws a claim until the technician sets out. */
+  async cancelWarrantyClaim(orderId: string, claimId: string): Promise<WarrantyClaimView> {
+    const res = await apiClient.post<{ data: WarrantyClaimView }>(`/service-orders/${orderId}/warranty-claims/${claimId}/cancel`, {});
+    return res.data.data;
+  },
+
   async respondWarrantyClaim(
     orderId: string,
     claimId: string,
@@ -1342,9 +1500,28 @@ export const ordersApi = {
 
   // ── SM/Admin: Cancellations & Strikes ──
 
-  async getCancellationsPage(page: number, pageSize: number): Promise<PageResult<CancellationRecord>> {
-    const res = await apiClient.get<unknown>('/cancellations', { params: { page, pageSize } });
-    return readPage(res.data, { page, pageSize });
+  async getCancellationsPage(page: number, pageSize: number, filter: CancellationListFilter = {}): Promise<CancellationPage> {
+    const params: Record<string, string | number> = { page, pageSize };
+    if (filter.actor) params.actor = filter.actor;
+    if (filter.boostPending) params.boostPending = 'true';
+    const res = await apiClient.get<unknown>('/cancellations', { params });
+    const result = readPage<CancellationRecord, CancellationRecord>(res.data, { page, pageSize }, (row) => ({
+      ...row,
+      technicianAtCancel: readTechnicianAtCancel((row as { technicianAtCancel?: unknown } | null)?.technicianAtCancel),
+    }));
+    const body = res.data as { meta?: { counts?: unknown } } | null;
+    return { ...result, counts: readCancellationCounts(body?.meta?.counts) };
+  },
+
+  /** L02, SM/Admin with order:read_related: every technician who held the order and the one each cancellation ended. */
+  async getAssignmentHistory(orderId: string, scope?: StaffKycRequestScope): Promise<AssignmentHistory> {
+    const url = `/service-orders/${encodeURIComponent(orderId)}/assignment-history`;
+    const res = scope
+      ? await apiClient.get<{ data?: unknown }>(url, staffKycRequestConfig(scope))
+      : await apiClient.get<{ data?: unknown }>(url);
+    const history = readAssignmentHistory(res.data?.data);
+    if (!history) throw new Error('Lịch sử thợ không đọc được.');
+    return history;
   },
 
   async reviewCancellation(

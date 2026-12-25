@@ -61,7 +61,7 @@ const steps: Step[] = [
     description: 'Thanh toán theo hóa đơn; bảo hành theo hạng mục trên đơn.',
     details: {
       summary: 'Bảo hành gồm gì?',
-      body: 'Thời hạn và phạm vi phụ thuộc hạng mục, linh kiện và thông tin đơn hoàn tất.',
+      body: 'FixHome bảo hành tiền công theo hạng mục trên đơn hoàn tất. Linh kiện do kỹ thuật viên cam kết riêng, FixHome không bảo hành.',
     },
   },
 ];

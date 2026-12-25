@@ -34,7 +34,10 @@ const orderListeners = new Map<string, Set<(event: OrderUpdatedEvent) => void>>(
 const locationListeners = new Map<string, Set<(event: OrderLocationEvent) => void>>();
 const warrantyLocationListeners = new Map<string, Set<(event: WarrantyLocationEvent) => void>>();
 const bookingListeners = new Map<string, Set<(event: BookingUpdatedEvent) => void>>();
+const anyBookingListeners = new Set<(events: BookingUpdatedEvent[]) => void>();
 const resyncListeners = new Set<() => void>();
+const walletListeners = new Set<() => void>();
+const paymentListeners = new Set<() => void>();
 const listListeners = new Set<() => void>();
 
 function register<T>(map: Map<string, Set<T>>, key: string, listener: T): () => void {
@@ -67,12 +70,33 @@ export function onBookingChange(bookingId: string, listener: (event: BookingUpda
   return register(bookingListeners, bookingId, listener);
 }
 
+/**
+ * SM UAT L01: a screen listing many bookings (the SM matching queue) hears every booking change of a burst,
+ * merged, as a signal to read its rows again. The events carry ids and a status only, never contact data.
+ */
+export function onAnyBookingChange(listener: (events: BookingUpdatedEvent[]) => void): () => void {
+  anyBookingListeners.add(listener);
+  return () => anyBookingListeners.delete(listener);
+}
+
 export { eventsTouch, onAnyOrderChange } from './order-change-bus';
 
 /** Called (once per burst) when an order's status or holder changed, for counters kept outside the query cache. */
 export function onOrderListsChange(listener: () => void): () => void {
   listListeners.add(listener);
   return () => listListeners.delete(listener);
+}
+
+/** Called (once per burst) when a wallet moved: the user's own, or any for staff (admin finance screens). */
+export function onWalletChange(listener: () => void): () => void {
+  walletListeners.add(listener);
+  return () => walletListeners.delete(listener);
+}
+
+/** Staff (PO 23/12/2026): called once per burst when a payment attempt changed, even one that moved no money (pending, failed, cancelled). */
+export function onPaymentChange(listener: () => void): () => void {
+  paymentListeners.add(listener);
+  return () => paymentListeners.delete(listener);
 }
 
 /** Called when changes may have been missed (socket or server reconnected): read once. */
@@ -171,6 +195,7 @@ export function startLiveUpdates(client: QueryClient): () => void {
   const bookings = new Map<string, BookingUpdatedEvent>();
   let invitationsChanged = false;
   let walletsChanged = false;
+  let paymentsChanged = false;
   let notificationsChanged = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
 
@@ -198,6 +223,7 @@ export function startLiveUpdates(client: QueryClient): () => void {
     for (const event of bookingEvents) {
       for (const listener of [...(bookingListeners.get(event.bookingId) ?? [])]) listener(event);
     }
+    if (bookingEvents.length) for (const listener of [...anyBookingListeners]) listener(bookingEvents);
     publishOrderChanges(orderEvents);
 
     const keys: QueryKey[] = [];
@@ -210,8 +236,11 @@ export function startLiveUpdates(client: QueryClient): () => void {
     if (walletsChanged) keys.push(queryKeys.wallet.all, queryKeys.earnings.all);
     if (notificationsChanged) keys.push(queryKeys.notifications.all);
     if (lists) for (const listener of [...listListeners]) listener();
+    if (walletsChanged) for (const listener of [...walletListeners]) listener();
+    if (paymentsChanged) for (const listener of [...paymentListeners]) listener();
     invitationsChanged = false;
     walletsChanged = false;
+    paymentsChanged = false;
     notificationsChanged = false;
     if (keys.length) void refreshActive(client, keys);
   };
@@ -248,6 +277,10 @@ export function startLiveUpdates(client: QueryClient): () => void {
     },
     onWalletUpdated() {
       walletsChanged = true;
+      schedule();
+    },
+    onPaymentUpdated() {
+      paymentsChanged = true;
       schedule();
     },
     onNotificationNew() {

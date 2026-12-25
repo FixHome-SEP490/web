@@ -88,7 +88,7 @@ describe('service manager warranty claim page', () => {
     }));
     const text = wrapper.text();
     for (const expected of ['Board X', '#SO-1', 'Máy giặt lại không vắt được', '0911222333', '12 Lê Lợi, Quận 1', 'Thợ Hai',
-      'Thợ Một', 'Đã thanh toán', '90 ngày', 'Công thay bo mạch', 'Bo mạch cháy ở chân cắm', 'Được bảo hành: lỗi do linh kiện']) {
+      'Thợ Một', 'Đã thanh toán', '90 ngày', 'Công thay bo mạch', 'Bo mạch cháy ở chân cắm', 'Được xử lý miễn phí: lỗi do linh kiện']) {
       expect(text).toContain(expected);
     }
   });
@@ -126,8 +126,35 @@ describe('service manager warranty claim page', () => {
     const text = wrapper.text();
     expect(text).toContain('Thợ Chín');
     expect(text).toContain('Tuần này kẹt lịch');
-    expect(text).toContain('cần xét kỹ thuật viên không phản hồi');
-    expect(button(wrapper, 'Xét không phản hồi')).toBeTruthy();
+    // SM UAT L05: a busy technician refused; that is never "không phản hồi".
+    expect(text).toContain('cần xét kỹ thuật viên từ chối (bận)');
+    expect(text).not.toContain('không phản hồi');
+    expect(button(wrapper, 'Xét thợ từ chối')).toBeTruthy();
+  });
+
+  describe('SM UAT L05: the review button and banner use the queue reason source', () => {
+    it.each([
+      ['busy', 'declined', 'Xét thợ từ chối', 'cần xét kỹ thuật viên từ chối (bận)'],
+      ['on_leave', 'declined', 'Xét thợ từ chối', 'cần xét kỹ thuật viên từ chối (nghỉ phép)'],
+      ['out_of_area', 'declined', 'Xét thợ từ chối', 'cần xét kỹ thuật viên từ chối (ngoài khu vực)'],
+      ['other', 'declined', 'Xét thợ từ chối', 'cần xét kỹ thuật viên từ chối (lý do khác)'],
+      ['no_response', 'no_response', 'Xét không phản hồi', 'cần xét kỹ thuật viên không phản hồi'],
+      ['no_show', 'no_show', 'Xét không đến', 'cần xét kỹ thuật viên không đến'],
+    ])('%s (%s)', async (code, reason, label, banner) => {
+      const wrapper = await mountPage(claim({ status: code === 'no_show' ? 'accepted' : 'submitted', declineReview: 'pending', declineReasonCode: code, needsActionReason: reason }));
+      expect(button(wrapper, label)).toBeTruthy();
+      expect(wrapper.text()).toContain(banner);
+      if (reason === 'declined') expect(wrapper.text()).not.toContain('không phản hồi');
+    });
+
+    it('reads the reason code when the server sends no rule (older server), never the no-show flag alone', async () => {
+      const refusal = await mountPage(claim({ status: 'accepted', declineReview: 'pending', declineReasonCode: 'on_leave' }));
+      expect(button(refusal, 'Xét thợ từ chối')).toBeTruthy();
+      const missed = await mountPage(claim({ status: 'submitted', declineReview: 'pending', declineReasonCode: 'no_response' }));
+      expect(button(missed, 'Xét không phản hồi')).toBeTruthy();
+      const noShow = await mountPage(claim({ status: 'accepted', declineReview: 'pending', declineReasonCode: null, noShowFlaggedAt: '2026-11-03T00:00:00.000Z' }));
+      expect(button(noShow, 'Xét không đến')).toBeTruthy();
+    });
   });
 
   it('offers the next decision for the state of the claim, to a service manager only', async () => {
@@ -213,6 +240,26 @@ describe('service manager warranty claim page', () => {
     expect(list).not.toMatch(/Board X[\s\S]{0,20}Bị lỗi/);
     const none = await mountPage(claim({}, { originalJob: { ...base.detail.originalJob, lines: base.detail.originalJob.lines.map((l) => ({ ...l, faulty: false })) } }));
     expect(none.get('[data-testid="warranty-claimed-part"]').text()).toContain('Chưa xác định');
+  });
+
+  it('shows the reason the technician gave for each faulty part', async () => {
+    const wrapper = await mountPage(claim({
+      originalPartRecords: [{ id: 'part-1', name: 'Bơm nước', brandModel: 'PX-2', quantity: 1, status: 'installed', serial: null, noSerial: true }],
+      visit: { ...claim().visit!, id: 'v1', status: 'inspected', proposedResult: 'covered_part', findings: 'Chung', lineFindings: [{ kind: 'part', id: 'part-1', reason: 'Bơm bị rò nước ở gioăng', evidenceRefs: [] }] } as never,
+    }));
+    const row = wrapper.get('[data-testid="warranty-line-finding"]').text();
+    expect(row).toContain('Bơm nước');
+    expect(row).toContain('Bơm bị rò nước ở gioăng');
+  });
+
+  it('shows what was redone for each faulty labour line', async () => {
+    const base = claim();
+    const lineId = base.detail.originalJob.lines[0].id;
+    const wrapper = await mountPage(claim({
+      visit: { ...base.visit!, id: 'v1', status: 'completed', proposedResult: 'covered_workmanship', reServiceNotes: 'Siết lại mối nối', lineCompletions: [{ id: lineId, notes: 'Siết lại mối nối', evidenceRefs: [] }] } as never,
+    }));
+    const row = wrapper.get('[data-testid="warranty-line-completion"]').text();
+    expect(row).toContain('Siết lại mối nối');
   });
 
   it('renders saved original part and inspection observations without turning suggestions into decisions', async () => {
@@ -366,5 +413,48 @@ describe('service manager warranty claim page', () => {
     const items = wrapper.findAll('ol[aria-label="Tiến trình yêu cầu"] li');
     expect(items.map((li) => li.text())).toEqual(['Gửi yêu cầu', 'Duyệt kết luận', 'Không bảo hành']);
     expect(items.every((li) => li.attributes('aria-current') !== 'step')).toBe(true);
+  });
+
+  describe('F04: field proof photos on the page', () => {
+    const proofClaim = () => claim({
+      visit: {
+        id: 'v1', status: 'inspected', scheduledAt: null, checkedInAt: null, proposedResult: 'covered_part', notCoveredReasonCode: null,
+        findings: 'Bo mạch cháy', evidenceRefs: null, reServiceNotes: null, reServiceEvidenceRefs: null, completedAt: null,
+        proof: { proofRequired: true, enRouteAt: null, departAvailableAt: null, arrivalVerifiedAt: null, arrivalResult: null, distanceMeters: null, faceStatus: null, faceClearedAt: null, beforeCount: 0, afterCount: 0, completeDistanceMeters: null },
+      },
+    });
+    const mountWithEvidence = async (evidence: () => Promise<unknown>) => {
+      apiClientMock.get.mockImplementation(async (url: string) => {
+        if (url === '/service-manager/warranty-claims/claim-1') return { data: { data: proofClaim() } };
+        if (url === '/service-manager/warranty-claims/claim-1/evidence') return evidence();
+        return { data: { data: [] } };
+      });
+      setActivePinia(createPinia());
+      useAuthStore().setAuth('token', { id: 'u1', fullName: 'Quản lý', email: 'sm@test.vn', role: 'service_manager', permissions: ['support:read_all', 'support:resolve', 'order:read_related'] } as never);
+      const wrapper = mount(ConsoleWarrantyDetailPage, { global: { stubs } });
+      await flushPromises();
+      return wrapper;
+    };
+
+    it('says the technician sent no photo when the list is empty', async () => {
+      const wrapper = await mountWithEvidence(async () => ({ data: { data: [] } }));
+      expect(wrapper.get('[data-testid="warranty-proof-empty"]').text()).toContain('chưa gửi ảnh minh chứng');
+      expect(wrapper.find('[data-testid="warranty-proof-error"]').exists()).toBe(false);
+    });
+
+    it('says the photos did not load, apart from no photo, and reads again on "Thử lại"', async () => {
+      let fail = true;
+      const wrapper = await mountWithEvidence(async () => {
+        if (fail) throw Object.assign(new Error('down'), { response: { status: 500 } });
+        return { data: { data: [{ id: 'e1', type: 'after', url: 'https://signed.test/after.jpg', capturedAt: '', note: null }] } };
+      });
+      const failed = wrapper.get('[data-testid="warranty-proof-error"]');
+      expect(wrapper.find('[data-testid="warranty-proof-empty"]').exists()).toBe(false);
+      fail = false;
+      await failed.get('button').trigger('click');
+      await flushPromises();
+      expect(wrapper.find('[data-testid="warranty-proof-error"]').exists()).toBe(false);
+      expect(wrapper.get('[data-testid="warranty-proof-card"]').find('img[src="https://signed.test/after.jpg"]').exists()).toBe(true);
+    });
   });
 });

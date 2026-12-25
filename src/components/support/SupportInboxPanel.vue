@@ -10,6 +10,7 @@ import { ChevronLeft, Info, RotateCcw, Search, SlidersHorizontal, X } from 'luci
 import { FhButton } from '..';
 import ConsolePagination from '../console/ConsolePagination.vue';
 import ConsoleLoadError from '../console/ConsoleLoadError.vue';
+import ConsoleStatCard from '../console/ConsoleStatCard.vue';
 import { consoleSearchField } from '../console/console-ui';
 import SupportCaseContactPanel from './SupportCaseContactPanel.vue';
 import SupportCaseCode from './SupportCaseCode.vue';
@@ -32,6 +33,7 @@ import { getHttpStatus } from '../../api/client';
 import { useAuthStore } from '../../stores/auth';
 import { useQueryChoice, useQueryPage, useQueryState } from '../../composables/useQueryState';
 import { useSupportCaseRefresh } from '../../composables/useSupportCaseRefresh';
+import { useWorkSummary } from '../../composables/useWorkSummary';
 import { orderStatusLabel } from '../console/console-labels';
 import {
   encodeSupportQueueQuery,
@@ -40,10 +42,12 @@ import {
   stopOrReplaceTitle,
   supportCaseStatusLabels,
   supportCaseTypeLabels,
+  supportExecutionLabel,
   supportOwnerLabel,
   supportWaitingLabel,
 } from '../../pages/console/support-cases.utils';
 import { formatDateTimeVN } from '../../utils/formatters';
+import { GENERAL_CATEGORY_LABELS } from '../../utils/my-support-case';
 
 const PAGE_SIZE = 20;
 const POLL_MS = 30_000;
@@ -90,10 +94,16 @@ let listController: AbortController | null = null;
 let rowsKey = '';
 const viewKey = () => [principal.value, committedSearch.value, unreadOnly.value, assignee.value, page.value].join('|');
 const hasFilters = computed(() => !!committedSearch.value || unreadOnly.value || assignee.value !== 'ALL');
+/** F07: rows on screen belong to another filter or page while the new read runs: they stay visible but cannot be opened. */
+const viewNow = computed(() => [principal.value, committedSearch.value, unreadOnly.value, assignee.value, page.value].join('|'));
+const rowsOutdated = ref(false);
+watch(viewNow, (key) => { rowsOutdated.value = rows.value.length > 0 && key !== rowsKey; });
 const filtersOpen = ref(assignee.value !== 'ALL');
 
-async function loadList(options: { background?: boolean } = {}) {
+async function loadList(options: { background?: boolean; counts?: boolean } = {}) {
   if (!canRead.value) return;
+  // A card that could not be read is tried again with the next list read (a retry or another filter).
+  if (options.background || options.counts || mineCount.value === 'failed' || unassignedCount.value === 'failed') void loadCounts();
   const run = ++listRun;
   const key = viewKey();
   const background = !!options.background && rowsKey === key && !error.value;
@@ -115,6 +125,7 @@ async function loadList(options: { background?: boolean } = {}) {
     total.value = result.meta.total;
     totalPages.value = result.meta.totalPages;
     rowsKey = key;
+    rowsOutdated.value = key !== viewKey();
     refreshError.value = '';
     emit('total', result.meta.total);
     if (result.data.length === 0 && page.value > result.meta.totalPages) page.value = result.meta.totalPages;
@@ -128,6 +139,7 @@ async function loadList(options: { background?: boolean } = {}) {
     rows.value = [];
     total.value = 0;
     rowsKey = '';
+    rowsOutdated.value = false;
     emit('total', null);
     if (status === 403) error.value = 'Bạn không có quyền xem hộp thư hỗ trợ.';
     else if (status === 400) error.value = 'Bộ lọc hoặc từ khoá chưa hợp lệ. Tìm bằng tên, mã đơn hoặc mã hồ sơ.';
@@ -143,10 +155,17 @@ async function loadList(options: { background?: boolean } = {}) {
 }
 
 let reloadQueued = false;
+let countsQueued = true;
 function requestReload() {
   if (reloadQueued) return;
   reloadQueued = true;
-  void nextTick(() => { reloadQueued = false; void loadList(); });
+  void nextTick(() => {
+    reloadQueued = false;
+    // The cards are read with the first list and after an account switch; a filter change does not re-read them.
+    const counts = countsQueued;
+    countsQueued = false;
+    void loadList({ counts });
+  });
 }
 watch(() => [committedSearch.value, unreadOnly.value, assignee.value, page.value].join('|'), requestReload);
 
@@ -171,6 +190,71 @@ function resetFilters() {
   requestReload();
 }
 
+// ---- L09: three cards above the list. "Chưa đọc" is the console's work summary (no extra read); "Của tôi" and
+// "Chưa nhận" are the inbox total for that assignee (limit 1). null = not read yet; 'failed' = could not be read
+// (never shown as 0). They do not follow the search or the filters, and are read with the list's refreshes.
+type QuickKey = 'unread' | 'mine' | 'unassigned';
+type QuickCount = number | 'failed' | null;
+const work = useWorkSummary();
+const mineCount = ref<QuickCount>(null);
+const unassignedCount = ref<QuickCount>(null);
+let countsRun = 0;
+
+async function loadCounts() {
+  if (!canRead.value) return;
+  const run = ++countsRun;
+  const read = (who: SupportInboxAssignee, previous: QuickCount): Promise<QuickCount> =>
+    smConsoleApi.inbox({ page: 1, limit: 1, assignee: who }).then(
+      (result) => result.meta.total,
+      (failure: unknown) => {
+        const status = getHttpStatus(failure);
+        // A background failure keeps the last number read; lost access or no number yet says "Chưa tải được".
+        return status !== 401 && status !== 403 && typeof previous === 'number' ? previous : 'failed';
+      },
+    );
+  const [mine, unassigned] = await Promise.all([read('MINE', mineCount.value), read('UNASSIGNED', unassignedCount.value)]);
+  if (run !== countsRun) return;
+  mineCount.value = mine;
+  unassignedCount.value = unassigned;
+}
+
+const unreadCount = computed<QuickCount | 'hidden'>(() => {
+  const value = work.counter('unreadThreads');
+  if (!value) return null;
+  if (value.state === 'hidden') return 'hidden';
+  return value.state === 'ok' ? value.count : 'failed';
+});
+const quickCards = computed(() => {
+  const cards: { key: QuickKey; label: string; count: QuickCount }[] = [];
+  if (unreadCount.value !== 'hidden') cards.push({ key: 'unread', label: 'Chưa đọc', count: unreadCount.value });
+  cards.push({ key: 'mine', label: 'Của tôi', count: mineCount.value }, { key: 'unassigned', label: 'Chưa nhận', count: unassignedCount.value });
+  return cards;
+});
+const QUICK_FILTERS: Record<QuickKey, { unread: boolean; assignee: SupportInboxAssignee }> = {
+  unread: { unread: true, assignee: 'ALL' },
+  mine: { unread: false, assignee: 'MINE' },
+  unassigned: { unread: false, assignee: 'UNASSIGNED' },
+};
+/** A card is pressed when the list shows exactly its filter (no search, no other filter). */
+function quickActive(key: QuickKey): boolean {
+  const filter = QUICK_FILTERS[key];
+  return !committedSearch.value && unreadOnly.value === filter.unread && assignee.value === filter.assignee;
+}
+/** Opens the card's filter from page 1; pressing the pressed card again goes back to every conversation. */
+function applyQuick(key: QuickKey) {
+  if (quickActive(key)) {
+    resetFilters();
+    return;
+  }
+  const filter = QUICK_FILTERS[key];
+  searchInput.value = '';
+  committedSearch.value = '';
+  unreadOnly.value = filter.unread;
+  assignee.value = filter.assignee;
+  page.value = 1;
+  if (filter.assignee !== 'ALL') filtersOpen.value = true;
+}
+
 // ---- selection, case and its workbench
 const rememberedRow = ref<SupportInboxRow | null>(null);
 const selectedRow = computed<SupportInboxRow | null>(() => {
@@ -181,6 +265,8 @@ const selectedRow = computed<SupportInboxRow | null>(() => {
   return kept && kept.caseId === selectedCaseId.value && kept.channel === selectedChannel.value ? kept : null;
 });
 const detail = ref<SupportCaseDetail | null>(null);
+const hasConclusion = (value: SupportCaseDetail) =>
+  !!value.resolutionCode || (!!value.resolutionExecutionKind && value.resolutionExecutionKind !== 'NOT_RECORDED');
 const workbench = ref<SupportWorkbench | null>(null);
 /** Why there is no next step: still reading, a failed read, or advice that did not match the case twice. */
 const workbenchState = ref<'idle' | 'loading' | 'ready' | 'failed' | 'mismatch'>('idle');
@@ -331,6 +417,10 @@ watch(selectedCaseId, (caseId, previous) => {
 watch(principal, () => {
   // Another account must never see the rows, the open thread, the details or a late answer read for the previous one.
   ++listRun;
+  ++countsRun;
+  mineCount.value = null;
+  unassignedCount.value = null;
+  countsQueued = true;
   resetCaseState();
   rows.value = [];
   total.value = 0;
@@ -361,6 +451,7 @@ useSupportCaseRefresh({
 
 onBeforeUnmount(() => {
   ++listRun;
+  ++countsRun;
   ++detailRun;
   ++claimToken;
   listController?.abort();
@@ -445,16 +536,22 @@ function inboxQueueCarry(): string | undefined {
     ichannel: selectedChannel.value,
   });
 }
-function caseTarget(hash: string | null = null) {
+/**
+ * F07: a cash case has a read-only reconciliation page; a next step that opens a form (a hash) or the full case
+ * goes to the case page, where the forms are.
+ */
+function caseTarget(hash: string | null = null, view: 'auto' | 'case' = 'auto') {
   const current = detail.value;
   if (!current) return null;
-  const path = isCashCase(current.caseType)
+  const path = view === 'auto' && !hash && isCashCase(current.caseType)
     ? `/console/support/cash/${encodeURIComponent(current.id)}`
     : `/console/support/${encodeURIComponent(current.id)}`;
   const queue = inboxQueueCarry();
   return { path, ...(queue ? { query: { queue } } : {}), ...(hash ? { hash: `#${hash}` } : {}) };
 }
 const caseLink = computed(() => caseTarget());
+const fullCaseLink = computed(() => caseTarget(null, 'case'));
+const isCashOpen = computed(() => !!detail.value && isCashCase(detail.value.caseType));
 
 async function claim() {
   const current = detail.value;
@@ -558,6 +655,12 @@ function initial(row: SupportInboxRow): string {
 function rowCode(row: SupportInboxRow): string {
   return row.context.orderCode ?? `#${row.caseId.replace(/-/g, '').slice(0, 8).toUpperCase()}`;
 }
+/** N01/L03: a general case (no order) shows its topic; an appeal says so. Order cases keep the line as it was. */
+function rowSubject(row: SupportInboxRow): string {
+  if (row.subject?.scope === 'GENERAL') return row.subject.category ? `Hỗ trợ chung · ${GENERAL_CATEGORY_LABELS[row.subject.category]}` : 'Hỗ trợ chung';
+  if (row.subject?.scope === 'HISTORICAL_APPEAL') return 'Khiếu nại sau hủy';
+  return '';
+}
 
 // ---- details: a column only when the content area (not the window) has room; otherwise a sheet with focus kept in
 const root = ref<HTMLElement | null>(null);
@@ -626,8 +729,32 @@ function trapFocus(event: KeyboardEvent) {
       <button type="button" class="min-h-11 cursor-pointer font-semibold text-brand-700 hover:underline" @click="loadList()">Thử lại</button>
     </p>
 
+    <!-- L09: hidden on narrow screens while a thread is open, so the thread keeps the whole height -->
     <div
-      class="grid h-[calc(100dvh-10rem)] min-h-[26rem] grid-cols-1 gap-3 lg:min-h-[32rem] lg:grid-cols-[19rem_minmax(0,1fr)]"
+      class="grid-cols-3 gap-2 sm:gap-3"
+      :class="selectedKey ? 'hidden lg:grid' : 'grid'"
+      role="group"
+      aria-label="Lọc nhanh hội thoại"
+      data-testid="inbox-quick"
+      :inert="sheet || undefined"
+    >
+      <ConsoleStatCard
+        v-for="card in quickCards"
+        :key="card.key"
+        interactive
+        compact
+        :active="quickActive(card.key)"
+        :loading="card.count === null"
+        :label="card.label"
+        :value="typeof card.count === 'number' ? card.count : '—'"
+        :sublabel="card.count === 'failed' ? 'Chưa tải được' : ''"
+        :data-testid="`inbox-quick-${card.key}`"
+        @click="applyQuick(card.key)"
+      />
+    </div>
+
+    <div
+      class="grid h-[calc(100dvh-10rem)] min-h-[26rem] grid-cols-1 gap-3 lg:h-[calc(100dvh-16.5rem)] lg:min-h-[32rem] lg:grid-cols-[19rem_minmax(0,1fr)]"
       :class="detailOpen && docked ? 'lg:grid-cols-[19rem_minmax(0,1fr)_22rem]' : ''"
     >
       <!-- List with its own filters: hidden on narrow screens while a thread is open -->
@@ -703,11 +830,13 @@ function trapFocus(event: KeyboardEvent) {
         <p v-else-if="loaded && rows.length === 0" class="p-4 text-sm text-ink-600" data-testid="inbox-empty">
           {{ hasFilters ? 'Không tìm thấy trong bộ lọc này.' : 'Chưa có hội thoại nào.' }}
         </p>
-        <ul v-else class="min-h-0 flex-1 divide-y divide-ink-100 overflow-y-auto" :aria-busy="loading">
+        <p v-if="rowsOutdated && rows.length && !error" class="border-b border-ink-100 px-3 py-2 text-xs text-ink-600" role="status" data-testid="inbox-rows-outdated">Đang tải theo bộ lọc mới… Danh sách bên dưới là kết quả cũ.</p>
+        <ul v-if="!error && rows.length" class="min-h-0 flex-1 divide-y divide-ink-100 overflow-y-auto" :class="rowsOutdated ? 'opacity-60' : ''" :aria-busy="loading">
           <li v-for="row in rows" :key="`${row.caseId}:${row.channel}`">
             <button
               type="button"
-              class="flex w-full cursor-pointer gap-3 border-l-2 px-3 py-2.5 text-left hover:bg-ink-25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500"
+              :disabled="rowsOutdated"
+              class="flex w-full cursor-pointer gap-3 disabled:cursor-not-allowed border-l-2 px-3 py-2.5 text-left hover:bg-ink-25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500"
               :class="selectedKey === `${row.caseId}:${row.channel}` ? 'border-brand-600 bg-brand-50' : 'border-transparent'"
               :aria-current="selectedKey === `${row.caseId}:${row.channel}` ? 'true' : undefined"
               :data-testid="`inbox-row-${row.caseId}-${row.channel}`"
@@ -727,6 +856,7 @@ function trapFocus(event: KeyboardEvent) {
                 <span v-if="row.lastMessage?.preview" class="block truncate text-sm text-ink-700">{{ row.lastMessage.preview }}</span>
                 <span class="block truncate text-xs text-ink-500">
                   <span class="font-num">{{ rowCode(row) }}</span>
+                  <template v-if="rowSubject(row)"> · <span data-testid="inbox-row-subject">{{ rowSubject(row) }}</span></template>
                   <template v-if="row.lastMessage"> · <time class="font-num" :datetime="row.lastMessage.createdAt">{{ formatDateTimeVN(row.lastMessage.createdAt) }}</time></template>
                 </span>
               </span>
@@ -813,7 +943,7 @@ function trapFocus(event: KeyboardEvent) {
                   :to="caseLink"
                   class="inline-flex min-h-11 items-center px-1 text-sm font-medium text-brand-700 hover:underline focus-visible:ring-2 focus-visible:ring-brand-500"
                   data-testid="inbox-open-case"
-                >Xem hồ sơ</router-link>
+                >{{ isCashOpen ? 'Xem đối soát' : 'Xem hồ sơ' }}</router-link>
               </div>
             </div>
             <p v-if="notice" role="status" class="text-sm text-success-700" data-testid="inbox-notice">{{ notice }}</p>
@@ -909,6 +1039,8 @@ function trapFocus(event: KeyboardEvent) {
               <dt class="text-ink-500">Trạng thái</dt><dd>{{ supportCaseStatusLabels[detail.status] }}</dd>
               <dt class="text-ink-500">Đang chờ</dt><dd>{{ supportWaitingLabel(detail, auth.user?.id) }}</dd>
               <dt class="text-ink-500">Phụ trách</dt><dd>{{ supportOwnerLabel(detail, auth.user?.id) }}</dd>
+              <!-- N02-b: once a conclusion exists, say whether it was only recorded or actually carried out. -->
+              <template v-if="hasConclusion(detail)"><dt class="text-ink-500">Kết quả</dt><dd data-testid="inbox-details-execution">{{ supportExecutionLabel(detail) }}</dd></template>
               <template v-if="detail.respondBy && !isClosed"><dt class="text-ink-500">Hạn phản hồi</dt><dd class="font-num">{{ formatSupportDate(detail.respondBy) }}</dd></template>
             </dl>
             <details v-if="detail.reason" class="mt-2">
@@ -916,8 +1048,8 @@ function trapFocus(event: KeyboardEvent) {
               <p class="whitespace-pre-line text-ink-700 [overflow-wrap:anywhere]">{{ detail.reason }}</p>
             </details>
             <router-link
-              v-if="caseLink"
-              :to="caseLink"
+              v-if="fullCaseLink"
+              :to="fullCaseLink"
               class="mt-1 inline-flex min-h-11 items-center font-medium text-brand-700 hover:underline focus-visible:ring-2 focus-visible:ring-brand-500"
               data-testid="inbox-details-case-link"
             >Mở hồ sơ đầy đủ</router-link>

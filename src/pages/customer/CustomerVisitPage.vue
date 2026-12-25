@@ -47,6 +47,13 @@ import type { FundedReservation, FundedTerminalReceipt } from '../../api/funded-
 import type { VoucherCheckoutPreview } from '../../api/vouchers.api';
 import { ordersApi, type ServiceOrderItem } from '../../api/orders.api';
 import { useVisitOrderDetails, type VisitOrderDetails as OrderDetails } from '../../composables/useVisitOrderDetails';
+import { useCancelPreview } from '../../composables/useCancelPreview';
+import { cancelPreviewApi } from '../../api/cancel-preview.api';
+import GuaranteeStatusCard from '../../components/customer/GuaranteeStatusCard.vue';
+import GuaranteeInvoiceLines from '../../components/customer/GuaranteeInvoiceLines.vue';
+import { invoiceGuaranteeLines, voucherPreviewDue } from '../../utils/guarantee';
+import { rejectGuaranteeText } from '../../utils/quotation-decision';
+import CancelPreviewSummary from '../../components/common/CancelPreviewSummary.vue';
 import { VISIT_DEVICE_LIMIT, visitGroupsApi, type Visit, type VisitCheckout, type VisitDeviceState } from '../../api/visit-groups.api';
 import { cashIntentsApi, type CashIntentCapability } from '../../api/cash-intents.api';
 import { customerWalletApi } from '../../api/customer-wallet.api';
@@ -89,6 +96,7 @@ const hasCompletedInitialRead = ref(false);
 const child = useVisitOrderDetails(() => visitId.value, load, isStoppedOrder);
 const { details: orderDetails, fresh: childDetailsFresh, deciding: childDeciding, feedback: childFeedback, rejectPrompt: childRejectPrompt } = child;
 const childRejectConsequence = computed(() => 'Thiết bị này sẽ không được sửa.'
+  + rejectGuaranteeText(visit.value?.guarantee, childRejectPrompt.value ? orderDetails.value[childRejectPrompt.value.orderId]?.order.quotation : null, true)
   + (childRejectPrompt.value?.amountVnd
     ? ` Phí kiểm tra tối đa ${formatCurrencyVND(childRejectPrompt.value.amountVnd)} cho cả lượt, chỉ áp dụng khi không thiết bị nào được sửa và không có thiết bị bị gián đoạn, thanh toán qua hóa đơn FixHome.`
     : ''));
@@ -549,7 +557,7 @@ function invoiceSummaryRow(item: Visit['items'][number]) {
     lines.push({ id: line.id, description: line.description, quantity: line.quantity, unitPrice, lineTotal });
   }
   const fees: Array<{ label: string; amount: number }> = [];
-  for (const [field, label] of [['technicianPartWarrantyFeeTotal', 'Phí bảo hành linh kiện']] as const) {
+  for (const [field, label] of [['technicianPartWarrantyFeeTotal', 'Phí vận hành bảo hành']] as const) {
     if (invoice[field] == null) continue;
     const fee = billingAmount(invoice[field]);
     if (fee === null) return unknown;
@@ -641,18 +649,25 @@ async function saveReschedule() {
 
 // ── Cancel the whole visit ──
 const cancelOpen = ref(false);
+// L02: what cancelling the whole visit would cost, from the server (owner only); a failed preview keeps the old text.
+const visitPreview = useCancelPreview(() => cancelPreviewApi.visit(visitId.value));
+watch(cancelOpen, (open) => { if (open) void visitPreview.open(); else visitPreview.reset(); });
+// The static points line gives way only to an allowed preview (a refused one carries no points).
+const visitPreviewShown = computed(() => visitPreview.state.value === 'ready' && !!visitPreview.preview.value?.allowed);
 async function confirmCancel() {
-  if (busy.value || isDelayUnanswered(delayedOrder.value)) return;
+  if (busy.value || isDelayUnanswered(delayedOrder.value) || visitPreview.pending.value || visitPreview.locked.value) return;
   busy.value = true;
   const groupId = visitId.value;
   try {
-    await visitGroupsApi.cancel(groupId, 'Khách huỷ lượt sửa');
+    await visitGroupsApi.cancel(groupId, 'Khách huỷ lượt sửa', visitPreview.token.value);
     if (disposed || groupId !== visitId.value) return;
     cancelOpen.value = false;
     toast.success('Đã huỷ lượt sửa.');
     await load();
   } catch (err) {
     if (disposed || groupId !== visitId.value) return;
+    // The preview changed since it was shown: the new one is on screen, confirm again.
+    if (await visitPreview.handleStale(err)) return;
     message.value = { type: 'error', text: userFacingError(err, 'Chưa huỷ được lượt sửa.') };
   } finally {
     busy.value = false;
@@ -714,7 +729,9 @@ const activeFundedVoucher = computed(() => savedFundedVoucher.value ?? (!savedVo
   ? fundedVoucher.value : null));
 const walletBalance = ref<number | null>(null);
 const walletError = ref(false);
-const voucherDue = computed(() => activeFundedVoucher.value?.preview.customerDueVnd ?? checkout.value?.total ?? 0);
+/** What is left to pay with the held voucher; null without one. */
+const heldVoucherDue = computed(() => (activeFundedVoucher.value ? voucherPreviewDue(activeFundedVoucher.value.preview) : null));
+const voucherDue = computed(() => heldVoucherDue.value ?? invoiceGuaranteeLines(checkout.value)?.due ?? checkout.value?.total ?? 0);
 const walletCovers = computed(() => walletBalance.value !== null && checkout.value !== null && walletBalance.value >= voucherDue.value);
 const vnpayAllowed = computed(() => voucherDue.value >= 5000);
 const payMethods = computed<PayMethod[]>(() => (['wallet', 'vnpay', 'cash'] as PayMethod[]).filter((method) =>
@@ -741,7 +758,7 @@ const checkoutState = computed<CheckoutState>(() => {
   if (voucherReconciliationRequired.value) return 'waiting';
   if (!current || current.waiting > 0 || !current.ready) return 'waiting';
   if (current.pendingCash) return 'pending_cash';
-  if (current.total <= 0) return 'zero_due';
+  if (current.total <= 0 || invoiceGuaranteeLines(current)?.due === 0) return 'zero_due';
   if (payMethod.value === 'wallet' && walletBalance.value !== null && !walletCovers.value) return 'wallet_short';
   if (payMethod.value === 'vnpay' && vnpayAllowed.value) return 'vnpay';
   return 'ready';
@@ -795,7 +812,7 @@ async function refreshCashIntent(groupId: string) {
 
 async function createCashIntent() {
   if (voucherCollectionBlocked.value) return;
-  if (voucherReconciliationRequired.value || checkoutError.value || loadError.value || activeFundedVoucher.value?.preview.customerDueVnd === 0) return;
+  if (voucherReconciliationRequired.value || checkoutError.value || loadError.value || heldVoucherDue.value === 0) return;
   const groupId = visitId.value;
   if (financialFollowupRequired.value || !cashFirstEnabled.value || !checkout.value?.ready || checkout.value.paid || checkout.value.pendingCash
     || busy.value || checkoutLoading.value || cashIntent.value?.status === 'pending' || cashIntent.value?.status === 'received') return;
@@ -875,7 +892,7 @@ async function confirmZeroCheckout() {
   if (voucherCollectionBlocked.value) return;
   if (voucherReconciliationRequired.value || busy.value || checkoutLoading.value || checkoutError.value || loadError.value || financialFollowupRequired.value
     || !checkout.value?.ready || checkout.value.paid || checkout.value.pendingCash
-    || activeFundedVoucher.value?.preview.customerDueVnd !== 0) return;
+    || heldVoucherDue.value !== 0) return;
   const held = reservationForAction();
   if (!held) return;
   busy.value = true;
@@ -896,7 +913,7 @@ async function confirmZeroCheckout() {
 
 async function payWithWallet() {
   if (voucherCollectionBlocked.value) return;
-  if (voucherReconciliationRequired.value || checkoutError.value || loadError.value || activeFundedVoucher.value?.preview.customerDueVnd === 0) return;
+  if (voucherReconciliationRequired.value || checkoutError.value || loadError.value || heldVoucherDue.value === 0) return;
   if (checkoutLoading.value || busy.value || checkoutState.value === 'waiting' || checkoutState.value === 'paid' || checkoutState.value === 'pending_cash' || checkoutState.value === 'zero_due' || !walletCovers.value) return;
   busy.value = true;
   const groupId = visitId.value;
@@ -921,7 +938,7 @@ async function payWithWallet() {
 }
 async function payWithVnpay() {
   if (voucherCollectionBlocked.value) return;
-  if (voucherReconciliationRequired.value || checkoutError.value || loadError.value || activeFundedVoucher.value?.preview.customerDueVnd === 0) return;
+  if (voucherReconciliationRequired.value || checkoutError.value || loadError.value || heldVoucherDue.value === 0) return;
   if (checkoutLoading.value || busy.value || !vnpayAllowed.value || checkoutState.value === 'waiting' || checkoutState.value === 'paid' || checkoutState.value === 'pending_cash' || checkoutState.value === 'zero_due') return;
   busy.value = true;
   const groupId = visitId.value;
@@ -943,7 +960,7 @@ async function payWithVnpay() {
 const cashDisputeReason = ref('');
 async function answerCash(agreed: boolean) {
   if (voucherCollectionBlocked.value) return;
-  if (voucherReconciliationRequired.value || checkoutError.value || loadError.value || activeFundedVoucher.value?.preview.customerDueVnd === 0) return;
+  if (voucherReconciliationRequired.value || checkoutError.value || loadError.value || heldVoucherDue.value === 0) return;
   if (checkoutLoading.value || busy.value || checkoutState.value !== 'pending_cash') return;
   busy.value = true;
   const groupId = visitId.value;
@@ -1268,6 +1285,7 @@ async function answerCash(agreed: boolean) {
           </div>
         </div>
       </header>
+      <GuaranteeStatusCard v-if="visit.guarantee" :guarantee="visit.guarantee" />
 
       <div class="grid gap-5 lg:grid-cols-[minmax(0,1.4fr)_minmax(20rem,1fr)] lg:items-start">
         <!-- Left column: Priority quote + Device Selector + Selected Device Details -->
@@ -1551,6 +1569,7 @@ async function answerCash(agreed: boolean) {
                 <dd><FhMoney v-if="invoiceSummary.unpaid !== null" :amount="invoiceSummary.unpaid" data-testid="visit-invoice-unpaid" /><span v-else class="font-num font-medium text-ink-800">0 ₫</span></dd>
               </div>
             </dl>
+            <GuaranteeInvoiceLines :invoice="checkout" :paid="checkout?.paid" />
             <p v-if="invoiceSummary.pending" class="flex items-center gap-1.5 text-xs text-ink-500">
               <Info :size="14" class="text-ink-400 shrink-0" aria-hidden="true" />
               <span>Còn {{ invoiceSummary.pending }} máy chưa xác định. Chưa phải tổng cả {{ invoiceSummary.rows.length }} máy.</span>
@@ -1583,7 +1602,8 @@ async function answerCash(agreed: boolean) {
               <span v-else-if="checkoutState === 'waiting'" data-testid="visit-checkout-state" class="font-semibold text-ink-600">Chờ kết quả các thiết bị</span>
               <div v-else class="sm:text-right">
                 <span data-testid="visit-checkout-state" class="block text-xs font-medium text-ink-600">{{ voucherAttemptPending ? 'Chờ xác minh voucher' : checkoutState === 'wallet_short' ? 'Ví chưa đủ' : checkoutState === 'vnpay' ? 'Chọn VNPay' : 'Sẵn sàng thanh toán' }}</span>
-                <span v-if="activeFundedVoucher" class="block text-xs text-brand-700">Khách dự kiến trả theo máy chủ: <FhMoney :amount="activeFundedVoucher.preview.customerDueVnd" /></span>
+                <span v-if="heldVoucherDue !== null" class="block text-xs text-brand-700">Khách dự kiến trả theo máy chủ: <FhMoney :amount="heldVoucherDue" /></span>
+                <span v-if="activeFundedVoucher?.preview.guaranteeAppliedVnd" class="block text-xs text-ink-600" data-testid="visit-voucher-guarantee">Đã trừ khoản đảm bảo <FhMoney :amount="activeFundedVoucher.preview.guaranteeAppliedVnd" /></span>
               </div>
             </div>
             <p v-if="checkout.waiting > 0" class="text-ink-600">Còn {{ checkout.waiting }} thiết bị đang xử lý. Bạn thanh toán một lần khi mọi thiết bị đã có kết quả, chỉ cho các máy sửa được.</p>
@@ -1642,7 +1662,7 @@ async function answerCash(agreed: boolean) {
                   @released="clearFundedVoucher"
                   @expired="clearFundedVoucher"
                 />
-                <FhButton v-if="activeFundedVoucher?.preview.customerDueVnd === 0" class="w-full" size="lg" :disabled="voucherCollectionBlocked || busy || checkoutLoading" :loading="busy" data-testid="visit-confirm-zero" @click="confirmZeroCheckout">Xác nhận tất toán 0 ₫</FhButton>
+                <FhButton v-if="heldVoucherDue === 0" class="w-full" size="lg" :disabled="voucherCollectionBlocked || busy || checkoutLoading" :loading="busy" data-testid="visit-confirm-zero" @click="confirmZeroCheckout">Xác nhận tất toán 0 ₫</FhButton>
                 <template v-else>
                 <div class="divide-y divide-ink-100 overflow-hidden rounded-xl border border-ink-200/90" role="radiogroup" aria-label="Cách thanh toán" data-testid="visit-pay-methods">
                   <button
@@ -1691,8 +1711,8 @@ async function answerCash(agreed: boolean) {
                   <FhButton v-else-if="!cashInstructionsOpen" variant="secondary" class="w-full" size="lg" :disabled="voucherCollectionBlocked || busy || checkoutLoading" data-testid="visit-cash-intent" @click="openCashInstructions">Tiếp tục với tiền mặt</FhButton>
                   <section v-else class="space-y-2 rounded-xl border border-ink-200 bg-ink-50 p-4" role="status" aria-live="polite" aria-labelledby="visit-cash-instructions-title" tabindex="-1" data-testid="visit-cash-instructions">
                     <h3 id="visit-cash-instructions-title" class="font-semibold text-ink-900">Hướng dẫn trả tiền mặt</h3>
-                    <p v-if="activeFundedVoucher">Số tiền khách dự kiến trả theo máy chủ: <strong class="font-num"><FhMoney :amount="activeFundedVoucher.preview.customerDueVnd" /></strong></p>
-                    <p v-else>Số tiền của cả lượt: <strong class="font-num"><FhMoney :amount="checkout.total" /></strong></p>
+                    <p v-if="heldVoucherDue !== null">Số tiền khách dự kiến trả theo máy chủ: <strong class="font-num"><FhMoney :amount="heldVoucherDue" /></strong></p>
+                    <p v-else>Số tiền của cả lượt: <strong class="font-num"><FhMoney :amount="voucherDue" /></strong></p>
                     <p>Nút này chỉ mở hướng dẫn. Chưa ghi nhận đã thanh toán và chưa gửi xác nhận tiền mặt lên hệ thống.</p>
                     <p>Đưa số tiền trên trực tiếp cho kỹ thuật viên. Kỹ thuật viên khai báo số tiền đã nhận; sau đó bạn xác nhận đúng số tiền hoặc báo chưa đúng.</p>
                     <FhButton variant="ghost" size="md" data-testid="visit-cash-instructions-close" @click="cashInstructionsOpen = false">Đóng hướng dẫn</FhButton>
@@ -1756,21 +1776,28 @@ async function answerCash(agreed: boolean) {
             </div>
             <ul class="list-disc list-inside space-y-1.5 text-xs sm:text-sm pl-1 opacity-90 leading-relaxed">
               <li>Mọi thiết bị trong lượt sửa đều sẽ bị hủy cùng lúc.</li>
-              <li v-if="held">
+              <li v-if="held && !visitPreviewShown">
                 <strong>Trừ điểm uy tín:</strong> Kỹ thuật viên đã nhận lịch cho lượt này. Việc hủy từ phía bạn sẽ bị trừ điểm uy tín tài khoản theo quy định của FixHome.
               </li>
-              <li v-else>
+              <li v-else-if="!held">
                 Hệ thống sẽ dừng tìm kiếm kỹ thuật viên cho cả {{ visit?.items.length }} thiết bị trong lượt.
               </li>
               <li>Dữ liệu lượt sửa không bị xóa cứng, bạn có thể xem lại trong lịch sử đơn.</li>
             </ul>
           </div>
 
+          <CancelPreviewSummary
+            :preview="visitPreview.preview.value"
+            :state="visitPreview.state.value"
+            :stale="visitPreview.stale.value"
+            audience="customer"
+          />
+
           <div class="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-3 pt-2">
             <FhButton variant="secondary" size="md" :disabled="busy" @click="cancelOpen = false">
               Giữ lượt sửa
             </FhButton>
-            <FhButton variant="danger" size="md" :loading="busy" data-testid="visit-cancel-confirm" @click="confirmCancel">
+            <FhButton variant="danger" size="md" :loading="busy" :disabled="busy || visitPreview.pending.value || visitPreview.locked.value" data-testid="visit-cancel-confirm" @click="confirmCancel">
               <Trash2 v-if="!busy" :size="17" class="mr-1.5" aria-hidden="true" />
               Xác nhận hủy
             </FhButton>
@@ -1794,6 +1821,10 @@ async function answerCash(agreed: boolean) {
       <label v-if="childRejectPrompt?.amountVnd" class="flex min-h-11 cursor-pointer items-start gap-3 text-sm">
         <input v-model="childRejectPrompt.acknowledged" type="checkbox" :disabled="childDeciding" class="mt-1 h-4 w-4 shrink-0 accent-brand-600 focus-visible:ring-2 focus-visible:ring-brand-600" data-testid="visit-reject-inspection-ack" />
         <span class="text-ink-800">Tôi đồng ý thanh toán phí kiểm tra</span>
+      </label>
+      <label v-if="childRejectPrompt && orderDetails[childRejectPrompt.orderId]?.order.quotation?.dispute !== undefined" class="block space-y-1.5 text-sm">
+        <span class="font-medium text-ink-700">Lý do (không bắt buộc)</span>
+        <textarea v-model="childRejectPrompt.reason" rows="2" maxlength="300" :disabled="childDeciding" class="w-full rounded-xl border border-ink-300 p-3 text-sm focus:border-brand-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500" data-testid="quote-reject-reason" />
       </label>
     </FhConfirmDialog>
   </div>

@@ -4,7 +4,7 @@
 
 export type AccountMenuContext = 'public' | 'customer-app';
 
-export type AccountMenuIcon = 'orders' | 'history' | 'warranty' | 'wallet' | 'notifications' | 'profile' | 'area' | 'vouchers';
+export type AccountMenuIcon = 'orders' | 'history' | 'warranty' | 'wallet' | 'notifications' | 'profile' | 'area' | 'vouchers' | 'support';
 
 export type AccountMenuGroup = 'account' | 'activity';
 
@@ -49,6 +49,11 @@ export function roleAreaLink(role: string | null | undefined): RoleLink | null {
   return null;
 }
 
+/** N01: the "Liên hệ hỗ trợ" form on the Messages page (a query, not a route of its own). */
+const SUPPORT_LINK: AccountMenuLink = {
+  to: '/app/messages?tab=support&new=1', label: 'Liên hệ hỗ trợ', icon: 'support', testId: 'menu-support', group: 'activity',
+};
+
 /** Account items of the avatar menu; logout is always added by the menu itself. */
 export function accountMenuLinks(role: string | null | undefined, context: AccountMenuContext): AccountMenuLink[] {
   const r = normalise(role);
@@ -62,6 +67,7 @@ export function accountMenuLinks(role: string | null | undefined, context: Accou
         { to: '/app/vouchers', label: 'Ví ưu đãi', icon: 'vouchers', testId: 'menu-vouchers', group: 'account', hiddenOnWide: true },
         { to: '/app/history', label: 'Lịch sử sửa chữa', icon: 'history', testId: 'menu-history', group: 'activity' },
         { to: '/app/warranties', label: 'Bảo hành', icon: 'warranty', testId: 'menu-warranties', group: 'activity', hiddenOnWide: true },
+        SUPPORT_LINK,
       ];
     }
     return [
@@ -70,6 +76,7 @@ export function accountMenuLinks(role: string | null | undefined, context: Accou
       { to: '/app/vouchers', label: 'Ví ưu đãi', icon: 'vouchers', testId: 'menu-vouchers', group: 'account' },
       { to: '/app/orders', label: 'Đơn của tôi', icon: 'orders', testId: 'menu-orders', group: 'activity' },
       { to: '/app/history', label: 'Lịch sử sửa chữa', icon: 'history', testId: 'menu-history', group: 'activity' },
+      SUPPORT_LINK,
     ];
   }
   if (r === 'TECHNICIAN') {

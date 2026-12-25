@@ -1,4 +1,5 @@
 import { isOrderWorkStopped } from './order-work-stopped';
+import { isQuotationUnderReview } from './quotation-decision';
 
 export interface CustomerOrderDisplayStatus {
   status: string;
@@ -11,7 +12,7 @@ export interface CustomerOrderDisplayInput {
   operationalDisposition?: string | null;
   technician?: { id?: string | null } | null;
   arrivalVerified?: boolean | null;
-  quotation?: { status?: string | null } | null;
+  quotation?: { status?: string | null; dispute?: unknown } | null;
   completionRequestedAt?: string | null;
   customerConfirmed?: boolean | null;
   paymentStatus?: string | null;
@@ -76,7 +77,7 @@ export function getCustomerOrderDisplayStatus(
   if (rawStatus === 'EN_ROUTE') {
     // 5. Latest quotation is actively SENT and waiting for customer decision.
     if (quotationStatus === 'SENT') {
-      return { status: 'PENDING_APPROVAL', label: 'Chờ duyệt báo giá' };
+      return { status: 'PENDING_APPROVAL', label: isQuotationUnderReview(order.quotation) ? 'Báo giá đang được xem xét' : 'Chờ duyệt báo giá' };
     }
     // 6. Technician arrived and verified check-in, no active SENT quotation.
     if (order.arrivalVerified) {

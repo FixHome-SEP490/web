@@ -10,6 +10,7 @@ import ConsoleMenuItem from '../../../components/console/ConsoleMenuItem.vue';
 import ConsoleSearch from '../../../components/console/ConsoleSearch.vue';
 import ConsoleTable, { type ConsoleColumn } from '../../../components/console/ConsoleTable.vue';
 import { CONSOLE_LOAD_ERROR, consoleField, consoleLabel } from '../../../components/console/console-ui';
+import { useDialogFocus } from '../../../composables/useDialogFocus';
 import {
   adminConfigApi,
   type AdminConfigItem,
@@ -36,11 +37,63 @@ interface ConfigDefinition {
 
 // Ranges the server enforces (admin-config.service KEY_VALIDATION) for settings this page
 // lists without a definition of its own, so a bad value is caught here in Vietnamese.
+// Settings whose stored description is still in English: show the Vietnamese wording instead.
+// PO 25/12/2026: every setting reads in plain words, so the server wording is replaced here too.
+const REMOTE_DESCRIPTIONS: Record<string, string> = {
+  'warranty.customer_slot_expire_days': 'Số ngày khách được chọn lại buổi bảo hành; quá hạn thì yêu cầu tự đóng',
+  'auth.require_phone_verified': 'Bắt buộc xác thực số điện thoại trước khi khách đặt lịch và thợ nhận việc (1 = bật, 0 = tắt)',
+  'invitation_contact.enabled': 'Thợ được mời xem số điện thoại và nhắn tin cho khách trước khi nhận việc',
+  'booking_guarantee.enabled': 'Khoản đảm bảo khi đặt lịch – Bật/Tắt (tắt chỉ chặn khoản mới, khoản đang giữ vẫn xử lý đến hết)',
+  'booking_guarantee.amount_vnd': 'Số tiền đảm bảo mỗi lượt đặt (đổi mức không ảnh hưởng khoản đang giữ)',
+  'booking_guarantee.cohort': 'Khách nào được mời chọn khoản đảm bảo',
+  'booking_guarantee.technician_share_bps': 'Phần của thợ khi khoản đảm bảo bị giữ hợp lệ, tính theo phần vạn (9000 = 90%)',
+  'wallet.minimum_balance': 'Số dư ví tối thiểu để thợ được nhận việc',
+  'parts.receipt_required_from_vnd': 'Linh kiện thợ mua hộ có giá từ mức này phải chụp hoá đơn và ghi số tiền trên hoá đơn',
+  'parts.markup_flag_pct': 'Giá thợ khai cao hơn hoá đơn quá bấy nhiêu % thì báo quản lý dịch vụ kiểm tra',
+  'parts.reference_ratio_flag': 'Tiền linh kiện cao hơn tiền công quá bấy nhiêu lần thì báo quản lý dịch vụ kiểm tra',
+  'parts.customer_paid_mismatch_pct': 'Số tiền linh kiện khách báo đã trả lệch với thợ khai quá bấy nhiêu % thì báo quản lý dịch vụ',
+  'warranty.tech_remind_hours': 'Yêu cầu bảo hành đã giao mà thợ chưa nhận sau bấy nhiêu giờ thì nhắc thợ một lần',
+  'warranty.tech_response_hours': 'Thời gian thợ phải nhận hoặc từ chối yêu cầu bảo hành; quá hạn thì báo quản lý giao lại',
+  'warranty.inspection_hours': 'Thời gian thợ phải đến kiểm tra kể từ khi nhận yêu cầu bảo hành; quá hạn thì báo quản lý',
+  'warranty.unavailable_review_hours': 'Thời gian quản lý phải xem lý do thợ không đến được hoặc không phản hồi; quá hạn thì nhắc quản lý',
+  'warranty.customer_response_hours': 'Thời gian khách phản hồi kết luận hoặc xác nhận bảo hành đã xong; quá hạn thì tự đóng yêu cầu',
+  'warranty.decline_ban_days': 'Số ngày thợ bị cấm nhận đơn mới khi từ chối bảo hành không chính đáng (0 = không cấm)',
+  'warranty.replacement_labor_cap': 'Tiền công tối đa trả cho thợ khác nhận bảo hành thay; cũng là số tiền tạm thu từ thợ cũ',
+  'warranty.replacement_visit_fee': 'Phí đi lại trả cho thợ khác khi kết luận không thuộc bảo hành (khách không phải trả)',
+  'reputation.warranty_violation_points': 'Số điểm uy tín bị trừ khi thợ từ chối bảo hành không chính đáng, không đến hoặc không sửa',
+  'office.support_phone': 'Số điện thoại thợ gọi cho quản lý khi bị khoá đặt lịch lên trụ sở (để trống thì không hiện)',
+  'office.max_missed_visits': 'Thợ vắng buổi hẹn lên trụ sở bấy nhiêu lần thì bị khoá đặt lịch',
+  'office.visit_days_ahead': 'Thợ được đặt lịch lên trụ sở trong bấy nhiêu ngày tới',
+  'office.min_notice_hours': 'Lịch lên trụ sở phải đặt trước giờ hẹn ít nhất bấy nhiêu giờ',
+  'technician.cooperation_reserve_sandbox': 'Ghi khoản bảo đảm vào sổ thử bằng tiền giả (chỉ dùng khi chạy thử, không đụng ví thật)',
+};
+
+// Choices for on/off and pick-one settings this page lists without a definition of its own.
+const REMOTE_CHOICES: Record<string, string[]> = {
+  'invitation_contact.enabled': ['true', 'false'],
+  'booking_guarantee.enabled': ['true', 'false'],
+  'booking_guarantee.cohort': ['high_risk', 'all'],
+  'technician.cooperation_reserve_sandbox': ['off', 'on'],
+};
+
 const SERVER_LIMITS: Record<string, { min?: number; max?: number; maxLength?: number }> = {
   'wallet.minimum_balance': { min: 0, max: 100_000_000 },
+  'booking_guarantee.amount_vnd': { min: 10_000, max: 1_000_000 },
+  'booking_guarantee.technician_share_bps': { min: 0, max: 10_000 },
+  'parts.receipt_required_from_vnd': { min: 0, max: 100_000_000 },
+  'parts.markup_flag_pct': { min: 0, max: 1000 },
+  'parts.reference_ratio_flag': { min: 1, max: 100 },
+  'parts.customer_paid_mismatch_pct': { min: 0, max: 1000 },
+  'warranty.tech_remind_hours': { min: 1, max: 720 },
+  'warranty.unavailable_review_hours': { min: 1, max: 720 },
+  'warranty.replacement_labor_cap': { min: 0, max: 100_000_000 },
+  'warranty.replacement_visit_fee': { min: 0, max: 100_000_000 },
+  'auth.require_phone_verified': { min: 0, max: 1 },
   'warranty.tech_response_hours': { min: 1, max: 720 },
   'warranty.inspection_hours': { min: 1, max: 720 },
   'warranty.customer_response_hours': { min: 1, max: 720 },
+  'warranty.customer_slot_expire_days': { min: 1, max: 60 },
+  'warranty.decline_ban_days': { min: 0, max: 90 },
   'reputation.warranty_violation_points': { min: 1, max: 100 },
   'office.support_phone': { maxLength: 32 },
   'office.max_missed_visits': { min: 1, max: 5 },
@@ -71,31 +124,40 @@ const configDefinitions: ConfigDefinition[] = [
     description: 'Giữ tiền thật', help: 'Đang khóa ở Tắt cho tới khi chốt mức tiền và cách xử lý số dư.' },
   { key: 'matching.max_shortlist', valueType: 'int', effectStatus: 'NOT_IMPLEMENTED', min: 1, max: 2, description: 'Số kỹ thuật viên khách được chọn (cố định 1 đến 2, chỉ để tham khảo).' },
   { key: 'matching.mode', valueType: 'enum', effectStatus: 'STALE_REVIEW', enumValues: ['SEQUENTIAL'], description: 'Cách mời kỹ thuật viên.' },
-  { key: 'matching.invitation_ttl_minutes', valueType: 'int', effectStatus: 'ACTIVE', min: 5, max: 1440, description: 'Thời gian lời mời còn hiệu lực (phút).' },
+  { key: 'matching.invitation_ttl_minutes', valueType: 'int', effectStatus: 'ACTIVE', min: 5, max: 1440, description: 'Thời gian thợ được mời có để nhận việc (phút).' },
   { key: 'geofence.radius_meters', valueType: 'int', effectStatus: 'TO_WIRE', min: 10, max: 10000, description: 'Bán kính xác nhận đã đến nơi (mét).' },
   { key: 'geofence.min_gps_accuracy_meters', valueType: 'int', effectStatus: 'ACTIVE', min: 5, max: 10000, description: 'Sai số GPS tối đa khi xác nhận đến nơi (mét).' },
-  { key: 'evidence.before.min_count', valueType: 'int', effectStatus: 'ACTIVE', min: 0, max: 10, description: 'Số ảnh trước sửa chữa tối thiểu.' },
-  { key: 'evidence.after.min_count', valueType: 'int', effectStatus: 'ACTIVE', min: 0, max: 10, description: 'Số ảnh sau sửa chữa tối thiểu.' },
-  { key: 'evidence.max_file_mb', valueType: 'int', effectStatus: 'TO_WIRE', min: 1, max: 50, description: 'Dung lượng tối đa mỗi ảnh bằng chứng (MB).' },
-  { key: 'strike.window.days', valueType: 'int', effectStatus: 'ACTIVE', min: 1, max: 365, description: 'Số ngày một lần vi phạm còn được tính.' },
-  { key: 'strike.customer.threshold', valueType: 'int', effectStatus: 'ACTIVE', min: 1, max: 20, description: 'Số lần vi phạm của khách trước khi bị tạm khoá.' },
-  { key: 'strike.technician.threshold', valueType: 'int', effectStatus: 'ACTIVE', min: 1, max: 20, description: 'Số lần vi phạm của kỹ thuật viên trước khi bị tạm khoá.' },
-  { key: 'customer.suspension.hours', valueType: 'int', effectStatus: 'ACTIVE', min: 1, max: 8760, description: 'Thời gian tạm khoá khách (giờ).' },
-  { key: 'technician.suspension.hours', valueType: 'int', effectStatus: 'ACTIVE', min: 1, max: 8760, description: 'Thời gian tạm khoá kỹ thuật viên (giờ).' },
-  { key: 'cancel.grace_minutes_after_accept', valueType: 'int', effectStatus: 'ACTIVE', min: 0, max: 120, description: 'Số phút sau khi thợ nhận đơn mà huỷ vẫn không bị tính vi phạm.' },
+  { key: 'evidence.before.min_count', valueType: 'int', effectStatus: 'ACTIVE', min: 0, max: 10, description: 'Số ảnh tối thiểu thợ chụp trước khi sửa.' },
+  { key: 'evidence.after.min_count', valueType: 'int', effectStatus: 'ACTIVE', min: 0, max: 10, description: 'Số ảnh tối thiểu thợ chụp sau khi sửa xong.' },
+  { key: 'evidence.max_file_mb', valueType: 'int', effectStatus: 'ACTIVE', min: 1, max: 10, description: 'Dung lượng tối đa mỗi ảnh tải lên (MB).' },
+  { key: 'strike.window.days', valueType: 'int', effectStatus: 'STALE_REVIEW', min: 1, max: 365, description: 'Số ngày một lần vi phạm còn được tính.' },
+  { key: 'strike.customer.threshold', valueType: 'int', effectStatus: 'STALE_REVIEW', min: 1, max: 20, description: 'Số lần vi phạm của khách trước khi bị tạm khoá.' },
+  { key: 'strike.technician.threshold', valueType: 'int', effectStatus: 'STALE_REVIEW', min: 1, max: 20, description: 'Số lần vi phạm của kỹ thuật viên trước khi bị tạm khoá.' },
+  { key: 'customer.suspension.hours', valueType: 'int', effectStatus: 'STALE_REVIEW', min: 1, max: 8760, description: 'Thời gian tạm khoá khách (giờ).' },
+  { key: 'technician.suspension.hours', valueType: 'int', effectStatus: 'STALE_REVIEW', min: 1, max: 8760, description: 'Thời gian tạm khoá kỹ thuật viên (giờ).' },
+  { key: 'cancel.grace_minutes_after_accept', valueType: 'int', effectStatus: 'STALE_REVIEW', min: 0, max: 120, description: 'Số phút sau khi thợ nhận đơn mà huỷ vẫn không bị tính vi phạm.' },
+  // From 08/10/2026 discipline runs on reputation points: these two are the settings in force (the strike keys above are not read).
+  { key: 'reputation.violation_points', valueType: 'int', effectStatus: 'ACTIVE', min: 1, max: 100, description: 'Số điểm uy tín bị trừ mỗi lần huỷ đơn đã có người nhận (khách hoặc thợ).' },
+  { key: 'reputation.reset_months', valueType: 'int', effectStatus: 'ACTIVE', min: 1, max: 24, description: 'Điểm uy tín về lại 100 sau bấy nhiêu tháng (tài khoản đã khoá giữ nguyên).' },
+  { key: 'reputation.penalty_1_below_points', valueType: 'int', effectStatus: 'ACTIVE', min: 3, max: 100, description: 'Mức phạt 1: điểm uy tín dưới mức này thì tạm khoá đặt lịch (khách) hoặc nhận việc (thợ).' },
+  { key: 'reputation.penalty_1_hours', valueType: 'int', effectStatus: 'ACTIVE', min: 1, max: 8760, description: 'Mức phạt 1: số giờ tạm khoá.' },
+  { key: 'reputation.penalty_2_below_points', valueType: 'int', effectStatus: 'ACTIVE', min: 2, max: 99, description: 'Mức phạt 2: điểm uy tín dưới mức này thì tạm khoá lâu hơn (phải nhỏ hơn mức 1).' },
+  { key: 'reputation.penalty_2_hours', valueType: 'int', effectStatus: 'ACTIVE', min: 1, max: 8760, description: 'Mức phạt 2: số giờ tạm khoá (không ít hơn mức 1).' },
+  { key: 'reputation.penalty_3_at_most_points', valueType: 'int', effectStatus: 'ACTIVE', min: 1, max: 98, description: 'Mức phạt 3: điểm uy tín từ mức này trở xuống thì tạm khoá dài nhất (phải nhỏ hơn mức 2). Hết điểm thì khoá tài khoản.' },
+  { key: 'reputation.penalty_3_hours', valueType: 'int', effectStatus: 'ACTIVE', min: 1, max: 8760, description: 'Mức phạt 3: số giờ tạm khoá (không ít hơn mức 2).' },
   { key: 'order.departure_grace_minutes', valueType: 'int', effectStatus: 'ACTIVE', min: 0, max: 240, description: 'Số phút sau giờ hẹn mà kỹ thuật viên chưa xuất phát thì gửi cảnh báo.' },
   { key: 'order.departure_cancel_minutes', valueType: 'int', effectStatus: 'ACTIVE', min: 1, max: 240, description: 'Số phút sau cảnh báo mà kỹ thuật viên vẫn chưa xuất phát thì tự huỷ đơn.' },
   { key: 'compensation.arrival.amount', valueType: 'bigint', effectStatus: 'STALE_REVIEW', min: 0, max: 0, description: 'Tiền bù khi thợ đã đến nơi (không còn dùng).' },
-  { key: 'commission.base', valueType: 'enum', effectStatus: 'TO_WIRE', enumValues: ['LABOR'], description: 'Hoa hồng tính trên phần nào của đơn (chỉ tiền công).' },
-  { key: 'commission.rate_bps', valueType: 'int', effectStatus: 'ACTIVE', min: 0, max: 5000, description: 'Tỷ lệ hoa hồng, tính theo phần vạn (1000 = 10%).' },
-  { key: 'parts.warranty_ops_fee_bps', valueType: 'int', effectStatus: 'ACTIVE', min: 0, max: 500, description: 'Phí vận hành bảo hành thu trên tiền linh kiện, trừ vào tiền thợ nhận, tính theo phần vạn (150 = 1,5%).' },
+  { key: 'commission.base', valueType: 'enum', effectStatus: 'STALE_REVIEW', enumValues: ['LABOR'], description: 'Hoa hồng tính trên phần nào của đơn (chỉ tiền công).' },
+  { key: 'commission.rate_bps', valueType: 'int', effectStatus: 'ACTIVE', min: 0, max: 5000, description: 'Hoa hồng sàn thu trên tiền công.', help: 'Tính theo phần vạn: 1000 = 10%. Chỉ áp cho hoá đơn tạo sau khi đổi.' },
+  { key: 'parts.warranty_ops_fee_bps', valueType: 'int', effectStatus: 'ACTIVE', min: 0, max: 500, description: 'Phí sàn thu trên tiền linh kiện thợ tự mua cho khách.', help: 'Trừ vào tiền thợ nhận. Tính theo phần vạn: 150 = 1,5%, tối đa 500 = 5%.' },
   { key: 'additional_cost.approval_ttl_minutes', valueType: 'int', effectStatus: 'STALE_REVIEW', min: 5, max: 1440, description: 'Thời gian chờ khách duyệt chi phí phát sinh (phút).' },
-  { key: 'warranty.default_days', valueType: 'int', effectStatus: 'TO_WIRE', min: 0, max: 3650, description: 'Thời hạn bảo hành mặc định (ngày).' },
+  { key: 'warranty.default_days', valueType: 'int', effectStatus: 'TO_WIRE', min: 0, max: 3650, description: 'Thời hạn bảo hành tiền công mặc định (ngày).' },
   { key: 'warranty.max_days', valueType: 'int', effectStatus: 'TO_WIRE', min: 0, max: 3650, description: 'Thời hạn bảo hành tối đa (ngày).' },
-  { key: 'ai.provider', valueType: 'enum', effectStatus: 'TO_WIRE', enumValues: ['stub', 'gemini', 'openai', 'fixhome'], description: 'Nguồn chẩn đoán AI đang dùng.' },
-  { key: 'ai.timeout_ms', valueType: 'int', effectStatus: 'TO_WIRE', min: 1000, max: 60000, description: 'Thời gian chờ AI trả lời tối đa (mili giây).' },
-  { key: 'ai.rate_limit_per_user_per_hour', valueType: 'int', effectStatus: 'TO_WIRE', min: 1, max: 1000, description: 'Số lần hỏi AI tối đa của mỗi người trong một giờ.' },
-  { key: 'payment.mode', valueType: 'enum', effectStatus: 'ACTIVE', enumValues: ['DEMO', 'LIVE'], description: 'Chế độ thanh toán.' },
+  { key: 'ai.provider', valueType: 'enum', effectStatus: 'STALE_REVIEW', enumValues: ['stub', 'gemini', 'openai', 'fixhome'], description: 'Nguồn chẩn đoán AI đang dùng.' },
+  { key: 'ai.timeout_ms', valueType: 'int', effectStatus: 'ACTIVE', min: 5000, max: 60000, description: 'Thời gian chờ AI trả lời tối đa (mili giây, 30000 = 30 giây).', help: 'Quá thời gian này khách vẫn đặt lịch bình thường, chỉ không có gợi ý của AI.' },
+  { key: 'ai.rate_limit_per_user_per_hour', valueType: 'int', effectStatus: 'ACTIVE', min: 10, max: 1000, description: 'Số lần hỏi AI tối đa của mỗi người trong một giờ.' },
+  { key: 'payment.mode', valueType: 'enum', effectStatus: 'ACTIVE', enumValues: ['DEMO', 'LIVE'], description: 'Chế độ thanh toán.', help: 'Thật: thu tiền qua cổng thanh toán. Thử nghiệm: đánh dấu đã trả bằng tay, chỉ dùng khi chạy thử.' },
   { key: 'inspection_fee.enabled', valueType: 'boolean', effectStatus: 'ACTIVE', enumValues: ['true', 'false'], description: 'Phí kiểm tra – Bật/Tắt', help: INSPECTION_FEE_HELP },
   { key: 'inspection_fee.amount_vnd', valueType: 'int', effectStatus: 'ACTIVE', ...SERVER_LIMITS['inspection_fee.amount_vnd'], description: 'Phí kiểm tra (VNĐ/lượt)', help: INSPECTION_FEE_HELP },
 ];
@@ -103,7 +165,6 @@ const configDefinitions: ConfigDefinition[] = [
 const columns: ConsoleColumn[] = [
   { key: 'description', label: 'Tham số' },
   { key: 'value', label: 'Giá trị', align: 'right' },
-  { key: 'effectStatus', label: 'Hiệu lực', hideBelow: 'lg' },
   { key: 'actions', label: '', align: 'right' },
 ];
 
@@ -126,26 +187,80 @@ const VALUE_LABELS: Record<string, string> = {
   false: 'Tắt',
   on: 'Bật',
   off: 'Tắt',
+  high_risk: 'Khách rủi ro cao',
+  all: 'Mọi khách',
 };
 const valueLabel = (value: string) => VALUE_LABELS[value] ?? value;
+// Settings the server keeps as 1/0 that mean on/off.
+const ONE_ZERO_SWITCHES = new Set(['auth.require_phone_verified']);
+// What the table shows: words for on/off and choices, dots in big numbers (500.000), nothing for an empty value.
+const displayValue = (row: { key: string; value: string | null }): string | null => {
+  const value = row.value?.trim() ?? '';
+  if (!value) return null;
+  if (ONE_ZERO_SWITCHES.has(row.key) && (value === '1' || value === '0')) return value === '1' ? 'Bật' : 'Tắt';
+  if (VALUE_LABELS[value]) return VALUE_LABELS[value];
+  const isInt = /^-?\d+$/.test(value);
+  const shown = isInt && Math.abs(Number(value)) >= 1000 ? Number(value).toLocaleString('vi-VN') : value;
+  // Rates kept in basis points read as a percentage too: 150 is 1,5%.
+  if (isInt && row.key.endsWith('_bps')) return `${shown} (${(Number(value) / 100).toLocaleString('vi-VN')}%)`;
+  // Ban lengths kept in hours also read in days when whole: 168 is 7 ngày.
+  if (isInt && /^reputation\.penalty_\d_hours$/.test(row.key)) {
+    const hours = Number(value);
+    return hours >= 24 && hours % 24 === 0 ? `${shown} giờ (${hours / 24} ngày)` : `${shown} giờ`;
+  }
+  const unit = unitOf(row.key);
+  if (isInt && row.key === 'ai.timeout_ms' && Number(value) % 1000 === 0) return `${shown} ms (${Number(value) / 1000} giây)`;
+  return isInt && unit ? `${shown}${unit}` : shown;
+};
+function unitOf(key: string): string {
+  if (/_vnd$|^wallet\.minimum_balance$|^warranty\.replacement_(labor_cap|visit_fee)$/.test(key)) return ' ₫';
+  if (key.endsWith('_pct')) return '%';
+  if (key.endsWith('_minutes')) return ' phút';
+  if (key.endsWith('_hours')) return ' giờ';
+  if (key.endsWith('_days') || key === 'office.visit_days_ahead') return ' ngày';
+  if (key.endsWith('_months')) return ' tháng';
+  if (key.endsWith('_meters')) return ' m';
+  if (key.endsWith('_mb')) return ' MB';
+  if (key.endsWith('_points')) return ' điểm';
+  if (key.endsWith('.min_count')) return ' ảnh';
+  if (key === 'parts.reference_ratio_flag' || key === 'office.max_missed_visits') return ' lần';
+  if (key === 'ai.rate_limit_per_user_per_hour') return ' lần/giờ';
+  return '';
+}
 const foldText = (value: string) => toBankAccountName(value).toLowerCase();
 
-type ConfigCategory = 'ALL' | 'MATCHING_GPS' | 'STRIKE_CANCEL' | 'COOPERATION' | 'OTHER';
+// PO 25/12/2026: settings grouped by what they are about, each group with one plain line.
+type ConfigCategory = 'ALL' | 'MONEY' | 'ORDER' | 'PHOTOS_PARTS' | 'WARRANTY' | 'REPUTATION' | 'OFFICE' | 'COOPERATION' | 'AI' | 'OTHER';
 const selectedCategory = ref<ConfigCategory>('ALL');
+const CATEGORY_GROUPS: { key: Exclude<ConfigCategory, 'ALL'>; label: string; hint: string }[] = [
+  { key: 'MONEY', label: 'Chi phí và thanh toán', hint: 'Hoa hồng, phí sàn, phí kiểm tra, khoản đảm bảo và cách thu tiền.' },
+  { key: 'ORDER', label: 'Nhận đơn và đến nơi', hint: 'Lời mời thợ, giờ xuất phát, xác nhận đã đến nơi và xác thực số điện thoại.' },
+  { key: 'PHOTOS_PARTS', label: 'Ảnh và linh kiện', hint: 'Ảnh thợ phải chụp và các mức báo quản lý khi linh kiện thợ khai có dấu hiệu bất thường.' },
+  { key: 'WARRANTY', label: 'Bảo hành', hint: 'Thời hạn bảo hành và thời gian thợ, khách, quản lý phải xử lý yêu cầu bảo hành.' },
+  { key: 'REPUTATION', label: 'Điểm uy tín và xử phạt', hint: 'Số điểm bị trừ khi vi phạm và các mức tạm khoá theo điểm.' },
+  { key: 'OFFICE', label: 'Lịch lên trụ sở', hint: 'Đặt lịch thợ lên trụ sở nộp hồ sơ và số lần được vắng.' },
+  { key: 'COOPERATION', label: 'Hợp tác kỹ thuật viên', hint: 'Khi thợ dừng hợp tác với FixHome.' },
+  { key: 'AI', label: 'AI chẩn đoán', hint: 'Giới hạn khi khách hỏi AI. AI lỗi không chặn việc đặt lịch.' },
+  { key: 'OTHER', label: 'Khác', hint: '' },
+];
 const CATEGORY_PILLS: { key: ConfigCategory; label: string }[] = [
   { key: 'ALL', label: 'Tất cả' },
-  { key: 'MATCHING_GPS', label: 'Ghép thợ & GPS' },
-  { key: 'STRIKE_CANCEL', label: 'Kỷ luật & Huỷ' },
-  { key: 'COOPERATION', label: 'Hợp tác kỹ thuật viên' },
-  { key: 'OTHER', label: 'Bằng chứng & Khác' },
+  ...CATEGORY_GROUPS.filter((g) => g.key !== 'OTHER').map(({ key, label }) => ({ key, label })),
 ];
+const MONEY_KEYS = new Set(['commission.rate_bps', 'parts.warranty_ops_fee_bps', 'payment.mode', 'wallet.minimum_balance']);
 function categoryOf(key: string): Exclude<ConfigCategory, 'ALL'> {
-  if (COOPERATION_KEYS.includes(key)) return 'COOPERATION';
-  if (key.startsWith('matching.') || key.startsWith('geofence.') || key.startsWith('order.')) return 'MATCHING_GPS';
-  if (key.startsWith('strike.') || key.includes('suspension') || key.startsWith('cancel.')) return 'STRIKE_CANCEL';
+  if (COOPERATION_KEYS.includes(key) || key.startsWith('technician.cooperation_')) return 'COOPERATION';
+  if (MONEY_KEYS.has(key) || key.startsWith('inspection_fee.') || key.startsWith('booking_guarantee.') || key.startsWith('commission.')) return 'MONEY';
+  if (key.startsWith('matching.') || key.startsWith('geofence.') || key.startsWith('order.') || key.startsWith('invitation_contact.')
+    || key.startsWith('auth.') || key.startsWith('additional_cost.')) return 'ORDER';
+  if (key.startsWith('evidence.') || key.startsWith('parts.')) return 'PHOTOS_PARTS';
+  if (key === 'reputation.warranty_violation_points') return 'REPUTATION';
+  if (key.startsWith('warranty.')) return 'WARRANTY';
+  if (key.startsWith('strike.') || key.includes('suspension') || key.startsWith('cancel.') || key.startsWith('reputation.')) return 'REPUTATION';
+  if (key.startsWith('office.')) return 'OFFICE';
+  if (key.startsWith('ai.')) return 'AI';
   return 'OTHER';
 }
-const categoryLabel = (key: string) => CATEGORY_PILLS.find((c) => c.key === categoryOf(key))?.label ?? 'Khác';
 
 const searchQuery = ref('');
 const loadFailed = ref(false);
@@ -180,10 +295,11 @@ const configRows = computed<ConfigRow[]>(() => {
       value: config.value,
       valueType: config.valueType,
       effectStatus: config.effectStatus ?? 'NOT_IMPLEMENTED',
-      description: config.description || 'Tham số khác',
+      description: REMOTE_DESCRIPTIONS[config.key] || config.description || 'Tham số khác',
       consumerEvidence: config.consumerEvidence,
       updatedAt: config.updatedAt,
       available: true,
+      ...(REMOTE_CHOICES[config.key] ? { enumValues: REMOTE_CHOICES[config.key] } : {}),
       ...SERVER_LIMITS[config.key],
     }));
   // W-2: "ban kinh" finds "Bán kính".
@@ -196,6 +312,11 @@ const configRows = computed<ConfigRow[]>(() => {
     && (!query || foldText(`${row.key} ${row.description} ${STATUS_LABELS[row.effectStatus] ?? ''}`).includes(query)),
   );
 });
+
+// One table per group, groups in a fixed order; an empty group is not shown.
+const configSections = computed(() => CATEGORY_GROUPS
+  .map((group) => ({ ...group, rows: configRows.value.filter((row) => categoryOf(row.key) === group.key) }))
+  .filter((group) => group.rows.length > 0));
 
 const loadConfigs = async () => {
   loading.value = true;
@@ -219,6 +340,12 @@ onMounted(() => {
 const configToEdit = ref<ConfigRow | null>(null);
 const editValue = ref('');
 const showEditModal = ref(false);
+const editDialog = ref<HTMLElement | null>(null);
+const { onDialogKeydown: onEditKeydown } = useDialogFocus(
+  editDialog,
+  () => showEditModal.value,
+  () => { if (!saveLoading.value) showEditModal.value = false; },
+);
 const saveLoading = ref(false);
 const validationError = ref('');
 
@@ -286,14 +413,6 @@ const saveConfig = async () => {
   }
 };
 
-const statusLabel = (status: ConfigEffectStatus) => STATUS_LABELS[status] ?? 'Chưa rõ';
-
-const statusClass = (status: ConfigEffectStatus) => ({
-  'bg-success-50 text-success-700': status === 'ACTIVE',
-  'bg-warning-50 text-warning-700': status === 'TO_WIRE',
-  'bg-ink-100 text-ink-600': status === 'NOT_IMPLEMENTED',
-  'bg-danger-50 text-danger-700': status === 'STALE_REVIEW',
-});
 </script>
 
 <template>
@@ -339,48 +458,51 @@ const statusClass = (status: ConfigEffectStatus) => ({
     <div class="animate-slide-up-delay-2">
       <ConsoleLoadError v-if="loadFailed" :message="error" @retry="loadConfigs" />
       <ConsoleTable
-        v-else
+        v-else-if="loading || configSections.length === 0"
         :columns="columns"
         :rows="configRows"
         :loading="loading"
         :row-key="(row) => row.key"
         empty-text="Không có tham số phù hợp."
-      >
-        <template #cell-description="{ row }">
-          <div class="max-w-xl space-y-1">
-            <p class="font-medium text-ink-900 text-pretty">{{ row.description }}</p>
-            <p v-if="row.help" class="text-xs text-ink-500 text-pretty">{{ row.help }}</p>
-            <span class="inline-block rounded-md bg-ink-100 px-2 py-0.5 text-[11px] font-medium text-ink-600">{{ categoryLabel(row.key) }}</span>
+      />
+      <div v-else class="space-y-6">
+        <section v-for="section in configSections" :key="section.key" :aria-labelledby="`config-group-${section.key}`" class="space-y-2" :data-testid="`config-group-${section.key}`">
+          <div class="px-1">
+            <h2 :id="`config-group-${section.key}`" class="text-sm font-semibold text-ink-900">{{ section.label }} <span class="font-normal text-ink-500">({{ section.rows.length }})</span></h2>
+            <p v-if="section.hint" class="text-xs text-ink-500 text-pretty">{{ section.hint }}</p>
           </div>
-        </template>
-        <template #cell-value="{ row }">
-          <span v-if="row.value !== null" class="inline-flex items-center whitespace-nowrap rounded-lg border border-ink-200/80 bg-ink-50 px-2.5 py-1 font-num text-xs font-semibold text-ink-900">{{ valueLabel(row.value) }}</span>
-          <span v-else class="whitespace-nowrap text-ink-400">Chưa có</span>
-        </template>
-        <template #cell-effectStatus="{ row }">
-          <span class="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-medium" :class="statusClass(row.effectStatus)">
-            <span class="h-1.5 w-1.5 rounded-full bg-current" aria-hidden="true" />
-            {{ statusLabel(row.effectStatus) }}
-          </span>
-        </template>
-        <template #cell-actions="{ row }">
-          <FhButton v-if="canEdit(row)" variant="secondary" size="sm" @click="openEdit(row)">
-            <Pencil :size="13" aria-hidden="true" /> Sửa
-          </FhButton>
-          <span v-else-if="row.locked" class="whitespace-nowrap text-xs font-medium text-ink-500" :data-testid="`config-locked-${row.key}`">Đã khóa</span>
-        </template>
-      </ConsoleTable>
+          <ConsoleTable :columns="columns" :rows="section.rows" :row-key="(row) => row.key" empty-text="Không có tham số phù hợp.">
+          <template #cell-description="{ row }">
+            <div class="max-w-xl space-y-1">
+              <p class="font-medium text-ink-900 text-pretty">{{ row.description }}</p>
+              <p v-if="row.help" class="text-xs text-ink-500 text-pretty">{{ row.help }}</p>
+            </div>
+          </template>
+          <template #cell-value="{ row }">
+            <span v-if="displayValue(row) !== null" class="inline-flex items-center whitespace-nowrap rounded-lg border border-ink-200/80 bg-ink-50 px-2.5 py-1 font-num text-xs font-semibold text-ink-900">{{ displayValue(row) }}</span>
+            <span v-else class="whitespace-nowrap text-ink-400">Chưa có</span>
+          </template>
+          <template #cell-actions="{ row }">
+            <FhButton v-if="canEdit(row)" variant="secondary" size="sm" @click="openEdit(row)">
+              <Pencil :size="13" aria-hidden="true" /> Sửa
+            </FhButton>
+            <span v-else-if="row.locked" class="whitespace-nowrap text-xs font-medium text-ink-500" :data-testid="`config-locked-${row.key}`">Đã khóa</span>
+          </template>
+          </ConsoleTable>
+        </section>
+      </div>
     </div>
 
     <Transition name="fh-modal">
       <div
         v-if="showEditModal"
+        ref="editDialog"
         class="fixed inset-0 z-50 flex items-center justify-center bg-ink-950/50 p-4"
         role="dialog"
         aria-modal="true"
         aria-labelledby="config-edit-title"
         @click.self="!saveLoading && (showEditModal = false)"
-        @keydown.esc="showEditModal = false"
+        @keydown="onEditKeydown"
       >
         <form class="fh-modal-panel bg-white rounded-[var(--radius-lg)] border border-ink-200/90 max-w-md w-full p-6 shadow-(--shadow-e3) space-y-4" @submit.prevent="saveConfig">
           <div class="flex items-start justify-between gap-3">
@@ -391,10 +513,10 @@ const statusClass = (status: ConfigEffectStatus) => ({
           </div>
           <label :class="consoleLabel" for="config-value">
             Giá trị mới
-            <select v-if="configToEdit?.enumValues?.length" id="config-value" v-model="editValue" :class="consoleField">
+            <select v-if="configToEdit?.enumValues?.length" id="config-value" v-model="editValue" data-autofocus :class="consoleField">
               <option v-for="option in configToEdit.enumValues" :key="option" :value="option">{{ valueLabel(option) }}</option>
             </select>
-            <input v-else id="config-value" v-model="editValue" type="text" :class="consoleField" class="font-num" />
+            <input v-else id="config-value" v-model="editValue" data-autofocus type="text" :class="consoleField" class="font-num" />
           </label>
           <p v-if="configToEdit && (configToEdit.min !== undefined || configToEdit.max !== undefined)" class="inline-block rounded-lg bg-ink-50 px-2.5 py-1 text-xs text-ink-600 border border-ink-200/70">
             Giới hạn: <span class="font-num font-medium text-ink-900">{{ configToEdit.min ?? '—' }}</span> đến <span class="font-num font-medium text-ink-900">{{ configToEdit.max ?? '—' }}</span>

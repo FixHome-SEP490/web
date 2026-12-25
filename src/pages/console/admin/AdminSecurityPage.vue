@@ -77,7 +77,7 @@ const load = async () => {
   try {
     const [o, s, b, t, e, x] = await Promise.all([
       adminSecurityApi.overview(),
-      adminSecurityApi.timeseries(hours.value, ['requests', 'status429', 'loginFailed', 'status5xx']),
+      adminSecurityApi.timeseries(hours.value, [...SERIES_COUNTERS]),
       adminSecurityApi.blocks(),
       adminSecurityApi.top(topBy.value, hours.value),
       adminSecurityApi.events({ type: eventType.value || undefined, hours: hours.value, limit: 200 }),
@@ -126,12 +126,21 @@ const release = async (row: SecurityBlock) => {
   }
 };
 
+const SERIES_COUNTERS = ['requests', 'status429', 'loginFailed', 'status5xx', 'loginOk', 'aiAsk', 'aiAnalyze', 'aiRefused'] as const;
 const fmt = (n: number | undefined) => new Intl.NumberFormat('vi-VN').format(n ?? 0);
 const at = (iso: string) => vnDateTimeString(iso);
 const pointsOf = (key: 'requests' | 'status429' | 'loginFailed' | 'status5xx') =>
   series.value.map((p) => ({ start: p.start, value: p[key] ?? 0 }));
 
-const sum = computed(() => overview.value?.last24h);
+// The cards add up the same 5-minute series the charts draw, for the range picked above. They used to show the
+// server's separate 24-hour total, whose window starts one bucket earlier and which is read at another instant:
+// the card said 1.810 calls while the chart under it said 1.804, and picking 1 or 6 hours changed only the charts.
+const sum = computed(() => {
+  const total = Object.fromEntries(SERIES_COUNTERS.map((k) => [k, 0])) as Record<(typeof SERIES_COUNTERS)[number], number>;
+  for (const point of series.value) for (const k of SERIES_COUNTERS) total[k] += point[k] ?? 0;
+  return total;
+});
+const rangeLabel = computed(() => `${hours.value} giờ`);
 const health = computed(() => overview.value?.health);
 const uptime = computed(() => {
   const s = health.value?.uptimeSeconds ?? 0;
@@ -201,14 +210,14 @@ const tabs = computed(() => [
         </ul>
       </section>
 
-      <!-- 24 hours -->
-      <section class="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6" aria-label="Số liệu 24 giờ">
-        <ConsoleStatCard compact label="Lượt gọi API" :value="fmt(sum?.requests)" sublabel="24 giờ" :loading="loading" />
-        <ConsoleStatCard compact label="Bị từ chối vì gọi nhanh" :value="fmt(sum?.status429)" sublabel="24 giờ" tone="warning" :loading="loading" />
+      <!-- Same range and same series as the charts below -->
+      <section class="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6" :aria-label="`Số liệu ${rangeLabel}`">
+        <ConsoleStatCard compact label="Lượt gọi API" :value="fmt(sum.requests)" :sublabel="rangeLabel" :loading="loading" />
+        <ConsoleStatCard compact label="Bị từ chối vì gọi nhanh" :value="fmt(sum.status429)" :sublabel="rangeLabel" tone="warning" :loading="loading" />
         <ConsoleStatCard compact label="Đang bị chặn" :value="fmt(overview?.activeBlocks)" sublabel="ngay lúc này" tone="danger" :loading="loading" />
-        <ConsoleStatCard compact label="Đăng nhập sai" :value="fmt(sum?.loginFailed)" :sublabel="`đúng ${fmt(sum?.loginOk)}`" :loading="loading" />
-        <ConsoleStatCard compact label="Trợ lý AI" :value="fmt((sum?.aiAsk ?? 0) + (sum?.aiAnalyze ?? 0))" :sublabel="`từ chối ${fmt(sum?.aiRefused)}`" :loading="loading" />
-        <ConsoleStatCard compact label="Lỗi máy chủ" :value="fmt(sum?.status5xx)" sublabel="24 giờ" tone="danger" :loading="loading" />
+        <ConsoleStatCard compact label="Đăng nhập sai" :value="fmt(sum.loginFailed)" :sublabel="`đúng ${fmt(sum.loginOk)}`" :loading="loading" />
+        <ConsoleStatCard compact label="Trợ lý AI" :value="fmt(sum.aiAsk + sum.aiAnalyze)" :sublabel="`từ chối ${fmt(sum.aiRefused)}`" :loading="loading" />
+        <ConsoleStatCard compact label="Lỗi máy chủ" :value="fmt(sum.status5xx)" :sublabel="rangeLabel" tone="danger" :loading="loading" />
       </section>
 
       <!-- Health -->

@@ -198,4 +198,34 @@ describe('Customer wallet page', () => {
     expect(w.get('[data-testid="wallet-transactions"]').findAll('li')).toHaveLength(2);
     expectUnverifiedPayment(w.get('[data-testid="topup-result"]').text());
   });
+
+  it('shows money held for a guarantee apart from the balance, and the way back to the booking', async () => {
+    summary.mockResolvedValue({ ...wallet, heldVnd: 50000, transactions: [
+      { id: 'g2', type: 'guarantee_release', amount: 50000, balanceAfter: 750000, description: null, createdAt: '2026-12-24T10:00:00Z' },
+      { id: 'g1', type: 'guarantee_hold', amount: 50000, balanceAfter: 700000, description: null, createdAt: '2026-12-24T09:00:00Z' },
+    ] });
+    route.query = { payment: 'success' };
+    window.sessionStorage.setItem('fixhome.guaranteeReturn', '/app/bookings/new?resumeDraft=1');
+    const close = vi.spyOn(window, 'close').mockImplementation(() => undefined);
+    const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => undefined);
+    const w = mount(CustomerWalletPage);
+    await flushPromises();
+    expect(w.get('[data-testid="wallet-held"]').text()).toMatch(/50\.000\s?₫/);
+    const rows = w.get('[data-testid="wallet-transactions"]').findAll('li').map((li) => li.text().replace(/\s+/g, ' '));
+    expect(rows[0]).toContain('Trả lại khoản đảm bảo');
+    expect(rows[0]).toContain('+50.000');
+    expect(rows[1]).toContain('−50.000');
+    await w.get('[data-testid="wallet-back-to-booking"]').trigger('click');
+    expect(close).toHaveBeenCalled();
+    expect(assign).toHaveBeenCalledWith('/app/bookings/new?resumeDraft=1');
+    expect(window.sessionStorage.getItem('fixhome.guaranteeReturn')).toBeNull();
+    close.mockRestore();
+    assign.mockRestore();
+  });
+
+  it('shows no held line on an older backend', async () => {
+    const w = mount(CustomerWalletPage);
+    await flushPromises();
+    expect(w.find('[data-testid="wallet-held"]').exists()).toBe(false);
+  });
 });

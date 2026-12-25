@@ -234,6 +234,22 @@ describe('OrderComplaintPanel', () => {
     wrapper.unmount();
   });
 
+  it('L03: a cancelled order lists the technician\'s appeal of the cancellation, labelled "Khiếu nại sau hủy"', async () => {
+    apiClientMock.get.mockResolvedValueOnce(envelope([
+      mineRow({ id: 'case-appeal', caseType: 'cancellation_review', scope: 'HISTORICAL_APPEAL', reason: 'Tôi đã đến đúng giờ nhưng đơn bị hủy' }),
+      mineRow({ id: 'case-order', scope: 'ORDER' }),
+    ], { ...listMeta, total: 2 }));
+    const wrapper = await mountPanel({ role: 'technician', inline: true, readOnly: true, orderStatus: 'CANCELLED' });
+    const featured = wrapper.get('[data-featured-case="case-appeal"]');
+    expect(featured.get('[data-testid="support-case-appeal"]').text()).toBe('Khiếu nại sau hủy');
+    expect(featured.text()).not.toContain('Tranh chấp về việc hủy đơn');
+    await wrapper.get('[data-testid="support-case-show-all"]').trigger('click');
+    const compact = wrapper.findAll('[data-compact="true"]');
+    expect(compact).toHaveLength(1);
+    expect(compact[0].find('[data-testid="support-case-appeal"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
   it('lists existing complaints with the resolution outcome once decided', async () => {
     apiClientMock.get.mockResolvedValueOnce(
       envelope(

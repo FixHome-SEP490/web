@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { tidyAddressText } from '../../utils/address-text';
+import { useBookingGuarantee } from '../../composables/useBookingGuarantee';
 import { toast } from 'vue-sonner';
 // src/pages/customer/NewBookingWizardPage.vue
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
@@ -27,6 +28,7 @@ import { FhButton, FhConfirmDialog, FhMoney, FhSkeleton } from '../../components
 import BookingDraftBanner from '../../components/booking/BookingDraftBanner.vue';
 import { describeBookingDraft, formatDraftExpiry, isBookingDraft } from '../../utils/booking-draft-summary';
 import BookingDeviceDetails from '../../components/booking/BookingDeviceDetails.vue';
+import BookingGuaranteeChoice from '../../components/booking/BookingGuaranteeChoice.vue';
 import BookingStepDock from '../../components/booking/BookingStepDock.vue';
 import BookingSummary, { type SummaryDevice } from '../../components/booking/BookingSummary.vue';
 import BookingNoticeBanner from '../../components/booking/BookingNoticeBanner.vue';
@@ -68,6 +70,7 @@ import { useFillViewport } from '../../composables/useFillViewport';
 import { mediaApi, ALLOWED_MEDIA_MIME_TYPES, MAX_MEDIA_SIZE_BYTES } from '../../api/media.api';
 import { SLOT_SHORT, isSessionUpcoming, sessionDayLabel, upcomingSessions, type BookingMode, type BookingSlot } from '../../utils/booking-session';
 import { toUserFacingMessage, userFacingError } from '../../utils/user-facing-error';
+import { serviceAreaPausedMessage } from '../../utils/service-area-paused';
 import { formatCurrencyVND } from '../../utils/formatters';
 import { inspectionFeeApi } from '../../api/inspection-fee.api';
 import { deviceMayNeedInspection, inspectionConsentPayload, inspectionFeeError, showsInspectionConsent, type InspectionFeePolicy } from '../../utils/inspection-fee';
@@ -134,6 +137,8 @@ const pendingDraftSubmit = ref<{
 
 const pendingVisitLimitReached = ref(false);
 const pendingLimitMessage = ref('');
+// FINAL F05: the address's service area stopped taking new repair orders; the draft and devices stay.
+const areaPausedMessage = ref('');
 
 function isPendingVisitLimitError(error: unknown): { isLimit: boolean; message: string } {
   const errObj = error as {
@@ -193,6 +198,20 @@ async function handleViewPendingRequests() {
 
 function handleDismissPendingLimit() {
   pendingVisitLimitReached.value = false;
+}
+
+function showAreaPaused(message: string) {
+  areaPausedMessage.value = message;
+  submitOutcomeUnknown.value = false;
+  void saveDraftQuietly();
+}
+
+async function chooseAnotherAddress() {
+  step.value = 2;
+  await nextTick();
+  const section = document.querySelector<HTMLElement>('[aria-labelledby="booking-address-title"]');
+  section?.scrollIntoView?.({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'start' });
+  document.querySelector<HTMLButtonElement>('[data-testid="booking-address-toggle"]')?.focus({ preventScroll: true });
 }
 
 // Form state
@@ -396,6 +415,7 @@ const removePhotoByLocalId = (localId: number) => {
 
 const addresses = ref<UserAddress[]>([]);
 const selectedAddressId = ref('');
+watch(selectedAddressId, () => { areaPausedMessage.value = ''; });
 const isAddressDropdownOpen = ref(false);
 const toggleAddressDropdown = () => {
   isAddressDropdownOpen.value = !isAddressDropdownOpen.value;
@@ -639,6 +659,31 @@ function handleInspectionFeeError(error: unknown): boolean {
   }
   toast.warning(inspectionNotice.value);
   return true;
+}
+
+// ── Optional guarantee: read at the confirm step only; not offered or not readable means nothing is shown ──
+const guarantee = useBookingGuarantee({
+  returnPath: () => (isAiFlow ? '/app' : '/app/bookings/new?resumeDraft=1'),
+  // A saved draft the customer has not looked at yet is never overwritten.
+  beforeTopUp: () => (draftPromptVisible.value ? undefined : saveDraftQuietly()),
+});
+
+/** The server refused the guarantee: nothing was booked, the form stays and the customer decides again. */
+function handleGuaranteeError(error: unknown): boolean {
+  if (!guarantee.handleError(error)) return false;
+  submitOutcomeUnknown.value = false;
+  toast.warning(guarantee.notice.value);
+  return true;
+}
+
+/**
+ * No answer about a booking sent directly: it may exist. While the guarantee is offered a gateway error counts too,
+ * because a second try after changing the choice would open, or add, a booking with the other choice.
+ */
+function isOutcomeUnknown(error: unknown): boolean {
+  const response = (error as { response?: { status?: number } } | undefined)?.response;
+  if (!response) return true;
+  return guarantee.shown.value && (response.status === 408 || Number(response.status) >= 500);
 }
 
 function serviceArtworkUrlById(serviceId: string | null | undefined, fallbackName?: string | null): string {
@@ -1790,17 +1835,30 @@ async function retrySavedDraftSubmit() {
       draftNotice.value = 'Chưa nhận được kết quả đặt lịch hợp lệ. Bạn có thể kiểm tra lại bằng cùng yêu cầu.';
     }
   } catch (error: unknown) {
-    if (isPhoneNotVerified(error)) { submitOutcomeUnknown.value = false; return; } // the global notice already tells them
-    if (handleInspectionFeeError(error)) {
+    if (isPhoneNotVerified(error)) { // the global notice already tells them
+      // Refused, nothing booked: the next submit sends what the form shows then, not this request again.
+      pendingDraftSubmit.value = null;
+      submitOutcomeUnknown.value = false;
+      return;
+    }
+    if (handleInspectionFeeError(error) || handleGuaranteeError(error)) {
       // The saved request carried the old consent: the next submit builds a new one.
       pendingDraftSubmit.value = null;
       draftNotice.value = '';
+      return;
+    }
+    const pausedMessage = serviceAreaPausedMessage(error);
+    if (pausedMessage) {
+      pendingDraftSubmit.value = null;
+      draftNotice.value = '';
+      showAreaPaused(pausedMessage);
       return;
     }
     const quotaCheck = isPendingVisitLimitError(error);
     if (quotaCheck.isLimit) {
       pendingVisitLimitReached.value = true;
       pendingLimitMessage.value = quotaCheck.message;
+      pendingDraftSubmit.value = null;
       submitOutcomeUnknown.value = false;
       draftNotice.value = '';
       void saveDraftQuietly();
@@ -1864,6 +1922,7 @@ onMounted(() => {
 // The policy is read when the customer reaches the final review, so the amount shown is current.
 watch(step, (current) => {
   if (current === 4 && !isFailedRepairEntry.value && !isInterruptionRebookEntry.value && !inspectionPolicyLoading.value) void loadInspectionPolicy();
+  if (current === 4 && !isFailedRepairEntry.value && !isInterruptionRebookEntry.value) void guarantee.load();
 }, { immediate: true });
 
 /** Once the catalogue and the visit switch are known, the assistant's first appliance goes into the editor. */
@@ -2399,6 +2458,7 @@ async function submitVisit(current: VisitDeviceInput[]) {
       // The conversation that suggested the visit; the first device keeps its summary for the technician.
       ...(aiVisitSession && aiVisitDevices.value.length ? { aiSessionId: aiVisitSession } : {}),
       ...inspectionConsentPayload(inspectionPolicy.value, showInspectionFee.value, inspectionConsentChecked.value),
+      ...guarantee.payload(),
       items,
     };
     if (await submitThroughSavedDraft({ kind: 'visit_group', data: request })) return;
@@ -2406,7 +2466,9 @@ async function submitVisit(current: VisitDeviceInput[]) {
     router.push(`/app/visits/${visit.id}`);
   } catch (error: unknown) {
     if (isPhoneNotVerified(error)) { submitOutcomeUnknown.value = false; return; } // the global notice already tells them
-    if (handleInspectionFeeError(error)) return;
+    if (handleInspectionFeeError(error) || handleGuaranteeError(error)) return;
+    const pausedMessage = serviceAreaPausedMessage(error);
+    if (pausedMessage) { showAreaPaused(pausedMessage); return; }
     const quotaCheck = isPendingVisitLimitError(error);
     if (quotaCheck.isLimit) {
       pendingVisitLimitReached.value = true;
@@ -2417,7 +2479,7 @@ async function submitVisit(current: VisitDeviceInput[]) {
       document.getElementById('pending-limit-banner')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
     }
-    if (!(error as { response?: unknown })?.response) {
+    if (isOutcomeUnknown(error)) {
       submitOutcomeUnknown.value = true;
       toast.warning('Chưa xác nhận được kết quả gửi yêu cầu. Vui lòng kiểm tra Đơn của tôi trước khi gửi lại.');
       return;
@@ -2488,6 +2550,7 @@ async function renewExpiredPhotosBeforeSend(): Promise<boolean> {
 }
 
 async function createAndFindTech() {
+  if (guarantee.blocksSubmit.value) return;
   if (inspectionBlocksSubmit.value) {
     toast.warning(inspectionPolicyFailed.value ? 'Chưa tải được phí kiểm tra. Bấm Thử lại rồi gửi yêu cầu.' : 'Vui lòng đọc và đồng ý phí kiểm tra trước khi gửi yêu cầu.');
     return;
@@ -2582,6 +2645,7 @@ async function createAndFindTech() {
       ...(Object.keys(deviceAttributes.value).length > 0 ? { deviceAttributes: { ...deviceAttributes.value } } : {}),
       ...(selectedVariantCode.value ? { selectedVariantCode: selectedVariantCode.value } : {}),
       ...inspectionConsentPayload(inspectionPolicy.value, showInspectionFee.value, inspectionConsentChecked.value),
+      ...guarantee.payload(),
     };
     if (await submitThroughSavedDraft({ kind: 'booking', data: request })) return;
     const booking = await bookingsApi.createBooking(request);
@@ -2589,7 +2653,9 @@ async function createAndFindTech() {
   } catch (error: unknown) {
     console.error('[NewBookingWizardPage] createBooking failed:', error);
     if (isPhoneNotVerified(error)) { submitOutcomeUnknown.value = false; return; } // the global notice already tells them
-    if (handleInspectionFeeError(error)) return;
+    if (handleInspectionFeeError(error) || handleGuaranteeError(error)) return;
+    const pausedMessage = serviceAreaPausedMessage(error);
+    if (pausedMessage) { showAreaPaused(pausedMessage); return; }
     const quotaCheck = isPendingVisitLimitError(error);
     if (quotaCheck.isLimit) {
       pendingVisitLimitReached.value = true;
@@ -2607,15 +2673,15 @@ async function createAndFindTech() {
 
     // No HTTP answer: the request may still have reached the server. Freeze
     // the button instead of blindly POSTing a possible duplicate.
-    if (!errObj?.response) {
+    if (isOutcomeUnknown(error)) {
       submitOutcomeUnknown.value = true;
       toast.warning('Chưa xác nhận được kết quả gửi yêu cầu. Vui lòng kiểm tra Đơn của tôi trước khi gửi lại.');
       return;
     }
 
     const backendMessage =
-      errObj.response.data?.error?.message ||
-      errObj.response.data?.message;
+      errObj?.response?.data?.error?.message ||
+      errObj?.response?.data?.message;
 
     let friendlyMessage = userFacingError(error, 'Không thể tạo yêu cầu đặt thợ. Vui lòng thử lại.');
     if (typeof backendMessage === 'string') {
@@ -3429,6 +3495,14 @@ async function createAndFindTech() {
       <!-- Step 2: address and time, the summary beside it. -->
       <div v-else-if="step === 2" key="step-2" class="booking-layout">
         <div class="min-w-0 space-y-4">
+          <BookingNoticeBanner
+            v-if="areaPausedMessage"
+            variant="warning"
+            title="Khu vực đang tạm dừng nhận đơn"
+            :description="areaPausedMessage"
+            :primary-cta="{ label: 'Chọn địa chỉ khác', onClick: chooseAnotherAddress }"
+            data-testid="booking-area-paused"
+          />
           <section class="space-y-3 rounded-2xl border border-ink-200 bg-white p-5 sm:p-6" aria-labelledby="booking-address-title">
             <div class="flex items-baseline justify-between gap-3">
               <h2 id="booking-address-title" class="text-lg font-semibold text-ink-900">Địa chỉ sửa chữa</h2>
@@ -3708,6 +3782,15 @@ async function createAndFindTech() {
         <h2 class="text-xl font-bold tracking-tight text-ink-900 sm:text-2xl">Kiểm tra lần cuối</h2>
 
         <BookingNoticeBanner
+          v-if="areaPausedMessage"
+          variant="warning"
+          title="Khu vực đang tạm dừng nhận đơn"
+          :description="areaPausedMessage"
+          :primary-cta="{ label: 'Chọn địa chỉ khác', onClick: chooseAnotherAddress }"
+          data-testid="booking-area-paused"
+        />
+
+        <BookingNoticeBanner
           v-if="pendingVisitLimitReached"
           id="pending-limit-banner"
           variant="warning"
@@ -3957,6 +4040,10 @@ async function createAndFindTech() {
           </template>
         </section>
 
+        <p v-if="guarantee.contactNotice.value" class="text-xs leading-relaxed text-ink-600" data-testid="booking-contact-note">Kỹ thuật viên được mời có thể gọi hoặc nhắn tin để xác nhận lịch với bạn.</p>
+
+        <BookingGuaranteeChoice :state="guarantee" :disabled="loading || submitOutcomeUnknown" />
+
         <div v-if="submitOutcomeUnknown" role="alert" class="flex items-start gap-3 rounded-xl border border-warning-200 bg-warning-50 p-4 text-sm text-warning-900" data-testid="booking-submit-unknown">
           <AlertTriangle :size="18" class="mt-0.5 shrink-0 text-warning-600" />
           <div class="min-w-0 flex-1">
@@ -3973,7 +4060,7 @@ async function createAndFindTech() {
             size="lg"
             class="w-full px-3 text-sm sm:w-auto sm:px-8 sm:text-base"
             :loading="loading"
-            :disabled="loading || submitOutcomeUnknown || inspectionBlocksSubmit || chatUploads.busy > 0 || chatUploads.failed > 0 || visitDeviceCount > visitDeviceLimit || (selectedServiceId ? !isCatalogV2PreviewReady : extraDevices.length < 2)"
+            :disabled="loading || submitOutcomeUnknown || inspectionBlocksSubmit || guarantee.blocksSubmit.value || chatUploads.busy > 0 || chatUploads.failed > 0 || visitDeviceCount > visitDeviceLimit || (selectedServiceId ? !isCatalogV2PreviewReady : extraDevices.length < 2)"
             data-testid="booking-submit"
             @click="createAndFindTech"
           >

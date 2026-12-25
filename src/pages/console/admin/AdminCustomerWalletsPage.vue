@@ -2,6 +2,7 @@
 // Admin: every customer's wallet, one customer's history and a correction
 // with a reason (PO 09/10/2026). FixHome bears refunds; this is the tool to
 // fix a mistake, the customer is notified and the change is audited.
+import { useLiveReload } from '../../../composables/useLiveReload';
 import { computed, onMounted, ref } from 'vue';
 import { Search } from 'lucide-vue-next';
 import { FhButton, FhConfirmDialog, FhMoney, FhSkeleton } from '../../../components';
@@ -22,6 +23,7 @@ const withBalance = ref(false);
 const rows = ref<AdminCustomerWalletRow[]>([]);
 const total = ref(0);
 const totalBalance = ref(0);
+const totalHeld = ref(0);
 const page = ref(1);
 const totalPages = ref(0);
 const loading = ref(true);
@@ -44,20 +46,23 @@ const confirmText = computed(() =>
   `${adjustType.value === 'CREDIT' ? 'Cộng' : 'Trừ'} ${amount.value.toLocaleString('vi-VN')} ₫ ${adjustType.value === 'CREDIT' ? 'vào' : 'khỏi'} ví của ${detail.value?.customer.fullName ?? ''}. Khách nhận thông báo kèm lý do, thao tác được ghi nhật ký và không sửa lại được.`,
 );
 
-async function load(next = 1) {
-  loading.value = true;
-  error.value = '';
+async function load(next = 1, options: { quiet?: boolean } = {}) {
+  if (!options.quiet) {
+    loading.value = true;
+    error.value = '';
+  }
   try {
     const result = await adminCustomerWalletsApi.list({ search: search.value.trim() || undefined, withBalance: withBalance.value || undefined, page: next, pageSize: 20 });
     rows.value = result.data;
     total.value = result.meta.total;
     totalBalance.value = Number(result.meta.totalBalance ?? 0);
+    totalHeld.value = Number(result.meta.totalHeldVnd ?? 0);
     page.value = result.meta.page;
     totalPages.value = result.meta.totalPages;
   } catch (err) {
-    error.value = userFacingError(err, CONSOLE_LOAD_ERROR);
+    if (!options.quiet) error.value = userFacingError(err, CONSOLE_LOAD_ERROR);
   } finally {
-    loading.value = false;
+    if (!options.quiet) loading.value = false;
   }
 }
 
@@ -115,6 +120,8 @@ function resetFilters() {
 }
 
 onMounted(() => load(1));
+// Balances follow top-ups, payments and refunds as they happen.
+useLiveReload(() => load(page.value, { quiet: true }), { wallets: true });
 </script>
 
 <template>
@@ -127,6 +134,9 @@ onMounted(() => load(1));
       <template #badges>
         <span class="whitespace-nowrap rounded-full border border-ink-200 bg-white px-3 py-0.5 text-xs font-medium text-ink-600 shadow-2xs" title="Tổng số dư khách đang có trong ví FixHome">
           Đang giữ <strong class="text-ink-900" data-testid="wallets-total"><FhMoney :amount="totalBalance" /></strong>
+        </span>
+        <span v-if="totalHeld > 0" class="whitespace-nowrap rounded-full border border-ink-200 bg-white px-3 py-0.5 text-xs font-medium text-ink-600 shadow-2xs" title="Tiền khách đang được giữ làm đảm bảo đặt lịch, không nằm trong số dư">
+          Giữ đảm bảo <strong class="text-ink-900" data-testid="wallets-total-held"><FhMoney :amount="totalHeld" /></strong>
         </span>
       </template>
     </ConsolePageHeader>
@@ -185,7 +195,10 @@ onMounted(() => load(1));
                   <span class="block truncate text-sm font-medium text-ink-900">{{ r.fullName }}</span>
                   <span class="block truncate text-xs text-ink-500">{{ r.email }}<template v-if="r.phoneNumber"> · <span class="font-num">{{ r.phoneNumber }}</span></template></span>
                 </span>
-                <span class="shrink-0"><FhMoney :amount="r.balance" /></span>
+                <span class="shrink-0 text-right">
+                  <FhMoney :amount="r.balance" />
+                  <span v-if="r.heldVnd > 0" class="block whitespace-nowrap text-xs text-ink-500" data-testid="wallet-row-held">Đang giữ đảm bảo <FhMoney :amount="r.heldVnd" /></span>
+                </span>
               </button>
             </li>
           </ul>
@@ -204,6 +217,7 @@ onMounted(() => load(1));
             <h2 class="text-lg font-semibold text-ink-900">{{ detail.customer.fullName }}</h2>
             <p class="truncate text-sm text-ink-500">{{ detail.customer.email }}<template v-if="detail.customer.phoneNumber"> · <span class="font-num">{{ detail.customer.phoneNumber }}</span></template></p>
             <p class="mt-2" data-testid="wallet-balance"><FhMoney :amount="detail.balance" emphasis /></p>
+            <p v-if="detail.heldVnd > 0" class="mt-1 text-sm text-ink-600" data-testid="wallet-held">Đang giữ đảm bảo <FhMoney :amount="detail.heldVnd" /></p>
           </div>
 
           <div class="border-t border-ink-100 pt-5">

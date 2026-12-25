@@ -194,7 +194,7 @@ watch(
         >
           <!-- Sliding active indicator bar -->
           <div
-            class="pointer-events-none absolute bottom-0 left-0 h-[2.5px] bg-brand-600 rounded-t-full transition-all duration-300 ease-[cubic-bezier(0.25,1,0.5,1)] motion-reduce:transition-none"
+            class="pointer-events-none absolute bottom-0 left-0 h-[2.5px] bg-brand-600 rounded-t-full transition-[transform,width,opacity] duration-300 ease-[cubic-bezier(0.25,1,0.5,1)] motion-reduce:transition-none"
             :style="navIndicatorStyle"
             aria-hidden="true"
           />
@@ -256,43 +256,35 @@ watch(
               aria-hidden="true"
             />
           </button>
-          <Transition
-            enter-active-class="transition ease-out duration-150 motion-reduce:transition-none"
-            enter-from-class="opacity-0 scale-95 -translate-y-1.5"
-            enter-to-class="opacity-100 scale-100 translate-y-0"
-            leave-active-class="transition ease-in duration-100 motion-reduce:transition-none"
-            leave-from-class="opacity-100 scale-100 translate-y-0"
-            leave-to-class="opacity-0 scale-95 -translate-y-1.5"
-          >
+          <Transition name="fh-menu">
             <div
               v-show="desktopOverflowOpen"
               id="customer-desktop-nav-overflow"
               ref="compactDesktopOverflowPanelRef"
-              class="absolute left-0 top-full z-50 mt-1 min-w-56 overflow-hidden rounded-2xl bg-white p-1.5 text-sm text-ink-700 shadow-(--shadow-e3) ring-1 ring-ink-900/[0.06]"
+              :inert="!desktopOverflowOpen || undefined"
+              class="origin-top-left absolute left-0 top-full z-50 mt-1 min-w-56 overflow-hidden rounded-2xl bg-white p-1.5 text-sm text-ink-700 shadow-(--shadow-e3) ring-1 ring-ink-900/[0.06]"
               data-testid="customer-desktop-nav-overflow"
             >
-              <template v-if="desktopOverflowOpen">
-                <router-link
-                  v-for="item in navItems"
-                  :key="item.to"
-                  :to="item.to"
-                  class="flex h-10 items-center gap-3 rounded-xl px-3 whitespace-nowrap transition-colors hover:bg-ink-50 hover:text-ink-950 focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-brand-600"
-                  :active-class="item.exact ? '' : 'bg-brand-50/75 text-brand-700 font-semibold'"
-                  :exact-active-class="item.exact ? 'bg-brand-50/75 text-brand-700 font-semibold' : ''"
-                  @mouseenter="prefetchRoute(item.to)"
-                  @focus="prefetchRoute(item.to)"
-                  @click="onNavItemClick($event, item.to, true)"
+              <router-link
+                v-for="item in navItems"
+                :key="item.to"
+                :to="item.to"
+                class="flex h-10 items-center gap-3 rounded-xl px-3 whitespace-nowrap transition-colors hover:bg-ink-50 hover:text-ink-950 focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-brand-600"
+                :active-class="item.exact ? '' : 'bg-brand-50/75 text-brand-700 font-semibold'"
+                :exact-active-class="item.exact ? 'bg-brand-50/75 text-brand-700 font-semibold' : ''"
+                @mouseenter="prefetchRoute(item.to)"
+                @focus="prefetchRoute(item.to)"
+                @click="onNavItemClick($event, item.to, true)"
+              >
+                <component :is="item.icon" :size="17" :stroke-width="1.8" class="shrink-0" aria-hidden="true" />
+                <span>{{ item.label }}</span>
+                <span
+                  v-if="item.to === '/app/messages' && chatStore.totalUnreadCount > 0"
+                  class="ml-auto min-w-4.5 h-4.5 px-1.5 rounded-full bg-danger-600 text-white text-[10px] font-bold font-num inline-flex items-center justify-center leading-none shadow-2xs"
                 >
-                  <component :is="item.icon" :size="17" :stroke-width="1.8" class="shrink-0" aria-hidden="true" />
-                  <span>{{ item.label }}</span>
-                  <span
-                    v-if="item.to === '/app/messages' && chatStore.totalUnreadCount > 0"
-                    class="ml-auto min-w-4.5 h-4.5 px-1.5 rounded-full bg-danger-600 text-white text-[10px] font-bold font-num inline-flex items-center justify-center leading-none shadow-2xs"
-                  >
-                    {{ unread }}
-                  </span>
-                </router-link>
-              </template>
+                  {{ unread }}
+                </span>
+              </router-link>
             </div>
           </Transition>
         </nav>

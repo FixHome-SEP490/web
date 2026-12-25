@@ -334,4 +334,10 @@ describe('next step helpers', () => {
     expect(customerNextStep({ status: 'resolved' }).tone).toBe('success');
   });
 
+  it('asks the customer to choose a new session when the claim waits for one', async () => {
+    const { customerNextStep } = await import('../src/utils/warranty-claim');
+    expect(customerNextStep({ status: 'submitted', customerSlotRequired: true })).toMatchObject({ urgent: true, title: 'Hãy chọn buổi hẹn mới' });
+    expect(customerNextStep({ status: 'resolved', customerSlotRequired: true }).urgent).toBe(false);
+  });
+
 });

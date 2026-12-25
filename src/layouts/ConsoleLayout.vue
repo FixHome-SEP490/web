@@ -10,32 +10,18 @@ import {
   consoleRoleLabels,
   type ConsoleRole,
 } from '../components/console/console-navigation';
-import type { WorkCounterKey } from '../api/sm-console.api';
-import { useWorkSummary, useWorkSummaryDriver, workBadge } from '../composables/useWorkSummary';
+import { withWorkBadges } from '../components/console/console-work-badges';
+import { useWorkSummary, useWorkSummaryDriver } from '../composables/useWorkSummary';
 
 const route = useRoute();
 const authStore = useAuthStore();
 
 const role = computed(() => authStore.userRole);
-// V4 W1: three kinds of badge, each from its own counter (unread threads, profile reviews, return requests);
-// never summed across kinds, hidden at 0 and never "0" when a counter failed.
-const BADGE_SOURCES: Record<string, { key: WorkCounterKey; noun: string }> = {
-  '/console/support': { key: 'unreadThreads', noun: 'hội thoại chưa đọc' },
-  '/console/admin/profile-reviews': { key: 'pendingProfileReviews', noun: 'hồ sơ chờ duyệt' },
-  '/console/directory/technicians': { key: 'pendingReturns', noun: 'yêu cầu quay lại' },
-};
 useWorkSummaryDriver();
 const work = useWorkSummary();
-const navigation = computed(() => consoleNavigation(role.value, authStore.permissions).map((group) => ({
-  ...group,
-  items: group.items.map((item) => {
-    const source = BADGE_SOURCES[item.path];
-    if (!source || !work.available.value) return item;
-    const badge = workBadge(work.counter(source.key));
-    if (!badge) return item;
-    return { ...item, badge: badge.text, badgeTone: badge.tone, badgeLabel: `${badge.label} ${source.noun}` };
-  }),
-})));
+const navigation = computed(() =>
+  withWorkBadges(consoleNavigation(role.value, authStore.permissions), work.available.value, work.counter),
+);
 const roleLabel = computed(() => consoleRoleLabels[role.value as ConsoleRole] ?? '');
 
 // Console screens follow changes live too (part counters, orders, warranty): the same socket

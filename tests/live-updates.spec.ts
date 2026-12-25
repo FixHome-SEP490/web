@@ -20,6 +20,7 @@ import {
   afterRunningRead,
   eventsTouch,
   mergeKinds,
+  onAnyBookingChange,
   onAnyOrderChange,
   onBookingChange,
   onOrderChange,
@@ -143,6 +144,24 @@ describe('startLiveUpdates', () => {
       JSON.stringify(['earnings']),
       JSON.stringify(['notifications']),
     ]));
+  });
+
+  it('SM UAT L01: tells many-booking screens once per burst with every changed booking, staff copy without an order id', async () => {
+    const seen = vi.fn();
+    const stopAny = onAnyBookingChange(seen);
+    socket.emit('onBookingUpdated', { bookingId: 'booking-1', status: 'matching' });
+    socket.emit('onBookingUpdated', { bookingId: 'booking-2', status: 'submitted' });
+    socket.emit('onBookingUpdated', { bookingId: 'booking-1', status: 'matched' });
+    await vi.advanceTimersByTimeAsync(LIVE_DEBOUNCE_MS);
+    expect(seen).toHaveBeenCalledTimes(1);
+    expect(seen.mock.calls[0][0]).toEqual([
+      { bookingId: 'booking-1', status: 'matched' },
+      { bookingId: 'booking-2', status: 'submitted' },
+    ]);
+    stopAny();
+    socket.emit('onBookingUpdated', { bookingId: 'booking-3', status: 'closed' });
+    await vi.advanceTimersByTimeAsync(LIVE_DEBOUNCE_MS);
+    expect(seen).toHaveBeenCalledTimes(1);
   });
 
   it('reads every open screen once after a reconnect, when changes may have been missed', async () => {

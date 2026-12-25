@@ -5,6 +5,7 @@ import { interruptionRebookApi, InterruptionDraftReadError, type InterruptionDra
 import BookingSessionPicker from './BookingSessionPicker.vue';
 import { isSessionUpcoming, upcomingSessions, type BookingSlot } from '../../utils/booking-session';
 import { formatCurrencyVND } from '../../utils/formatters';
+import { serviceAreaPausedMessage } from '../../utils/service-area-paused';
 import { userFacingError } from '../../utils/user-facing-error';
 
 const props = defineProps<{ sourceBookingId: string; customerId: string; sourceBookingIds?: string[] }>();
@@ -44,7 +45,11 @@ async function load() {
     const result = await interruptionRebookApi.readDraft(props.sourceBookingId, props.customerId, props.sourceBookingIds ?? [props.sourceBookingId]);
     if (current !== generation) return;
     draft.value = result;
-    addressId.value = result.addresses.find(address => address.id === result.addressId)?.id || result.addresses.find(item => item.isDefault)?.id || result.addresses[0]?.id || '';
+    // F05: start on an address that can take a new order when one exists (the old one may sit in a paused area).
+    const paused = new Set(result.pausedAddressIds ?? []);
+    const open = result.addresses.filter(address => !paused.has(address.id));
+    const pick = (list: typeof result.addresses) => list.find(address => address.id === result.addressId)?.id || list.find(item => item.isDefault)?.id || list[0]?.id || '';
+    addressId.value = pick(open) || pick(result.addresses);
     bookingMode.value = 'scheduled';
     session.value = null;
     variantCodes.value = result.items.map(() => '');
@@ -91,6 +96,7 @@ async function confirm() {
   }
   busy.value = true;
   error.value = '';
+  areaPaused.value = '';
   const requestGeneration = generation;
   try {
     const result = await interruptionRebookApi.confirm(props.sourceBookingId, props.customerId, pending);
@@ -98,11 +104,26 @@ async function confirm() {
     emit('created', result);
   } catch (reason) {
     if (generation !== requestGeneration) return;
+    // FINAL F05: refused for a paused area: nothing was created, the form stays as typed, another address goes as a new request.
+    const pausedMessage = serviceAreaPausedMessage(reason);
+    if (pausedMessage) {
+      pending = null;
+      areaPaused.value = pausedMessage;
+      return;
+    }
     uncertain.value = true;
     error.value = userFacingError(reason, 'Chưa xác nhận được kết quả. Có thể thử lại đúng yêu cầu hiện tại; không tạo yêu cầu mới.');
   } finally {
     if (generation === requestGeneration) busy.value = false;
   }
+}
+
+const areaPaused = ref('');
+watch(addressId, () => { areaPaused.value = ''; });
+function chooseAnotherAddress() {
+  const fieldset = document.querySelector<HTMLElement>('[data-testid="interruption-address"]');
+  fieldset?.scrollIntoView?.({ block: 'start' });
+  (fieldset?.querySelector<HTMLInputElement>('input[type="radio"]:not(:checked)') ?? fieldset?.querySelector<HTMLInputElement>('input[type="radio"]'))?.focus();
 }
 
 watch(() => [props.sourceBookingId, props.customerId, props.sourceBookingIds?.join(',')], () => { busy.value = false; void load(); }, { immediate: true });
@@ -119,6 +140,10 @@ onBeforeUnmount(() => { generation++; });
     </header>
     <div v-if="loading" class="space-y-3"><FhSkeleton class="h-24 rounded-xl" /><FhSkeleton class="h-40 rounded-xl" /></div>
     <p v-if="error" role="alert" class="rounded-xl border border-danger-200 bg-danger-50 p-3 text-sm text-danger-800">{{ error }}</p>
+    <div v-if="areaPaused" role="alert" class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-warning-200 bg-warning-50 p-3 text-sm text-warning-900" data-testid="interruption-area-paused">
+      <span>{{ areaPaused }}</span>
+      <FhButton variant="secondary" size="sm" data-testid="interruption-choose-address" @click="chooseAnotherAddress">Chọn địa chỉ khác</FhButton>
+    </div>
     <p v-if="diagnostic" class="text-xs text-ink-600" data-testid="interruption-read-diagnostic">Mã hỗ trợ: {{ diagnostic }}</p>
     <FhButton v-if="!loading && !draft" variant="secondary" size="md" data-testid="interruption-rebook-retry-load" @click="load">Thử tải lại</FhButton>
     <template v-if="draft">
@@ -145,7 +170,7 @@ onBeforeUnmount(() => { generation++; });
         <p v-if="draft.items.length > 1" class="text-sm text-ink-600">Một địa chỉ cho cả lượt sửa.</p>
         <label v-for="address in draft.addresses" :key="address.id" class="flex min-h-11 cursor-pointer items-start gap-3 rounded-xl border p-4" :class="addressId === address.id ? 'border-brand-600 bg-brand-50' : 'border-ink-200 hover:bg-ink-50'">
           <input v-model="addressId" type="radio" name="interruption-address" :value="address.id" class="mt-1 accent-brand-600" />
-          <span class="min-w-0"><span class="block text-sm font-semibold text-ink-900">{{ address.label || 'Địa chỉ' }}{{ address.isDefault ? ' · Mặc định' : '' }}</span><span class="block break-words text-sm text-ink-600">{{ [address.line1, address.district, address.province].filter(Boolean).join(', ') }}</span></span>
+          <span class="min-w-0"><span class="block text-sm font-semibold text-ink-900">{{ address.label || 'Địa chỉ' }}{{ address.isDefault ? ' · Mặc định' : '' }}</span><span v-if="draft.pausedAddressIds?.includes(address.id)" class="block text-xs font-medium text-warning-800" :data-testid="'interruption-address-paused-' + address.id">Khu vực đang tạm dừng nhận đơn mới</span><span class="block break-words text-sm text-ink-600">{{ [address.line1, address.district, address.province].filter(Boolean).join(', ') }}</span></span>
         </label>
         <router-link to="/app/profile" class="inline-flex min-h-11 items-center text-sm font-semibold text-brand-700 underline">Quản lý địa chỉ</router-link>
       </fieldset>

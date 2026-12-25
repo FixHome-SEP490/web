@@ -306,6 +306,13 @@ const routes: RouteRecordRaw[] = [
         component: () => import('../pages/technician/TechnicianKycPage.vue'),
         meta: { title: 'Xác minh danh tính' },
       },
+      {
+        // L06: stop cooperating, receipts and the return request (route approved 23/12/2026).
+        path: 'cooperation',
+        name: 'tech-cooperation',
+        component: () => import('../pages/technician/TechnicianCooperationPage.vue'),
+        meta: { title: 'Hợp tác với FixHome' },
+      },
     ],
   },
 
@@ -477,6 +484,12 @@ const routes: RouteRecordRaw[] = [
         name: 'admin-ai-quality',
         component: () => import('../pages/console/admin/AdminAiQualityPage.vue'),
         meta: { title: 'Chất lượng trợ lý AI', roles: ['ADMIN'] },
+      },
+      {
+        path: 'admin/revenue',
+        name: 'admin-revenue',
+        component: () => import('../pages/console/admin/AdminRevenuePage.vue'),
+        meta: { title: 'Doanh thu sàn', roles: ['ADMIN'] },
       },
       {
         path: 'admin/payments',

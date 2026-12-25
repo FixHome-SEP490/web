@@ -37,7 +37,7 @@ import ReputationAdjustModal from '../../components/console/ReputationAdjustModa
 import { CONSOLE_LOAD_ERROR, consoleField } from '../../components/console/console-ui';
 import { reputationApi, type ReputationEvent, type ReputationRow, type ReputationState, type ReputationStats } from '../../api/reputation.api';
 import { useAuthStore } from '../../stores/auth';
-import { activeBanUntil, REPUTATION_SUSPEND_THRESHOLD, reputationTierOf } from '../../utils/reputation-rules';
+import { activeBanUntil, setPenaltyRules, suspendThreshold, reputationTierOf } from '../../utils/reputation-rules';
 import { vnDateTimeString } from '../../utils/vn-time';
 import { extractApiErrorMessage } from '../../utils/input-validation';
 
@@ -115,6 +115,7 @@ async function loadStats() {
     const result = await reputationApi.stats(role.value || undefined);
     if (requestId !== activeStatsRequest) return;
     stats.value = result;
+    setPenaltyRules(result.rules);
   } catch {
     if (requestId !== activeStatsRequest) return;
     // The cards show a dash; the list below has its own retry.
@@ -240,7 +241,7 @@ const statCards = computed<{ key: string; label: string; value: string | number;
   return [
     { key: 'total', label: 'Tất cả tài khoản', value: value(s?.total), state: null, icon: Users },
     { key: 'deducted', label: 'Bị trừ điểm', value: value(s?.deducted), state: 'deducted', icon: TrendingDown },
-    { key: 'low', label: 'Điểm thấp (< 70)', value: value(s?.low), state: 'low', icon: TriangleAlert },
+    { key: 'low', label: `Điểm thấp (< ${suspendThreshold()})`, value: value(s?.low), state: 'low', icon: TriangleAlert },
     { key: 'suspended', label: 'Đang tạm khoá', value: value(s?.suspended), state: 'suspended', icon: TimerOff },
     { key: 'locked', label: 'Đã khoá tài khoản', value: value(s?.locked), state: 'locked', icon: Lock },
   ];
@@ -334,7 +335,7 @@ onMounted(() => {
       <ConsoleSearch
         v-model="search"
         :maxlength="100"
-        placeholder="Tìm tên, email, số điện thoại"
+        placeholder="Tìm theo tên"
         label="Tìm kiếm"
         class="sm:w-80 lg:w-96"
       />
@@ -389,7 +390,7 @@ onMounted(() => {
         <template #cell-points="{ row }">
           <span
             class="font-num font-semibold"
-            :class="row.reputationPoints < REPUTATION_SUSPEND_THRESHOLD ? 'text-danger-700' : 'text-ink-900'"
+            :class="row.reputationPoints < suspendThreshold() ? 'text-danger-700' : 'text-ink-900'"
           >
             {{ row.reputationPoints }}
           </span>

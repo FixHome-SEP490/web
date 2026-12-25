@@ -112,6 +112,15 @@ describe('interruptionRebookApi', () => {
     expect(mocks.getMine).toHaveBeenCalledWith(ids.case);
   });
 
+  it('FINAL F05: reads which saved addresses sit in a paused area, and nothing on an older server', async () => {
+    mocks.get.mockResolvedValueOnce(ok({ ...rawDraft(), addresses: [
+      { id: ids.address, label: null, text: 'Test address', isDefault: true, areaPaused: true },
+    ] }));
+    await expect(interruptionRebookApi.readDraft(ids.booking, 'customer')).resolves.toMatchObject({ pausedAddressIds: [ids.address] });
+    mocks.get.mockResolvedValueOnce(ok(rawDraft()));
+    expect((await interruptionRebookApi.readDraft(ids.booking, 'customer')).pausedAddressIds).toBeUndefined();
+  });
+
   it.each(['00000000-0000-0000-0000-000000000123', '88888888-8888-4888-8888-888888888888'])('accepts Backend user UUID %s without relaxing source IDs', async technicianId => {
     const data = rawDraft(); data.items[0]!.previousTechnicianId = technicianId;
     mocks.get.mockResolvedValueOnce(ok(data));

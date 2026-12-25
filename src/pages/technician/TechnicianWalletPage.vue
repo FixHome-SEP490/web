@@ -32,6 +32,7 @@ import { extractApiErrorMessage, validateBankAccountName } from '../../utils/inp
 import { toast } from 'vue-sonner';
 import { userFacingError, withoutCodes } from '../../utils/user-facing-error';
 import { useCacheUpdates, useCachedQuery } from '../../composables/useCachedQuery';
+import { useDialogFocus } from '../../composables/useDialogFocus';
 import { REFERENCE_STALE_TIME } from '../../lib/query-client';
 import { affectedBy, queryKeys } from '../../lib/query-keys';
 import { sharedQueries } from '../../lib/queries';
@@ -45,6 +46,11 @@ const activeTab = ref<'transactions' | 'withdrawals'>('transactions');
 // action of the technician re-reads them (see handleWithdraw).
 const walletQuery = useCachedQuery(sharedQueries.technicianWallet);
 const wallet = computed(() => walletQuery.data.value ?? null);
+// L06: after stopping cooperation, topping up does not bring jobs back. Only a successful read counts.
+const cooperationQuery = useCachedQuery(sharedQueries.technicianCooperation);
+const cooperationExited = computed(
+  () => cooperationQuery.query.isSuccess.value && cooperationQuery.data.value?.state === 'EXITED',
+);
 const error = computed<string | null>(() =>
   walletQuery.error.value ? userFacingError(walletQuery.error.value, 'Không thể tải thông tin ví. Vui lòng thử lại.') : null,
 );
@@ -106,6 +112,7 @@ const wdError = computed<string | null>(() =>
 
 // Modals
 const showTopUpModal = ref(false);
+const topUpDialog = ref<HTMLElement | null>(null);
 const topUpAmount = ref<number>(200000);
 const topUpSubmitting = ref(false);
 const topUpSuccessMsg = ref<string | null>(null);
@@ -119,6 +126,7 @@ watch(showTopUpModal, (open) => {
 });
 
 const showWithdrawModal = ref(false);
+const withdrawDialog = ref<HTMLElement | null>(null);
 const withdrawAmount = ref<number>(100000);
 const withdrawSubmitting = ref(false);
 const withdrawError = ref<string | null>(null);
@@ -139,11 +147,37 @@ const banksQuery = useCachedQuery({
 });
 const banks = computed(() => banksQuery.data.value ?? []);
 const showBankModal = ref(false);
+const bankDialog = ref<HTMLElement | null>(null);
+
+const { onDialogKeydown: onTopUpKeydown } = useDialogFocus(
+  topUpDialog,
+  () => showTopUpModal.value,
+  () => { if (!topUpSubmitting.value) showTopUpModal.value = false; },
+);
+const { onDialogKeydown: onWithdrawKeydown } = useDialogFocus(
+  withdrawDialog,
+  () => showWithdrawModal.value,
+  () => { if (!withdrawSubmitting.value) showWithdrawModal.value = false; },
+);
+const { onDialogKeydown: onBankKeydown } = useDialogFocus(
+  bankDialog,
+  () => showBankModal.value,
+  () => { if (!bankSaving.value) showBankModal.value = false; },
+);
 const bankForm = ref({ bankBin: '', accountNumber: '', accountName: '' });
 const bankSaving = ref(false);
 const bankError = ref<string | null>(null);
 /** Set when the technician tried to withdraw before saving an account. */
 const bankNeededForWithdraw = ref(false);
+
+/**
+ * L06: the security reserve held on the live wallet (already taken out of withdrawableBalance). Shown only when the
+ * server says a positive amount; unknown (null) and 0 show nothing. The test ledger never reaches the wallet.
+ */
+const securityReserveHeld = computed(() => {
+  const held = wallet.value?.securityReserveHeld;
+  return typeof held === 'number' && held > 0 ? held : null;
+});
 
 /** Falls back to the PO's 10.000 ₫ if an older backend omits the field. */
 const minimumWithdrawal = computed(() => wallet.value?.minimumWithdrawal ?? 10000);
@@ -468,13 +502,23 @@ const handleWithdraw = async () => {
         </p>
       </div>
 
+      <p
+        v-else-if="cooperationExited"
+        role="status"
+        class="px-4 py-3 rounded-2xl bg-ink-50 border border-ink-200 text-sm text-ink-700 text-pretty"
+        data-testid="wallet-cooperation-exited"
+      >
+        Bạn đã dừng hợp tác với FixHome nên không nhận đơn mới.
+      </p>
+
       <div
         v-else-if="!wallet.eligibleForJobs"
         class="px-4 py-3 rounded-2xl bg-warning-50 border border-warning-200 text-warning-800 flex items-start gap-3"
+        data-testid="wallet-below-threshold"
       >
         <AlertCircle :size="18" class="shrink-0 mt-0.5 text-warning-600" />
         <p class="text-sm text-pretty">
-          Số dư dưới mức ký quỹ
+          Số dư dưới ngưỡng nhận việc (ký quỹ)
           <strong class="font-num whitespace-nowrap">{{ formatCurrencyVND(wallet.minimumBalance) }}</strong>,
           bạn tạm không nhận lời mời mới. Nạp thêm để nhận việc lại.
         </p>
@@ -526,14 +570,21 @@ const handleWithdraw = async () => {
           </div>
         </div>
 
-        <dl class="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-6 pt-5 border-t border-white/20 text-sm">
+        <dl
+          class="grid grid-cols-1 gap-3 sm:gap-6 pt-5 border-t border-white/20 text-sm"
+          :class="securityReserveHeld !== null ? 'sm:grid-cols-2 xl:grid-cols-4' : 'sm:grid-cols-3'"
+        >
           <div class="flex sm:block items-baseline justify-between gap-3">
             <dt class="text-brand-100 whitespace-nowrap">Có thể rút</dt>
             <dd class="font-semibold font-num whitespace-nowrap sm:text-lg">{{ formatCurrencyVND(wallet.withdrawableBalance) }}</dd>
           </div>
           <div class="flex sm:block items-baseline justify-between gap-3">
-            <dt class="text-brand-100 whitespace-nowrap">Ký quỹ tối thiểu</dt>
+            <dt class="text-brand-100 whitespace-nowrap">Ngưỡng nhận việc (ký quỹ)</dt>
             <dd class="font-semibold font-num whitespace-nowrap sm:text-lg">{{ formatCurrencyVND(wallet.minimumBalance) }}</dd>
+          </div>
+          <div v-if="securityReserveHeld !== null" class="flex sm:block items-baseline justify-between gap-3" data-testid="wallet-security-reserve">
+            <dt class="text-brand-100 whitespace-nowrap">Khoản bảo đảm đang giữ</dt>
+            <dd class="font-semibold font-num whitespace-nowrap sm:text-lg">{{ formatCurrencyVND(securityReserveHeld) }}</dd>
           </div>
           <div class="flex sm:block items-baseline justify-between gap-3">
             <dt class="text-brand-100 whitespace-nowrap">Đang chuyển về ngân hàng</dt>
@@ -758,10 +809,12 @@ const handleWithdraw = async () => {
         @keydown.esc="!topUpSubmitting && (showTopUpModal = false)"
       >
         <div
+          ref="topUpDialog"
           role="dialog"
           aria-modal="true"
           aria-labelledby="topup-title"
           class="fh-modal-panel fh-modal-panel--sheet bg-white rounded-t-2xl sm:rounded-2xl max-w-md w-full max-h-[90dvh] overflow-y-auto overscroll-contain p-5 sm:p-6 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-(--shadow-e3) space-y-5"
+          @keydown="onTopUpKeydown"
         >
         <div class="flex items-center justify-between gap-3">
           <h3 id="topup-title" class="text-lg font-bold text-ink-900">Nạp tiền vào ví</h3>
@@ -807,6 +860,7 @@ const handleWithdraw = async () => {
               <input
                 id="topup-amount"
                 v-model.number="topUpAmount"
+                data-autofocus
                 type="number"
                 inputmode="numeric"
                 min="10000"
@@ -853,10 +907,12 @@ const handleWithdraw = async () => {
         @keydown.esc="!withdrawSubmitting && (showWithdrawModal = false)"
       >
         <div
+          ref="withdrawDialog"
           role="dialog"
           aria-modal="true"
           aria-labelledby="withdraw-title"
           class="fh-modal-panel fh-modal-panel--sheet bg-white rounded-t-2xl sm:rounded-2xl max-w-md w-full max-h-[90dvh] overflow-y-auto overscroll-contain p-5 sm:p-6 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-(--shadow-e3) space-y-5"
+          @keydown="onWithdrawKeydown"
         >
         <div class="flex items-center justify-between gap-3">
           <h3 id="withdraw-title" class="text-lg font-bold text-ink-900">Rút tiền về ngân hàng</h3>
@@ -880,7 +936,9 @@ const handleWithdraw = async () => {
             <span class="text-sm text-ink-500">Có thể rút</span>
             <span class="text-right">
               <span class="block font-num font-semibold text-ink-900 whitespace-nowrap">{{ formatCurrencyVND(wallet?.withdrawableBalance) }}</span>
-              <span class="block text-xs text-ink-400 whitespace-nowrap">Đã trừ ký quỹ {{ formatCurrencyVND(wallet?.minimumBalance) }}</span>
+              <span class="block text-xs text-ink-400 text-pretty" data-testid="withdraw-caption">
+                Đã trừ ngưỡng nhận việc (ký quỹ) {{ formatCurrencyVND(wallet?.minimumBalance) }}<template v-if="securityReserveHeld !== null"> và khoản bảo đảm đang giữ {{ formatCurrencyVND(securityReserveHeld) }}</template>
+              </span>
             </span>
           </div>
 
@@ -890,6 +948,7 @@ const handleWithdraw = async () => {
               <input
                 id="withdraw-amount"
                 v-model.number="withdrawAmount"
+                data-autofocus
                 type="number"
                 inputmode="numeric"
                 :min="minimumWithdrawal"
@@ -944,10 +1003,12 @@ const handleWithdraw = async () => {
         @keydown.esc="!bankSaving && (showBankModal = false)"
       >
         <div
+          ref="bankDialog"
           role="dialog"
           aria-modal="true"
           aria-labelledby="bank-title"
           class="fh-modal-panel fh-modal-panel--sheet bg-white rounded-t-2xl sm:rounded-2xl max-w-md w-full max-h-[90dvh] overflow-y-auto overscroll-contain p-5 sm:p-6 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-(--shadow-e3) space-y-5"
+          @keydown="onBankKeydown"
         >
         <div class="flex items-center justify-between gap-3">
           <h3 id="bank-title" class="text-lg font-bold text-ink-900">Tài khoản nhận tiền</h3>
@@ -978,6 +1039,7 @@ const handleWithdraw = async () => {
             <select
               id="bank-bin"
               v-model="bankForm.bankBin"
+              data-autofocus
               class="w-full h-11 px-3.5 rounded-xl border border-ink-200 bg-white text-sm text-ink-900 focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500"
             >
               <option value="" disabled>{{ banks.length ? 'Chọn ngân hàng' : 'Đang tải danh sách ngân hàng…' }}</option>
