@@ -232,15 +232,27 @@ describe('Ví kỹ thuật viên: bố cục gọn', () => {
     wrapper.unmount();
   });
 
-  it('the withdraw caption names the threshold and, when held, the security reserve', async () => {
+  it('the withdraw caption names the threshold kept back, and never a security reserve (PO 26/12/2026)', async () => {
     walletApi.getMyBankAccount.mockResolvedValue({ bankBin: '970436', bankName: 'VCB', accountNumber: '0123456789', accountName: 'NGUYEN VAN A' });
-    walletApi.getMyWallet.mockResolvedValue({ ...WALLET, securityReserveHeld: 300_000 });
+    walletApi.getMyWallet.mockResolvedValue({ ...WALLET, securityReserveHeld: 0 });
     const wrapper = await mountPage();
     await buttonsWith(wrapper, 'Rút tiền về ngân hàng')[0].trigger('click');
     await flushPromises();
     const caption = document.body.querySelector('[data-testid="withdraw-caption"]') ?? wrapper.find('[data-testid="withdraw-caption"]').element;
     expect(caption?.textContent).toContain('Đã trừ ngưỡng nhận việc (ký quỹ) 200.000');
-    expect(caption?.textContent).toContain('khoản bảo đảm đang giữ 300.000');
+    expect(caption?.textContent).not.toContain('khoản bảo đảm');
+    wrapper.unmount();
+  });
+
+  it('once an exit is in force the caption says the whole balance can be withdrawn', async () => {
+    walletApi.getMyBankAccount.mockResolvedValue({ bankBin: '970436', bankName: 'VCB', accountNumber: '0123456789', accountName: 'NGUYEN VAN A' });
+    walletApi.getMyWallet.mockResolvedValue({ ...WALLET, eligibleForJobs: false, withdrawableBalance: WALLET.availableBalance });
+    const wrapper = await mountPage();
+    await buttonsWith(wrapper, 'Rút tiền về ngân hàng')[0].trigger('click');
+    await flushPromises();
+    const caption = document.body.querySelector('[data-testid="withdraw-caption"]') ?? wrapper.find('[data-testid="withdraw-caption"]').element;
+    expect(caption?.textContent).toContain('rút được cả số dư');
+    expect(caption?.textContent).not.toContain('Đã trừ ngưỡng');
     wrapper.unmount();
   });
 });

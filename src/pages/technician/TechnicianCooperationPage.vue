@@ -22,18 +22,14 @@ import { queryKeys } from '../../lib/query-keys';
 import { formatCurrencyVND } from '../../utils/formatters';
 import { vnClock, vnDateTimeString } from '../../utils/vn-time';
 import {
-  LIVE_HOLD_LINE,
+  MINIMUM_KEPT_LINE,
   SHARED_HOLD_LINE,
   NO_FEE_LINE,
   REASON_LABELS,
   VERSION_CHANGED_TEXT,
   classifyCommandError,
-  currentHoldLine,
   holdReasonLine,
   obligationsLines,
-  previewHoldsLiveMoney,
-  previewReserveLine,
-  receiptReserveLine,
 } from '../../utils/technician-cooperation-view';
 
 const queryClient = useQueryClient();
@@ -111,8 +107,6 @@ const thresholdText = computed(() => {
   const value = receiptOnly.value ? null : mine.value?.jobMinimumBalanceVnd ?? null;
   return value === null ? 'Chưa đọc được' : money(value);
 });
-const holdText = computed(() =>
-  currentHoldLine(receiptOnly.value ? null : mine.value?.securityHold ?? null, receipt.value?.reserve ?? null));
 /** FH-13: money held in the live wallet lowers only what can be withdrawn. */
 const liveHold = computed(() => {
   const hold = receiptOnly.value ? null : mine.value?.securityHold;
@@ -175,8 +169,8 @@ const termsLocked = computed(() => !!preview.value && (!preview.value.terms || p
 const previewLines = computed(() => (preview.value ? [
   'Bạn không nhận đơn hoặc lời mời mới.',
   ...obligationsLines(preview.value.obligations),
-  previewReserveLine(preview.value.reserve, previewHold.value),
-  previewHoldsLiveMoney(preview.value.reserve, previewHold.value) ? `${NO_FEE_LINE}. ${LIVE_HOLD_LINE}.` : `${NO_FEE_LINE}.`,
+  // PO 26/12/2026: no security reserve; only the wallet minimum stays until the exit is in force.
+  `${NO_FEE_LINE}. ${MINIMUM_KEPT_LINE}.`,
 ] : []));
 
 const stepHeading = useTemplateRef<HTMLElement>('stepHeading');
@@ -643,10 +637,6 @@ onBeforeUnmount(() => {
             <dt class="text-ink-600">Ngưỡng nhận việc (ký quỹ)</dt>
             <dd class="font-num font-semibold text-ink-900" data-testid="cooperation-threshold">{{ thresholdText }}</dd>
           </div>
-          <div class="flex flex-col gap-1 py-2 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
-            <dt class="text-ink-600">Khoản bảo đảm</dt>
-            <dd class="font-semibold text-ink-900 sm:text-right" data-testid="cooperation-hold">{{ holdText }}</dd>
-          </div>
           <div v-if="liveHold" class="flex flex-col gap-1 py-2 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
             <dt class="text-ink-600">Có thể rút</dt>
             <dd class="font-num font-semibold text-ink-900" data-testid="cooperation-withdrawable">{{ withdrawableText }}</dd>
@@ -655,7 +645,7 @@ onBeforeUnmount(() => {
         <p v-if="liveHold" class="text-pretty rounded-xl bg-ink-50 px-3 py-2.5 text-sm text-ink-700" data-testid="cooperation-hold-reason">
           {{ holdReasonLine(liveHold, mine?.currentObligations ?? null) }} {{ SHARED_HOLD_LINE }}
         </p>
-        <p class="text-xs text-ink-500">Ngưỡng nhận việc là số dư cần có trong ví để nhận đơn, khác với khoản bảo đảm.</p>
+        <p class="text-xs text-ink-500">Ngưỡng nhận việc là số dư cần có trong ví để nhận đơn. Khi còn hợp tác hoặc chưa xong việc cũ, phần này ở lại trong ví; phần trên mức vẫn rút được. Dừng hợp tác có hiệu lực thì rút được cả phần này.</p>
       </FhCard>
 
       <!-- W4: bước 1/2 -->
@@ -887,10 +877,6 @@ onBeforeUnmount(() => {
                 <dd class="text-ink-900">Đã dừng từ lúc xác nhận</dd>
               </div>
               <div class="flex flex-col gap-1 py-2 sm:flex-row sm:justify-between sm:gap-4">
-                <dt class="text-ink-600">Khoản bảo đảm</dt>
-                <dd class="text-ink-900 sm:text-right" data-testid="cooperation-receipt-reserve">{{ receiptReserveLine(receipt.reserve) }}</dd>
-              </div>
-              <div class="flex flex-col gap-1 py-2 sm:flex-row sm:justify-between sm:gap-4">
                 <dt class="text-ink-600">Việc còn lại lúc xác nhận</dt>
                 <dd class="text-ink-900 sm:text-right">{{ obligationsLines(receipt.obligationsAtConfirm).join('. ') }}</dd>
               </div>
@@ -1008,7 +994,6 @@ onBeforeUnmount(() => {
               <dl v-else-if="readyReceipt(item.episodeId)" class="grid gap-1 rounded-xl bg-ink-25 p-3 text-xs text-ink-700 sm:grid-cols-2" data-testid="cooperation-past-detail">
                 <div><dt class="inline text-ink-500">Lý do: </dt><dd class="inline">{{ reasonOf(readyReceipt(item.episodeId)!.reasonCode, readyReceipt(item.episodeId)!.reasonText) }}</dd></div>
                 <div><dt class="inline text-ink-500">Điều khoản: </dt><dd class="inline font-num">{{ readyReceipt(item.episodeId)!.policyVersion || 'Chưa có dữ liệu' }}</dd></div>
-                <div><dt class="inline text-ink-500">Khoản bảo đảm: </dt><dd class="inline">{{ receiptReserveLine(readyReceipt(item.episodeId)!.reserve) }}</dd></div>
                 <div><dt class="inline text-ink-500">Việc còn lại lúc dừng: </dt><dd class="inline">{{ obligationsLines(readyReceipt(item.episodeId)!.obligationsAtConfirm).join('. ') }}</dd></div>
               </dl>
             </template>

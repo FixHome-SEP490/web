@@ -90,7 +90,6 @@ const summaryItems = computed(() => {
     { key: 'minimum', label: 'Ký quỹ tối thiểu', value: known(w.minimumBalance), testId: 'tx-wallet-minimum' },
     { key: 'pending', label: 'Lệnh rút đang chờ xử lý', value: known(w.pendingWithdrawal), testId: 'tx-wallet-pending' },
     { key: 'processing', label: 'Đang chuyển về ngân hàng', value: known(w.processingWithdrawal), testId: 'tx-wallet-processing' },
-    { key: 'reserve', label: 'Khoản bảo đảm đang giữ', value: known(w.securityReserveHeld), testId: 'tx-wallet-reserve' },
   ];
 });
 

@@ -19,6 +19,8 @@ export const REASON_LABELS: Record<ExitReasonCode, string> = {
 };
 
 export const NO_FEE_LINE = 'Không mất phí; không trừ vào số dư';
+/** PO 26/12/2026: what an exit keeps back now that the security reserve is gone. */
+export const MINIMUM_KEPT_LINE = 'Số dư tối thiểu để nhận việc ở lại trong ví tới khi các việc trên kết thúc, phần trên mức vẫn rút được';
 export const LIVE_HOLD_LINE = 'Khoản bảo đảm tạm không rút được tới khi các việc trên kết thúc';
 export const UNVERIFIED_RESERVE = 'Chưa xác minh — FixHome xem xét, không trừ hay ghi nợ';
 
