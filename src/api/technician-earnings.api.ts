@@ -9,11 +9,17 @@ export interface EarningsPayout {
   completedAt: string | null;
   customer: string | null;
   serviceName: string | null;
-  /** Labour before the platform fee. */
+  /** Revenue of the order for the technician: labour and parts, before fees (PO 26/12/2026). */
   gross: number;
+  /** Service fee and parts fee together. */
   platformFee: number;
-  /** Labour after the platform fee. */
+  /** What the technician keeps after the fees. */
   net: number;
+  /** PO 26/12/2026, null on an older server: the split of `gross` and of `platformFee`. */
+  laborTotal: number | null;
+  partsTotal: number | null;
+  serviceFee: number | null;
+  partsFee: number | null;
   /** What the customer pays for the whole order. */
   orderValue: number;
   paid: boolean;
@@ -25,9 +31,16 @@ export interface EarningsSummary {
   from: string | null;
   to: string | null;
   totalCompletedOrders: number;
+  /** Revenue: labour and parts before fees. */
   totalGross: number;
+  /** Service fee and parts fee together (the server keeps the old name). */
   totalCommission: number;
   totalNet: number;
+  /** PO 26/12/2026, null on an older server: the split of `totalGross` and of `totalCommission`. */
+  totalLabor: number | null;
+  totalParts: number | null;
+  totalServiceFee: number | null;
+  totalPartsFee: number | null;
   totalOrderValue: number;
   paidOrders: number;
   pendingDueCount: number;
@@ -66,6 +79,10 @@ function normalizePayout(row: Record<string, unknown>): EarningsPayout {
     gross: money(row.gross),
     platformFee: money(row.platformFee),
     net: money(row.net),
+    laborTotal: orNull(row.laborTotal),
+    partsTotal: orNull(row.partsTotal),
+    serviceFee: orNull(row.serviceFee),
+    partsFee: orNull(row.partsFee),
     orderValue: money(row.orderValue),
     paid: row.paid === true,
     status: String(row.status ?? ''),
@@ -88,6 +105,10 @@ export const technicianEarningsApi = {
       totalGross: money(data.totalGross),
       totalCommission: money(data.totalCommission),
       totalNet: money(data.totalNet),
+      totalLabor: orNull(data.totalLabor),
+      totalParts: orNull(data.totalParts),
+      totalServiceFee: orNull(data.totalServiceFee),
+      totalPartsFee: orNull(data.totalPartsFee),
       totalOrderValue: money(data.totalOrderValue),
       paidOrders: money(data.paidOrders),
       pendingDueCount: money(data.pendingDueCount),

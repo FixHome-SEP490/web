@@ -30,6 +30,17 @@ import { formatDistance } from '../../utils/geo-route';
 const PAGE_SIZE = 20;
 const router = useRouter();
 
+// PO 26/12/2026: revenue is labour + parts before fees; the fees are the service fee (on labour) and the parts fee
+// (on parts the technician bought). An older server sends one fee total only.
+const vnd = (value: number) => `${value.toLocaleString('vi-VN')} ₫`;
+function feeSplit(serviceFee: number | null, partsFee: number | null, total: number): string {
+  if (typeof serviceFee === 'number' && typeof partsFee === 'number') return `Phí dịch vụ ${vnd(serviceFee)} · phí linh kiện ${vnd(partsFee)}`;
+  return `Phí nền tảng ${vnd(total)}`;
+}
+function revenueSplit(labor: number | null, parts: number | null): string {
+  return typeof labor === 'number' && typeof parts === 'number' ? `Công ${vnd(labor)} · linh kiện ${vnd(parts)}` : '';
+}
+
 const kinds: { key: PeriodKind; label: string }[] = [
   { key: 'day', label: 'Hôm nay' },
   { key: 'week', label: 'Tuần này' },
@@ -214,7 +225,7 @@ onUnmounted(() => {
       <div class="relative z-10 flex items-center justify-between gap-4 pr-20 sm:pr-36">
         <div class="min-w-0 space-y-0.5">
           <h1 class="text-2xl font-bold text-ink-900 tracking-tight">Thu nhập</h1>
-          <p class="text-xs sm:text-sm text-ink-600">Theo dõi tiền công, thực nhận sau phí và chi tiết đối soát từng đơn.</p>
+          <p class="text-xs sm:text-sm text-ink-600">Theo dõi doanh thu, thu nhập ròng sau phí và chi tiết đối soát từng đơn.</p>
         </div>
         <FhButton variant="secondary" size="sm" class="h-10 shrink-0" :disabled="loading" aria-label="Tải lại" @click="reload">
           <RefreshCw :size="16" :class="{ 'animate-spin': loading || refreshing }" />
@@ -296,12 +307,17 @@ onUnmounted(() => {
             </div>
           </div>
           <div class="p-5 space-y-1 min-w-0 bg-white">
-            <div class="text-sm text-ink-500">Tiền công</div>
+            <div class="text-sm text-ink-500">Doanh thu (công + linh kiện)</div>
             <FhSkeleton v-if="totalsLoading || !summary" width="120px" height="28px" />
-            <div v-else class="whitespace-nowrap" data-testid="earnings-gross"><FhMoney :amount="summary.totalGross" emphasis /></div>
+            <template v-else>
+              <div class="whitespace-nowrap" data-testid="earnings-gross"><FhMoney :amount="summary.totalGross" emphasis /></div>
+              <div class="text-xs text-ink-500 font-num" data-testid="earnings-fees">
+                {{ feeSplit(summary.totalServiceFee, summary.totalPartsFee, summary.totalCommission) }}
+              </div>
+            </template>
           </div>
           <div class="p-5 space-y-1 min-w-0 bg-brand-50/40">
-            <div class="text-sm font-medium text-brand-700">Thực nhận sau phí</div>
+            <div class="text-sm font-medium text-brand-700">Thu nhập ròng</div>
             <FhSkeleton v-if="totalsLoading || !summary" width="120px" height="28px" />
             <div v-else class="whitespace-nowrap text-brand-900" data-testid="earnings-net"><FhMoney :amount="summary.totalNet" emphasis /></div>
           </div>
@@ -401,9 +417,19 @@ onUnmounted(() => {
                 </span>
                 <span class="shrink-0 sm:text-right text-sm space-y-0.5">
                   <span class="flex sm:justify-end items-baseline gap-2 whitespace-nowrap">
-                    <span class="text-ink-500">Tiền công</span>
+                    <span class="text-ink-500">Doanh thu</span>
                     <FhMoney :amount="payout.gross" />
                   </span>
+                  <span
+                    v-if="revenueSplit(payout.laborTotal, payout.partsTotal)"
+                    class="block sm:text-right text-xs text-ink-500 font-num whitespace-nowrap"
+                    data-testid="earning-split"
+                  >{{ revenueSplit(payout.laborTotal, payout.partsTotal) }}</span>
+                  <span
+                    v-if="payout.platformFee > 0 || typeof payout.serviceFee === 'number'"
+                    class="block sm:text-right text-xs text-ink-500 font-num whitespace-nowrap"
+                    data-testid="earning-fees"
+                  >{{ feeSplit(payout.serviceFee, payout.partsFee, payout.platformFee) }}</span>
                   <span class="flex sm:justify-end items-baseline gap-2 whitespace-nowrap">
                     <span class="text-ink-500">Thực nhận</span>
                     <FhMoney :amount="payout.net" />

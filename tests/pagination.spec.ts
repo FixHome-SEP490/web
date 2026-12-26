@@ -249,6 +249,19 @@ describe('API endpoints send page and pageSize', () => {
     expect(mockGet).toHaveBeenCalledWith('/technicians/me/earnings', { params: { page: 1, pageSize: 20, from: '2026-10-05', to: '2026-10-11' } });
     expect(result).toMatchObject({ totalCompletedOrders: 3, totalGross: 600000, totalNet: 540000, paidOrders: 2, total: 3, rating: null });
     expect(result.payouts[0]).toMatchObject({ orderId: 'o1', gross: 200000, net: 180000, paid: true, customer: null });
+    // PO 26/12/2026: the labour/parts and fee split is null when an older server leaves it out.
+    expect(result).toMatchObject({ totalLabor: null, totalParts: null, totalServiceFee: null, totalPartsFee: null });
+    expect(result.payouts[0]).toMatchObject({ laborTotal: null, partsTotal: null, serviceFee: null, partsFee: null });
+
+    mockGet.mockResolvedValueOnce({
+      data: { data: {
+        totalGross: 370000, totalCommission: 37000, totalLabor: '300000', totalParts: 70000, totalServiceFee: 30000, totalPartsFee: 'x',
+        payouts: [{ orderId: 'o2', gross: 220000, laborTotal: 200000, partsTotal: '20000', serviceFee: 20000, partsFee: 2000 }],
+      } },
+    });
+    const split = await technicianEarningsApi.getMyEarnings({ page: 1, pageSize: 20 });
+    expect(split).toMatchObject({ totalLabor: 300000, totalParts: 70000, totalServiceFee: 30000, totalPartsFee: null });
+    expect(split.payouts[0]).toMatchObject({ laborTotal: 200000, partsTotal: 20000, serviceFee: 20000, partsFee: 2000 });
 
     mockGet.mockResolvedValueOnce({ data: { data: { totalCompletedOrders: 0, payouts: [] } } });
     const all = await technicianEarningsApi.getMyEarnings({ from: null, to: null, page: 2, pageSize: 20 });

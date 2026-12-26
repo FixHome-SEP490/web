@@ -419,9 +419,9 @@ const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible
           <div v-if="earningsSummary" class="flex flex-wrap items-center gap-x-3 gap-y-1 text-ink-600">
             <span><strong class="font-num font-semibold text-ink-900">{{ earningsSummary.totalCompletedOrders }}</strong> đơn xong</span>
             <span class="text-ink-300">·</span>
-            <span>Tiền công <strong class="font-num font-semibold text-ink-800 whitespace-nowrap">{{ money(earningsSummary.totalGross) }}</strong></span>
+            <span>Doanh thu <strong class="font-num font-semibold text-ink-800 whitespace-nowrap">{{ money(earningsSummary.totalGross) }}</strong></span>
           </div>
-          <span v-else class="text-ink-500 text-xs sm:text-sm">Theo dõi tiền công và trạng thái thanh toán.</span>
+          <span v-else class="text-ink-500 text-xs sm:text-sm">Theo dõi doanh thu và trạng thái thanh toán.</span>
           <router-link to="/tech/earnings" class="group/link inline-flex items-center gap-1 font-semibold text-brand-700 hover:text-brand-800 whitespace-nowrap rounded" :class="focusRing">
             <span>Chi tiết</span>
             <ChevronRight :size="15" class="transition-transform duration-150 group-hover/link:translate-x-0.5" />
