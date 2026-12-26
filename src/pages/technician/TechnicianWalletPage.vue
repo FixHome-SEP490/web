@@ -179,6 +179,12 @@ const securityReserveHeld = computed(() => {
   return typeof held === 'number' && held > 0 ? held : null;
 });
 
+/** PO 26/12/2026: once an exit is in force the server stops keeping the minimum back. */
+const minimumReleased = computed(() => {
+  const w = wallet.value;
+  return !!w && w.minimumBalance > 0 && w.availableBalance > 0 && w.withdrawableBalance >= w.availableBalance;
+});
+
 /** Falls back to the PO's 10.000 ₫ if an older backend omits the field. */
 const minimumWithdrawal = computed(() => wallet.value?.minimumWithdrawal ?? 10000);
 
@@ -942,7 +948,8 @@ const handleWithdraw = async () => {
             <span class="text-right">
               <span class="block font-num font-semibold text-ink-900 whitespace-nowrap">{{ formatCurrencyVND(wallet?.withdrawableBalance) }}</span>
               <span class="block text-xs text-ink-400 text-pretty" data-testid="withdraw-caption">
-                Đã trừ ngưỡng nhận việc (ký quỹ) {{ formatCurrencyVND(wallet?.minimumBalance) }}<template v-if="securityReserveHeld !== null"> và khoản bảo đảm đang giữ {{ formatCurrencyVND(securityReserveHeld) }}</template>
+                <template v-if="minimumReleased">Dừng hợp tác đã có hiệu lực, bạn rút được cả số dư</template>
+                <template v-else>Đã trừ ngưỡng nhận việc (ký quỹ) {{ formatCurrencyVND(wallet?.minimumBalance) }}</template>
               </span>
             </span>
           </div>

@@ -42,7 +42,6 @@ const columns: ConsoleColumn[] = [
   { key: 'exitedAt', label: 'Ngày dừng' },
   { key: 'request', label: 'Yêu cầu' },
   { key: 'obligations', label: 'Nghĩa vụ còn', hideBelow: 'lg' },
-  { key: 'reserve', label: 'Bảo đảm', hideBelow: 'xl' },
 ];
 
 const RETURN_LABELS: Record<string, string> = {
@@ -120,9 +119,6 @@ function episodeReserveText(reserve: ExitReserve | null, detailValue: Cooperatio
   const amount = reserve.amountVnd === null ? '' : ` · ${reserve.amountVnd.toLocaleString('vi-VN')}đ`;
   return `${base}${amount}${ledger === 'SANDBOX' ? ' (tiền giả)' : ''}`;
 }
-// The list LEFT JOINs the reserve: null state and null amount mean no reserve row, so nothing was applied.
-const rowReserveText = (row: CooperationListRow) =>
-  row.reserveState === null && row.reserveAmountVnd === null ? 'Chưa áp dụng' : reserveText(row.reserveState, row.reserveAmountVnd);
 
 const auth = useAuthStore();
 const canRead = computed(() => auth.hasPermission('technician_cooperation:read'));
@@ -315,7 +311,7 @@ const DECISION_COPY: Record<ReturnDecision, { button: string; title: string; con
   REJECT: { button: 'Từ chối', title: 'Từ chối yêu cầu quay lại?', confirm: 'Từ chối',
     consequence: 'Kỹ thuật viên vẫn ở trạng thái dừng. Họ đọc được ghi chú công khai và có thể gửi yêu cầu mới.' },
   APPROVE: { button: 'Duyệt quay lại', title: 'Duyệt cho kỹ thuật viên quay lại?', confirm: 'Duyệt quay lại',
-    consequence: 'Kỹ thuật viên nhận việc mới trở lại. Xác minh danh tính, tạm khóa, trạng thái tài khoản và khoản bảo đảm giữ nguyên; lời mời cũ không mở lại.' },
+    consequence: 'Kỹ thuật viên nhận việc mới trở lại. Xác minh danh tính, tạm khóa và trạng thái tài khoản giữ nguyên; lời mời cũ không mở lại.' },
 };
 const decision = ref<ReturnDecision | null>(null);
 const publicNote = ref('');
@@ -479,9 +475,6 @@ const hasFilters = computed(() => !!search.value.trim() || !!stateFilter.value |
           <template #cell-obligations="{ row }">
             <span class="text-ink-700">{{ obligationsText(row.obligationsAtConfirm, row.obligationsClearedAt) }}</span>
           </template>
-          <template #cell-reserve="{ row }">
-            <span class="text-ink-700">{{ rowReserveText(row) }}</span>
-          </template>
         </ConsoleTable>
         <ConsolePagination v-model:page="page" :total-pages="totalPages" :total="total" :page-size="pageSize" :disabled="loading" />
       </template>
@@ -519,9 +512,9 @@ const hasFilters = computed(() => !!search.value.trim() || !!stateFilter.value |
                   <p class="text-ink-700">Nghĩa vụ đang mở: {{ obligationsText(detail.currentObligations, null) }}</p>
                 </section>
 
-                <section class="space-y-2" data-testid="cooperation-holds">
+                <!-- PO 26/12/2026: the security reserve is gone; only a hold recorded before that is still shown. -->
+                <section v-if="detail.securityHolds?.length" class="space-y-2" data-testid="cooperation-holds">
                   <h3 class="font-semibold text-ink-900">Khoản bảo đảm</h3>
-                  <p v-if="!detail.securityHolds?.length" class="text-ink-600" data-testid="cooperation-holds-empty">{{ NO_DATA }}</p>
                   <article v-for="hold in detail.securityHolds ?? []" :key="hold.id" class="space-y-1 rounded-xl border border-ink-200 p-4" data-testid="cooperation-hold">
                     <p class="flex flex-wrap items-center justify-between gap-2">
                       <span class="font-num font-semibold text-ink-900">{{ hold.amountVnd.toLocaleString('vi-VN') }}đ</span>
@@ -564,7 +557,7 @@ const hasFilters = computed(() => !!search.value.trim() || !!stateFilter.value |
                     <dl class="grid gap-1 text-xs text-ink-700 sm:grid-cols-2">
                       <div><dt class="inline text-ink-500">Nghĩa vụ lúc dừng: </dt><dd class="inline">{{ obligationsText(episode.obligationsAtConfirm, null) }}</dd></div>
                       <div><dt class="inline text-ink-500">Nghĩa vụ cũ: </dt><dd class="inline">{{ episode.obligationsClearedAt ? `Đã xong ${vnDateString(episode.obligationsClearedAt)}` : 'Chưa xong' }}</dd></div>
-                      <div><dt class="inline text-ink-500">Khoản bảo đảm: </dt><dd class="inline" data-testid="cooperation-reserve">{{ episodeReserveText(episode.reserve, detail) }}</dd></div>
+                      <div v-if="episode.reserve?.state === 'HELD' || episode.reserve?.state === 'RELEASED'"><dt class="inline text-ink-500">Khoản bảo đảm: </dt><dd class="inline" data-testid="cooperation-reserve">{{ episodeReserveText(episode.reserve, detail) }}</dd></div>
                       <div><dt class="inline text-ink-500">Điều khoản: </dt><dd class="inline font-num">{{ episode.policyVersion || '—' }}</dd></div>
                     </dl>
                     <ul v-if="episode.returnRequests.length" class="space-y-2 border-t border-ink-100 pt-2">
