@@ -561,7 +561,7 @@ function formatAppointmentTime(row: DashboardRecentOrder): string {
         />
       </section>
 
-      <!-- Admin: platform revenue this month (PO 23/12/2026), same source as the "Doanh thu sàn" page. -->
+      <!-- Admin: platform revenue this month (PO 23/12/2026), same source as the "Doanh thu và lợi nhuận" page. -->
       <AdminRevenueStrip v-if="isAdmin" class="animate-slide-up-delay-1" />
 
       <!-- Middle Section: C. Biến động đơn dịch vụ & D. Tình trạng đơn hàng -->

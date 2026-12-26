@@ -2,8 +2,10 @@
 // Admin, read only: what each completed order owes the platform. Due =
 // commission (snapshot) + FixHome parts (snapshot, no commission on parts).
 // PO 25/12/2026: FixHome no longer supplies parts. Old dues keep their parts amount (immutable): on screen it is a
-// line under "Phải nộp" of those rows only (a column would come and go between pages), and the export keeps the
-// field only when a due in the file carries one.
+// line under "Phải nộp" of those rows only (a column would come and go between pages).
+// PO 26/12/2026: "Phải nộp" = service fee + parts fee frozen on the invoice; the list names the technician and shows
+// the parts fee so the sum reads. The export drops the obsolete FixHome parts column and carries technician and
+// parts fee instead.
 import { useLiveReload } from '../../../composables/useLiveReload';
 import { computed, onMounted, ref, watch } from 'vue';
 import { Download, RotateCcw } from 'lucide-vue-next';
@@ -23,11 +25,12 @@ import { platformDuesApi, type PlatformDueRecord } from '../../../api/admin-plat
 import { userFacingError } from '../../../utils/user-facing-error';
 import { vnDateString } from '../../../utils/vn-time';
 
-const hasFixHomeParts = (rows: PlatformDueRecord[]) => rows.some((r) => Number(r.fixHomePartsTotalSnapshot || 0) > 0);
 const columns: ConsoleColumn[] = [
   { key: 'order', label: 'Đơn' },
+  { key: 'technician', label: 'Kỹ thuật viên', hideBelow: 'lg' },
   { key: 'labor', label: 'Tiền công', align: 'right', hideBelow: 'xl' },
-  { key: 'commission', label: 'Hoa hồng', align: 'right', hideBelow: 'lg' },
+  { key: 'commission', label: 'Phí dịch vụ', align: 'right', hideBelow: 'lg' },
+  { key: 'partsFee', label: 'Phí linh kiện', align: 'right', hideBelow: 'lg' },
   { key: 'due', label: 'Phải nộp', align: 'right' },
   { key: 'status', label: 'Trạng thái' },
   { key: 'settledAt', label: 'Ngày nộp', hideBelow: 'xl' },
@@ -115,14 +118,12 @@ async function exportFile() {
     }, 50);
     const shown = period.value.from || period.value.to ? periodLabel(period.value.from ?? '…', period.value.to ?? '…') : 'Mọi thời gian';
     const sum = (pick: (r: PlatformDueRecord) => number) => rows.reduce((acc, r) => acc + Number(pick(r) || 0), 0);
-    const parts = hasFixHomeParts(rows);
-    const line = <T,>(cells: T[]): T[] => (parts ? cells : cells.filter((_, i) => i !== 2));
     downloadCsv(`fixhome-cong-no-nen-tang-${period.value.from ?? 'all'}_${period.value.to ?? 'all'}.csv`, [
       ['FixHome - Công nợ nền tảng', `Kỳ: ${shown}`, `Trạng thái: ${statusFilter.value ? statusOf(statusFilter.value).label : 'Tất cả'}`],
       [],
-      line(['Mã đơn', 'Tiền công (VNĐ)', 'Linh kiện FixHome (VNĐ)', 'Tỷ lệ hoa hồng', 'Hoa hồng (VNĐ)', 'Phải nộp (VNĐ)', 'Trạng thái', 'Ngày nộp']),
-      ...rows.map((r) => line([r.orderCode ?? r.serviceOrderId, r.laborTotalSnapshot, r.fixHomePartsTotalSnapshot, ratePercent(r.commissionRateSnapshot), r.commissionAmountSnapshot, r.dueAmount, statusOf(r.status).label, formatDate(r.settledAt)])),
-      line([`Tổng ${rows.length} công nợ`, sum((r) => r.laborTotalSnapshot), sum((r) => r.fixHomePartsTotalSnapshot), '', sum((r) => r.commissionAmountSnapshot), sum((r) => r.dueAmount), '', '']),
+      ['Mã đơn', 'Kỹ thuật viên', 'Tiền công (VNĐ)', 'Tỷ lệ phí dịch vụ', 'Phí dịch vụ (VNĐ)', 'Phí linh kiện (VNĐ)', 'Phải nộp (VNĐ)', 'Trạng thái', 'Ngày nộp'],
+      ...rows.map((r) => [r.orderCode ?? r.serviceOrderId, technicianLabel(r), r.laborTotalSnapshot, ratePercent(r.commissionRateSnapshot), r.commissionAmountSnapshot, r.partsFeeSnapshot ?? '', r.dueAmount, statusOf(r.status).label, formatDate(r.settledAt)]),
+      [`Tổng ${rows.length} công nợ`, '', sum((r) => r.laborTotalSnapshot), '', sum((r) => r.commissionAmountSnapshot), sum((r) => r.partsFeeSnapshot ?? 0), sum((r) => r.dueAmount), '', ''],
     ]);
     toast.success(rows.length < matched ? `Đã xuất ${rows.length} trên ${matched} công nợ. Thu hẹp kỳ để xuất phần còn lại.` : `Đã xuất ${rows.length} công nợ (CSV).`);
   } catch (reason) {
@@ -131,6 +132,8 @@ async function exportFile() {
     exporting.value = false;
   }
 }
+
+const technicianLabel = (r: PlatformDueRecord) => r.technicianName ?? 'Chưa rõ';
 
 /** The snapshot rate is a fraction (0.1 = 10%). */
 const ratePercent = (rate: number) => `${(Number(rate) * 100).toLocaleString('vi-VN', { maximumFractionDigits: 2 })}%`;
@@ -196,10 +199,17 @@ const formatDate = (value: string | null) => {
         <template #cell-order="{ row }">
           <router-link :to="`/console/orders/${row.serviceOrderId}`" class="whitespace-nowrap font-num font-medium text-brand-700 hover:underline">{{ row.orderCode || 'Xem đơn' }}</router-link>
         </template>
+        <template #cell-technician="{ row }">
+          <span class="block max-w-48 truncate" :class="row.technicianName ? '' : 'text-ink-500'">{{ technicianLabel(row) }}</span>
+        </template>
         <template #cell-labor="{ row }"><FhMoney :amount="row.laborTotalSnapshot" /></template>
         <template #cell-commission="{ row }">
           <FhMoney :amount="row.commissionAmountSnapshot" />
           <div class="whitespace-nowrap font-num text-xs text-ink-500">{{ ratePercent(row.commissionRateSnapshot) }}</div>
+        </template>
+        <template #cell-partsFee="{ row }">
+          <FhMoney v-if="typeof row.partsFeeSnapshot === 'number'" :amount="row.partsFeeSnapshot" />
+          <span v-else class="text-ink-400">—</span>
         </template>
         <template #cell-due="{ row }">
           <FhMoney :amount="row.dueAmount" />

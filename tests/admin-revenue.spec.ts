@@ -7,6 +7,14 @@ const { report } = vi.hoisted(() => ({ report: vi.fn() }));
 vi.mock('../src/api/admin-revenue.api', async (original) => ({ ...(await original<object>()), adminRevenueApi: { report } }));
 const { toastError, toastSuccess } = vi.hoisted(() => ({ toastError: vi.fn(), toastSuccess: vi.fn() }));
 vi.mock('vue-sonner', () => ({ toast: { error: toastError, success: toastSuccess } }));
+// The page keeps ?unpaid=1 in the address (PO 26/12/2026); a reactive stand-in for the current route.
+const { routeState, replace } = vi.hoisted(() => ({ routeState: { query: {} as Record<string, string> }, replace: vi.fn() }));
+vi.mock('vue-router', async (original) => {
+  const { reactive } = await import('vue');
+  const route = reactive(routeState);
+  replace.mockImplementation(async ({ query }: { query: Record<string, string> }) => { route.query = query; });
+  return { ...(await original<object>()), useRoute: () => route, useRouter: () => ({ replace }) };
+});
 import apiClient from '../src/api/client';
 import AdminRevenuePage from '../src/pages/console/admin/AdminRevenuePage.vue';
 import { csvCell, toCsv } from '../src/utils/csv-export';
@@ -38,10 +46,16 @@ describe('Admin platform revenue page', () => {
     const month = periodBounds('THIS_MONTH');
     expect(report).toHaveBeenCalledWith({ ...month, page: 1, pageSize: 20 });
     const cards = w.get('[data-testid="revenue-summary"]').text().replace(/\s+/g, ' ');
-    for (const piece of ['Doanh thu sàn', '70.000 ₫', 'Hoa hồng 70.000 ₫', '800.000 ₫', '2 đơn', '730.000 ₫', '35.000 ₫', '1 đơn chưa thanh toán']) expect(cards).toContain(piece);
+    for (const piece of ['Lợi nhuận (phí)', '70.000 ₫', 'Phí dịch vụ 70.000 ₫', 'Doanh thu hệ thống', '800.000 ₫', '2 đơn', '730.000 ₫', 'Phí chưa thu', '35.000 ₫', '1 đơn chưa thanh toán']) expect(cards).toContain(piece);
+    expect(cards).not.toContain('Doanh thu sàn');
+    expect(cards).not.toContain('Giá trị đơn hoàn thành');
     const total = w.get('[data-testid="revenue-total-row"]').text().replace(/\s+/g, ' ');
     expect(total).toContain('Tổng kỳ (2 đơn)');
-    expect(total).toContain('Doanh thu sàn 70.000 ₫');
+    expect(total).toContain('Doanh thu hệ thống 800.000 ₫');
+    expect(total).toContain('Lợi nhuận (phí) 70.000 ₫');
+    expect(w.findAll('th').map((th) => th.text())).toEqual(expect.arrayContaining(['Phí dịch vụ', 'Phí linh kiện', 'Phí (lợi nhuận)', 'Voucher']));
+    // An older server sends no voucher numbers: no voucher line, a dash in the column.
+    expect(w.find('[data-testid="revenue-voucher"]').exists()).toBe(false);
     expect(w.findAll('[data-testid="revenue-trend"] [title]')).toHaveLength(2);
     expect(w.text()).toContain('FH-a');
     expect(w.text()).toContain('Chưa thanh toán');
@@ -80,7 +94,9 @@ describe('Admin platform revenue page', () => {
     expect(csv).toContain('"FH-a"');
     expect(csv).toContain('"FH-b"');
     expect(csv).toContain(`"'=HYPERLINK(""x"")"`);
-    expect(csv).toContain('"Tổng kỳ","","","","2 đơn",800000,700000,100000,70000,0,70000,730000');
+    expect(csv).toContain('"Doanh thu hệ thống (VNĐ)","Tiền công (VNĐ)","Linh kiện (VNĐ)","Phí dịch vụ (VNĐ)","Phí linh kiện (VNĐ)","Phí - lợi nhuận (VNĐ)","Voucher hệ thống chịu (VNĐ)","Lợi nhuận sau voucher (VNĐ)","Thợ thực nhận (VNĐ)"');
+    expect(csv).not.toContain('Doanh thu sàn');
+    expect(csv).toContain('"Tổng kỳ","","","","2 đơn",800000,700000,100000,70000,0,70000,"","",730000');
     expect(toastSuccess).toHaveBeenCalledWith('Đã xuất 2 đơn (CSV).');
   });
 
@@ -106,8 +122,92 @@ describe('Admin platform revenue page', () => {
 
   it('is listed for the admin under Tài chính, not for the service manager', () => {
     const finance = consoleNavigation('ADMIN').find((g) => g.group === 'Tài chính')!;
-    expect(finance.items[0]).toMatchObject({ label: 'Doanh thu sàn', path: '/console/admin/revenue' });
+    expect(finance.items[0]).toMatchObject({ label: 'Doanh thu, lợi nhuận', path: '/console/admin/revenue' });
     expect(consoleNavigation('SERVICE_MANAGER').flatMap((g) => g.items).some((i) => i.path === '/console/admin/revenue')).toBe(false);
+  });
+});
+
+describe('Admin revenue: profit, vouchers and uncollected fees (PO 26/12/2026)', () => {
+  const full = { ...summary, unpaidCommission: 30000, unpaidPartsOpsFee: 5000, unpaidOrders: 1, voucherSubsidy: 20000, platformProfit: 50000 };
+  beforeEach(() => {
+    vi.clearAllMocks();
+    routeState.query = {};
+    report.mockResolvedValue({ ...result([row('a', 35000, { voucherSubsidy: 20000, platformProfit: 15000 }), row('b', 35000, { paid: false, voucherSubsidy: 0, platformProfit: 35000 })]), summary: full });
+  });
+
+  it('shows the vouchers the platform paid and profit after them, in cards, column, total row and file', async () => {
+    const w = await mountPage();
+    const voucher = w.get('[data-testid="revenue-voucher"]').text().replace(/\s+/g, ' ');
+    expect(voucher).toContain('Voucher hệ thống chịu 20.000 ₫');
+    expect(voucher).toContain('Lợi nhuận sau voucher 50.000 ₫');
+    expect(w.get('[data-testid="revenue-total-row"]').text().replace(/\s+/g, ' ')).toContain('Sau voucher 50.000 ₫');
+    const blobs: Blob[] = [];
+    vi.spyOn(URL, 'createObjectURL').mockImplementation((b) => { blobs.push(b as Blob); return 'blob:x'; });
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+    await w.get('[data-testid="revenue-export"]').trigger('click');
+    await flushPromises();
+    const csv = await blobs[0].text();
+    expect(csv).toContain('"Tổng kỳ","","","","2 đơn",800000,700000,100000,70000,0,70000,20000,50000,730000');
+    expect(csv).not.toContain('Chỉ đơn chưa thu phí');
+  });
+
+  it('splits the uncollected fees per fee and opens the orders whose fees are not collected', async () => {
+    const w = await mountPage();
+    const card = w.get('[data-testid="revenue-unpaid-card"]');
+    expect(card.text().replace(/\s+/g, ' ')).toContain('Phí dịch vụ 30.000 ₫ · phí linh kiện 5.000 ₫ · 1 đơn');
+    expect(w.find('[data-testid="revenue-unpaid-filter"]').exists()).toBe(false);
+    await card.trigger('click');
+    await flushPromises();
+    expect(report).toHaveBeenLastCalledWith({ ...periodBounds('THIS_MONTH'), page: 1, pageSize: 20, unpaid: true });
+    expect(replace).toHaveBeenLastCalledWith({ query: { unpaid: '1' } });
+    expect(w.get('[data-testid="revenue-unpaid-filter"]').text()).toContain('Đang xem đơn chưa thu phí');
+    // Who owes which fee stays on screen at every width in this view.
+    const heads = w.findAll('th');
+    for (const label of ['Kỹ thuật viên', 'Phí dịch vụ', 'Phí linh kiện']) {
+      expect(heads.find((th) => th.text() === label)?.classes().some((c) => c.startsWith('hidden'))).toBe(false);
+    }
+    await w.get('[data-testid="revenue-unpaid-clear"]').trigger('click');
+    await flushPromises();
+    expect(report).toHaveBeenLastCalledWith({ ...periodBounds('THIS_MONTH'), page: 1, pageSize: 20 });
+    expect(replace).toHaveBeenLastCalledWith({ query: {} });
+    expect(w.find('[data-testid="revenue-unpaid-filter"]').exists()).toBe(false);
+  });
+
+  it('opens straight on the unpaid view from ?unpaid=1 and exports only those orders', async () => {
+    routeState.query = { unpaid: '1' };
+    const w = await mountPage();
+    expect(report).toHaveBeenCalledWith({ ...periodBounds('THIS_MONTH'), page: 1, pageSize: 20, unpaid: true });
+    expect(w.find('[data-testid="revenue-unpaid-filter"]').exists()).toBe(true);
+    const blobs: Blob[] = [];
+    vi.spyOn(URL, 'createObjectURL').mockImplementation((b) => { blobs.push(b as Blob); return 'blob:x'; });
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+    await w.get('[data-testid="revenue-export"]').trigger('click');
+    await flushPromises();
+    expect(report).toHaveBeenLastCalledWith({ ...periodBounds('THIS_MONTH'), page: 1, pageSize: 500, unpaid: true });
+    const csv = await blobs[0].text();
+    expect(csv).toContain('Chỉ đơn chưa thu phí');
+    // The unpaid file totals its own rows, not the whole period.
+    expect(csv).toContain('"Tổng 2 đơn chưa thu phí","","","","",800000,700000,100000,70000,0,70000,20000,50000,730000,""');
+  });
+
+  it('sends unpaid only when on and reads the new fields, null on an older server', async () => {
+    const { adminRevenueApi } = await vi.importActual<typeof import('../src/api/admin-revenue.api')>('../src/api/admin-revenue.api');
+    const get = vi.spyOn(apiClient, 'get').mockResolvedValue({ data: {
+      data: [{ ...row('a', 35000), voucherSubsidy: '20000', platformProfit: 15000 }],
+      meta: { unpaidOnly: true, summary: { platformFee: 7, unpaidCommission: '30000', unpaidPartsOpsFee: 0, unpaidOrders: 2, voucherSubsidy: 20000, platformProfit: 'x' } },
+    } });
+    const fresh = await adminRevenueApi.report({ from: '2026-12-01', unpaid: true });
+    expect(get).toHaveBeenLastCalledWith('/admin/revenue', { params: { from: '2026-12-01', unpaid: true } });
+    expect(fresh.unpaidOnly).toBe(true);
+    expect(fresh.summary).toMatchObject({ unpaidCommission: 30000, unpaidPartsOpsFee: 0, unpaidOrders: 2, voucherSubsidy: 20000, platformProfit: null });
+    expect(fresh.rows[0]).toMatchObject({ voucherSubsidy: 20000, platformProfit: 15000 });
+    get.mockResolvedValue({ data: { data: [row('a', 35000)], meta: { summary: { platformFee: 7 } } } });
+    const old = await adminRevenueApi.report({ unpaid: false });
+    expect(get).toHaveBeenLastCalledWith('/admin/revenue', { params: {} });
+    expect(old.unpaidOnly).toBe(false);
+    expect(old.summary).toMatchObject({ unpaidCommission: null, unpaidPartsOpsFee: null, unpaidOrders: null, voucherSubsidy: null, platformProfit: null });
+    expect(old.rows[0]).toMatchObject({ voucherSubsidy: null, platformProfit: null });
+    get.mockRestore();
   });
 });
 
