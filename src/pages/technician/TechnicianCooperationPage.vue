@@ -614,7 +614,8 @@ onBeforeUnmount(() => {
 
         <template v-else-if="view === 'exited'">
           <p class="text-sm text-ink-700 text-pretty">
-            Bạn không nhận đơn hoặc lời mời mới. Việc cũ và bảo hành của đơn cũ vẫn tiếp tục.
+            Bạn không nhận đơn hoặc lời mời mới.
+            {{ mine?.currentReceipt?.obligationsClearedAt ? 'Đơn và bảo hành cũ đã kết thúc.' : 'Việc cũ và bảo hành của đơn cũ vẫn tiếp tục.' }}
           </p>
           <p v-if="justConfirmed" role="status" class="text-sm font-medium text-success-700" data-testid="cooperation-confirmed">
             Đã ghi nhận bạn dừng hợp tác.

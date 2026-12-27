@@ -48,7 +48,7 @@ const link = 'inline-flex min-h-11 items-center justify-center rounded-xl px-4 t
     <p v-if="notice" role="status" class="rounded-lg bg-warning-50 px-3 py-2 text-warning-900" data-testid="assisted-booking-notice">{{ notice }}</p>
     <div v-if="priceChanges?.length" role="status" class="rounded-lg bg-warning-50 px-3 py-2 text-warning-900" data-testid="assisted-booking-price-moved">
       <p>Giá đã thay đổi so với lúc FixHome gửi:</p>
-      <ul><li v-for="line in priceChanges" :key="line.name" class="font-num">{{ line.name }}: {{ line.from }} → {{ line.to }}</li></ul>
+      <ul><li v-for="line in priceChanges" :key="line.name">{{ line.name }}: <span class="font-num">{{ line.from }} → {{ line.to }}</span></li></ul>
     </div>
   </section>
 

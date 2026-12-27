@@ -39,6 +39,16 @@ describe('the guarantee of a customer, state by state', () => {
       expect(text.includes('không bị trừ thêm')).toBe(over.status === 'RETAINED');
     }
   });
+
+  it('on a cancelled order the conclusion and the case link above are not repeated', () => {
+    const reasonText = 'Báo giá đúng với thiết bị';
+    const guarantee = { ...base, status: 'RETAINED', retainedVnd: 50000, reasonText };
+    const cancellation = readCancellation({ by: 'customer', quoteDispute: { decision: 'REASONABLE', caseId: 's1', conclusionText: reasonText } })!;
+    const card = mount(GuaranteeStatusCard, { props: { guarantee, cancellation }, global });
+    expect(plain(card.text())).toContain('Đã giữ lại 50.000 ₫');
+    expect(card.text()).not.toContain(reasonText);
+    expect(card.findAll('a')).toHaveLength(0);
+  });
 });
 
 describe('a technician reading a cancelled order', () => {

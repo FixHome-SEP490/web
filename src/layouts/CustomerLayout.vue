@@ -167,7 +167,7 @@ const handleLogout = async () => {
   <!-- The bottom tab bar is 64px below lg; --fh-dock lifts floating buttons above it. -->
   <div
     class="min-h-screen flex flex-col bg-transparent text-ink-900"
-    :class="hasActionBar ? '[--fh-dock:10rem] sm:[--fh-dock:5.25rem] lg:[--fh-dock:1.25rem]' : '[--fh-dock:5.25rem] lg:[--fh-dock:1.25rem]'"
+    :class="hasActionBar ? '[--fh-dock:11.75rem] sm:[--fh-dock:5.25rem] lg:[--fh-dock:1.25rem]' : '[--fh-dock:5.25rem] lg:[--fh-dock:1.25rem]'"
   >
     <CustomerTopHeader :is-suspended="isSuspended" @logout="handleLogout" />
 

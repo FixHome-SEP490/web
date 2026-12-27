@@ -3678,7 +3678,7 @@ async function createAndFindTech() {
                     {{ selectedAddress?.label || 'Địa chỉ' }}
                     <span v-if="selectedAddress?.isDefault" class="text-xs font-normal text-ink-500">· Mặc định</span>
                   </p>
-                  <p class="truncate text-sm text-ink-600">{{ selectedAddress ? addressLine(selectedAddress) : 'Vui lòng chọn địa chỉ' }}</p>
+                  <p class="line-clamp-2 text-sm text-ink-600">{{ selectedAddress ? addressLine(selectedAddress) : 'Vui lòng chọn địa chỉ' }}</p>
                 </div>
                 <button type="button" class="min-h-11 px-1 text-sm font-semibold text-brand-700 hover:underline" data-testid="booking-address-toggle" :aria-expanded="isAddressDropdownOpen" @click="toggleAddressDropdown">
                   {{ isAddressDropdownOpen ? 'Đóng' : addresses.length > 1 ? 'Đổi' : 'Đổi hoặc thêm' }}

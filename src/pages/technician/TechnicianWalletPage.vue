@@ -738,7 +738,7 @@ const handleWithdraw = async () => {
               >
                 <div class="min-w-0 flex-1 space-y-0.5">
                   <div class="flex items-baseline gap-3">
-                    <span class="min-w-0 flex-1 text-sm font-semibold text-ink-900 truncate">
+                    <span class="min-w-0 flex-1 text-sm font-semibold text-ink-900">
                       {{ formatWalletTxType(tx.type, tx).label }}
                     </span>
                     <span
@@ -753,7 +753,7 @@ const handleWithdraw = async () => {
                   </span>
                   <div class="flex items-baseline gap-3">
                     <span
-                      class="min-w-0 flex-1 text-sm text-ink-500 truncate"
+                      class="min-w-0 flex-1 text-sm text-ink-500 [overflow-wrap:anywhere]"
                       :title="withoutCodes(tx.description) || undefined"
                     >
                       <span class="whitespace-nowrap">{{ formatDateTimeVN(tx.createdAt) }}</span>

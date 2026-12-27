@@ -59,9 +59,11 @@ const readOnlyText = computed(() => {
     default: return '';
   }
 });
+// A role reads in lower case inside the sentence; a name keeps its capitals.
+const COUNTERPART_ROLES: Record<string, string> = { 'Khách hàng': 'khách hàng', 'Kỹ thuật viên': 'kỹ thuật viên' };
 const emptyText = computed(() => props.side === 'party'
   ? 'Bạn có thể nhắn FixHome về yêu cầu này.'
-  : `Chưa có tin nhắn với ${(props.counterpartLabel ?? 'bên kia').toLocaleLowerCase('vi')}.`);
+  : `Chưa có tin nhắn với ${props.counterpartLabel ? COUNTERPART_ROLES[props.counterpartLabel] ?? props.counterpartLabel : 'bên kia'}.`);
 
 function senderLabel(message: SupportChatMessage): string {
   if (message.mine) return 'Bạn';
@@ -112,15 +114,24 @@ function setAtLatest(value: boolean) {
   t.value.viewAtLatest.value = value;
   if (value) hasNewBelow.value = false;
 }
+// A photo that takes its height moves the end away without the person scrolling: only a move up leaves the newest message.
+let lastTop = 0;
+function toBottom(el: HTMLElement) {
+  el.scrollTop = el.scrollHeight;
+  lastTop = el.scrollTop;
+}
 function onScroll() {
   if (!list.value) return;
   const near = nearBottom(list.value);
+  const movedUp = list.value.scrollTop < lastTop;
+  lastTop = list.value.scrollTop;
+  if (!near && !movedUp && t.value.viewAtLatest.value) return;
   setAtLatest(near);
   if (near) void t.value.markRead();
 }
 async function jumpToLatest() {
   await nextTick();
-  if (list.value) list.value.scrollTop = list.value.scrollHeight;
+  if (list.value) toBottom(list.value);
   setAtLatest(true);
   void t.value.markRead();
 }
@@ -143,13 +154,20 @@ watch(
     if (prepended) {
       now.scrollTop = prevTop + (now.scrollHeight - prevHeight);
     } else if (firstLoad || sentByMe || (appended && wasNear)) {
-      now.scrollTop = now.scrollHeight;
+      toBottom(now);
       setAtLatest(true);
     } else if (appended) {
       hasNewBelow.value = true;
     }
   },
 );
+
+// A failed send grows a line with "Gửi lại" under the message: keep it in view for the person at the newest message.
+watch(() => t.value.pending.value.map((item) => item.state).join(), async () => {
+  const follow = t.value.viewAtLatest.value;
+  await nextTick();
+  if (follow && list.value) toBottom(list.value);
+});
 
 let wantComposerFocus = false;
 async function applyComposerFocus() {
@@ -180,7 +198,7 @@ function onPicked(event: Event) {
 const percent = (progress: number) => Math.round(Math.max(0, Math.min(1, progress)) * 100);
 /** A photo takes its real height after it loads: keep the newest message in view if the person was there. */
 function onImageShown() {
-  if (list.value && t.value.viewAtLatest.value) list.value.scrollTop = list.value.scrollHeight;
+  if (list.value && t.value.viewAtLatest.value) toBottom(list.value);
 }
 
 function onKeydown(event: KeyboardEvent) {
@@ -228,7 +246,7 @@ function onKeydown(event: KeyboardEvent) {
       <p v-else-if="!showList" class="text-ink-600" data-testid="support-chat-empty">{{ emptyText }}</p>
 
       <div v-if="workspace && (!showList || thread.lostAccess.value)" class="flex-1" aria-hidden="true" />
-      <div v-if="showList" class="relative" :class="workspace ? 'flex min-h-0 flex-1 flex-col' : ''">
+      <div v-if="showList" class="relative" :class="workspace ? 'flex min-h-0 flex-1 flex-col max-lg:min-h-32' : ''">
       <div ref="list" class="space-y-2 overflow-y-auto pr-1" :class="workspace ? 'min-h-0 flex-1' : 'max-h-96'" role="log" aria-live="polite" aria-relevant="additions" data-testid="support-chat-log" @scroll.passive="onScroll">
         <div v-if="thread.nextBefore.value" class="text-center">
           <button type="button" class="min-h-11 cursor-pointer text-xs font-medium text-brand-700 hover:underline disabled:opacity-60"

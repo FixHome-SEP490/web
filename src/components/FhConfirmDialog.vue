@@ -86,7 +86,7 @@ const { onDialogKeydown } = useDialogFocus(dialogEl, () => props.open, () => {
           class="p-3.5 rounded-sm text-sm border"
           :class="danger ? 'bg-danger-50/70 border-danger-200 text-danger-900' : 'bg-warning-50/70 border-warning-200 text-warning-900'"
         >
-          <p :id="consequenceId" class="font-medium">
+          <p :id="consequenceId" class="font-medium [overflow-wrap:anywhere]">
             {{ consequence }}
           </p>
         </div>

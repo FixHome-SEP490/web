@@ -310,7 +310,7 @@ const tabItems: TabNavItem[] = [
 
     <div class="flex-1 min-w-0 min-h-screen flex flex-col">
       <header class="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-ink-200/80">
-        <div class="h-16 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3 max-w-360 mx-auto">
+        <div class="h-16 px-3 min-[380px]:px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3 max-w-360 mx-auto">
           <!-- Logo only when the sidebar is hidden (narrow screens) -->
           <router-link to="/" class="lg:hidden inline-flex items-center gap-2 shrink-0 group" aria-label="FixHome - Trang chủ">
             <img src="/logo.png" alt="" class="w-8 h-8 object-contain rounded-lg transition-transform group-hover:scale-105" />
@@ -329,7 +329,7 @@ const tabItems: TabNavItem[] = [
               v-if="cooperationExited"
               type="button"
               disabled
-              class="h-9 px-3.5 rounded-full border border-ink-200 bg-ink-100 text-ink-600 flex items-center gap-2 text-sm font-medium whitespace-nowrap cursor-not-allowed"
+              class="h-9 px-2.5 min-[380px]:px-3.5 rounded-full border border-ink-200 bg-ink-100 text-ink-600 flex items-center gap-2 text-sm font-medium whitespace-nowrap cursor-not-allowed"
               title="Bạn đã dừng hợp tác với FixHome"
               aria-describedby="availability-exited-hint"
               data-testid="availability-exited"

@@ -148,6 +148,7 @@ const failureText = computed(() => {
         <p v-if="item.parentCaseId" class="text-xs text-ink-600" data-testid="my-support-parent">
           Tiếp nối yêu cầu <span class="font-num font-semibold">{{ shortRef(item.parentCaseId) }}</span>
         </p>
+        <div class="flex flex-wrap gap-x-5">
         <RouterLink
           v-if="orderPath"
           :to="orderPath"
@@ -156,7 +157,7 @@ const failureText = computed(() => {
         >
           Xem tại đơn hàng<ChevronRight :size="14" aria-hidden="true" />
         </RouterLink>
-        <details class="group text-sm" data-testid="my-support-request">
+        <details class="group text-sm open:w-full" data-testid="my-support-request">
           <summary class="flex min-h-11 cursor-pointer items-center font-medium text-ink-800 focus-visible:ring-2 focus-visible:ring-brand-500">Nội dung yêu cầu</summary>
           <div class="space-y-1 pb-1 text-ink-700">
             <p class="whitespace-pre-line [overflow-wrap:anywhere]">{{ item.reason }}</p>
@@ -164,6 +165,7 @@ const failureText = computed(() => {
             <p v-if="item.evidenceRefs?.length" class="text-xs text-ink-600">Có {{ item.evidenceRefs.length }} ảnh đính kèm.</p>
           </div>
         </details>
+        </div>
       </header>
 
       <div class="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-3">

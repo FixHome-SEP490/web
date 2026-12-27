@@ -30,6 +30,7 @@ vi.mock('../src/api/wallet.api', () => ({
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock('../src/stores/auth', () => ({ useAuthStore: () => ({ user: { fullName: 'Synthetic technician' } }) }));
 vi.mock('../src/stores/chat.store', () => ({ useChatStore: () => ({ openConversationForBooking: vi.fn(), toggleWidget: vi.fn() }) }));
+import { walletApi } from '../src/api/wallet.api';
 import TechnicianDashboard from '../src/pages/technician/TechnicianDashboard.vue';
 
 beforeEach(() => {
@@ -96,6 +97,17 @@ describe('WEB-WIZARD-TECH real pause state on technician dashboard', () => {
     await flushPromises();
     expect(updateMyProfile).not.toHaveBeenCalled();
     expect(wrapper.get('[data-testid="availability-status"]').element.tagName).not.toBe('BUTTON');
+    wrapper.unmount();
+  });
+
+  it('a technician who stopped cooperating never reads as receiving jobs, whatever the old switch says', async () => {
+    getMyProfile.mockResolvedValue({ isAvailable: true });
+    vi.mocked(walletApi.getMyWallet).mockResolvedValueOnce({ balance: 150000, minimumBalance: 200000, eligibleForJobs: false, cooperationState: 'EXITED' } as never);
+    const wrapper = mount(TechnicianDashboard, { global: { stubs: { FhButton: true, FhStatusPill: true, FhCountdown: true, 'router-link': true } } });
+    await flushPromises();
+    expect(wrapper.find(badge).attributes('title')).toBe('Đã dừng hợp tác');
+    expect(wrapper.text()).not.toContain('Đang nhận việc');
+    expect(wrapper.text()).not.toContain('lời mời nhận việc sẽ hiển thị');
     wrapper.unmount();
   });
 

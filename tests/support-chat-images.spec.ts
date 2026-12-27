@@ -231,4 +231,54 @@ describe('SM-04: reading a photo', () => {
     expect(normalizeSupportChatMessage(photoMessage({ attachment: null }))).not.toHaveProperty('attachment');
     expect(normalizeSupportChatMessage(photoMessage({ attachment: { kind: 'video', mimeType: 'video/mp4' } }))).not.toHaveProperty('attachment');
   });
+
+  it('a photo that takes its height does not lose the newest message; moving up does', async () => {
+    messages = [photoMessage()];
+    const wrapper = mountThread();
+    await flushPromises();
+    const log = wrapper.get(id('support-chat-log')).element as HTMLElement;
+    let height = 500;
+    Object.defineProperty(log, 'scrollHeight', { get: () => height, configurable: true });
+    Object.defineProperty(log, 'clientHeight', { get: () => 100, configurable: true });
+    log.scrollTop = 400;
+    await wrapper.get(id('support-chat-log')).trigger('scroll');
+    expect(thread.viewAtLatest.value).toBe(true);
+    // The photo is painted before the scroll event of the first jump arrives.
+    height = 800;
+    await wrapper.get(id('support-chat-log')).trigger('scroll');
+    expect(thread.viewAtLatest.value).toBe(true);
+    await wrapper.get(`${id('support-chat-image-open')} img`).trigger('load');
+    expect(log.scrollTop).toBe(800);
+    log.scrollTop = 100;
+    await wrapper.get(id('support-chat-log')).trigger('scroll');
+    expect(thread.viewAtLatest.value).toBe(false);
+  });
+
+  it('a refused photo brings its error and buttons into view', async () => {
+    let refuse!: (reason: unknown) => void;
+    apiClientMock.post.mockImplementation(() => new Promise((_resolve, reject) => { refuse = reject; }));
+    messages = [photoMessage()];
+    const wrapper = mountThread();
+    await flushPromises();
+    await pick(wrapper, jpeg());
+    await flushPromises();
+    const log = wrapper.get(id('support-chat-log')).element as HTMLElement;
+    Object.defineProperty(log, 'scrollHeight', { get: () => 900, configurable: true });
+    refuse(httpError(422));
+    await flushPromises();
+    expect(wrapper.get(id('support-chat-pending')).find('[role="alert"]').exists()).toBe(true);
+    expect(log.scrollTop).toBe(900);
+  });
+
+  it('keeps the capitals of a name when nobody has written yet', async () => {
+    const Host = defineComponent({ props: { label: String }, setup(props) {
+      const staff = useSupportChatThread({ caseId: ref(CASE), side: 'staff', channel: ref('customer' as const), userId: ref('sm-1') });
+      return () => h(SupportChatThread, { thread: staff, side: 'staff', placeholder: 'x', counterpartLabel: props.label });
+    } });
+    const wrapper = mount(Host, { props: { label: 'Nguyễn An' }, global: { stubs: { Teleport: true } } });
+    await flushPromises();
+    expect(wrapper.get(id('support-chat-empty')).text()).toBe('Chưa có tin nhắn với Nguyễn An.');
+    await wrapper.setProps({ label: 'Khách hàng' });
+    expect(wrapper.get(id('support-chat-empty')).text()).toBe('Chưa có tin nhắn với khách hàng.');
+  });
 });

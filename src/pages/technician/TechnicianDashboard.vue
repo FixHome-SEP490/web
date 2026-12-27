@@ -155,7 +155,9 @@ const availabilityQuery = useCachedQuery({
 const availability = computed<TechnicianAvailability | null>(() =>
   availabilityQuery.error.value ? null : (availabilityQuery.data.value ?? null),
 );
-const availabilityView = computed(() => availabilityText(availability.value, isAvailable.value));
+const availabilityView = computed(() => (jobState.value === 'exited'
+  ? { receiving: false, title: 'Đã dừng hợp tác', detail: '' }
+  : availabilityText(availability.value, isAvailable.value)));
 /** The one line under the name: "Ngoài giờ làm · Tự nhận việc lại lúc 08:00 T7 10/10". */
 const availabilityDetail = computed(() =>
   availability.value && availability.value.state !== 'paused' ? availabilityView.value.detail : '',
@@ -617,7 +619,8 @@ const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible
           </div>
           <h3 class="text-base font-bold text-ink-900">Chưa có việc đang làm</h3>
           <p class="text-sm text-ink-500 max-w-sm mx-auto text-pretty">
-            Khi có đơn đặt lịch mới phù hợp với khu vực và chuyên môn của bạn, thông báo và lời mời nhận việc sẽ hiển thị tại đây.
+            <template v-if="jobState === 'exited'">Bạn đã dừng hợp tác nên không nhận lời mời mới. Đơn cũ chưa xong, nếu có, hiển thị tại đây.</template>
+            <template v-else>Khi có đơn đặt lịch mới phù hợp với khu vực và chuyên môn của bạn, thông báo và lời mời nhận việc sẽ hiển thị tại đây.</template>
           </p>
         </div>
       </section>

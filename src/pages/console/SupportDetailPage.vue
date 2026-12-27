@@ -1729,8 +1729,8 @@ watch([caseId, principal], ([id]) => {
           <p v-else-if="canReadRefunds && refundEligible" class="text-sm text-slate-600" data-testid="resolve-refund-proposal-hint">
             Cần hoàn tiền cho khách? Dùng <a href="#case-refund" class="text-brand-700 underline">Đề xuất hoàn tiền</a>, Admin sẽ duyệt.
           </p>
-          <fieldset :disabled="submitting || !!resolutionRetry || resolutionNeedsReload || refundLocksResolve" class="space-y-4">
-            <div class="grid gap-4 sm:grid-cols-2">
+          <fieldset :disabled="submitting || !!resolutionRetry || resolutionNeedsReload || refundLocksResolve" class="min-w-0 space-y-4">
+            <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <label :class="consoleLabel">
                 Trạng thái cuối
                 <select v-model="finalStatus" :disabled="escalating || adminIncidentClosure" :class="consoleField" class="h-10">
@@ -1753,7 +1753,7 @@ watch([caseId, principal], ([id]) => {
               </label>
             </div>
 
-            <div v-if="usesStandardCodes && !escalating && !adminIncidentClosure" class="grid gap-4 sm:grid-cols-2">
+            <div v-if="usesStandardCodes && !escalating && !adminIncidentClosure" class="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <label :class="consoleLabel">
                 Bên chịu trách nhiệm
                 <select v-model="liableParty" :class="consoleField" class="h-10">

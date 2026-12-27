@@ -833,7 +833,7 @@ function trapFocus(event: KeyboardEvent) {
 
     <div
       class="grid h-[calc(100dvh-10rem)] min-h-[26rem] grid-cols-1 gap-3 lg:h-[calc(100dvh-16.5rem)] lg:min-h-[32rem] lg:grid-cols-[19rem_minmax(0,1fr)]"
-      :class="detailOpen && docked ? 'lg:grid-cols-[19rem_minmax(0,1fr)_22rem]' : ''"
+      :class="[detailOpen && docked ? 'lg:grid-cols-[19rem_minmax(0,1fr)_22rem]' : '', selectedKey ? 'max-lg:h-[max(100dvh-10rem,47rem)]' : '']"
     >
       <!-- List with its own filters: hidden on narrow screens while a thread is open -->
       <section
@@ -888,7 +888,7 @@ function trapFocus(event: KeyboardEvent) {
                 :aria-label="SIDE_SPOKEN[value]"
                 :data-testid="`inbox-side-${value}`"
                 :class="side === value ? 'border-brand-200 bg-brand-50 text-brand-800' : 'border-ink-200 bg-white text-ink-700 hover:bg-ink-50'"
-                class="min-h-11 cursor-pointer whitespace-nowrap rounded-full border px-2 text-xs font-medium focus-visible:ring-2 focus-visible:ring-brand-500"
+                class="min-h-11 cursor-pointer rounded-full border px-2 text-xs font-medium sm:whitespace-nowrap focus-visible:ring-2 focus-visible:ring-brand-500"
                 @click="setSide(value)"
               >{{ SIDE_LABELS[value] }}</button>
             </div>
@@ -953,17 +953,17 @@ function trapFocus(event: KeyboardEvent) {
                   >{{ rowSubject(row) || 'Yêu cầu hỗ trợ' }}</span>
                   <span v-if="rowNeeds(row)" class="font-medium" :class="row.needs === 'CLAIM' || (row.needs === 'SM' && row.assignment?.isMine) ? 'text-warning-800' : 'text-ink-600'" data-testid="inbox-row-needs">{{ rowNeeds(row) }}</span>
                 </span>
-                <span v-if="row.subject?.reasonSnippet" class="block truncate text-sm text-ink-800" data-testid="inbox-row-reason">Lý do: {{ row.subject.reasonSnippet }}</span>
+                <span v-if="row.subject?.reasonSnippet" class="line-clamp-2 text-sm text-ink-800" data-testid="inbox-row-reason">Lý do: {{ row.subject.reasonSnippet }}</span>
                 <span v-if="row.lastMessage?.preview" class="block truncate text-sm text-ink-700" data-testid="inbox-row-preview">{{ row.lastMessage.preview }}</span>
-                <span class="block truncate text-xs text-ink-600" data-testid="inbox-row-state">
+                <span class="block text-xs text-ink-600" data-testid="inbox-row-state">
                   <span class="font-medium text-ink-800">{{ SIDE_LABELS[row.channel] }}</span>
                   · {{ supportCaseStatusLabels[row.caseStatus] }} · {{ rowOwner(row) }}
                 </span>
-                <span class="block truncate text-xs text-ink-500">
-                  <span class="font-num">{{ rowCode(row) }}</span>
+                <span class="block text-xs text-ink-500">
+                  <span class="font-num whitespace-nowrap">{{ rowCode(row) }}</span>
                   <template v-if="row.context.area"> · <span data-testid="inbox-row-area">{{ row.context.area }}</span></template>
-                  <template v-if="row.lastMessage"> · <time class="font-num" :datetime="row.lastMessage.createdAt">{{ formatDateTimeVN(row.lastMessage.createdAt) }}</time></template>
-                  <template v-else-if="row.openedAt"> · Gửi <time class="font-num" :datetime="row.openedAt">{{ formatDateTimeVN(row.openedAt) }}</time></template>
+                  <template v-if="row.lastMessage"> · <time class="font-num whitespace-nowrap" :datetime="row.lastMessage.createdAt">{{ formatDateTimeVN(row.lastMessage.createdAt) }}</time></template>
+                  <template v-else-if="row.openedAt"> · Gửi <time class="font-num whitespace-nowrap" :datetime="row.openedAt">{{ formatDateTimeVN(row.openedAt) }}</time></template>
                 </span>
               </span>
             </button>
@@ -988,13 +988,13 @@ function trapFocus(event: KeyboardEvent) {
             <div class="flex items-center gap-2">
               <button
                 type="button"
-                class="-ml-1 inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1 rounded-lg pr-2 text-sm font-medium text-brand-700 hover:underline focus-visible:ring-2 focus-visible:ring-brand-500 lg:hidden"
+                class="-ml-1 inline-flex min-h-11 min-w-9 shrink-0 cursor-pointer items-center gap-1 rounded-lg sm:pr-2 text-sm font-medium text-brand-700 hover:underline focus-visible:ring-2 focus-visible:ring-brand-500 lg:hidden"
                 data-testid="inbox-back"
                 @click="backToList"
-              ><ChevronLeft :size="16" aria-hidden="true" />Danh sách</button>
-              <h2 class="flex min-w-0 flex-1 items-center gap-1.5 text-base font-semibold text-ink-900" data-testid="inbox-thread-title">
-                <!-- A long name is cut; the role chip always stays. -->
-                <span class="min-w-0 truncate">{{ selectedRow ? counterpartName(selectedRow) : ROLE_LABELS[selectedChannel as SupportInboxChannel] }}</span>
+              ><ChevronLeft :size="16" aria-hidden="true" /><span class="max-sm:sr-only">Danh sách</span></button>
+              <h2 class="flex min-w-0 flex-1 flex-col items-start gap-x-1.5 text-base sm:flex-row sm:items-center font-semibold text-ink-900" data-testid="inbox-thread-title">
+                <!-- A long name takes two lines at most; the role chip always stays. -->
+                <span class="line-clamp-2 min-w-0 leading-snug">{{ selectedRow ? counterpartName(selectedRow) : ROLE_LABELS[selectedChannel as SupportInboxChannel] }}</span>
                 <span class="shrink-0 rounded-full bg-ink-100 px-2 py-0.5 text-xs font-medium text-ink-700">
                   <span class="sm:hidden">{{ selectedChannel === 'technician' ? 'Thợ' : 'Khách' }}</span>
                   <span class="hidden sm:inline">{{ SIDE_LABELS[selectedChannel as SupportInboxChannel] }}</span>
@@ -1012,7 +1012,7 @@ function trapFocus(event: KeyboardEvent) {
               ><Info :size="16" aria-hidden="true" class="sm:mr-1" /><span class="sr-only sm:not-sr-only">Chi tiết</span></FhButton>
             </div>
             <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-              <p class="min-w-0 flex-1 text-xs text-ink-700" data-testid="inbox-thread-states">
+              <p class="min-w-0 flex-1 basis-full text-xs text-ink-700 sm:basis-0" data-testid="inbox-thread-states">
                 <span v-if="selectedRow?.context.orderCode" class="font-num font-medium">{{ selectedRow.context.orderCode }}</span>
                 <template v-if="selectedRow?.context.orderStatus"> · {{ orderStatusLabel(selectedRow.context.orderStatus) }}</template>
                 <template v-else-if="selectedRow?.context.bookingId && !selectedRow?.context.serviceOrderId"> · Chưa có đơn</template>
@@ -1079,8 +1079,8 @@ function trapFocus(event: KeyboardEvent) {
             </p>
             <p v-if="detailError" role="alert" class="text-sm text-ink-700" data-testid="inbox-detail-error">{{ detailError }}</p>
           </header>
-          <div class="flex min-h-0 flex-1 flex-col px-4 py-3">
-            <div v-if="briefInThread && detail" class="mb-3 max-h-[60%] shrink-0 overflow-y-auto rounded-[var(--radius-sm)] border border-ink-200 bg-ink-25 p-3" tabindex="0" role="region" aria-label="Nội dung yêu cầu" data-testid="inbox-brief">
+          <div class="flex min-h-0 flex-1 flex-col px-4 py-3 max-lg:overflow-y-auto">
+            <div v-if="briefInThread && detail" class="mb-3 max-h-[35%] shrink-0 lg:max-h-[60%] overflow-y-auto rounded-[var(--radius-sm)] border border-ink-200 bg-ink-25 p-3" tabindex="0" role="region" aria-label="Nội dung yêu cầu" data-testid="inbox-brief">
               <SupportCaseBrief :support-case="detail" :title="selectedRow ? rowSubject(selectedRow) : ''" :owner="ownerText" :order-code="selectedRow?.context.orderCode ?? detail.serviceOrderCode" :can-open-order="auth.hasPermission('order:read_related')" />
             </div>
             <SupportCaseContactPanel

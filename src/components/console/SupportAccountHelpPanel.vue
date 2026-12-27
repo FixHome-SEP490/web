@@ -279,7 +279,7 @@ defineExpose({ load });
       </div>
 
       <div class="space-y-2 border-t border-ink-100 pt-4">
-        <FhButton variant="secondary" class="w-full sm:w-auto" :disabled="!!resetBlock || !!busy || waitSeconds > 0" :aria-describedby="resetBlock ? 'account-help-reset-block' : waitSeconds > 0 ? 'account-help-reset-wait' : undefined"
+        <FhButton variant="secondary" class="w-full max-sm:whitespace-normal max-sm:px-2 sm:w-auto" :disabled="!!resetBlock || !!busy || waitSeconds > 0" :aria-describedby="resetBlock ? 'account-help-reset-block' : waitSeconds > 0 ? 'account-help-reset-wait' : undefined"
           data-testid="account-help-reset" @click="openReset">Gửi hướng dẫn đặt lại mật khẩu</FhButton>
         <p v-if="resetBlock" id="account-help-reset-block" class="text-sm text-ink-600" data-testid="account-help-reset-block">{{ resetBlock }}</p>
         <p v-else-if="waitSeconds > 0" id="account-help-reset-wait" class="text-sm text-ink-600" data-testid="account-help-reset-wait">

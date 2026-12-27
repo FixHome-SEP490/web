@@ -1177,7 +1177,7 @@ function scrollToAudit() {
       </div>
 
       <!-- Main Layout: 2 Columns (2/3 Left, 1/3 Right) -->
-      <div class="grid gap-6 lg:grid-cols-3">
+      <div class="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <!-- LEFT COLUMN: Nội dung đơn hàng & Báo giá (col-span-2) -->
         <div class="space-y-6 lg:col-span-2">
           <!-- Card: Nội dung đơn hàng -->
@@ -1185,7 +1185,7 @@ function scrollToAudit() {
             <h2 class="text-lg font-bold text-ink-950">Nội dung đơn hàng</h2>
 
             <!-- Service Banner Box -->
-            <div class="flex items-center justify-between gap-3 rounded-2xl bg-blue-50/50 p-4 border border-blue-100/70">
+            <div class="flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center rounded-2xl bg-blue-50/50 p-4 border border-blue-100/70">
               <div class="flex items-center gap-3.5 min-w-0">
                 <!-- Appliance Icon / Service 3D Artwork -->
                 <div class="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-blue-200/60 bg-white shadow-xs overflow-hidden p-1.5">
@@ -1202,10 +1202,10 @@ function scrollToAudit() {
 
                 <!-- Service Title & Category Breadcrumb -->
                 <div class="min-w-0">
-                  <h3 class="font-bold text-ink-950 text-base leading-snug truncate">
+                  <h3 class="font-bold text-ink-950 text-base leading-snug [overflow-wrap:anywhere]">
                     {{ details.serviceTitle }}
                   </h3>
-                  <p class="text-xs text-ink-500 font-medium mt-0.5">
+                  <p class="text-xs text-ink-500 font-medium mt-0.5 [overflow-wrap:anywhere]">
                     {{ categoryName }} &gt; {{ details.serviceTitle }}
                   </p>
                 </div>
@@ -1220,8 +1220,8 @@ function scrollToAudit() {
             <!-- Detail Rows with Icons -->
             <div class="space-y-3.5 text-sm">
               <!-- Mô tả sự cố -->
-              <div class="flex items-start gap-4">
-                <div class="w-40 sm:w-44 shrink-0 font-semibold text-ink-800 flex items-center gap-2">
+              <div class="flex flex-col items-start gap-1 sm:flex-row sm:gap-4">
+                <div class="sm:w-44 shrink-0 font-semibold text-ink-800 flex items-center gap-2">
                   <FileText :size="15" class="text-ink-400 shrink-0" aria-hidden="true" />
                   <span>Mô tả sự cố</span>
                 </div>
@@ -1231,8 +1231,8 @@ function scrollToAudit() {
               </div>
 
               <!-- Phạm vi công việc -->
-              <div class="flex items-start gap-4">
-                <div class="w-40 sm:w-44 shrink-0 font-semibold text-ink-800 flex items-center gap-2">
+              <div class="flex flex-col items-start gap-1 sm:flex-row sm:gap-4">
+                <div class="sm:w-44 shrink-0 font-semibold text-ink-800 flex items-center gap-2">
                   <ShieldCheck :size="15" class="text-ink-400 shrink-0" aria-hidden="true" />
                   <span>Phạm vi công việc</span>
                 </div>
@@ -1242,8 +1242,8 @@ function scrollToAudit() {
               </div>
 
               <!-- Ghi chú khách hàng -->
-              <div class="flex items-start gap-4">
-                <div class="w-40 sm:w-44 shrink-0 font-semibold text-ink-800 flex items-center gap-2">
+              <div class="flex flex-col items-start gap-1 sm:flex-row sm:gap-4">
+                <div class="sm:w-44 shrink-0 font-semibold text-ink-800 flex items-center gap-2">
                   <MessageSquare :size="15" class="text-ink-400 shrink-0" aria-hidden="true" />
                   <span>Ghi chú khách hàng</span>
                 </div>
