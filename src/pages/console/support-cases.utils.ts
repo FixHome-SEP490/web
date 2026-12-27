@@ -222,12 +222,14 @@ export function stopOrReplaceTitle(row: Pick<SupportCaseSummary, 'createdByUserI
  * never "Trường hợp khác"; an appeal of a cancelled order says so.
  */
 export function supportCaseTitle(
-  row: Pick<SupportCaseSummary, 'caseType' | 'requestIntent' | 'scope' | 'category' | 'createdByUserId' | 'customerId' | 'contactSource'>,
+  row: Pick<SupportCaseSummary, 'caseType' | 'target' | 'requestIntent' | 'scope' | 'category' | 'createdByUserId' | 'customerId' | 'contactSource'>,
 ): string {
   if (row.requestIntent === 'stop_or_replace') return stopOrReplaceTitle(row);
   if (row.scope === 'HISTORICAL_APPEAL') return SUPPORT_CASE_SCOPE_LABELS.HISTORICAL_APPEAL;
   if (row.category && row.category !== 'other') return GENERAL_CATEGORY_LABELS[row.category];
   if (row.scope === 'GENERAL' || row.category) return SUPPORT_CASE_SCOPE_LABELS.GENERAL;
+  // SM-03: both are quote disputes; the words match the inbox row.
+  if (row.target?.type === 'ADDITIONAL_COST') return 'Chi phí phát sinh';
   return supportCaseTypeLabels[row.caseType] ?? 'Yêu cầu hỗ trợ';
 }
 

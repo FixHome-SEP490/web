@@ -11,6 +11,7 @@ import { canDecideOfficialQuotation, canReportQuotation } from '../../utils/quot
 import QuoteDisputeNotice from '../common/QuoteDisputeNotice.vue';
 import QuoteReportDialog from '../common/QuoteReportDialog.vue';
 import { extraCostPriceLabel, extraCostScopeText } from '../../utils/extra-cost-label';
+import { canCustomerReportCost, costStatusLabel, isCostUnderReview } from '../../utils/extra-cost-dispute';
 
 const props = defineProps<{ details: VisitOrderDetails; disabled: boolean; stopped?: boolean }>();
 const emit = defineEmits<{
@@ -21,6 +22,17 @@ const emit = defineEmits<{
 const reportOpen = ref(false);
 function onReported() {
   reportOpen.value = false;
+  emit('retry');
+}
+/** SM-03: the additional cost whose report form is open. */
+const costReport = ref<AdditionalCostRecord | null>(null);
+const costReportOpen = ref(false);
+function openCostReport(cost: AdditionalCostRecord) {
+  costReport.value = cost;
+  costReportOpen.value = true;
+}
+function onCostReported() {
+  costReportOpen.value = false;
   emit('retry');
 }
 const consent = ref<Record<string, boolean>>({});
@@ -49,7 +61,7 @@ const evidenceLabels: Record<EvidenceType, string> = {
 };
 const hasExternal = (cost: AdditionalCostRecord) => cost.items.some(item => item.partSource === 'external');
 const canDecide = (cost: AdditionalCostRecord) => !stopped.value && props.details.order.status.toUpperCase() === 'UNDER_REPAIR'
-  && !props.details.order.completionRequestedAt && cost.status === 'PENDING_APPROVAL'
+  && !props.details.order.completionRequestedAt && cost.status === 'PENDING_APPROVAL' && !isCostUnderReview(cost)
   && (!cost.expiresAt || new Date(cost.expiresAt).getTime() > Date.now());
 const costTotal = (cost: AdditionalCostRecord) => {
   const amounts = [billingAmount(cost.totalLaborDelta), billingAmount(cost.totalPartsDelta)];
@@ -92,7 +104,7 @@ const costTotal = (cost: AdditionalCostRecord) => {
           <p class="min-w-0 flex-1 basis-40 break-words font-medium text-ink-900">{{ cost.reason }}</p>
           <FhMoney v-if="costTotal(cost) !== null" :amount="costTotal(cost)" class="font-semibold text-ink-900" /><span v-else>Chưa xác định</span>
         </div>
-        <p class="text-sm" :class="cost.status === 'PENDING_APPROVAL' ? 'font-medium text-warning-800' : 'text-ink-600'">{{ labels[cost.status] || 'Trạng thái chưa xác định' }}</p>
+        <p class="text-sm" :class="cost.status === 'PENDING_APPROVAL' ? 'font-medium text-warning-800' : 'text-ink-600'">{{ costStatusLabel(cost, labels) }}</p>
         <ul class="space-y-2 text-sm text-ink-700">
           <li v-for="item in cost.items" :key="item.id" class="flex flex-wrap justify-between gap-2">
             <span class="min-w-0 flex-1 basis-40 break-words">{{ item.description }}<span class="block text-xs text-ink-600">{{ item.quantity }} × <FhMoney :amount="item.unitPrice" /><template v-if="extraCostPriceLabel(item)"> · {{ extraCostPriceLabel(item) }}</template><template v-else-if="item.partSource === 'fixhome'"> · FixHome</template><template v-if="extraCostScopeText(item)"><br>{{ extraCostScopeText(item) }}</template></span></span><FhMoney :amount="item.lineTotal" />
@@ -103,11 +115,14 @@ const costTotal = (cost: AdditionalCostRecord) => {
           <input v-model="consent[cost.id]" type="checkbox" class="mt-1 h-5 w-5 shrink-0 accent-brand-600" :disabled="disabled" :data-testid="`visit-external-consent-${cost.id}`" />
           <span>Tôi đã hiểu và đồng ý dùng linh kiện ngoài, không do FixHome cung cấp và không được FixHome bảo hành.</span>
         </label>
-        <div v-if="canDecide(cost)" class="grid grid-cols-1 gap-2 sm:flex sm:justify-end">
+        <QuoteDisputeNotice v-if="cost.dispute" :dispute="cost.dispute" target="ADDITIONAL_COST" :pending="cost.status === 'PENDING_APPROVAL'" />
+        <div v-if="canDecide(cost)" class="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:justify-end">
+          <FhButton v-if="canCustomerReportCost(cost)" variant="secondary" size="md" :disabled="disabled" :data-testid="`visit-cost-report-${cost.id}`" @click="openCostReport(cost)"><Flag :size="16" class="shrink-0" aria-hidden="true" /> Báo chi phí phát sinh không hợp lý</FhButton>
           <FhButton variant="secondary" size="md" :disabled="disabled" :data-testid="`visit-cost-reject-${cost.id}`" @click="emit('cost', cost.id, 'REJECT', false)">Từ chối</FhButton>
           <FhButton size="md" :disabled="disabled || (hasExternal(cost) && !consent[cost.id])" :data-testid="`visit-cost-approve-${cost.id}`" @click="emit('cost', cost.id, 'APPROVE', !!consent[cost.id])">Đồng ý chi phí</FhButton>
         </div>
       </article>
+      <QuoteReportDialog v-if="costReport" :open="costReportOpen" target="ADDITIONAL_COST" :quotation-id="costReport.id" :items="costReport.items" @close="costReportOpen = false" @reported="onCostReported" />
     </section>
 
     <section v-if="!quoteReady" class="space-y-3" aria-label="Chi phí của máy này">

@@ -24,6 +24,7 @@ import { formatDateTimeVN } from '../../utils/formatters';
 import {
   ACTIVE_ORDER_STATUSES,
   allowedComplaintTypes,
+  caseRowTypeLabel,
   complaintTypeLabel,
   type ComplaintRole,
 } from '../../utils/order-complaint';
@@ -152,7 +153,7 @@ const isOpenCase = (item: MySupportCase) => item.status === 'open' || item.statu
  * always reads "Khiếu nại sau hủy" (E7: never the title the service manager sees).
  */
 const isAppeal = (item: MySupportCase) => item.scope === 'HISTORICAL_APPEAL';
-const caseTitle = (item: MySupportCase) => (isAppeal(item) ? 'Khiếu nại sau hủy' : complaintTypeLabel(item.caseType, props.role));
+const caseTitle = (item: MySupportCase) => (isAppeal(item) ? 'Khiếu nại sau hủy' : caseRowTypeLabel(item, props.role));
 /** B2: who the case waits for, in the party's words. The manager behind it is always "FixHome". */
 function progressLabel(item: MySupportCase): string {
   if (item.nextStep === 'CONFIRM_PROPOSAL') return 'Cần bạn xác nhận phương án đặt lại';
