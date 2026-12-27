@@ -115,7 +115,7 @@ describe('finance trace of the service manager', () => {
     for (const extra of [{}, { guarantee: null }, { guarantee: 'x' }, { guarantee: {} }]) {
       const w = await open(extra);
       expect(w.find('[data-testid="finance-guarantee"]').exists()).toBe(false);
-      expect(w.text()).toContain('Hóa đơn và snapshot');
+      expect(w.text()).toContain('Hóa đơn đã chốt');
     }
   });
 
