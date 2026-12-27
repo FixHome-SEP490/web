@@ -371,7 +371,7 @@ describe('AssistedDraftCard (D2, card B)', () => {
     const changed = document.querySelector('[data-testid="assisted-review-changed"]')!.textContent!.replace(/\s+/g, ' ');
     expect(changed).toContain('Giá đã thay đổi. Chưa đặt lịch; hãy xem giá mới và xác nhận lại.');
     expect(changed).toMatch(/Vệ sinh máy lạnh: 1 × 250\.000\s₫ → 1 × 300\.000\s₫/);
-    expect(document.querySelector('[data-testid="assisted-review-error"]')!.textContent).toContain('Xác nhận đặt dịch vụ lần nữa');
+    expect(document.querySelector('[data-testid="assisted-review-error"]')!.textContent).toContain('bấm “Xác nhận với giá mới”');
     apiClientMock.post.mockResolvedValueOnce(receipt('ASSISTED_DRAFT_ACCEPTED', { status: 'ACCEPTED', version: 2, bookingId: BOOKING }));
     reviewButton('Xác nhận với giá mới')!.click();
     await flushPromises();

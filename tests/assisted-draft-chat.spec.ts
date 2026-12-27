@@ -278,7 +278,11 @@ describe('the customer changes the draft before confirming', () => {
     expect(q('assisted-edit-error')!.textContent).toContain('tạm dừng nhận đơn mới');
 
     apiClientMock.post.mockResolvedValueOnce(envelope({ quote: quote(FP2, 200000, 2), availability: okAvailability }));
+    // The buttons are at the end of the box: the priced content, then the notice of a new price, are read from its top.
+    const box = () => q('assisted-edit-form')?.closest('[role="dialog"]') ?? q('assisted-review')!.closest('[role="dialog"]')!;
+    box().scrollTop = 500;
     await press(dialogButton('Xem giá'));
+    expect(box().scrollTop).toBe(0);
     expect(q('assisted-review-edited')).not.toBeNull();
     expect(q('assisted-review-lines')!.textContent).toMatch(/2 × 200\.000/);
     expect(q('assisted-review-address')!.textContent).toContain('Cơ quan – 5 Hai Bà Trưng');
@@ -289,7 +293,9 @@ describe('the customer changes the draft before confirming', () => {
     expect(q('assisted-review-error')!.textContent).toContain('hệ thống không tạo trùng');
     // Resending the same content is the same intent; a new price is another one.
     apiClientMock.post.mockRejectedValueOnce(httpError(409, 'ASSISTED_DRAFT_QUOTE_CHANGED', { version: 1, quote: quote(FP3, 220000, 2) }));
+    box().scrollTop = 500;
     await press(dialogButton('Gửi lại'));
+    expect(box().scrollTop).toBe(0);
     expect(q('assisted-review-edited')).not.toBeNull();
     apiClientMock.post.mockResolvedValueOnce(acceptReceipt());
     await press(dialogButton('Xác nhận với giá mới'));

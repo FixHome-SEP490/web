@@ -5,6 +5,18 @@ import { upcomingSessions } from '../src/utils/booking-session';
 
 describe('compact booking session picker', () => {
   afterEach(() => { vi.useRealTimers(); });
+  it('stacks in a narrow card only when asked: the customer booking screens keep their layout', () => {
+    const date = '2030-01-03';
+    const sessions = [{ date, slot: 'morning' as const, available: true, reason: null }];
+    const customer = mount(BookingSessionPicker, { props: { sessions, compact: true, modelValue: null } });
+    expect(customer.html()).not.toContain('@');
+    const card = mount(BookingSessionPicker, { props: { sessions, compact: true, narrow: true, modelValue: null } });
+    expect(card.get('[data-testid="session-picker"]').classes()).toContain('@container');
+    expect(card.get('[data-testid="session-time-columns"]').classes()).toEqual(expect.arrayContaining(['grid-cols-3', '@max-[17rem]:grid-cols-1']));
+    customer.unmount();
+    card.unmount();
+  });
+
   it.each([true, false])('keeps three equal session columns, icons, selection and availability (compact=%s)', async (compact) => {
     const date = '2030-01-03';
     const sessions = [

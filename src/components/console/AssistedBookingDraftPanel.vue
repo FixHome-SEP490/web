@@ -450,7 +450,8 @@ defineExpose({ load, busy });
         </p>
         <p v-if="revising" class="text-sm text-ink-700">Đang sửa đơn nháp đang chờ khách.</p>
         <div class="grid gap-3 sm:grid-cols-3">
-          <label :class="consoleLabel" class="sm:col-span-2">Dịch vụ
+          <!-- min-w-0: the longest service name would otherwise widen the column past a phone screen. -->
+          <label :class="consoleLabel" class="min-w-0 sm:col-span-2">Dịch vụ
             <select v-model="serviceId" :class="consoleField" class="h-10" :disabled="locked" required data-testid="assisted-draft-service" @change="resetDevice">
               <option value="">Chọn dịch vụ</option>
               <option v-for="service in services" :key="service.id" :value="service.id">{{ service.name }}</option>
@@ -492,7 +493,7 @@ defineExpose({ load, busy });
 
         <fieldset class="space-y-2" :disabled="locked">
           <legend class="text-sm font-medium text-ink-700">Ngày và buổi</legend>
-          <BookingSessionPicker v-model="session" :sessions="sessions" compact />
+          <BookingSessionPicker v-model="session" :sessions="sessions" compact narrow />
         </fieldset>
 
         <label :class="consoleLabel">Mô tả tình trạng (thợ đọc)

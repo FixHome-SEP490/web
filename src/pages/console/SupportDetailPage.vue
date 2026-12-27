@@ -1120,7 +1120,7 @@ watch([caseId, principal], ([id]) => {
           </div>
         </div>
         <DraftAssistAction
-          class="mb-4"
+          class="my-4"
           :access="draftAccess"
           :can-claim="canClaim && writeReady && !replacementLocked && !responsibilitySubmitting && nextStepCta !== 'claim'"
           :claiming="actionBusy"

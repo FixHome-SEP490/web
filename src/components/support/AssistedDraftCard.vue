@@ -9,7 +9,7 @@
 // PO 27/12/2026: in the review the customer may press "Chỉnh sửa" (address, day, quantity, device, notes); the new
 // price is read before they confirm. When the chat already shows the draft (`compact`), only the review, the decline
 // dialog and their messages live here; the chat card opens them.
-import { computed, onUnmounted, ref, useId, watch } from 'vue';
+import { computed, onUnmounted, ref, useId, useTemplateRef, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { CalendarCheck } from 'lucide-vue-next';
 import FhButton from '../FhButton.vue';
@@ -223,7 +223,7 @@ const noteTooLong = computed(() => declineNote.value.trim().length > NOTE_MAX);
 function failureText(failure: unknown): string {
   const result = assistedDraftFailure(failure);
   switch (result.kind) {
-    case 'quote_changed': return 'Giá vừa thay đổi. Xem giá mới bên trên rồi bấm Xác nhận đặt dịch vụ lần nữa.';
+    case 'quote_changed': return 'Giá vừa thay đổi. Xem giá mới bên trên rồi bấm “Xác nhận với giá mới”.';
     case 'unavailable': return 'Đơn nháp đã hết hạn hoặc không còn hiệu lực. Bạn có thể nhắn FixHome trong yêu cầu hỗ trợ.';
     case 'command_reused': return 'Yêu cầu này đã được gửi với nội dung khác. Tải lại rồi thử lại.';
     case 'rate_limited': return 'Bạn thao tác hơi nhanh. Đợi một chút rồi thử lại.';
@@ -394,6 +394,14 @@ const reviewConfirmText = computed(() => {
 const reviewConfirmDisabled = computed(() => (editing.value ? !editValue.value || previewing.value
   : !canAccept.value || reviewLoading.value || guarantee.blocksSubmit.value));
 
+// The buttons are at the end of a long box: what they bring (the form, the new price, the notice of a changed one)
+// starts at its top, so the box goes back there instead of staying where the button was.
+const reviewBody = useTemplateRef<HTMLElement>('review-body');
+watch([editing, changedLines], () => {
+  const box = reviewBody.value?.closest('[role="dialog"]');
+  if (box) box.scrollTop = 0;
+}, { flush: 'post' });
+
 async function accept() {
   const row = draft.value;
   const quote = shownQuote.value;
@@ -552,18 +560,18 @@ defineExpose({ openReview, openDecline, load });
     :danger="false"
     :title="editing ? 'Chỉnh sửa đơn nháp' : 'Đơn nháp từ FixHome'"
     :consequence="editing ? 'Sửa xong, bấm “Xem giá” để xem giá mới. Chưa tạo đơn cho đến khi bạn xác nhận.'
-      : 'Chưa tạo đơn cho đến khi bạn xác nhận. Chưa thu tiền, chưa giao thợ. Bấm “Xác nhận đặt dịch vụ” để đặt theo nội dung dưới đây.'"
+      : `Chưa tạo đơn cho đến khi bạn xác nhận. Chưa thu tiền, chưa giao thợ. Bấm “${reviewConfirmText}” để đặt theo nội dung dưới đây.`"
     :confirm-text="reviewConfirmText"
     :cancel-text="editing ? 'Bỏ sửa' : 'Quay lại'"
     :confirm-disabled="reviewConfirmDisabled"
     @confirm="onReviewConfirm"
     @cancel="closeReview"
   >
-    <div v-if="editing && draft && shownBooking" class="space-y-3" data-testid="assisted-review-edit">
+    <div v-if="editing && draft && shownBooking" ref="review-body" class="space-y-3" data-testid="assisted-review-edit">
       <AssistedDraftEditForm :key="`${draft.id}:${draft.version}`" :initial="shownBooking" :current-address="draft.address" :disabled="previewing" @change="editValue = $event" />
       <p v-if="editError" role="alert" class="text-sm text-danger-700" data-testid="assisted-edit-error">{{ editError }}</p>
     </div>
-    <div v-else class="space-y-2 text-sm text-ink-800" :aria-busy="reviewLoading" data-testid="assisted-review">
+    <div v-else ref="review-body" class="space-y-2 text-sm text-ink-800" :aria-busy="reviewLoading" data-testid="assisted-review">
       <p v-if="editNotice" role="status" class="rounded-[var(--radius-sm)] bg-warning-50 px-2 py-1 text-warning-900" data-testid="assisted-review-edit-notice">{{ editNotice }}</p>
       <div v-if="changedLines" role="status" class="rounded-[var(--radius-sm)] border border-warning-200 bg-warning-50 p-2.5 text-warning-900" data-testid="assisted-review-changed">
         <p class="font-medium">Giá đã thay đổi. Chưa đặt lịch; hãy xem giá mới và xác nhận lại.</p>
