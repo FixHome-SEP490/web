@@ -8,6 +8,7 @@ import { toast } from 'vue-sonner';
 import { userFacingError } from '../../utils/user-facing-error';
 import GoogleSignInButton from '../../components/common/GoogleSignInButton.vue';
 import TurnstileBox from '../../components/auth/TurnstileBox.vue';
+import { usableLoginRedirect } from '../../utils/login-redirect';
 import {
   extractApiErrorMessage,
   validateEmail,
@@ -17,6 +18,8 @@ import {
 
 const router = useRouter();
 const authStore = useAuthStore();
+/** Where the person was going before signing in (`?redirect=`), carried through to the code page. */
+const redirectQuery = () => router.currentRoute?.value?.query.redirect;
 
 const selectedRole = ref<'customer' | 'technician'>('customer');
 // Kênh nhận mã OTP xác thực tài khoản. SMS cần số điện thoại.
@@ -34,7 +37,7 @@ const handleGoogleCredential = async (idToken: string) => {
       description: `Chào mừng ${user.fullName || 'bạn'} đến với FixHome.`,
     });
     const role = user.role?.toUpperCase();
-    router.push(role === 'TECHNICIAN' ? '/tech' : '/app');
+    router.push(usableLoginRedirect(router, redirectQuery(), role) ?? (role === 'TECHNICIAN' ? '/tech' : '/app'));
   } catch (err: unknown) {
     errorMessage.value = userFacingError(err, 'Đăng ký bằng Google thất bại. Vui lòng thử lại.');
     toast.error(errorMessage.value);
@@ -122,6 +125,7 @@ const handleRegister = async () => {
   isCooldown.value = true;
   errorMessage.value = '';
   try {
+    const redirect = redirectQuery();
     const captchaToken = captcha.value ? await captcha.value.token() : undefined;
     const res = await authStore.register({
       captchaToken,
@@ -138,6 +142,7 @@ const handleRegister = async () => {
         email: (res?.email || email.value).trim().toLowerCase(),
         role: selectedRole.value,
         channel: verifyChannel.value,
+        ...(redirect ? { redirect } : {}),
       },
     });
   } catch (err: unknown) {

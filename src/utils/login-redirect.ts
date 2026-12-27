@@ -1,4 +1,4 @@
-import type { Router } from 'vue-router';
+import type { RouteLocationRaw, Router } from 'vue-router';
 
 /**
  * BUG DETECTOR 67: after signing in, the page followed ?redirect= blindly. A redirect
@@ -14,4 +14,9 @@ export function usableLoginRedirect(router: Pick<Router, 'resolve'>, redirect: u
   const roles = target.meta.roles;
   if (Array.isArray(roles) && roles.length && !roles.includes((role ?? '').toUpperCase())) return null;
   return target.fullPath;
+}
+
+/** A link between the sign-in pages (sign in, register, code, forgotten password) that keeps where the person was going. */
+export function withLoginRedirect(path: string, redirect: unknown): RouteLocationRaw {
+  return typeof redirect === 'string' && redirect ? { path, query: { redirect } } : { path };
 }

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue';
 import { useRouter } from 'vue-router';
+import { withLoginRedirect } from '../../utils/login-redirect';
 import { useAuthStore } from '../../stores/auth';
 import {
   ArrowLeft,
@@ -314,7 +315,7 @@ const handleResetPassword = async () => {
     <div class="mb-5">
       <router-link
         v-if="currentStep === 1"
-        to="/login"
+        :to="withLoginRedirect('/login', $route.query.redirect)"
         class="inline-flex items-center gap-1.5 text-[13px] font-bold text-slate-500 hover:text-slate-800 transition-colors group cursor-pointer"
       >
         <ArrowLeft :size="16" class="transition-transform group-hover:-translate-x-0.5 text-slate-400 group-hover:text-slate-700" />
@@ -426,7 +427,7 @@ const handleResetPassword = async () => {
       <!-- Bottom link -->
       <div class="text-center text-[13px] text-slate-500 font-medium pt-4">
         Nhớ mật khẩu?
-        <router-link to="/login" class="text-brand-600 hover:text-brand-700 font-bold ml-1">
+        <router-link :to="withLoginRedirect('/login', $route.query.redirect)" class="text-brand-600 hover:text-brand-700 font-bold ml-1">
           Đăng nhập ngay
         </router-link>
       </div>
@@ -680,7 +681,7 @@ const handleResetPassword = async () => {
 
       <button
         type="button"
-        @click="router.push('/login')"
+        @click="router.push(withLoginRedirect('/login', $route.query.redirect))"
         class="w-full h-10 bg-white hover:bg-slate-50 active:bg-slate-100 text-slate-800 text-sm font-bold border border-slate-300 rounded-xl transition-all flex items-center justify-center gap-2 shadow-sm hover:shadow-md cursor-pointer"
       >
         <span>Chuyển đến trang Đăng nhập</span>

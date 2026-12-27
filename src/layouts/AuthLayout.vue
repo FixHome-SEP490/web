@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ShieldCheck, Star } from 'lucide-vue-next';
 import technicianImage from '../assets/auth-technician.png';
+import { withLoginRedirect } from '../utils/login-redirect';
 </script>
 
 <template>
@@ -77,14 +78,14 @@ import technicianImage from '../assets/auth-technician.png';
         <div class="flex justify-center lg:justify-end mb-5 2xl:mb-7 shrink-0">
           <div class="inline-flex bg-slate-100/80 backdrop-blur-md rounded-full p-1.5 w-full sm:w-auto border border-slate-200/50 gap-1">
             <router-link 
-              to="/login"
+              :to="withLoginRedirect('/login', $route.query.redirect)"
               class="flex-1 sm:w-32 py-2.5 px-4 text-center text-sm font-bold rounded-full transition-all duration-200"
               :class="$route.path === '/login' ? 'bg-white text-slate-900 shadow-sm shadow-slate-200/50' : 'text-slate-500 hover:text-slate-700 hover:bg-slate-200/50'"
             >
               Đăng nhập
             </router-link>
             <router-link 
-              to="/register"
+              :to="withLoginRedirect('/register', $route.query.redirect)"
               class="flex-1 sm:w-32 py-2.5 px-4 text-center text-sm font-bold rounded-full transition-all duration-200"
               :class="$route.path === '/register' ? 'bg-white text-slate-900 shadow-sm shadow-slate-200/50' : 'text-slate-500 hover:text-slate-700 hover:bg-slate-200/50'"
             >

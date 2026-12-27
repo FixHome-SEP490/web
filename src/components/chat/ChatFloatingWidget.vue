@@ -10,10 +10,12 @@ import {
   X,
   Search,
   ExternalLink,
+  LifeBuoy,
   Minus,
   ChevronUp,
 } from 'lucide-vue-next';
 import { isSameVnDay, vnDateString, vnTimeString } from '../../utils/vn-time';
+import { contactSupportPath } from '../../utils/my-support-case';
 
 const router = useRouter();
 const route = useRoute();
@@ -22,6 +24,8 @@ const route = useRoute();
 const onMessagesPage = computed(() => /^\/(app|tech)\/messages/.test(route.path));
 const chatStore = useChatStore();
 const authStore = useAuthStore();
+
+const isCustomer = computed(() => authStore.user?.role?.toUpperCase() === 'CUSTOMER');
 
 const searchQuery = ref('');
 const isMinimized = ref(false);
@@ -296,7 +300,19 @@ function handleToggleWidget() {
               </div>
 
               <!-- Footer: Mở toàn bộ trang Tin nhắn -->
-              <div class="p-2.5 border-t border-ink-100 bg-ink-25/80 text-center flex-shrink-0">
+              <!-- On phones the round AI and chat buttons sit over the right end of this footer. -->
+              <div class="p-2.5 border-t border-ink-100 bg-ink-25/80 text-center flex-shrink-0 space-y-2" :class="isCustomer ? 'max-sm:pr-16' : ''">
+                <!-- This list is the chat with technicians; FixHome itself answers in the support form. -->
+                <router-link
+                  v-if="isCustomer"
+                  :to="contactSupportPath('customer')"
+                  class="flex min-h-11 items-center justify-center gap-2 rounded-xl border border-brand-200 bg-brand-50 px-3 text-sm font-medium text-brand-700 hover:bg-brand-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+                  data-testid="chat-inbox-support"
+                  @click="handleCloseWidget()"
+                >
+                  <LifeBuoy :size="16" aria-hidden="true" />
+                  Liên hệ hỗ trợ
+                </router-link>
                 <button
                   type="button"
                   class="text-xs font-semibold text-brand-600 hover:text-brand-700 hover:underline inline-flex items-center gap-1.5"
@@ -314,8 +330,18 @@ function handleToggleWidget() {
 
     <!-- Floating Action Button (FAB) (Fixed at bottom right) -->
     <div
-      class="fixed bottom-[var(--fh-dock,1.25rem)] right-4 sm:right-5 z-40"
+      class="fixed bottom-[var(--fh-dock,1.25rem)] right-4 sm:right-5 z-40 flex items-center gap-2"
     >
+      <!-- Customers reach FixHome in one press, from every page that has the chat button. -->
+      <router-link
+        v-if="isCustomer && !chatStore.isWidgetOpen"
+        :to="contactSupportPath('customer')"
+        class="inline-flex h-11 items-center gap-1.5 rounded-full border border-brand-200 bg-white px-3.5 text-sm font-medium text-brand-700 whitespace-nowrap shadow-(--shadow-e2) transition-colors hover:bg-brand-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+        data-testid="chat-dock-support"
+      >
+        <LifeBuoy :size="17" aria-hidden="true" />
+        Liên hệ hỗ trợ
+      </router-link>
       <button
         ref="launcherBtn"
         type="button"
