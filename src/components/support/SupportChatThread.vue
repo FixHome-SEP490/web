@@ -1,12 +1,13 @@
 <script setup lang="ts">
 // B7: one support case thread, for the manager (one tab per party) or for the customer or technician (their own
-// thread with "FixHome"). Text only. The booking chat (ChatThread) is a different feature and is not reused.
+// thread with "FixHome"). Text, and one private photo per message (SM-04). The booking chat (ChatThread) is a different feature and is not reused.
 import { computed, nextTick, ref, useId, watch } from 'vue';
-import { ArrowDown, RotateCw } from 'lucide-vue-next';
+import { ArrowDown, ImagePlus, RotateCw } from 'lucide-vue-next';
 import FhButton from '../FhButton.vue';
 import AssistedDraftMessageCard from './AssistedDraftMessageCard.vue';
+import SupportChatImage from './SupportChatImage.vue';
 import type { AssistedDraftSummary } from '../../api/assisted-booking-drafts.api';
-import { SUPPORT_CHAT_MAX_LENGTH, type SupportChatMessage, type SupportChatReadOnlyReason } from '../../api/support-chat.api';
+import { SUPPORT_CHAT_IMAGE_TYPES, SUPPORT_CHAT_MAX_LENGTH, type SupportChatMessage, type SupportChatReadOnlyReason } from '../../api/support-chat.api';
 import type { SupportChatThread } from '../../composables/useSupportChat';
 import { formatDateTimeVN } from '../../utils/formatters';
 
@@ -166,6 +167,22 @@ watch(() => props.focusRequest, (request) => {
 }, { immediate: true });
 watch(() => t.value.canSend.value, () => void applyComposerFocus());
 
+// SM-04: a photo goes at once as its own message; the text being written stays in the composer.
+const fileInput = ref<HTMLInputElement | null>(null);
+const acceptTypes = SUPPORT_CHAT_IMAGE_TYPES.join(',');
+function onPicked(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  // Picking the same photo again must fire again.
+  input.value = '';
+  if (file) void t.value.sendImage(file);
+}
+const percent = (progress: number) => Math.round(Math.max(0, Math.min(1, progress)) * 100);
+/** A photo takes its real height after it loads: keep the newest message in view if the person was there. */
+function onImageShown() {
+  if (list.value && t.value.viewAtLatest.value) list.value.scrollTop = list.value.scrollHeight;
+}
+
 function onKeydown(event: KeyboardEvent) {
   // An input method (Vietnamese Telex/VNI, CJK…) is still composing: the keystroke belongs to it, never to "Gửi".
   if (event.isComposing || event.keyCode === 229) return;
@@ -224,7 +241,16 @@ function onKeydown(event: KeyboardEvent) {
           <span class="text-xs text-ink-600">
             {{ senderLabel(message) }} · <time class="font-num" :datetime="message.createdAt">{{ formatDateTimeVN(message.createdAt) }}</time>
           </span>
-          <p class="mt-0.5 max-w-[85%] whitespace-pre-line rounded-xl px-3 py-2 [overflow-wrap:anywhere]"
+          <SupportChatImage
+            v-if="message.attachment"
+            class="mt-0.5"
+            :message-id="message.id"
+            :mime-type="message.attachment.mimeType"
+            :local-url="thread.localImages.value.get(message.id) ?? null"
+            :read="thread.readImage"
+            @shown="onImageShown"
+          />
+          <p v-else class="mt-0.5 max-w-[85%] whitespace-pre-line rounded-xl px-3 py-2 [overflow-wrap:anywhere]"
             :class="message.mine ? 'bg-brand-600 text-white' : 'bg-ink-100 text-ink-900'">{{ message.content }}</p>
           <AssistedDraftMessageCard
             v-if="message.assistedDraft && draftCards.has(message.id)"
@@ -239,12 +265,19 @@ function onKeydown(event: KeyboardEvent) {
           <span v-if="message.id === seenId" class="mt-0.5 text-xs text-ink-500" data-testid="support-chat-seen">Đã xem</span>
         </div>
         <div v-for="item in thread.pending.value" :key="item.clientMessageId" class="flex flex-col items-end" data-testid="support-chat-pending">
-          <p class="max-w-[85%] whitespace-pre-line rounded-xl bg-brand-600 px-3 py-2 text-white [overflow-wrap:anywhere]"
+          <SupportChatImage v-if="item.image" :message-id="null" :local-url="item.image.previewUrl" :mime-type="item.image.file.type" :read="thread.readImage" @shown="onImageShown" />
+          <p v-else class="max-w-[85%] whitespace-pre-line rounded-xl bg-brand-600 px-3 py-2 text-white [overflow-wrap:anywhere]"
             :class="item.state === 'sending' ? 'opacity-60' : ''">{{ item.content }}</p>
-          <span v-if="item.state === 'sending'" class="mt-0.5 text-xs text-ink-500">Đang gửi…</span>
+          <span v-if="item.state === 'sending' && item.image" class="mt-1 flex w-60 max-w-full items-center gap-2 text-xs text-ink-600" data-testid="support-chat-upload">
+            <span class="h-1 flex-1 overflow-hidden rounded-full bg-ink-100" role="progressbar" aria-label="Đang gửi ảnh" :aria-valuenow="percent(item.image.progress)" aria-valuemin="0" aria-valuemax="100">
+              <span class="block h-full bg-brand-600" :style="{ width: `${percent(item.image.progress)}%` }" />
+            </span>
+            <span class="shrink-0">Đang gửi <span class="font-num">{{ percent(item.image.progress) }}%</span></span>
+          </span>
+          <span v-else-if="item.state === 'sending'" class="mt-0.5 text-xs text-ink-500">Đang gửi…</span>
           <span v-else class="mt-0.5 flex flex-wrap items-center justify-end gap-x-2 text-xs text-danger-700" role="alert">
             {{ item.error || 'Chưa gửi được.' }}
-            <button type="button" class="min-h-11 cursor-pointer font-medium text-brand-700 hover:underline disabled:cursor-not-allowed disabled:opacity-60"
+            <button v-if="!item.final" type="button" class="min-h-11 cursor-pointer font-medium text-brand-700 hover:underline disabled:cursor-not-allowed disabled:opacity-60"
               :disabled="thread.rateLimited.value || !thread.canSend.value" data-testid="support-chat-retry" @click="thread.retry(item.clientMessageId)">Gửi lại</button>
             <button type="button" class="min-h-11 cursor-pointer font-medium text-ink-600 hover:underline" @click="thread.discard(item.clientMessageId)">Bỏ</button>
           </span>
@@ -275,8 +308,17 @@ function onKeydown(event: KeyboardEvent) {
           @input="thread.setDraft(($event.target as HTMLTextAreaElement).value)"
           @keydown="onKeydown"
         />
-        <div class="flex items-center justify-between gap-3">
-          <span :id="counterId" class="font-num text-xs" :class="thread.draftTooLong.value ? 'text-danger-700' : 'text-ink-500'">
+        <p v-if="thread.imageError.value" role="alert" class="text-xs text-danger-700" data-testid="support-chat-image-error">{{ thread.imageError.value }}</p>
+        <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <input ref="fileInput" type="file" class="hidden" :accept="acceptTypes" tabindex="-1" aria-hidden="true" data-testid="support-chat-file" @change="onPicked" />
+          <button
+            type="button"
+            class="-ml-1 inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-sm font-medium text-brand-700 hover:bg-brand-50 focus-visible:ring-2 focus-visible:ring-brand-500 disabled:cursor-not-allowed disabled:opacity-60"
+            :disabled="thread.rateLimited.value"
+            data-testid="support-chat-attach"
+            @click="fileInput?.click()"
+          ><ImagePlus :size="18" aria-hidden="true" />Gửi ảnh</button>
+          <span :id="counterId" class="ml-auto font-num text-xs" :class="thread.draftTooLong.value ? 'text-danger-700' : 'text-ink-500'">
             {{ thread.draftLength.value }}/{{ SUPPORT_CHAT_MAX_LENGTH }}
             <template v-if="thread.rateLimited.value"> · Gửi quá nhanh, thử lại sau ít giây.</template>
           </span>

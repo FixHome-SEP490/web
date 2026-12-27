@@ -50,18 +50,31 @@ export interface SupportInboxQuery {
   q?: string;
 }
 
+export const SUPPORT_INBOX_TARGET_TYPES = ['INITIAL_QUOTATION', 'ADDITIONAL_COST'] as const;
+export type SupportInboxTargetType = (typeof SUPPORT_INBOX_TARGET_TYPES)[number];
+export const SUPPORT_INBOX_NEEDS = ['CLAIM', 'SM', 'ADMIN'] as const;
+export type SupportInboxNeeds = (typeof SUPPORT_INBOX_NEEDS)[number];
+
 export interface SupportInboxRow {
   caseId: string;
   channel: SupportInboxChannel;
   caseStatus: SupportInboxCaseStatus;
   /** Null when nobody holds the case. */
   assignment: { isMine: boolean; displayName: string | null } | null;
-  context: { serviceOrderId: string | null; orderCode: string | null; bookingId: string | null; orderStatus: string | null };
+  context: { serviceOrderId: string | null; orderCode: string | null; bookingId: string | null; orderStatus: string | null;
+    /** District and province, only for a reader of orders. */
+    area?: string | null };
   counterpart: { displayName: string | null; role: SupportInboxChannel };
   lastMessage: { id: string; preview: string; createdAt: string; senderRole: string | null } | null;
   unreadCount: number;
   /** N01/L03 (Backend 123187d): what the case is about; missing on an older server. */
-  subject?: { scope: SupportCaseScope; category: SupportGeneralCategory | null; caseType: string | null };
+  subject?: { scope: SupportCaseScope; category: SupportGeneralCategory | null; caseType: string | null;
+    /** SM-04: what a quote dispute is about; null on other cases and on an older server. */
+    target?: { type: SupportInboxTargetType; id: string } | null;
+    /** SM-04: the reporter's own words, never a manager's note. */
+    reasonSnippet?: string | null };
+  /** SM-04: who has to act; null when closed or waiting on the customer or a new technician. */
+  needs?: SupportInboxNeeds | null;
   /** FH-02: when the case was opened; null on an older server. */
   openedAt: string | null;
   /** FH-02: nobody has written or taken this case yet. */
@@ -129,6 +142,7 @@ function readInboxRow(raw: unknown): SupportInboxRow | null {
       orderCode: text(context.orderCode),
       bookingId: text(context.bookingId),
       orderStatus: text(context.orderStatus),
+      area: text(context.area),
     },
     counterpart: { displayName: text(counterpart.displayName), role: channel as SupportInboxChannel },
     lastMessage: last && lastId && lastAt
@@ -138,6 +152,7 @@ function readInboxRow(raw: unknown): SupportInboxRow | null {
     openedAt: text(raw.openedAt),
     isNew: raw.isNew === true,
     ...readSubject(raw.subject),
+    needs: (SUPPORT_INBOX_NEEDS as readonly unknown[]).includes(raw.needs) ? raw.needs as SupportInboxNeeds : null,
   };
 }
 
@@ -146,7 +161,12 @@ function readSubject(raw: unknown): Pick<SupportInboxRow, 'subject'> {
   const scope = raw.scope as SupportCaseScope;
   const category = scope === 'GENERAL' && (SUPPORT_GENERAL_CATEGORIES as readonly unknown[]).includes(raw.category)
     ? raw.category as SupportGeneralCategory : null;
-  return { subject: { scope, category, caseType: text(raw.caseType)?.toLowerCase() ?? null } };
+  const target = isRecord(raw.target) ? raw.target : null;
+  const targetId = target ? text(target.id) : null;
+  return { subject: { scope, category, caseType: text(raw.caseType)?.toLowerCase() ?? null,
+    target: target && targetId && (SUPPORT_INBOX_TARGET_TYPES as readonly unknown[]).includes(target.type)
+      ? { type: target.type as SupportInboxTargetType, id: targetId } : null,
+    reasonSnippet: text(raw.reasonSnippet) } };
 }
 
 // ---------------------------------------------------------------- B1b work summary

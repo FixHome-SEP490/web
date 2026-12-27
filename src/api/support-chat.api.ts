@@ -1,9 +1,10 @@
 import { readAssistedDraftSummary, type AssistedDraftSummary } from './assisted-booking-drafts.api';
 import apiClient, { getHttpStatus } from './client';
+import { CHAT_IMAGE_MAX_BYTES, CHAT_IMAGE_TYPES } from './messaging.api';
 
 /**
  * B7: text chat between the manager of a support case and each party of it. Separate from the booking chat
- * (messaging.api.ts): other routes, other socket events, no edit, delete, call or attachment.
+ * (messaging.api.ts): other routes, other socket events, no edit, delete or call. SM-04: one private photo per message.
  */
 export type SupportChatChannel = 'customer' | 'technician';
 export type SupportChatSenderRole = 'manager' | 'customer' | 'technician';
@@ -13,6 +14,23 @@ export type SupportChatReadOnlyReason = 'case_closed' | 'unclaimed' | 'not_your_
 
 export const SUPPORT_CHAT_MAX_LENGTH = 2000;
 export const SUPPORT_CHAT_PAGE_SIZE = 30;
+
+/** SM-04: photos only, as the server checks them. */
+export const SUPPORT_CHAT_IMAGE_TYPES: readonly string[] = CHAT_IMAGE_TYPES;
+export const SUPPORT_CHAT_IMAGE_REFUSED = 'Chỉ gửi được ảnh JPG, PNG hoặc WebP, tối đa 10 MB.';
+
+/** Null when the photo can go, otherwise what to tell the person. */
+export function supportChatImageProblem(file: Pick<File, 'type' | 'size'>): string | null {
+  if (!SUPPORT_CHAT_IMAGE_TYPES.includes((file.type || '').toLowerCase()) || !file.size) return SUPPORT_CHAT_IMAGE_REFUSED;
+  return file.size > CHAT_IMAGE_MAX_BYTES ? 'Ảnh lớn hơn 10 MB, vui lòng chọn ảnh nhỏ hơn.' : null;
+}
+
+export interface SupportChatImageSend {
+  file: File;
+  clientMessageId: string;
+  onProgress?: (fraction: number) => void;
+  signal?: AbortSignal;
+}
 
 export interface SupportChatMessage {
   id: string;
@@ -30,6 +48,8 @@ export interface SupportChatMessage {
   createdAt: string;
   /** The booking draft this message brought (absent on ordinary messages and on an older server). */
   assistedDraft?: AssistedDraftSummary;
+  /** The photo sent as this message; the bytes come from `image` / `mineImage`. `content` then only names it. */
+  attachment?: { kind: 'image'; mimeType: string };
 }
 
 export interface SupportChatChannelState {
@@ -128,6 +148,8 @@ export function normalizeSupportChatMessage(payload: unknown): SupportChatMessag
     clientMessageId: nullableText(payload.clientMessageId),
     createdAt: text(payload.createdAt),
     ...(assistedDraft ? { assistedDraft } : {}),
+    ...(isRecord(payload.attachment) && payload.attachment.kind === 'image'
+      ? { attachment: { kind: 'image' as const, mimeType: typeof payload.attachment.mimeType === 'string' ? payload.attachment.mimeType : '' } } : {}),
   };
 }
 
@@ -189,6 +211,35 @@ function sendBody(content: string, clientMessageId: string): { content: string; 
   return { content: trimmed, clientMessageId };
 }
 
+async function postImage(url: string, { file, clientMessageId, onProgress, signal }: SupportChatImageSend): Promise<SupportChatSendResult> {
+  if (supportChatImageProblem(file) || !CLIENT_MESSAGE_ID.test(clientMessageId)) invalid('Invalid support chat photo.');
+  const form = new FormData();
+  form.append('clientMessageId', clientMessageId);
+  form.append('file', file);
+  const response = await apiClient.post<unknown>(url, form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    // The caller watches for a stall instead: a slow but healthy upload is never cut off.
+    timeout: 0,
+    ...(signal ? { signal } : {}),
+    onUploadProgress: (event: { loaded: number; total?: number }) => { if (event.total) onProgress?.(event.loaded / event.total); },
+  });
+  return sent(response.data);
+}
+
+/** The photo bytes through the authenticated route; there is no public link. */
+async function readImage(url: string): Promise<Blob> {
+  const response = await apiClient.get<Blob>(url, { responseType: 'blob', timeout: 120_000 });
+  if (!(response.data instanceof Blob) || !SUPPORT_CHAT_IMAGE_TYPES.includes(response.data.type.split(';')[0]!.trim().toLowerCase())) {
+    invalid('Backend returned an invalid support chat photo.');
+  }
+  return response.data;
+}
+
+function messageId(id: string): string {
+  if (typeof id !== 'string' || !UUID.test(id)) invalid('Invalid support chat message id.');
+  return encodeURIComponent(id);
+}
+
 /** Machine code of a failed support chat call, from the shared error envelope. */
 export function supportChatErrorCode(error: unknown): string | null {
   const code = (error as { response?: { data?: { error?: { code?: unknown } } } } | null)?.response?.data?.error?.code;
@@ -233,6 +284,12 @@ export const supportChatApi = {
     const response = await apiClient.post<unknown>(`/support/cases/${caseId(id)}/chat/${channelOf(channel)}/messages`, sendBody(content, clientMessageId));
     return sent(response.data);
   },
+  async sendImage(id: string, channel: SupportChatChannel, photo: SupportChatImageSend): Promise<SupportChatSendResult> {
+    return postImage(`/support/cases/${caseId(id)}/chat/${channelOf(channel)}/attachments`, photo);
+  },
+  async image(id: string, channel: SupportChatChannel, message: string): Promise<Blob> {
+    return readImage(`/support/cases/${caseId(id)}/chat/${channelOf(channel)}/messages/${messageId(message)}/attachment`);
+  },
   /** V5: with `throughMessageId` the read mark moves only up to that message; a missing or bad id reads up to now. */
   async markRead(id: string, channel: SupportChatChannel, throughMessageId?: string | null): Promise<void> {
     await apiClient.post<unknown>(`/support/cases/${caseId(id)}/chat/${channelOf(channel)}/read`, ...readBody(throughMessageId));
@@ -250,6 +307,12 @@ export const supportChatApi = {
   async mineSend(id: string, content: string, clientMessageId: string): Promise<SupportChatSendResult> {
     const response = await apiClient.post<unknown>(`/support/cases/mine/${caseId(id)}/chat/messages`, sendBody(content, clientMessageId));
     return sent(response.data);
+  },
+  async mineSendImage(id: string, photo: SupportChatImageSend): Promise<SupportChatSendResult> {
+    return postImage(`/support/cases/mine/${caseId(id)}/chat/attachments`, photo);
+  },
+  async mineImage(id: string, message: string): Promise<Blob> {
+    return readImage(`/support/cases/mine/${caseId(id)}/chat/messages/${messageId(message)}/attachment`);
   },
   async mineMarkRead(id: string, throughMessageId?: string | null): Promise<void> {
     await apiClient.post<unknown>(`/support/cases/mine/${caseId(id)}/chat/read`, ...readBody(throughMessageId));

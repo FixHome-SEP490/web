@@ -27,6 +27,7 @@ import SupportWorkbenchPanel from '../../components/console/SupportWorkbenchPane
 import SupportCaseContactPanel from '../../components/support/SupportCaseContactPanel.vue';
 import SupportCaseCode from '../../components/support/SupportCaseCode.vue';
 import SupportEvidenceGallery from '../../components/support/SupportEvidenceGallery.vue';
+import SupportReporterText from '../../components/support/SupportReporterText.vue';
 import TechnicianReplacementPanel from '../../components/console/TechnicianReplacementPanel.vue';
 import RebookProposalPanel from '../../components/console/RebookProposalPanel.vue';
 import RefundProposalPanel from '../../components/console/RefundProposalPanel.vue';
@@ -88,7 +89,9 @@ import {
   technicianReportCodeLabels,
   delayDecisionLabel,
   delayReasonLabel,
+  supportAuthorLabel,
   supportExecutionLabel,
+  supportInternalNote,
   CONTACT_SOURCE_LABELS,
   supportCaseRef,
   supportCaseTitle,
@@ -1068,8 +1071,8 @@ watch([caseId, principal], ([id]) => {
               </p>
 
               <!-- Subtitle / Reason -->
-              <p class="mb-3 text-sm text-slate-500">
-                {{ supportCase.reason || 'Quản lý yêu cầu hỗ trợ liên quan đến đơn và lịch làm việc.' }}
+              <p class="mb-3 text-sm text-slate-500" data-testid="case-reason">
+                <span v-if="supportCase.reason" class="font-medium text-slate-700">{{ supportAuthorLabel(supportCase) }}: </span>{{ supportCase.reason || 'Quản lý yêu cầu hỗ trợ liên quan đến đơn và lịch làm việc.' }}
               </p>
 
               <!-- Meta info bar -->
@@ -1383,10 +1386,8 @@ watch([caseId, principal], ([id]) => {
             </dl>
           </div>
 
-          <div v-if="supportCase.description" class="mt-5 border-t border-slate-100 pt-4">
-            <div class="mb-1 text-xs font-medium text-slate-400">Mô tả thêm</div>
-            <p class="text-pretty text-sm text-slate-700">{{ supportCase.description }}</p>
-          </div>
+          <!-- SM-04: the reporter's own words, apart from the managers' notes. -->
+          <SupportReporterText detail-only class="mt-5 border-t border-slate-100 pt-4" :support-case="supportCase" />
         </div>
 
         <!-- Cột phải: Đơn liên quan -->
@@ -1698,7 +1699,10 @@ watch([caseId, principal], ([id]) => {
           <div v-if="supportCase.liableParty" class="flex justify-between gap-3"><dt class="text-slate-500">Bên chịu trách nhiệm</dt><dd class="text-slate-800">{{ liablePartyLabels[supportCase.liableParty] ?? 'Chưa xác định' }}</dd></div>
           <div v-if="supportCase.amount != null" class="flex justify-between gap-3"><dt class="text-slate-500">Số tiền</dt><dd><FhMoney :amount="supportCase.amount" /></dd></div>
         </dl>
-        <p v-if="supportCase.resolutionReason" class="mt-4 border-t border-slate-100 pt-4 text-pretty text-sm text-slate-800">{{ supportCase.resolutionReason }}</p>
+        <div v-if="supportCase.resolutionReason" class="mt-4 border-t border-slate-100 pt-4 text-sm">
+          <p v-if="supportInternalNote(supportCase)" class="mb-0.5 text-xs text-slate-500" data-testid="case-internal-note-label">Ghi chú nội bộ, khách và thợ không thấy</p>
+          <p class="text-pretty text-slate-800">{{ supportCase.resolutionReason }}</p>
+        </div>
       </div>
 
       <!-- Section G: Ghi nhận kết quả (Form cho Service Manager khi chưa hoàn tất; không dùng cho case đổi thợ/dừng sửa) -->
