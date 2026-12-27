@@ -4,6 +4,8 @@
 import { computed, nextTick, ref, useId, watch } from 'vue';
 import { ArrowDown, RotateCw } from 'lucide-vue-next';
 import FhButton from '../FhButton.vue';
+import AssistedDraftMessageCard from './AssistedDraftMessageCard.vue';
+import type { AssistedDraftSummary } from '../../api/assisted-booking-drafts.api';
 import { SUPPORT_CHAT_MAX_LENGTH, type SupportChatMessage, type SupportChatReadOnlyReason } from '../../api/support-chat.api';
 import type { SupportChatThread } from '../../composables/useSupportChat';
 import { formatDateTimeVN } from '../../utils/formatters';
@@ -21,9 +23,19 @@ const props = defineProps<{
   workspace?: boolean;
   /** V4b inbox: bump to move focus to the composer once it can be used. */
   focusRequest?: number;
+  /** The booking draft card: the customer may book or decline it, the manager in charge may revise or withdraw it. */
+  draftActions?: boolean;
+  /** Staff: may open the booking a confirmed draft created. */
+  canOpenBooking?: boolean;
 }>();
 
-const emit = defineEmits<{ (e: 'claim'): void }>();
+const emit = defineEmits<{
+  (e: 'claim'): void;
+  (e: 'draft-book', draft: AssistedDraftSummary): void;
+  (e: 'draft-decline', draft: AssistedDraftSummary): void;
+  (e: 'draft-manage', draft: AssistedDraftSummary): void;
+}>();
+defineSlots<{ /** Actions kept next to the composer, also while writing is not possible. */ 'composer-tools'?: () => unknown }>();
 
 const composerId = `support-chat-composer-${useId()}`;
 const counterId = `support-chat-count-${useId()}`;
@@ -76,6 +88,13 @@ const seenId = computed(() => {
   const mine = list.filter((message) => message.mine);
   const last = mine[mine.length - 1];
   return last && Date.parse(last.createdAt) <= Date.parse(readAt) ? last.id : null;
+});
+
+/** A revised draft posts another message: only the newest one of each draft carries the card. */
+const draftCards = computed(() => {
+  const newest = new Map<string, string>();
+  for (const message of t.value.messages.value) if (message.assistedDraft) newest.set(message.assistedDraft.id, message.id);
+  return new Set(newest.values());
 });
 
 const showList = computed(() => t.value.messages.value.length > 0 || t.value.pending.value.length > 0);
@@ -207,6 +226,16 @@ function onKeydown(event: KeyboardEvent) {
           </span>
           <p class="mt-0.5 max-w-[85%] whitespace-pre-line rounded-xl px-3 py-2 [overflow-wrap:anywhere]"
             :class="message.mine ? 'bg-brand-600 text-white' : 'bg-ink-100 text-ink-900'">{{ message.content }}</p>
+          <AssistedDraftMessageCard
+            v-if="message.assistedDraft && draftCards.has(message.id)"
+            :draft="message.assistedDraft"
+            :audience="side === 'staff' ? 'manager' : 'customer'"
+            :actionable="draftActions"
+            :can-open-booking="canOpenBooking"
+            @book="emit('draft-book', message.assistedDraft)"
+            @decline="emit('draft-decline', message.assistedDraft)"
+            @manage="emit('draft-manage', message.assistedDraft)"
+          />
           <span v-if="message.id === seenId" class="mt-0.5 text-xs text-ink-500" data-testid="support-chat-seen">Đã xem</span>
         </div>
         <div v-for="item in thread.pending.value" :key="item.clientMessageId" class="flex flex-col items-end" data-testid="support-chat-pending">
@@ -230,6 +259,7 @@ function onKeydown(event: KeyboardEvent) {
       ><ArrowDown :size="14" aria-hidden="true" />Có tin mới</button>
       </div>
 
+      <div v-if="$slots['composer-tools']" class="shrink-0"><slot name="composer-tools" /></div>
       <form v-if="thread.canSend.value" class="shrink-0 space-y-1.5" @submit.prevent="thread.send()">
         <label :for="composerId" class="sr-only">{{ placeholder }}</label>
         <textarea

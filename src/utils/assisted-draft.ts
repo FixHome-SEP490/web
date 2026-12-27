@@ -1,4 +1,4 @@
-// D2: wording shared by the service manager's "Soạn lịch hộ khách" block and the customer's card.
+// D2: wording shared by the service manager's "Soạn đơn hộ khách" form, the card in the support chat and the customer's review.
 import type { AssistedAvailability, AssistedDraft, AssistedDraftStatus, AssistedQuote, AssistedQuoteLine } from '../api/assisted-booking-drafts.api';
 import { SLOT_LABELS, type BookingSlot } from './booking-session';
 import { formatCurrencyVND } from './formatters';
@@ -66,6 +66,23 @@ export function availabilityProblems(availability: AssistedAvailability, audienc
   if (!availability.pendingVisitQuotaOk) problems.push(`${customer} đã có đủ 2 lịch đang chờ thợ.`);
   if (availability.customerSuspended) problems.push(`${customer} đang tạm bị khoá đặt lịch.`);
   return problems;
+}
+
+/** A job quoted on site needs a few words about the device: the server refuses to book it without them. */
+export function needsDescription(quote: AssistedQuote | null, description: string | undefined): boolean {
+  return !!quote && quote.lines.some((line) => line.unitPriceVnd === null) && !description?.trim();
+}
+
+/** The booking or visit a confirmed draft created, on the customer's pages. */
+export function customerDraftBookingPath(draft: { bookingId: string | null; visitGroupId: string | null }): string | null {
+  if (draft.bookingId) return `/app/bookings/${encodeURIComponent(draft.bookingId)}`;
+  return draft.visitGroupId ? `/app/visits/${encodeURIComponent(draft.visitGroupId)}` : null;
+}
+
+/** The same on the console: the row in "Ghép thợ" (the console has no booking page of its own). */
+export function consoleDraftUnitPath(draft: { bookingId: string | null; visitGroupId: string | null }): { path: string; query: { unitId: string } } | null {
+  const unitId = draft.visitGroupId ?? draft.bookingId;
+  return unitId ? { path: '/console/matching', query: { unitId } } : null;
 }
 
 /** Address shown on the customer's card: the label and the start of the text (the full text stays in the manager's block). */

@@ -93,6 +93,13 @@ watch(() => thread.state.value?.readOnlyReason, (reason) => {
   if (reason === 'case_closed' && caseOpen.value && !loading.value) void load();
 });
 
+// D2: the draft's own card in the chat opens the review; without one on screen (older server, older messages) the
+// card above the chat shows it whole.
+const draftCard = useTemplateRef<InstanceType<typeof AssistedDraftCard>>('draft-card');
+const chatShowsDraft = computed(() => thread.messages.value.some((message) => !!message.assistedDraft)
+  // The first read of the chat decides: nothing flashes above it meanwhile.
+  || (thread.loading.value && thread.messages.value.length === 0));
+
 const failureText = computed(() => {
   switch (failure.value) {
     case 'not_found': return 'Không tìm thấy yêu cầu này, hoặc bạn không có quyền xem.';
@@ -161,11 +168,13 @@ const failureText = computed(() => {
 
       <div class="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-3">
         <!-- D2: a booking FixHome prepared on this case for the customer to confirm or decline. -->
-        <AssistedDraftCard v-if="role === 'customer'" :case-id="item.id" />
+        <AssistedDraftCard v-if="role === 'customer'" ref="draft-card" :case-id="item.id" :compact="chatShowsDraft" @changed="thread.load(false)" />
         <p v-if="thread.notFound.value" class="text-sm text-ink-600" data-testid="my-support-chat-unavailable">
           Yêu cầu này chưa có trao đổi với FixHome.
         </p>
-        <SupportChatThread v-else :thread="thread" side="party" placeholder="Nhập tin nhắn cho FixHome" workspace />
+        <SupportChatThread v-else :thread="thread" side="party" placeholder="Nhập tin nhắn cho FixHome" workspace
+          :draft-actions="role === 'customer' && caseOpen"
+          @draft-book="draftCard?.openReview($event.id)" @draft-decline="draftCard?.openDecline($event.id)" />
 
         <div v-if="!caseOpen && item.resolutionReason" class="shrink-0 rounded-[var(--radius-sm)] bg-ink-50 p-3 text-sm text-ink-800" data-testid="my-support-resolution">
           <span class="font-semibold">Kết quả xử lý:</span> {{ item.resolutionReason }}

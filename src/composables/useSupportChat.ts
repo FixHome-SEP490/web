@@ -10,7 +10,8 @@ import {
   type SupportChatMessage,
   type SupportChatPage,
 } from '../api/support-chat.api';
-import { chatSocketService, type SupportChatMessageEvent, type SupportChatReadEvent } from '../services/chat-socket.service';
+import { readAssistedDraftSummary, type AssistedDraftSummary } from '../api/assisted-booking-drafts.api';
+import { chatSocketService, type SupportChatDraftEvent, type SupportChatMessageEvent, type SupportChatReadEvent } from '../services/chat-socket.service';
 
 /** How long the send button rests after a 429; the browser cannot read Retry-After (CORS). */
 export const SUPPORT_CHAT_RATE_LIMIT_MS = 5000;
@@ -79,6 +80,13 @@ function byTime(left: SupportChatMessage, right: SupportChatMessage): number {
   return Date.parse(left.createdAt) - Date.parse(right.createdAt) || left.id.localeCompare(right.id);
 }
 
+/** The later state of one draft: a higher version, or the end of a draft that still reads as waiting (it expired). */
+function newerDraft(known: AssistedDraftSummary | undefined, next: AssistedDraftSummary): AssistedDraftSummary {
+  if (!known || next.version > known.version) return next;
+  if (next.version === known.version && (known.status === 'PENDING' || next.status !== 'PENDING')) return next;
+  return known;
+}
+
 /**
  * One support case thread (B7). Separate from the booking chat store: no conversation, edit, delete or call.
  * Messages are merged by id; a pending bubble is replaced by the server's message carrying its clientMessageId,
@@ -87,6 +95,8 @@ function byTime(left: SupportChatMessage, right: SupportChatMessage): number {
 export function useSupportChatThread(options: SupportChatThreadOptions) {
   const state = ref<SupportChatChannelState | null>(options.initialState?.value ?? null);
   const byId = ref(new Map<string, SupportChatMessage>());
+  /** The latest known state of each booking draft of this thread, whichever message or event brought it. */
+  const draftsById = ref(new Map<string, AssistedDraftSummary>());
   const pending = ref<PendingSupportMessage[]>([]);
   const nextBefore = ref<string | null>(null);
   const loading = ref(false);
@@ -110,7 +120,8 @@ export function useSupportChatThread(options: SupportChatThreadOptions) {
   const active = computed(() => (options.active?.value ?? true) && foreground.value);
   // A party has one thread per case; deriving it from the state read would reset the view each time it is read.
   const channel = computed<SupportChatChannel | null>(() => options.side === 'party' ? null : options.channel?.value ?? state.value?.channel ?? null);
-  const messages = computed(() => [...byId.value.values()].sort(byTime));
+  const messages = computed(() => [...byId.value.values()].sort(byTime).map((message) => (
+    message.assistedDraft ? { ...message, assistedDraft: draftsById.value.get(message.assistedDraft.id) ?? message.assistedDraft } : message)));
   const closed = computed(() => options.closed?.value === true);
   const canSend = computed(() => !!state.value?.canSend && !lostAccess.value && !closed.value);
   const readOnlyReason = computed(() => closed.value ? 'case_closed' as const : state.value?.readOnlyReason ?? null);
@@ -146,6 +157,7 @@ export function useSupportChatThread(options: SupportChatThreadOptions) {
     loading.value = false;
     loadingOlder.value = false;
     byId.value = new Map();
+    draftsById.value = new Map();
     nextBefore.value = null;
     loadError.value = '';
     notFound.value = false;
@@ -160,8 +172,16 @@ export function useSupportChatThread(options: SupportChatThreadOptions) {
     return message;
   }
 
+  function mergeDrafts(list: AssistedDraftSummary[]) {
+    if (!list.length) return;
+    const next = new Map(draftsById.value);
+    for (const item of list) next.set(item.id, newerDraft(next.get(item.id), item));
+    draftsById.value = next;
+  }
+
   function merge(list: SupportChatMessage[]) {
     const next = new Map(byId.value);
+    mergeDrafts(list.flatMap((message) => message.assistedDraft ?? []));
     for (const raw of list) {
       const message = own(raw);
       next.set(message.id, message);
@@ -446,9 +466,18 @@ export function useSupportChatThread(options: SupportChatThreadOptions) {
     }
   }
 
+  /** A draft was revised, withdrawn, confirmed or declined: every card of it shows the new state at once. */
+  function onSocketDraft(event: SupportChatDraftEvent) {
+    if (!active.value || lostAccess.value || notFound.value || event.caseId !== options.caseId.value) return;
+    if (options.side === 'staff' && event.channel !== channel.value) return;
+    const next = readAssistedDraftSummary(event.draft);
+    if (next && next.caseId === options.caseId.value) mergeDrafts([next]);
+  }
+
   const unsubscribe = chatSocketService.subscribe({
     onSupportChatMessage: onSocketMessage,
     onSupportChatRead: onSocketRead,
+    onSupportChatDraft: onSocketDraft,
     // Anything said while the socket was down is read again; pending bubbles and the draft stay.
     onReady: () => {
       if (options.reloadOnReady === false) return;

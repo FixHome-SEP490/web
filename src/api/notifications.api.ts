@@ -366,7 +366,7 @@ export function isAssistedDraftNotification(item: Pick<NotificationItem, 'type'>
 }
 
 /**
- * Where a service manager or admin lands from a support-case notice: the case page, at the "Soạn lịch hộ khách" block
+ * Where a service manager or admin lands from a support-case notice: the case page, at the "Soạn đơn hộ khách" block
  * for the customer's answer to a booking draft (D2).
  */
 export function staffSupportNotificationPath(item: Pick<NotificationItem, 'type' | 'referenceId'>): string {

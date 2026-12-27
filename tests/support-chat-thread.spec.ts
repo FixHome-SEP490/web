@@ -257,6 +257,27 @@ describe('V4b · inbox workspace thread', () => {
     Object.defineProperty(el, 'clientHeight', { configurable: true, get: () => 300 });
   }
 
+  it('keeps "Soạn đơn hộ khách" by the customer composer, also when writing is not possible, and never on the technician one', async () => {
+    api.messages.mockResolvedValue({ data: [], nextBefore: null });
+    api.channels.mockResolvedValue([channelState({ canSend: false, readOnlyReason: 'unclaimed' }), channelState({ channel: 'technician' })]);
+    const mountOn = async (channel: 'customer' | 'technician') => {
+      const wrapper = mount(SupportCaseContactPanel, {
+        props: { caseId: CASE, caseVersion: 'v1', canClaim: false, claiming: false, channel, workspace: true },
+        slots: { 'customer-tools': '<p data-testid="tools">Soạn đơn hộ khách</p>' }, attachTo: document.body,
+      });
+      await flushPromises();
+      return wrapper;
+    };
+    const onCustomer = await mountOn('customer');
+    expect(onCustomer.find('[data-testid="support-chat-read-only"]').exists()).toBe(true);
+    expect(onCustomer.find('[data-testid="tools"]').exists()).toBe(true);
+    onCustomer.unmount();
+    const onTechnician = await mountOn('technician');
+    expect(onTechnician.find('[data-testid="support-chat-input"]').exists()).toBe(true);
+    expect(onTechnician.find('[data-testid="tools"]').exists()).toBe(false);
+    onTechnician.unmount();
+  });
+
   it('never sends while an input method is composing; Ctrl+Enter sends once composing ends', async () => {
     api.channels.mockResolvedValue([channelState()]);
     api.messages.mockResolvedValue({ data: [], nextBefore: null });

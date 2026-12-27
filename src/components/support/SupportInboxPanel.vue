@@ -15,6 +15,9 @@ import { consoleSearchField } from '../console/console-ui';
 import SupportCaseContactPanel from './SupportCaseContactPanel.vue';
 import SupportCaseCode from './SupportCaseCode.vue';
 import SupportCaseBrief from './SupportCaseBrief.vue';
+import DraftAssistAction from '../console/DraftAssistAction.vue';
+import AssistedDraftDrawer from '../console/AssistedDraftDrawer.vue';
+import { draftAssistAccess } from '../../utils/assisted-draft-access';
 import CustomerProfileDrawer from '../console/CustomerProfileDrawer.vue';
 import TechnicianProfileDrawer from '../console/TechnicianProfileDrawer.vue';
 import {
@@ -495,6 +498,26 @@ const canClaim = computed(() => {
 const caseVersion = computed(() => (detail.value
   ? `${detail.value.status}:${detail.value.assignedManagerId ?? ''}:${detail.value.updatedAt}`
   : 'pending'));
+
+/** "Soạn đơn hộ khách" next to the customer's composer: the form opens over the conversation. */
+const draftAccess = computed(() => draftAssistAccess(detail.value, {
+  userId: myId.value, role: auth.userRole, can: (permission) => auth.hasPermission(permission),
+}));
+const contactPanel = ref<{ reloadThread?: () => void } | null>(null);
+const draftOpen = ref(false);
+/** The form stays mounted for the case it was opened on, so closing the drawer never loses what was typed. */
+const draftCaseId = ref('');
+function openDraft() {
+  if (!draftAccess.value.ready || !detail.value) return;
+  draftCaseId.value = detail.value.id;
+  // One tick later: the drawer takes the focus when it goes from closed to open.
+  void nextTick(() => { draftOpen.value = true; });
+}
+watch(() => detail.value?.id, (id) => {
+  if (id === draftCaseId.value) return;
+  draftOpen.value = false;
+  draftCaseId.value = '';
+});
 
 type NextStep =
   | { kind: 'claim' }
@@ -1043,6 +1066,7 @@ function trapFocus(event: KeyboardEvent) {
             </div>
             <SupportCaseContactPanel
               v-if="!detailError"
+              ref="contactPanel"
               :key="selectedKey"
               :case-id="selectedCaseId"
               :channel="selectedChannel as SupportInboxChannel"
@@ -1052,7 +1076,13 @@ function trapFocus(event: KeyboardEvent) {
               :case-closed="isClosed"
               :workspace="true"
               :focus-composer="composerFocus"
-            />
+              :can-manage-draft="draftAccess.ready"
+              @draft-manage="openDraft"
+            >
+              <template v-if="draftAccess.visible" #customer-tools>
+                <DraftAssistAction :access="draftAccess" :can-claim="false" @open="openDraft" />
+              </template>
+            </SupportCaseContactPanel>
           </div>
         </template>
       </section>
@@ -1145,6 +1175,18 @@ function trapFocus(event: KeyboardEvent) {
       </aside>
     </div>
 
+    <AssistedDraftDrawer
+      v-if="detail && draftCaseId === detail.id"
+      :key="detail.id"
+      :open="draftOpen"
+      :support-case="detail"
+      :current-user-id="myId"
+      :access="draftAccess"
+      :customer-name="selectedRow?.channel === 'customer' ? selectedRow.counterpart.displayName : null"
+      :disabled="claimPhase !== 'idle' || detailStale"
+      @close="draftOpen = false"
+      @changed="contactPanel?.reloadThread?.()"
+    />
     <CustomerProfileDrawer :person-id="person?.kind === 'customer' ? person.id : null" @close="person = null" />
     <TechnicianProfileDrawer :person-id="person?.kind === 'technician' ? person.id : null" @close="person = null" />
   </div>

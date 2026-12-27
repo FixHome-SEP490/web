@@ -2,9 +2,10 @@
 // B7, customer or technician side: "Nhắn hỗ trợ" under one case of "Hỗ trợ đơn này". Collapsed until opened, so a
 // list of cases does not read every thread. Messages from the manager read "FixHome". A case without a thread
 // for this party (404) shows nothing.
-import { computed, ref, useId } from 'vue';
+import { computed, ref, useId, useTemplateRef } from 'vue';
 import { ChevronDown, MessageSquare } from 'lucide-vue-next';
 import SupportChatThread from './SupportChatThread.vue';
+import AssistedDraftCard from './AssistedDraftCard.vue';
 import { useSupportChatThread } from '../../composables/useSupportChat';
 import { useAuthStore } from '../../stores/auth';
 
@@ -39,6 +40,10 @@ const thread = useSupportChatThread({
   peekWhenInactive: true,
 });
 
+// D2: a booking draft in the customer's thread is reviewed right here, like in "Hỗ trợ FixHome".
+const draftCard = useTemplateRef<InstanceType<typeof AssistedDraftCard>>('draft-card');
+const showsDraft = computed(() => auth.userRole === 'CUSTOMER' && thread.messages.value.some((message) => !!message.assistedDraft));
+
 const unread = computed(() => thread.state.value?.unreadCount ?? 0);
 </script>
 
@@ -65,7 +70,10 @@ const unread = computed(() => thread.state.value?.unreadCount ?? 0);
       <ChevronDown :size="16" aria-hidden="true" class="transition-transform motion-reduce:transition-none" :class="expanded ? 'rotate-180' : ''" />
     </button>
     <div v-if="expanded" :id="regionId" class="pt-1">
-      <SupportChatThread :thread="thread" side="party" placeholder="Nhắn cho FixHome…" :focus-request="focusComposer" />
+      <AssistedDraftCard v-if="showsDraft" ref="draft-card" compact :case-id="caseId" @changed="thread.load(false)" />
+      <SupportChatThread :thread="thread" side="party" placeholder="Nhắn cho FixHome…" :focus-request="focusComposer"
+        :draft-actions="showsDraft && caseOpen"
+        @draft-book="draftCard?.openReview($event.id)" @draft-decline="draftCard?.openDecline($event.id)" />
     </div>
   </div>
 </template>

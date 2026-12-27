@@ -13,6 +13,8 @@ interface Props {
   danger?: boolean;
   loading?: boolean;
   confirmDisabled?: boolean;
+  /** Long content or a form: a wider box that scrolls inside the screen. */
+  wide?: boolean;
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -52,7 +54,8 @@ const { onDialogKeydown } = useDialogFocus(dialogEl, () => props.open, () => {
           :aria-labelledby="titleId"
           :aria-describedby="consequenceId"
           @keydown="onDialogKeydown"
-          class="fh-modal-panel bg-white rounded-lg border border-ink-200 shadow-(--shadow-e3) max-w-md w-full overflow-hidden p-6 space-y-4"
+          class="fh-modal-panel bg-white rounded-lg border border-ink-200 shadow-(--shadow-e3) w-full p-6 space-y-4"
+          :class="wide ? 'max-w-2xl max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain' : 'max-w-md overflow-hidden'"
         >
         <!-- Header -->
         <div class="flex items-start justify-between">
@@ -95,7 +98,7 @@ const { onDialogKeydown } = useDialogFocus(dialogEl, () => props.open, () => {
           <FhButton
             variant="secondary"
             size="md"
-            data-autofocus
+            :data-autofocus="wide ? undefined : ''"
             :disabled="loading"
             @click="emit('cancel')"
           >

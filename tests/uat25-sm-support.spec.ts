@@ -188,6 +188,59 @@ describe('inbox', () => {
     expect(wrapper.text()).not.toContain('Thợ Minh');
   });
 
+  it('27/12: "Soạn đơn hộ khách" sits next to the customer chat, with the reason until the manager is in charge, then opens the form', async () => {
+    const reload = vi.fn();
+    const SlotStub = defineComponent({
+      props: { channel: String, canManageDraft: Boolean }, emits: ['draft-manage'],
+      setup: (props, { slots, expose, emit }) => {
+        expose({ reloadThread: reload });
+        return () => h('div', { 'data-stub': 'contact', 'data-manage': String(props.canManageDraft) }, [
+          props.channel === 'customer' ? slots['customer-tools']?.() : null, h('button', { 'data-stub': 'card', onClick: () => emit('draft-manage') })]);
+      },
+    });
+    const open = async () => {
+      const router = makeRouter('/console/support', SupportInboxPanel);
+      await router.push('/console/support?tab=inbox&icase=case-1&ichannel=customer');
+      const wrapper = mount(SupportInboxPanel, { global: { plugins: [router], stubs: { SupportCaseContactPanel: SlotStub } }, attachTo: document.body });
+      await flushPromises();
+      return wrapper;
+    };
+    signIn('sm-1', [...PERMS, 'booking:read_all', 'booking:draft_assist']);
+    let wrapper = await open();
+    expect(wrapper.get(id('draft-assist-open')).attributes('disabled')).toBeDefined();
+    expect(wrapper.get(id('draft-assist-reason')).text()).toContain('Nhận phụ trách');
+    // The claim button is the one already in the header of the conversation.
+    expect(wrapper.find(id('inbox-claim')).exists()).toBe(true);
+    expect(wrapper.find(id('draft-assist-claim')).exists()).toBe(false);
+    wrapper.unmount();
+
+    // In charge, on a case about an order and not a booking request.
+    detail = caseDetail({ status: 'in_review', assignedManagerId: 'sm-1', workflowVersion: 1 });
+    people['/assisted-booking-drafts/context'] = { caseId: 'case-1', addresses: [], pendingVisitQuotaOk: true, customerSuspended: false };
+    people['/assisted-booking-drafts'] = [];
+    people['/services'] = [];
+    wrapper = await open();
+    expect(wrapper.get('[data-stub="contact"]').attributes('data-manage')).toBe('true');
+    const drawer = () => document.querySelector<HTMLElement>(id('assisted-draft-drawer'));
+    expect(drawer()).toBeNull();
+    await wrapper.get(id('draft-assist-open')).trigger('click');
+    await flushPromises();
+    const opened = drawer()!;
+    expect(opened.textContent).toContain('Nguyễn An');
+    expect(opened.querySelector(id('assisted-draft-form'))).not.toBeNull();
+    wrapper.getComponent({ name: 'AssistedDraftDrawer' }).vm.$emit('changed');
+    expect(reload).toHaveBeenCalledTimes(1);
+    opened.querySelector<HTMLElement>(id('assisted-draft-drawer-close'))!.click();
+    await flushPromises();
+    expect(opened.style.display).toBe('none');
+    // The card in the chat opens the same form.
+    await wrapper.get('[data-stub="card"]').trigger('click');
+    await flushPromises();
+    // The very same one: what was typed is still there.
+    expect(drawer()).toBe(opened);
+    expect(opened.style.display).not.toBe('none');
+  });
+
   it('FH-05: a profile that cannot be read says why and offers a retry; an account without the grant sends no read', async () => {
     delete people['/service-manager/customers/customer-1'];
     let { wrapper } = await mountInbox('/console/support?tab=inbox&icase=case-1&ichannel=customer');

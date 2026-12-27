@@ -31,6 +31,8 @@ import TechnicianReplacementPanel from '../../components/console/TechnicianRepla
 import RebookProposalPanel from '../../components/console/RebookProposalPanel.vue';
 import RefundProposalPanel from '../../components/console/RefundProposalPanel.vue';
 import AssistedBookingDraftPanel from '../../components/console/AssistedBookingDraftPanel.vue';
+import DraftAssistAction from '../../components/console/DraftAssistAction.vue';
+import { draftAssistAccess } from '../../utils/assisted-draft-access';
 import SupportAccountHelpPanel from '../../components/console/SupportAccountHelpPanel.vue';
 import CustomerProfileDrawer from '../../components/console/CustomerProfileDrawer.vue';
 import TechnicianProfileDrawer from '../../components/console/TechnicianProfileDrawer.vue';
@@ -91,7 +93,6 @@ import {
   supportCaseRef,
   supportCaseTitle,
 } from './support-cases.utils';
-import { GENERAL_CATEGORY_LABELS } from '../../utils/my-support-case';
 
 const route = useRoute();
 // "Yêu cầu hỗ trợ" goes back to the filters and page the case was opened from (A03); deep links go to the plain queue.
@@ -177,36 +178,19 @@ const canProposeRefund = computed(() => canManage.value && writeReady.value && a
 watch(caseId, () => { refundState.value = { known: false, live: false, any: false }; });
 
 /**
- * D2/FH-04: "Soạn lịch hộ khách" on a general request of a customer. The block is always there for a service manager:
- * the form, or every reason it cannot be used now. The server checks all of it again on every read and command.
+ * D2/FH-04: "Soạn đơn hộ khách" on every case with a customer to chat with. The button (top of the page) and the block
+ * are always there for a service manager: the form, or every reason it cannot be used now.
  */
-const showsDraftBlock = computed(() => {
-  const row = supportCase.value;
-  return !!row && auth.userRole === 'SERVICE_MANAGER' && !!row.customerId
-    && (row.scope === 'GENERAL' || (row.scope === undefined && !!row.category));
-});
-/** The server asks for all four; the names are what an Admin looks for when granting them. */
-const DRAFT_PERMISSIONS = [
-  ['booking:draft_assist', 'Soạn lịch hộ khách'],
-  ['booking:read_all', 'Xem yêu cầu đặt lịch'],
-  ['support:read_all', 'Xem yêu cầu hỗ trợ'],
-  ['support:resolve', 'Xử lý yêu cầu hỗ trợ'],
-] as const;
-const draftBlockers = computed<string[]>(() => {
-  const row = supportCase.value;
-  if (!row || !showsDraftBlock.value) return [];
-  if (row.category !== 'booking_help') {
-    return [`Chỉ soạn lịch được cho yêu cầu chủ đề "${GENERAL_CATEGORY_LABELS.booking_help}". Yêu cầu này thuộc chủ đề "${GENERAL_CATEGORY_LABELS[row.category ?? 'other']}".`];
-  }
-  if (row.status !== 'open' && row.status !== 'in_review') return ['Yêu cầu đã đóng nên không soạn lịch được nữa.'];
-  const reasons: string[] = [];
-  if (!row.assignedManagerId) reasons.push('Chưa có người phụ trách. Bấm "Nhận phụ trách" trước khi soạn lịch.');
-  else if (row.assignedManagerId !== auth.user?.id) reasons.push('Quản lý khác đang phụ trách. Chỉ người phụ trách soạn được lịch.');
-  const missing = DRAFT_PERMISSIONS.filter(([code]) => !auth.hasPermission(code));
-  if (missing.length) reasons.push(`Tài khoản của bạn thiếu quyền: ${missing.map(([code, name]) => `${name} (${code})`).join(', ')}. Cần Admin cấp quyền.`);
-  return reasons;
-});
-const canAssistDraft = computed(() => showsDraftBlock.value && draftBlockers.value.length === 0);
+const draftAccess = computed(() => draftAssistAccess(supportCase.value, {
+  userId: auth.user?.id, role: auth.userRole, can: (permission) => auth.hasPermission(permission),
+}));
+/** Brings the form into view, from the button at the top or from the draft card in the chat. */
+function openDraftForm() {
+  const target = document.getElementById('case-draft');
+  const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  target?.scrollIntoView?.({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+  target?.focus({ preventScroll: true });
+}
 /** Opened from a notification (#case-draft) while the form is not available: the reason is brought into view. */
 const draftReason = useTemplateRef<HTMLElement>('draft-reason');
 let draftReasonShownFor = '';
@@ -506,7 +490,7 @@ const showReplacementPanel = computed(() => isReplacementCase.value && !isTermin
 // B7: staff read every thread of a case with support:read_all; the server decides who may write.
 const canReadChat = computed(() => ['SERVICE_MANAGER', 'ADMIN'].includes(String(auth.userRole ?? '').toUpperCase())
   && auth.hasPermission('support:read_all'));
-const contactPanel = ref<{ focusChannel: (channel: 'customer' | 'technician') => void } | null>(null);
+const contactPanel = ref<{ focusChannel: (channel: 'customer' | 'technician') => void; reloadThread: () => void } | null>(null);
 /** Null until the panel knows; false when the case has no thread (404, e.g. a technician delay). */
 const contactAvailable = ref<boolean | null>(null);
 watch(() => supportCase.value?.id, () => { contactAvailable.value = null; });
@@ -1135,6 +1119,14 @@ watch([caseId, principal], ([id]) => {
             </ConsoleMoreMenu>
           </div>
         </div>
+        <DraftAssistAction
+          class="mb-4"
+          :access="draftAccess"
+          :can-claim="canClaim && writeReady && !replacementLocked && !responsibilitySubmitting && nextStepCta !== 'claim'"
+          :claiming="actionBusy"
+          @open="openDraftForm"
+          @claim="startReview"
+        />
         <SupportWorkbenchPanel v-if="workbench" :row="supportCase" :workbench="workbench" :admin-responding="canAdminRespond"
           :refreshing="workbenchPending" @refresh="refreshRebookProgress">
           <template #cta>
@@ -1206,7 +1198,9 @@ watch([caseId, principal], ([id]) => {
         :case-closed="isTerminal"
         :claiming="actionBusy"
         @claim="startReview"
+        :can-manage-draft="draftAccess.ready"
         @availability="contactAvailable = $event"
+        @draft-manage="openDraftForm"
       />
 
       <!-- Replacement Action Panel -->
@@ -1271,17 +1265,18 @@ watch([caseId, principal], ([id]) => {
       />
 
       <AssistedBookingDraftPanel
-        v-if="canAssistDraft"
+        v-if="draftAccess.ready"
         :key="supportCase.id"
         :support-case="supportCase"
         :current-user-id="auth.user?.id ?? null"
         :focus-on-load="route.hash === '#case-draft'"
         :disabled="resolutionNeedsReload || actionBusy || submitting || showConfirm"
+        @changed="contactPanel?.reloadThread()"
       />
-      <section v-else-if="draftBlockers.length" id="case-draft" ref="draft-reason" tabindex="-1" aria-labelledby="case-draft-title"
+      <section v-else-if="draftAccess.visible" id="case-draft" ref="draft-reason" tabindex="-1" aria-labelledby="case-draft-title"
         class="scroll-mt-24 rounded-2xl border border-ink-100 bg-white p-4 shadow-xs focus:outline-none sm:p-6" data-testid="assisted-draft-unavailable">
-        <h2 id="case-draft-title" class="text-base font-semibold text-ink-900">Soạn lịch hộ khách</h2>
-        <p v-for="reason in draftBlockers" :key="reason" class="mt-1 text-sm text-ink-700 [overflow-wrap:anywhere]">{{ reason }}</p>
+        <h2 id="case-draft-title" class="text-base font-semibold text-ink-900">Soạn đơn hộ khách</h2>
+        <p v-for="reason in draftAccess.reasons" :key="reason" class="mt-1 text-sm text-ink-700 [overflow-wrap:anywhere]">{{ reason }}</p>
       </section>
 
       <SupportAccountHelpPanel

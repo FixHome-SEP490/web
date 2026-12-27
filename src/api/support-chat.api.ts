@@ -1,3 +1,4 @@
+import { readAssistedDraftSummary, type AssistedDraftSummary } from './assisted-booking-drafts.api';
 import apiClient, { getHttpStatus } from './client';
 
 /**
@@ -27,6 +28,8 @@ export interface SupportChatMessage {
   /** Only on the reader's own messages, and on staff room events. */
   clientMessageId: string | null;
   createdAt: string;
+  /** The booking draft this message brought (absent on ordinary messages and on an older server). */
+  assistedDraft?: AssistedDraftSummary;
 }
 
 export interface SupportChatChannelState {
@@ -112,6 +115,7 @@ function envelope(payload: unknown): { data: unknown; meta: Record<string, unkno
 
 export function normalizeSupportChatMessage(payload: unknown): SupportChatMessage {
   if (!isRecord(payload)) invalid();
+  const assistedDraft = readAssistedDraftSummary(payload.assistedDraft);
   return {
     id: text(payload.id),
     caseId: text(payload.caseId),
@@ -123,6 +127,7 @@ export function normalizeSupportChatMessage(payload: unknown): SupportChatMessag
     content: typeof payload.content === 'string' ? payload.content : invalid(),
     clientMessageId: nullableText(payload.clientMessageId),
     createdAt: text(payload.createdAt),
+    ...(assistedDraft ? { assistedDraft } : {}),
   };
 }
 
