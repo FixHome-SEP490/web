@@ -36,6 +36,8 @@ import { useDialogFocus } from '../../composables/useDialogFocus';
 import { REFERENCE_STALE_TIME } from '../../lib/query-client';
 import { affectedBy, queryKeys } from '../../lib/query-keys';
 import { sharedQueries } from '../../lib/queries';
+import { OBLIGATIONS_PATH, walletJobState, walletRetained } from '../../utils/technician-wallet-state';
+import { vnDateTimeString } from '../../utils/vn-time';
 
 const cache = useCacheUpdates();
 const refreshing = ref(false);
@@ -51,6 +53,9 @@ const cooperationQuery = useCachedQuery(sharedQueries.technicianCooperation);
 const cooperationExited = computed(
   () => cooperationQuery.query.isSuccess.value && cooperationQuery.data.value?.state === 'EXITED',
 );
+/** SM-07: cooperation first, deposit second; the wallet's own answer wins over the separate read. */
+const jobState = computed(() => (wallet.value ? walletJobState(wallet.value, cooperationExited.value) : null));
+const retained = computed(() => (wallet.value ? walletRetained(wallet.value) : 0));
 const error = computed<string | null>(() =>
   walletQuery.error.value ? userFacingError(walletQuery.error.value, 'Không thể tải thông tin ví. Vui lòng thử lại.') : null,
 );
@@ -182,6 +187,7 @@ const securityReserveHeld = computed(() => {
 /** PO 26/12/2026: once an exit is in force the server stops keeping the minimum back. */
 const minimumReleased = computed(() => {
   const w = wallet.value;
+  if (typeof w?.minimumReleased === 'boolean') return w.minimumReleased;
   return !!w && w.minimumBalance > 0 && w.availableBalance > 0 && w.withdrawableBalance >= w.availableBalance;
 });
 
@@ -509,16 +515,19 @@ const handleWithdraw = async () => {
       </div>
 
       <p
-        v-else-if="cooperationExited"
+        v-else-if="jobState === 'exited'"
         role="status"
         class="px-4 py-3 rounded-2xl bg-ink-50 border border-ink-200 text-sm text-ink-700 text-pretty"
         data-testid="wallet-cooperation-exited"
       >
         Bạn đã dừng hợp tác với FixHome nên không nhận đơn mới.
+        <template v-if="minimumReleased">
+          Việc cũ đã thanh lý{{ wallet.obligationsClearedAt ? ` lúc ${vnDateTimeString(wallet.obligationsClearedAt)}` : '' }}, bạn rút được toàn bộ số dư khả dụng.
+        </template>
       </p>
 
       <div
-        v-else-if="!wallet.eligibleForJobs"
+        v-else-if="jobState === 'below'"
         class="px-4 py-3 rounded-2xl bg-warning-50 border border-warning-200 text-warning-800 flex items-start gap-3"
         data-testid="wallet-below-threshold"
       >
@@ -537,13 +546,22 @@ const handleWithdraw = async () => {
             <div class="flex flex-wrap items-center gap-2">
               <span class="text-sm text-brand-100 whitespace-nowrap">Số dư</span>
               <span
-                v-if="wallet.eligibleForJobs"
+                v-if="jobState === 'exited'"
+                class="whitespace-nowrap inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-0.5 rounded-full bg-white/15 text-white border border-white/30"
+                data-testid="wallet-job-state"
+              >
+                Đã dừng hợp tác
+              </span>
+              <span
+                v-else-if="jobState === 'eligible'"
+                data-testid="wallet-job-state"
                 class="whitespace-nowrap inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-0.5 rounded-full bg-success-400/20 text-success-200 border border-success-300/30"
               >
                 <CheckCircle2 :size="12" /> Đủ điều kiện nhận việc
               </span>
               <span
                 v-else
+                data-testid="wallet-job-state"
                 class="whitespace-nowrap inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-0.5 rounded-full bg-danger-400/20 text-danger-200 border border-danger-300/30"
               >
                 <XCircle :size="12" /> Dưới mức ký quỹ
@@ -584,7 +602,11 @@ const handleWithdraw = async () => {
             <dt class="text-brand-100 whitespace-nowrap">Có thể rút</dt>
             <dd class="font-semibold font-num whitespace-nowrap sm:text-lg">{{ formatCurrencyVND(wallet.withdrawableBalance) }}</dd>
           </div>
-          <div class="flex sm:block items-baseline justify-between gap-3">
+          <div v-if="jobState === 'exited'" class="flex sm:block items-baseline justify-between gap-3" data-testid="wallet-retained">
+            <dt class="text-brand-100 whitespace-nowrap">Đang giữ lại</dt>
+            <dd class="font-semibold font-num whitespace-nowrap sm:text-lg">{{ formatCurrencyVND(retained) }}</dd>
+          </div>
+          <div v-else class="flex sm:block items-baseline justify-between gap-3">
             <dt class="text-brand-100 whitespace-nowrap">Ngưỡng nhận việc (ký quỹ)</dt>
             <dd class="font-semibold font-num whitespace-nowrap sm:text-lg">{{ formatCurrencyVND(wallet.minimumBalance) }}</dd>
           </div>
@@ -597,6 +619,14 @@ const handleWithdraw = async () => {
             <dd class="font-semibold font-num whitespace-nowrap sm:text-lg">{{ formatCurrencyVND(inFlightWithdrawal) }}</dd>
           </div>
         </dl>
+
+        <p v-if="jobState === 'exited' && !minimumReleased" class="-mt-2 text-sm text-brand-100 text-pretty" data-testid="wallet-retained-why">
+          <template v-if="retained > 0">
+            Giữ lại <span class="font-num whitespace-nowrap">{{ formatCurrencyVND(retained) }}</span> tới khi đơn, bảo hành và yêu cầu bảo hành cũ kết thúc. Đây vẫn là tiền của bạn.
+          </template>
+          <template v-else>Đơn, bảo hành và yêu cầu bảo hành cũ vẫn tiếp tục tới khi kết thúc.</template>
+          <router-link :to="OBLIGATIONS_PATH" class="font-semibold text-white underline" data-testid="wallet-obligations-link">Xem nghĩa vụ còn lại</router-link>
+        </p>
 
         <p v-if="securityReserveHeld !== null" class="-mt-2 text-sm text-brand-100 text-pretty" data-testid="wallet-security-why">
           Khoản bảo đảm vẫn là tiền của bạn, chỉ tạm chưa rút được vì bạn đã dừng hợp tác.
@@ -949,6 +979,7 @@ const handleWithdraw = async () => {
               <span class="block font-num font-semibold text-ink-900 whitespace-nowrap">{{ formatCurrencyVND(wallet?.withdrawableBalance) }}</span>
               <span class="block text-xs text-ink-400 text-pretty" data-testid="withdraw-caption">
                 <template v-if="minimumReleased">Dừng hợp tác đã có hiệu lực, bạn rút được cả số dư</template>
+                <template v-else-if="jobState === 'exited'">Đã trừ {{ formatCurrencyVND(retained) }} giữ lại tới khi việc cũ kết thúc</template>
                 <template v-else>Đã trừ ngưỡng nhận việc (ký quỹ) {{ formatCurrencyVND(wallet?.minimumBalance) }}</template>
               </span>
             </span>

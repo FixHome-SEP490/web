@@ -18,6 +18,14 @@ export interface WalletSummary {
   securityReserveHeld?: number | null;
   /** FH-13: the live hold of a technician who stopped cooperating; absent when none is held or the server is older. */
   securityHold?: { heldVnd: number; withdrawableVnd: number };
+  /** SM-07: whether the technician works with FixHome, apart from the deposit. Absent on an older server. */
+  cooperationState?: 'ACTIVE' | 'EXITED';
+  /** SM-07: the exit is in force, the minimum is no longer kept back. */
+  minimumReleased?: boolean;
+  /** SM-07: the part of availableBalance that cannot be withdrawn yet. */
+  retainedBalance?: number;
+  /** SM-07: when the server confirmed that no old work is left; null until then. */
+  obligationsClearedAt?: string | null;
 }
 
 /** Keeps the summary as sent and reads securityReserveHeld strictly: an unusable value is unknown (null), not 0. */
