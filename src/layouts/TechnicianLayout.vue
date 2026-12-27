@@ -180,7 +180,6 @@ onUnmounted(() => {
 
 const toggleAvailability = async () => {
   if (togglingAvailability.value) return;
-  togglingAvailability.value = true;
   const next = !isAvailable.value;
   // The only availability switch of the technician area: below the deposit floor it points to the wallet.
   if (next && walletSummary.value && !walletSummary.value.eligibleForJobs) {
@@ -190,6 +189,7 @@ const toggleAvailability = async () => {
     });
     return;
   }
+  togglingAvailability.value = true;
   try {
     await technicianProfileApi.updateMyProfile({ isAvailable: next });
     isAvailable.value = next;
