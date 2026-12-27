@@ -33,6 +33,23 @@ export interface GuaranteeView {
   supportCaseId: string | null;
 }
 
+/** The guarantee behind a wallet entry, as it stands now. */
+export interface WalletGuarantee extends GuaranteeView {
+  orderId: string | null;
+  orderCode: string | null;
+  bookingId: string | null;
+  visitGroupId: string | null;
+}
+
+/** What a technician reads about it on an order that ended: only what reached their wallet. */
+export interface TechnicianGuaranteeOutcome {
+  status: 'REVIEW_PENDING' | 'RETAINED' | 'RELEASED';
+  creditedVnd: number;
+  reasonText: string | null;
+  supportCaseId: string | null;
+  settledAt: string | null;
+}
+
 /** What a technician (or the matching screen) is told. */
 export type TechnicianGuaranteeStatus = 'NONE' | 'HELD' | 'UNKNOWN';
 export interface TechnicianGuarantee {
@@ -118,6 +135,28 @@ export function readGuarantee(value: unknown): GuaranteeView | null | undefined 
     reasonText: text(value.reasonText),
     supportCaseId: text(value.supportCaseId),
   };
+}
+
+/** Null for an entry that is not about a guarantee, or from an older server. */
+export function readWalletGuarantee(value: unknown): WalletGuarantee | null {
+  if (!isRecord(value)) return null;
+  const view = readGuarantee({ ...value, id: value.guaranteeId });
+  return view ? { ...view, orderId: text(value.orderId), orderCode: text(value.orderCode), bookingId: text(value.bookingId), visitGroupId: text(value.visitGroupId) } : null;
+}
+
+export function readTechnicianOutcome(value: unknown): TechnicianGuaranteeOutcome | null {
+  if (!isRecord(value)) return null;
+  const status = (['REVIEW_PENDING', 'RETAINED', 'RELEASED'] as const).find((known) => known === value.status);
+  const creditedVnd = wholeVnd(value.creditedVnd);
+  // A kept guarantee without its amount says nothing rather than "0đ".
+  if (!status || creditedVnd === null) return null;
+  return { status, creditedVnd, reasonText: text(value.reasonText), supportCaseId: text(value.supportCaseId), settledAt: text(value.settledAt) };
+}
+
+export function technicianOutcomeText(outcome: TechnicianGuaranteeOutcome): string {
+  if (outcome.status === 'REVIEW_PENDING') return 'Khoản đảm bảo của khách đang chờ quản lý kết luận';
+  if (outcome.status === 'RELEASED') return 'Khoản đảm bảo đã trả lại khách, ví của bạn không đổi';
+  return outcome.creditedVnd > 0 ? `Ví của bạn được cộng ${formatCurrencyVND(outcome.creditedVnd)} từ khoản đảm bảo` : 'Khoản đảm bảo đã được kết luận, ví của bạn không đổi';
 }
 
 /** Null when the backend sent nothing. Anything it does not say clearly reads as "unknown", never as held. */

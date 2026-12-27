@@ -82,6 +82,9 @@ export interface WalletTransactionLink {
   withdrawalRequestId: string | null;
   withdrawalStatus: WithdrawalReqStatus | null;
   voucherEntryKind: string | null;
+  /** The technician's share of a kept guarantee: the manager's reason and the case. */
+  guaranteeReason?: string | null;
+  guaranteeCaseId?: string | null;
 }
 
 /**

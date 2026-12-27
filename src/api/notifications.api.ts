@@ -61,6 +61,7 @@ function toneOf(severity: NotificationSeverity): Pick<NotificationCategoryMeta, 
 const GUARANTEE_NOTICES: Record<string, { label: string; severity: NotificationSeverity; icon: NotificationCategoryMeta['iconName']; manager?: boolean } | undefined> = {
   QUOTE_DISPUTE_OPENED: { label: 'Xem xét báo giá', severity: 'warning', icon: 'shield', manager: true },
   QUOTE_DISPUTE_DECIDED: { label: 'Kết luận báo giá', severity: 'info', icon: 'shield', manager: true },
+  GUARANTEE_HELD: { label: 'Giữ khoản đảm bảo', severity: 'info', icon: 'dollar' },
   GUARANTEE_RELEASED: { label: 'Trả khoản đảm bảo', severity: 'success', icon: 'dollar' },
   GUARANTEE_RETAINED: { label: 'Giữ lại khoản đảm bảo', severity: 'warning', icon: 'dollar' },
   GUARANTEE_APPLIED: { label: 'Trừ đảm bảo vào hóa đơn', severity: 'info', icon: 'dollar' },

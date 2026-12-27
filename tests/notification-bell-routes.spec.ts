@@ -117,6 +117,8 @@ describe('Notification bell role-safe references', () => {
     ['SERVICE_MANAGER', 'WARRANTY_PROPOSAL_READY', 'WARRANTY_CLAIM', 'claim-1', '/console/warranty'],
     // Quote review and booking guarantee (PO 24/12/2026).
     ['CUSTOMER', 'QUOTE_DISPUTE_DECIDED', 'SERVICE_ORDER', 'order-1', '/app/orders/order-1'],
+    ['CUSTOMER', 'GUARANTEE_HELD', 'BOOKING', 'booking-1', '/app/bookings/booking-1'],
+    ['CUSTOMER', 'GUARANTEE_HELD', 'VISIT_GROUP', 'visit-1', '/app/visits/visit-1'],
     ['CUSTOMER', 'GUARANTEE_RELEASED', 'BOOKING', 'booking-1', '/app/bookings/booking-1'],
     ['CUSTOMER', 'GUARANTEE_APPLIED', 'SERVICE_ORDER', 'order-1', '/app/orders/order-1'],
     ['TECHNICIAN', 'GUARANTEE_RETAINED', 'SERVICE_ORDER', 'order-1', '/tech/jobs/order-1'],

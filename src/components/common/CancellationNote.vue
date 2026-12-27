@@ -21,6 +21,7 @@ const caseLink = computed(() => (props.link && dispute.value?.caseId
     <span v-if="dispute" class="block" data-testid="cancellation-decision">
       Quản lý dịch vụ kết luận: <span class="font-medium text-ink-900">{{ quoteDecisionText(dispute.decision) }}</span><template v-if="dispute.decidedAt"> · <span class="font-num whitespace-nowrap">{{ vnDateTimeString(dispute.decidedAt) }}</span></template>
     </span>
+    <span v-if="dispute?.conclusionText" class="block [overflow-wrap:anywhere]" data-testid="cancellation-conclusion">Lý do kết luận: {{ dispute.conclusionText }}</span>
     <router-link v-if="caseLink" :to="caseLink" class="inline-flex min-h-11 items-center font-medium text-brand-700 underline" data-testid="cancellation-case">Xem trao đổi với quản lý</router-link>
   </span>
 </template>

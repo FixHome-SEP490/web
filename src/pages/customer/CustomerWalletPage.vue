@@ -8,6 +8,7 @@ import { useRoute } from 'vue-router';
 import { AlertCircle, ArrowDownLeft, ArrowUpRight, RefreshCw } from 'lucide-vue-next';
 import { FhButton, FhMoney, FhPagination, FhSkeleton } from '../../components';
 import CustomerWithdrawPanel from '../../components/customer/CustomerWithdrawPanel.vue';
+import WalletGuaranteeOutcome from '../../components/customer/WalletGuaranteeOutcome.vue';
 import CustomerWithdrawalHistory from '../../components/customer/CustomerWithdrawalHistory.vue';
 import { useQueryChoice } from '../../composables/useQueryState';
 import { customerWalletApi, customerWalletTypeLabels, isIncomingWalletTransaction, type CustomerWalletTransaction } from '../../api/customer-wallet.api';
@@ -351,24 +352,26 @@ async function topUp() {
         :aria-busy="changingPage"
         data-testid="wallet-transactions"
       >
-        <li v-for="t in transactions" :key="t.id" class="flex items-start justify-between gap-3 py-3 text-sm">
-          <div class="min-w-0">
-            <p class="font-semibold text-ink-900">{{ LABELS[t.type] ?? 'Giao dịch' }}</p>
-            <p v-if="t.description" class="text-ink-500 text-pretty">{{ t.description }}</p>
-            <p class="text-ink-500 font-num whitespace-nowrap">{{ vnDateTimeString(t.createdAt) }}</p>
+        <li v-for="t in transactions" :key="t.id" class="py-3 text-sm">
+          <div class="flex items-start justify-between gap-3">
+            <div class="min-w-0">
+              <p class="font-semibold text-ink-900">{{ LABELS[t.type] ?? 'Giao dịch' }}</p>
+              <p v-if="t.description" class="text-ink-500 text-pretty">{{ t.description }}</p>
+              <p class="text-ink-500 font-num whitespace-nowrap">{{ vnDateTimeString(t.createdAt) }}</p>
+            </div>
+            <div class="shrink-0 text-right space-y-0.5">
+              <p
+                class="font-bold font-num text-sm whitespace-nowrap"
+                :class="isIncoming(t) ? 'text-success-700' : 'text-ink-900'"
+              >
+                {{ isIncoming(t) ? '+' : '−' }}<FhMoney :amount="t.amount" />
+              </p>
+              <p class="text-xs text-ink-500 whitespace-nowrap font-num">
+                Số dư <span class="font-medium text-ink-700"><FhMoney :amount="t.balanceAfter" /></span>
+              </p>
+            </div>
           </div>
-
-          <div class="shrink-0 text-right space-y-0.5">
-            <p
-              class="font-bold font-num text-sm whitespace-nowrap"
-              :class="isIncoming(t) ? 'text-success-700' : 'text-ink-900'"
-            >
-              {{ isIncoming(t) ? '+' : '−' }}<FhMoney :amount="t.amount" />
-            </p>
-            <p class="text-xs text-ink-500 whitespace-nowrap font-num">
-              Số dư <span class="font-medium text-ink-700"><FhMoney :amount="t.balanceAfter" /></span>
-            </p>
-          </div>
+          <WalletGuaranteeOutcome v-if="t.guarantee" :guarantee="t.guarantee" />
         </li>
       </ul>
       <FhPagination

@@ -213,7 +213,8 @@ const inFlightWithdrawal = computed(
 
 /** A ledger line that belongs to a repair job opens that job. */
 const txJobId = (tx: WalletTransaction): string | null =>
-  tx.referenceType === 'SERVICE_ORDER' && tx.referenceId ? tx.referenceId : null;
+  tx.referenceType === 'SERVICE_ORDER' && tx.referenceId ? tx.referenceId
+    : tx.referenceType === 'BOOKING_GUARANTEE' ? tx.link?.serviceOrderId ?? null : null;
 
 const openTxJob = (tx: WalletTransaction) => {
   const id = txJobId(tx);
@@ -717,6 +718,9 @@ const handleWithdraw = async () => {
                       {{ formatWalletTxType(tx.type, tx).isCredit ? '+' : '-' }}{{ formatCurrencyVND(tx.amount) }}
                     </span>
                   </div>
+                  <span v-if="tx.referenceType === 'BOOKING_GUARANTEE' && tx.link?.serviceOrderCode" class="block text-sm text-ink-700" data-testid="wallet-tx-guarantee">
+                    Đơn #{{ tx.link.serviceOrderCode }}<span v-if="tx.link.guaranteeReason" class="block [overflow-wrap:anywhere]">Lý do: {{ tx.link.guaranteeReason }}</span>
+                  </span>
                   <div class="flex items-baseline gap-3">
                     <span
                       class="min-w-0 flex-1 text-sm text-ink-500 truncate"

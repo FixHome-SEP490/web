@@ -8,7 +8,7 @@ import type { BookingSlot, SessionOption } from '../utils/booking-session';
 import { readFailedWorkFinance } from './stopped-work-finance.api';
 import { isOrderWorkStopped } from '../utils/order-work-stopped';
 import { parseDayKey } from '../utils/vn-time';
-import { readQuoteDeclined, type QuoteDeclined } from '../utils/guarantee';
+import { readQuoteDeclined, readTechnicianOutcome, type QuoteDeclined, type TechnicianGuaranteeOutcome } from '../utils/guarantee';
 import { readCancellation, type OrderCancellation } from '../utils/cancellation';
 import {
   readAssignmentHistory,
@@ -105,6 +105,8 @@ export interface HistoricalOrderItem {
   cancelReason?: string | null;
   /** Who, why and the manager's quote decision; absent on an older server. */
   cancellation?: OrderCancellation;
+  /** What the customer's guarantee brought this technician, once concluded. */
+  guaranteeOutcome?: TechnicianGuaranteeOutcome;
   serviceName?: string | null;
   /** Only for the technician who quoted a visit whose inspection fee is due: where to collect it. */
   inspectionVisitGroupId?: string;
@@ -765,12 +767,14 @@ const inspectionVisitGroup = (value: unknown): { inspectionVisitGroupId: string 
   typeof value === 'string' && HISTORY_UUID.test(value) ? { inspectionVisitGroupId: value } : {};
 
 /** Why an order left this technician: the same safe fields in the job list, the history list and the detail. */
-function historicalCancellation(row: Record<string, unknown>): Pick<HistoricalOrderItem, 'cancelledBy' | 'cancelReason' | 'cancellation' | 'serviceName'> {
+function historicalCancellation(row: Record<string, unknown>): Pick<HistoricalOrderItem, 'cancelledBy' | 'cancelReason' | 'cancellation' | 'guaranteeOutcome' | 'serviceName'> {
   const cancellation = readCancellation(row.cancellation);
+  const guaranteeOutcome = readTechnicianOutcome(row.guaranteeOutcome);
   return {
     ...(typeof row.cancelledBy === 'string' ? { cancelledBy: row.cancelledBy as HistoricalOrderItem['cancelledBy'] } : {}),
     ...(typeof row.cancelReason === 'string' && row.cancelReason ? { cancelReason: row.cancelReason.slice(0, 500) } : {}),
     ...(cancellation ? { cancellation } : {}),
+    ...(guaranteeOutcome ? { guaranteeOutcome } : {}),
     ...(typeof row.serviceName === 'string' && row.serviceName ? { serviceName: row.serviceName.slice(0, 200) } : {}),
   };
 }

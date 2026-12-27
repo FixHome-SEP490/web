@@ -178,6 +178,7 @@ describe('guarantee in API answers', () => {
     const label = (type: string) => getNotificationCategory({ type, title: 'Thợ đã báo giá, đơn đã hủy', message: '' } as NotificationItem).eventLabel;
     expect(label('QUOTE_DISPUTE_OPENED')).toBe('Xem xét báo giá');
     expect(label('QUOTE_DISPUTE_DECIDED')).toBe('Kết luận báo giá');
+    expect(label('GUARANTEE_HELD')).toBe('Giữ khoản đảm bảo');
     expect(label('GUARANTEE_RELEASED')).toBe('Trả khoản đảm bảo');
     expect(label('GUARANTEE_RETAINED')).toBe('Giữ lại khoản đảm bảo');
     expect(label('GUARANTEE_APPLIED')).toBe('Trừ đảm bảo vào hóa đơn');

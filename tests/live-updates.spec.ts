@@ -146,6 +146,15 @@ describe('startLiveUpdates', () => {
     ]));
   });
 
+  it('SM-05: a guarantee notice reads the wallet again, because keeping it moves no money; another notice does not', async () => {
+    socket.emit('onNotificationNew', { id: 'n1', type: 'ORDER_CANCELLED' });
+    await vi.advanceTimersByTimeAsync(LIVE_DEBOUNCE_MS);
+    expect(keysRefetched()).not.toContain(JSON.stringify(['wallet']));
+    socket.emit('onNotificationNew', { id: 'n2', type: 'GUARANTEE_RETAINED' });
+    await vi.advanceTimersByTimeAsync(LIVE_DEBOUNCE_MS);
+    expect(keysRefetched()).toContain(JSON.stringify(['wallet']));
+  });
+
   it('SM UAT L01: tells many-booking screens once per burst with every changed booking, staff copy without an order id', async () => {
     const seen = vi.fn();
     const stopAny = onAnyBookingChange(seen);

@@ -8,7 +8,7 @@ export interface OrderCancellation {
   /** Already safe for this reader; internal notes never reach the web. */
   reason: string | null;
   at: string | null;
-  quoteDispute: { decision: QuoteDecision; decidedAt: string | null; caseId: string | null } | null;
+  quoteDispute: { decision: QuoteDecision; decidedAt: string | null; caseId: string | null; /** The manager's words, as both sides were told. */ conclusionText?: string } | null;
 }
 
 const ACTORS: readonly CancellationActor[] = ['customer', 'technician', 'service_manager', 'admin', 'system'];
@@ -22,12 +22,13 @@ export function readCancellation(value: unknown): OrderCancellation | null {
   if (!isRecord(value)) return null;
   const dispute = isRecord(value.quoteDispute) ? value.quoteDispute : null;
   const decision = DECISIONS.find((known) => known === dispute?.decision);
+  const conclusionText = text(dispute?.conclusionText);
   const by = typeof value.by === 'string' ? value.by.toLowerCase() as CancellationActor : null;
   const read: OrderCancellation = {
     by: by && ACTORS.includes(by) ? by : null,
     reason: text(value.reason),
     at: time(value.at),
-    quoteDispute: dispute && decision ? { decision, decidedAt: time(dispute.decidedAt), caseId: text(dispute.caseId) } : null,
+    quoteDispute: dispute && decision ? { decision, decidedAt: time(dispute.decidedAt), caseId: text(dispute.caseId), ...(conclusionText ? { conclusionText } : {}) } : null,
   };
   return read.by || read.reason || read.at || read.quoteDispute ? read : null;
 }

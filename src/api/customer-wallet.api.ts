@@ -1,7 +1,7 @@
 import apiClient from './client';
 import { readPage, type PageResult } from './paging';
 import type { BankAccount, BankOption } from './wallet.api';
-import { wholeVnd } from '../utils/guarantee';
+import { readWalletGuarantee, wholeVnd, type WalletGuarantee } from '../utils/guarantee';
 
 export type CustomerWalletTransactionType =
   | 'top_up'
@@ -25,6 +25,8 @@ export interface CustomerWalletTransaction {
   balanceAfter: number;
   description: string | null;
   createdAt: string;
+  /** Only on an entry of a booking guarantee: how it stands now. */
+  guarantee?: WalletGuarantee | null;
 }
 
 export const customerWalletTypeLabels: Record<CustomerWalletTransactionType, string> = {
@@ -111,7 +113,7 @@ export const customerWalletApi = {
     return {
       balance: Number(data?.balance ?? 0),
       ...(heldVnd === null ? {} : { heldVnd }),
-      transactions: (data?.transactions ?? []).map((t) => ({ ...t, amount: Number(t.amount), balanceAfter: Number(t.balanceAfter) })),
+      transactions: (data?.transactions ?? []).map((t) => ({ ...t, amount: Number(t.amount), balanceAfter: Number(t.balanceAfter), guarantee: readWalletGuarantee(t.guarantee) })),
       meta: data?.meta ?? { page, limit: pageSize, total: 0, totalPages: 0 },
     };
   },
