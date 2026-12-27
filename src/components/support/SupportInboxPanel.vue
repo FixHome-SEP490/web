@@ -705,6 +705,13 @@ function rowOwner(row: SupportInboxRow): string {
   if (row.assignment.isMine) return 'Bạn phụ trách';
   return row.assignment.displayName ? `${row.assignment.displayName} phụ trách` : 'Quản lý khác phụ trách';
 }
+/** SM-04: who has to act on this case, in the words of the person reading. */
+function rowNeeds(row: SupportInboxRow): string {
+  if (row.needs === 'CLAIM') return 'Cần nhận';
+  if (row.needs === 'ADMIN') return 'Chờ quản trị viên';
+  if (row.needs === 'SM') return row.assignment?.isMine ? 'Cần bạn xử lý' : 'Chờ người phụ trách';
+  return '';
+}
 /** FH-02: nobody has written on this thread: the content of the case takes the place of the messages. */
 const briefInThread = computed(() => !!detail.value && !!selectedRow.value && !selectedRow.value.lastMessage);
 const personLink = computed<{ kind: SupportInboxChannel; id: string } | null>(() => {
@@ -725,8 +732,11 @@ function rowCode(row: SupportInboxRow): string {
 }
 /** N01/L03: a general case (no order) shows its topic, an appeal says so, an order case its type when the server sends it. */
 function rowSubject(row: SupportInboxRow): string {
+  if (row.subject?.category === 'account_login' || row.subject?.category === 'profile_kyc') return 'Hỗ trợ tài khoản';
   if (row.subject?.scope === 'GENERAL') return row.subject.category ? `Hỗ trợ chung · ${GENERAL_CATEGORY_LABELS[row.subject.category]}` : 'Hỗ trợ chung';
   if (row.subject?.scope === 'HISTORICAL_APPEAL') return 'Khiếu nại sau hủy';
+  // SM-04: a cost added during the repair is not the first quotation, although both are quote disputes.
+  if (row.subject?.target?.type === 'ADDITIONAL_COST') return 'Chi phí phát sinh';
   return supportCaseTypeLabels[row.subject?.caseType as SupportCaseType] ?? '';
 }
 
@@ -934,15 +944,24 @@ function trapFocus(event: KeyboardEvent) {
                     data-testid="inbox-row-unread"
                   ><span aria-hidden="true">{{ row.unreadCount > 99 ? '99+' : row.unreadCount }}</span><span class="sr-only">{{ row.unreadCount }} tin chưa đọc</span></span>
                 </span>
-                <span v-if="row.lastMessage?.preview" class="block truncate text-sm text-ink-700">{{ row.lastMessage.preview }}</span>
-                <span v-else-if="!row.lastMessage" class="block truncate text-sm font-medium text-ink-800" data-testid="inbox-row-about">{{ rowSubject(row) || 'Yêu cầu hỗ trợ' }}</span>
+                <!-- SM-04: the problem, who must act and the reporter's words show with or without a message. -->
+                <span v-if="rowSubject(row) || rowNeeds(row) || !row.lastMessage" class="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                  <span
+                    v-if="rowSubject(row) || !row.lastMessage"
+                    class="max-w-full truncate rounded-full bg-ink-100 px-2 py-0.5 font-medium text-ink-800"
+                    :data-testid="row.lastMessage ? 'inbox-row-subject' : 'inbox-row-about'"
+                  >{{ rowSubject(row) || 'Yêu cầu hỗ trợ' }}</span>
+                  <span v-if="rowNeeds(row)" class="font-medium" :class="row.needs === 'CLAIM' || (row.needs === 'SM' && row.assignment?.isMine) ? 'text-warning-800' : 'text-ink-600'" data-testid="inbox-row-needs">{{ rowNeeds(row) }}</span>
+                </span>
+                <span v-if="row.subject?.reasonSnippet" class="block truncate text-sm text-ink-800" data-testid="inbox-row-reason">Lý do: {{ row.subject.reasonSnippet }}</span>
+                <span v-if="row.lastMessage?.preview" class="block truncate text-sm text-ink-700" data-testid="inbox-row-preview">{{ row.lastMessage.preview }}</span>
                 <span class="block truncate text-xs text-ink-600" data-testid="inbox-row-state">
                   <span class="font-medium text-ink-800">{{ SIDE_LABELS[row.channel] }}</span>
                   · {{ supportCaseStatusLabels[row.caseStatus] }} · {{ rowOwner(row) }}
                 </span>
                 <span class="block truncate text-xs text-ink-500">
                   <span class="font-num">{{ rowCode(row) }}</span>
-                  <template v-if="row.lastMessage && rowSubject(row)"> · <span data-testid="inbox-row-subject">{{ rowSubject(row) }}</span></template>
+                  <template v-if="row.context.area"> · <span data-testid="inbox-row-area">{{ row.context.area }}</span></template>
                   <template v-if="row.lastMessage"> · <time class="font-num" :datetime="row.lastMessage.createdAt">{{ formatDateTimeVN(row.lastMessage.createdAt) }}</time></template>
                   <template v-else-if="row.openedAt"> · Gửi <time class="font-num" :datetime="row.openedAt">{{ formatDateTimeVN(row.openedAt) }}</time></template>
                 </span>
@@ -1062,7 +1081,7 @@ function trapFocus(event: KeyboardEvent) {
           </header>
           <div class="flex min-h-0 flex-1 flex-col px-4 py-3">
             <div v-if="briefInThread && detail" class="mb-3 max-h-[60%] shrink-0 overflow-y-auto rounded-[var(--radius-sm)] border border-ink-200 bg-ink-25 p-3" tabindex="0" role="region" aria-label="Nội dung yêu cầu" data-testid="inbox-brief">
-              <SupportCaseBrief :support-case="detail" :owner="ownerText" :order-code="selectedRow?.context.orderCode ?? detail.serviceOrderCode" :can-open-order="auth.hasPermission('order:read_related')" />
+              <SupportCaseBrief :support-case="detail" :title="selectedRow ? rowSubject(selectedRow) : ''" :owner="ownerText" :order-code="selectedRow?.context.orderCode ?? detail.serviceOrderCode" :can-open-order="auth.hasPermission('order:read_related')" />
             </div>
             <SupportCaseContactPanel
               v-if="!detailError"

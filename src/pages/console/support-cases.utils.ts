@@ -178,10 +178,32 @@ export function supportWaitingLabel(row: Pick<SupportCaseSummary, 'status' | 'as
   return row.assignedManagerId === viewerId ? 'Chờ bạn xử lý' : 'Quản lý khác đang xử lý';
 }
 
+/**
+ * The manager's note inside a case that is still open (escalation to an admin). Once the case is closed the same field is the
+ * outcome the parties read, except a note that was only ever written for the admin.
+ */
+export function supportInternalNote(row: Pick<SupportCaseSummary, 'status' | 'resolutionCode' | 'resolutionReason'>): string | null {
+  const note = row.resolutionReason?.trim();
+  if (!note) return null;
+  const open = row.status === 'open' || row.status === 'in_review';
+  return open || row.resolutionCode === 'escalate_admin' || row.resolutionCode === 'admin_responded' ? note : null;
+}
+
 /** Who holds the case, without naming another manager (the list carries no name). */
 export function supportOwnerLabel(row: Pick<SupportCaseSummary, 'assignedManagerId'>, viewerId: string | null | undefined): string {
   if (!row.assignedManagerId) return 'Chưa có người nhận';
   return row.assignedManagerId === viewerId ? 'Bạn phụ trách' : 'Quản lý khác phụ trách';
+}
+
+/** SM-04: who wrote the content of a case. A case a manager recorded or the system opened is never shown as the reporter's words. */
+export function supportAuthorLabel(row: Pick<SupportCaseSummary, 'createdByUserId' | 'customerId' | 'technicianId' | 'contactSource'>
+  & { quoteDispute?: unknown }): string {
+  // The title of a disputed quotation is written by the system; both sides' own reasons are in the dispute itself.
+  if (row.quoteDispute) return 'Nội dung yêu cầu';
+  if (row.contactSource) return 'Quản lý ghi nhận';
+  if (row.createdByUserId && row.createdByUserId === row.customerId) return 'Khách báo';
+  if (row.createdByUserId && row.createdByUserId === row.technicianId) return 'Kỹ thuật viên báo';
+  return row.createdByUserId ? 'Nội dung yêu cầu' : 'Hệ thống ghi nhận';
 }
 
 /**

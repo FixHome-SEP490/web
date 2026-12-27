@@ -4,8 +4,9 @@
 import { computed } from 'vue';
 import QuoteDisputePanel from '../console/QuoteDisputePanel.vue';
 import SupportEvidenceGallery from './SupportEvidenceGallery.vue';
+import SupportReporterText from './SupportReporterText.vue';
 import type { SupportCaseDetail } from '../../api/support-cases.api';
-import { formatSupportDate, supportCaseTitle } from '../../pages/console/support-cases.utils';
+import { formatSupportDate, supportCaseTitle, supportInternalNote } from '../../pages/console/support-cases.utils';
 
 const props = defineProps<{
   supportCase: SupportCaseDetail;
@@ -15,16 +16,19 @@ const props = defineProps<{
   canOpenOrder?: boolean;
   /** Only the reason, quotation and evidence: the details panel already lists the rest. */
   bodyOnly?: boolean;
+  /** The label of the row that opened it, when it says more than the case type (an additional cost). */
+  title?: string;
 }>();
 
 const evidence = computed(() => props.supportCase.evidenceRefs ?? []);
+const internalNote = computed(() => supportInternalNote(props.supportCase));
 const hasQuote = computed(() => !!props.supportCase.quoteDispute || !!props.supportCase.guaranteeReview);
 </script>
 
 <template>
   <section class="space-y-3 text-sm" aria-label="Nội dung yêu cầu" data-testid="support-case-brief">
     <template v-if="!bodyOnly">
-      <p class="font-semibold text-ink-900">{{ supportCaseTitle(supportCase) }}</p>
+      <p class="font-semibold text-ink-900">{{ title || supportCaseTitle(supportCase) }}</p>
       <dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-ink-800">
         <dt class="text-ink-500">Gửi lúc</dt><dd class="font-num">{{ formatSupportDate(supportCase.createdAt) }}</dd>
         <dt class="text-ink-500">Đơn</dt>
@@ -40,10 +44,11 @@ const hasQuote = computed(() => !!props.supportCase.quoteDispute || !!props.supp
         <dt class="text-ink-500">Phụ trách</dt><dd>{{ owner }}</dd>
       </dl>
     </template>
-    <div v-if="supportCase.reason || supportCase.description">
-      <p class="text-xs text-ink-500">Nội dung</p>
-      <p v-if="supportCase.reason" class="whitespace-pre-line text-ink-900 [overflow-wrap:anywhere]">{{ supportCase.reason }}</p>
-      <p v-if="supportCase.description && supportCase.description !== supportCase.reason" class="mt-1 whitespace-pre-line text-ink-700 [overflow-wrap:anywhere]">{{ supportCase.description }}</p>
+    <SupportReporterText :support-case="supportCase" />
+    <!-- An open case's resolution text is what its manager wrote for the admin; the parties never see it. -->
+    <div v-if="internalNote" class="rounded-[var(--radius-sm)] bg-ink-100 px-3 py-2" data-testid="support-internal-note">
+      <p class="text-xs text-ink-600">Ghi chú nội bộ, khách và thợ không thấy</p>
+      <p class="whitespace-pre-line text-ink-900 [overflow-wrap:anywhere]">{{ internalNote }}</p>
     </div>
     <QuoteDisputePanel
       v-if="hasQuote"
