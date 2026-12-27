@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // D2 (Backend cf443ad): "Soạn đơn hộ khách" on a support case with a customer (any topic, with or without an order). The service manager in charge prepares one
-// device's booking (service, saved address, day and session), sees the server's quote and checks with [Xem giá],
+// device's booking (service, saved address, "Tới ngay" or a day and session), sees the server's quote and checks with [Xem giá],
 // then sends it for the customer to confirm. Nothing here books anything: only the customer's accept creates it.
 // Any change after [Xem giá] drops that preview and locks Gửi until it is read again. Revise and withdraw follow the
 // capabilities the server returns. The full address appears only on this block, never in a URL or a log.
@@ -12,6 +12,7 @@ import FhStatusPill from '../FhStatusPill.vue';
 import ConsoleLoadError from './ConsoleLoadError.vue';
 import BookingDeviceDetails from '../booking/BookingDeviceDetails.vue';
 import { deviceFactsText } from '../booking/booking-price';
+import BookingModeSwitch from '../booking/BookingModeSwitch.vue';
 import BookingSessionPicker from '../customer/BookingSessionPicker.vue';
 import { consoleField, consoleLabel, consoleTextarea } from './console-ui';
 import { getHttpStatus } from '../../api/client';
@@ -27,9 +28,10 @@ import {
   type AssistedDraftContext,
   type AssistedPreview,
   type AssistedRequest,
+  type AssistedSchedule,
 } from '../../api/assisted-booking-drafts.api';
 import { useSupportCommand } from '../../composables/useSupportCommand';
-import { upcomingSessions, type BookingSlot } from '../../utils/booking-session';
+import { upcomingSessions, type BookingMode, type BookingSlot } from '../../utils/booking-session';
 import { chatSocketService } from '../../services/chat-socket.service';
 import { userFacingError } from '../../utils/user-facing-error';
 import { shortRef } from '../../utils/my-support-case';
@@ -81,6 +83,7 @@ const brand = ref('');
 const formRun = ref(0);
 const quantity = ref<number | string>(1);
 const addressId = ref('');
+const bookingMode = ref<BookingMode>('scheduled');
 const session = ref<{ date: string; slot: BookingSlot } | null>(null);
 const description = ref('');
 const customerNote = ref('');
@@ -117,12 +120,14 @@ function quantityValue(): number {
 /** The request as the server will read it, or null while a required field is missing. */
 const requestDraft = computed<AssistedRequest | null>(() => {
   const qty = quantityValue();
-  if (!serviceId.value || !addressId.value || !session.value || Number.isNaN(qty)) return null;
+  const schedule: AssistedSchedule | null = bookingMode.value === 'urgent' ? { mode: 'urgent' }
+    : session.value ? { mode: 'scheduled', date: session.value.date, slot: session.value.slot } : null;
+  if (!serviceId.value || !addressId.value || !schedule || Number.isNaN(qty)) return null;
   const facts: BookingDeviceAttributes = { ...deviceAttributes.value, ...(brand.value.trim() ? { brand: brand.value.trim() } : {}) };
   return {
     kind: 'booking',
     data: {
-      serviceId: serviceId.value, addressId: addressId.value, mode: 'scheduled', date: session.value.date, slot: session.value.slot,
+      serviceId: serviceId.value, addressId: addressId.value, ...schedule,
       ...(qty > 1 ? { quantity: qty } : {}),
       ...(variantCode.value ? { selectedVariantCode: variantCode.value } : {}),
       ...(description.value.trim() ? { description: description.value.trim() } : {}),
@@ -162,6 +167,7 @@ function emptyForm() {
   resetDevice();
   quantity.value = 1;
   addressId.value = addresses.value.find((row) => row.isDefault && !row.areaPaused)?.id ?? addresses.value.find((row) => !row.areaPaused)?.id ?? '';
+  bookingMode.value = 'scheduled';
   session.value = null;
   description.value = '';
   customerNote.value = '';
@@ -245,7 +251,7 @@ onUnmounted(chatSocketService.subscribe({
 async function runPreview() {
   const body = requestDraft.value;
   if (!body || previewing.value || locked.value) {
-    if (!body) previewError.value = 'Chọn dịch vụ, địa chỉ, ngày và buổi trước khi xem giá.';
+    if (!body) previewError.value = 'Chọn dịch vụ, địa chỉ và thời gian trước khi xem giá.';
     return;
   }
   const key = formKey.value;
@@ -359,7 +365,8 @@ function startRevise() {
   brand.value = savedBrand ?? '';
   quantity.value = row.booking.quantity ?? 1;
   addressId.value = row.booking.addressId;
-  session.value = { date: row.booking.date, slot: row.booking.slot };
+  bookingMode.value = row.booking.mode;
+  session.value = row.booking.mode === 'urgent' ? null : { date: row.booking.date, slot: row.booking.slot };
   description.value = row.booking.description ?? '';
   customerNote.value = row.booking.customerNote ?? '';
   contextNote.value = row.contextNote ?? '';
@@ -492,8 +499,10 @@ defineExpose({ load, busy });
         </fieldset>
 
         <fieldset class="space-y-2" :disabled="locked">
-          <legend class="text-sm font-medium text-ink-700">Ngày và buổi</legend>
-          <BookingSessionPicker v-model="session" :sessions="sessions" compact narrow />
+          <legend class="text-sm font-medium text-ink-700">Thời gian</legend>
+          <BookingModeSwitch v-model="bookingMode" />
+          <BookingSessionPicker v-if="bookingMode === 'scheduled'" v-model="session" :sessions="sessions" compact narrow />
+          <p v-else class="text-sm text-ink-600" data-testid="assisted-draft-urgent-hint">Sau khi khách xác nhận, thợ gần khách đang rảnh sẽ tới trong khoảng 2 giờ.</p>
         </fieldset>
 
         <label :class="consoleLabel">Mô tả tình trạng (thợ đọc)
@@ -519,10 +528,10 @@ defineExpose({ load, busy });
             </li>
           </ul>
           <ul class="space-y-0.5" aria-label="Kiểm tra">
-            <li v-if="!previewProblems.length" class="text-success-700">Buổi hợp lệ · Vùng đang phục vụ · Khách còn lượt</li>
+            <li v-if="!previewProblems.length" class="text-success-700">{{ bookingMode === 'urgent' ? 'Tới ngay' : 'Buổi hợp lệ' }} · Vùng đang phục vụ · Khách còn lượt</li>
             <li v-for="problem in previewProblems" :key="problem" class="text-danger-700">{{ problem }}</li>
           </ul>
-          <p class="text-xs text-ink-600">Đây chỉ là buổi hợp lệ, không phải lịch rảnh của thợ.</p>
+          <p class="text-xs text-ink-600">{{ bookingMode === 'urgent' ? 'Chưa giữ thợ nào. Hệ thống tìm thợ sau khi khách xác nhận.' : 'Đây chỉ là buổi hợp lệ, không phải lịch rảnh của thợ.' }}</p>
         </div>
         <p v-else-if="requestDraft" class="text-xs text-ink-600" data-testid="assisted-draft-preview-needed">Bấm Xem giá để mở nút gửi. Đổi bất kỳ trường nào thì cần xem giá lại.</p>
 
