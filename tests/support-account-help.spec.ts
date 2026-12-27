@@ -18,7 +18,7 @@ const UUID = /^[0-9a-f-]{36}$/;
 const body = (over: { person?: object; reset?: object; profile?: object; history?: unknown } = {}) => ({ data: { data: {
   person: { userId: 'u-1', role: 'technician', fullName: 'Thợ Mẫu', emailMasked: 't***@example.test', phoneMasked: '090••••567', emailVerified: true,
     phoneVerified: false, status: 'active', signInMethods: ['password', 'google'], identityStatus: 'none', ...over.person },
-  actions: { passwordReset: { available: true, reason: null, lastRequestedAt: null, ...over.reset },
+  actions: { passwordReset: { available: true, reason: null, lastRequestedAt: null, lastSentTo: null, retryAt: null, ...over.reset },
     profileUpdate: { available: true, reason: null, fields: ['fullName'], ...over.profile } },
   history: 'history' in over ? over.history : [],
 } } });
@@ -86,7 +86,8 @@ describe('account help panel (FH-12)', () => {
     await flushPromises();
     expect(http.post).toHaveBeenCalledTimes(1);
     expect(http.post).toHaveBeenCalledWith(`${URL}/password-reset`, { requestId: expect.stringMatching(UUID) }, expect.anything());
-    expect(w.get(at('receipt')).text()).toBe('Đã gửi hướng dẫn tới t***@example.test.');
+    // SM-06: sent, to whom and when; never "received".
+    expect(w.get(at('receipt')).text()).toBe('Đã gửi tới t***@example.test lúc 17:00 25/12/2026.');
     expect(w.get(at('history')).text()).toContain('Quản lý A');
     expect(w.emitted('updated')).toEqual([['password-reset']]);
   });
@@ -97,7 +98,7 @@ describe('account help panel (FH-12)', () => {
     const errors: string[] = [];
     for (const error of [failure(503), failure(429), failure(422, 'Tài khoản này chưa có mật khẩu.')]) {
       http.post.mockRejectedValueOnce(error);
-      dialogButton('Gửi hướng dẫn').click();
+      (dialogButton('Gửi hướng dẫn') ?? dialogButton('Thử lại')).click();
       await flushPromises();
       errors.push(document.body.querySelector(at('reset-error'))!.textContent!);
     }
@@ -108,6 +109,69 @@ describe('account help panel (FH-12)', () => {
     expect(ids[1]).toBe(ids[0]);
     expect(ids[2]).not.toBe(ids[0]);
     expect(w.find(at('receipt')).exists()).toBe(false);
+  });
+
+  it('SM-06: names the masked email in the confirmation, tells what comes next and never claims the email arrived', async () => {
+    const w = await mountPanel();
+    expect(w.find(at('next-step')).exists()).toBe(false);
+    await w.get(at('reset')).trigger('click');
+    expect(document.body.querySelector('[role="dialog"]')!.textContent).toContain('gửi tới t***@example.test');
+    http.post.mockResolvedValue({ data: { data: { sentTo: 't***@example.test', requestedAt: '2026-12-25T10:00:00Z', otp: '654321' } } });
+    dialogButton('Gửi hướng dẫn').click();
+    await flushPromises();
+    const next = w.get(at('next-step')).text();
+    expect(next).toContain('Quên mật khẩu');
+    expect(next).toContain('5 phút');
+    expect(next).toContain('không biết người dùng đã nhận hay chưa');
+    expect(w.text()).not.toMatch(/654321|[Đđ]ã nhận được/);
+  });
+
+  it('SM-06: counts the wait down, blocks a second send meanwhile, and never locks longer than a minute', async () => {
+    vi.useFakeTimers({ now: new Date('2026-12-25T10:00:00Z') });
+    try {
+      http.get.mockResolvedValue(body({ reset: { lastRequestedAt: '2026-12-25T09:59:20Z', lastSentTo: 't***@example.test', retryAt: '2026-12-25T10:00:20Z' } }));
+      const w = await mountPanel();
+      expect(w.get(at('reset-wait')).text()).toBe('Gửi lại được sau 20 giây.');
+      expect(w.get(at('reset')).attributes('disabled')).toBeDefined();
+      expect(w.get(at('last-reset')).text()).toContain('tới t***@example.test');
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(w.find(at('reset-wait')).exists()).toBe(false);
+      expect(w.get(at('reset')).attributes('disabled')).toBeUndefined();
+      // A device clock an hour behind.
+      http.get.mockResolvedValue(body({ reset: { retryAt: '2026-12-25T11:01:00Z' } }));
+      await (w.vm as unknown as { load: () => Promise<void> }).load();
+      await flushPromises();
+      expect(w.get(at('reset-wait')).text()).toBe('Gửi lại được sau 60 giây.');
+      w.unmount();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('SM-06: a mail failure and a limit show the server sentence, keep the panel and offer [Thử lại]', async () => {
+    const w = await mountPanel();
+    await w.get(at('reset')).trigger('click');
+    http.post.mockRejectedValueOnce(failure(503, 'Chưa gửi được email đặt lại mật khẩu. Vui lòng thử lại sau một phút.'));
+    http.get.mockResolvedValueOnce(body({ reset: { retryAt: new Date(Date.now() + 30_000).toISOString() } }));
+    dialogButton('Gửi hướng dẫn').click();
+    await flushPromises();
+    expect(document.body.querySelector(at('reset-error'))!.textContent).toContain('Chưa gửi được email đặt lại mật khẩu.');
+    // The state is read again: the wait shows, and the retry waits with it.
+    expect(document.body.querySelector(at('dialog-wait'))!.textContent).toMatch(/Gửi lại được sau (29|30) giây\./);
+    expect(dialogButton('Thử lại').disabled).toBe(true);
+    expect(w.find(at('receipt')).exists()).toBe(false);
+    expect(w.find(at('name')).exists()).toBe(true);
+  });
+
+  it.each([
+    'Tài khoản chưa có email để nhận mã đặt lại mật khẩu. Hãy chuyển quản trị viên xử lý.',
+    'Tài khoản đang bị khóa hoặc chưa kích hoạt. Hãy chuyển quản trị viên xử lý.',
+  ])('SM-06: says why nothing can be sent and sends nothing: %s', async (reason) => {
+    http.get.mockResolvedValue(body({ reset: { available: false, reason } }));
+    const w = await mountPanel({ canEscalate: true });
+    expect(w.get(at('reset-block')).text()).toBe(reason);
+    await w.get(at('reset')).trigger('click');
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+    expect(http.post).not.toHaveBeenCalled();
+    expect(w.find(at('escalate')).exists()).toBe(true);
   });
 
   it('updates only the name with a reason, and applies the answer', async () => {

@@ -59,6 +59,30 @@ function requestId(content: string): string {
   return pending.id;
 }
 
+/**
+ * SM-06: the forgot-password flow takes one request a minute for an email. The wait is counted on this device from when
+ * the answer came, never more than that minute, so a wrong clock cannot lock the button for long.
+ */
+const COOLDOWN_MS = 60_000;
+const now = ref(Date.now());
+const retryUntil = ref(0);
+let clock: ReturnType<typeof setInterval> | null = null;
+function stopClock() {
+  if (clock) clearInterval(clock);
+  clock = null;
+}
+function holdUntil(value: string | null) {
+  now.value = Date.now();
+  retryUntil.value = value ? Math.min(Date.parse(value), now.value + COOLDOWN_MS) : 0;
+  stopClock();
+  if (retryUntil.value <= now.value) return;
+  clock = setInterval(() => {
+    now.value = Date.now();
+    if (now.value >= retryUntil.value) stopClock();
+  }, 1000);
+}
+const waitSeconds = computed(() => Math.max(0, Math.ceil((retryUntil.value - now.value) / 1000)));
+
 async function load() {
   if (!canRead.value || !auth.token) return;
   const current = run;
@@ -69,6 +93,7 @@ async function load() {
     const result = await supportAccountHelpApi.get(props.caseId, scope());
     if (current !== run) return;
     help.value = result;
+    holdUntil(result.passwordReset.retryAt);
     stale.value = false;
     state.value = 'ready';
   } catch (error) {
@@ -102,6 +127,7 @@ function reset() {
   resetError.value = '';
   receipt.value = null;
   profileSaved.value = false;
+  holdUntil(null);
   closeForm();
 }
 
@@ -123,13 +149,20 @@ const profileBlock = computed(() => {
   return action?.fields.includes('fullName') ? '' : 'Không có thông tin nào quản lý dịch vụ được sửa ở tài khoản này.';
 });
 
+const emailMasked = computed(() => help.value?.person.emailMasked ?? null);
+const lastReset = computed(() => {
+  const action = help.value?.passwordReset;
+  const at = receipt.value?.requestedAt ?? action?.lastRequestedAt ?? null;
+  return at ? { at, sentTo: receipt.value?.sentTo ?? action?.lastSentTo ?? null } : null;
+});
+
 function openReset() {
   resetError.value = '';
   confirmReset.value = true;
 }
 
 async function sendReset() {
-  if (busy.value || resetBlock.value || !auth.token) return;
+  if (busy.value || resetBlock.value || waitSeconds.value > 0 || !auth.token) return;
   const current = run;
   busy.value = 'reset';
   resetError.value = '';
@@ -139,6 +172,7 @@ async function sendReset() {
     if (current !== run) return;
     pending = null;
     receipt.value = result;
+    holdUntil(result.retryAt);
     confirmReset.value = false;
     busy.value = null;
     emit('updated', 'password-reset');
@@ -148,6 +182,8 @@ async function sendReset() {
     if (!accountHelpUnclear(error)) pending = null;
     resetError.value = accountHelpErrorText(error, 'reset');
     busy.value = null;
+    // The wait, the owner or the account may have changed: show what the server says now.
+    await load();
   }
 }
 
@@ -243,13 +279,27 @@ defineExpose({ load });
       </div>
 
       <div class="space-y-2 border-t border-ink-100 pt-4">
-        <FhButton variant="secondary" class="w-full sm:w-auto" :disabled="!!resetBlock || !!busy" :aria-describedby="resetBlock ? 'account-help-reset-block' : undefined"
+        <FhButton variant="secondary" class="w-full sm:w-auto" :disabled="!!resetBlock || !!busy || waitSeconds > 0" :aria-describedby="resetBlock ? 'account-help-reset-block' : waitSeconds > 0 ? 'account-help-reset-wait' : undefined"
           data-testid="account-help-reset" @click="openReset">Gửi hướng dẫn đặt lại mật khẩu</FhButton>
         <p v-if="resetBlock" id="account-help-reset-block" class="text-sm text-ink-600" data-testid="account-help-reset-block">{{ resetBlock }}</p>
-        <p v-if="receipt" class="text-sm text-success-700 [overflow-wrap:anywhere]" role="status" data-testid="account-help-receipt">
-          {{ receipt.sentTo ? `Đã gửi hướng dẫn tới ${receipt.sentTo}.` : 'Đã gửi hướng dẫn tới liên hệ của tài khoản.' }}
+        <p v-else-if="waitSeconds > 0" id="account-help-reset-wait" class="text-sm text-ink-600" data-testid="account-help-reset-wait">
+          Gửi lại được sau <span class="font-num">{{ waitSeconds }}</span> giây.
         </p>
-        <p v-else-if="help.passwordReset.lastRequestedAt" class="text-xs text-ink-600">Lần gửi gần nhất: <span class="font-num">{{ formatSupportDate(help.passwordReset.lastRequestedAt) }}</span></p>
+        <p v-if="receipt" class="text-sm text-success-700 [overflow-wrap:anywhere]" role="status" data-testid="account-help-receipt">
+          Đã gửi tới {{ receipt.sentTo ?? 'email của tài khoản' }}{{ receipt.requestedAt ? ` lúc ${formatSupportDate(receipt.requestedAt)}` : '' }}.
+        </p>
+        <p v-else-if="lastReset" class="text-xs text-ink-600 [overflow-wrap:anywhere]" data-testid="account-help-last-reset">
+          Lần gửi gần nhất: <span class="font-num">{{ formatSupportDate(lastReset.at) }}</span>{{ lastReset.sentTo ? ` tới ${lastReset.sentTo}` : '' }}.
+        </p>
+        <div v-if="lastReset && !resetBlock" class="rounded-xl bg-ink-50 px-3 py-2 text-sm text-ink-700" data-testid="account-help-next-step">
+          <p class="font-medium text-ink-900">Hướng dẫn người dùng làm tiếp</p>
+          <ol class="mt-1 list-decimal space-y-0.5 pl-5">
+            <li>Mở màn Đăng nhập, chọn Quên mật khẩu và nhập email của tài khoản.</li>
+            <li>Nhập mã 6 số trong email mới nhất. Mã dùng được 5 phút; xem cả mục Thư rác.</li>
+            <li>Đặt mật khẩu mới rồi đăng nhập lại.</li>
+          </ol>
+          <p class="mt-1 text-xs text-ink-600">Hệ thống chỉ biết email đã gửi đi, không biết người dùng đã nhận hay chưa.</p>
+        </div>
       </div>
 
       <div class="space-y-2 border-t border-ink-100 pt-4">
@@ -295,15 +345,16 @@ defineExpose({ load });
     <FhConfirmDialog
       :open="confirmReset"
       title="Gửi hướng dẫn đặt lại mật khẩu?"
-      consequence="Mã chỉ gửi tới liên hệ của chủ tài khoản. Bạn không thấy mã hay mật khẩu."
-      confirm-text="Gửi hướng dẫn"
+      :consequence="`Mã đặt lại mật khẩu gửi tới ${emailMasked ?? 'email của chủ tài khoản'}. Mã đã gửi trước đó sẽ hết hiệu lực. Bạn không thấy mã hay mật khẩu.`"
+      :confirm-text="resetError ? 'Thử lại' : 'Gửi hướng dẫn'"
       :danger="false"
       :loading="busy === 'reset'"
-      :confirm-disabled="!!resetBlock"
+      :confirm-disabled="!!resetBlock || waitSeconds > 0"
       @cancel="confirmReset = false"
       @confirm="sendReset"
     >
       <p v-if="resetError" role="alert" class="text-sm text-danger-700" data-testid="account-help-reset-error">{{ resetError }}</p>
+      <p v-if="resetBlock || waitSeconds > 0" class="text-sm text-ink-600" data-testid="account-help-dialog-wait">{{ resetBlock || `Gửi lại được sau ${waitSeconds} giây.` }}</p>
     </FhConfirmDialog>
   </section>
 </template>

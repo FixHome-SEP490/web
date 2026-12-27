@@ -154,6 +154,17 @@ export function extractApiErrorMessage(err: unknown, fallback: string): string {
   return userFacingError(err, fallback);
 }
 
+/**
+ * Số giây phải đợi khi xin mã OTP quá sớm, null nếu là lỗi khác. Câu này chỉ có với email đã có tài khoản, nên màn quên
+ * mật khẩu không được hiện nó như lỗi: làm như gửi thành công, mã gửi trước đó vẫn dùng được (giống app).
+ */
+export function otpCooldownSeconds(err: unknown): number | null {
+  const message = (err as { response?: { data?: { error?: { message?: unknown }; message?: unknown } } } | null)?.response?.data;
+  const said = message?.error?.message ?? message?.message;
+  const match = typeof said === 'string' ? /đợi\s+(\d+)\s+giây/i.exec(said) : null;
+  return match ? Math.min(Math.max(Number(match[1]), 1), 60) : null;
+}
+
 /** Bản sao `HasLetterOrDigit` + `NoUnsafeText` ở backend cho mô tả tự do. */
 const TEXT_HAS_LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
 
