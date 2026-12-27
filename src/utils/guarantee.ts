@@ -238,11 +238,15 @@ export function guaranteeSummary(view: GuaranteeView): { title: string; detail: 
     case 'RELEASED':
       return { title: `Đã trả ${money(view.releasedVnd || view.amountVnd!)} về ví`, detail: 'Khoản đảm bảo đã được trả lại đầy đủ.' };
     case 'RETAINED':
-      return { title: `Đã giữ lại ${money(view.retainedVnd || view.amountVnd!)}`, detail: 'Khoản đảm bảo được giữ lại theo kết luận xử lý.' };
+      return { title: `Đã giữ lại ${money(view.retainedVnd || view.amountVnd!)}`, detail: 'Khoản đảm bảo được giữ lại theo kết luận xử lý. Ví không bị trừ thêm lần nữa.' };
     default:
       return { title: GUARANTEE_UNKNOWN_TEXT, detail: 'Tải lại trang để xem thông tin mới nhất.' };
   }
 }
+
+/** The reason worth reading beside the state: while it is reviewed or once it is deducted, the server's text only repeats the state. */
+export const guaranteeReason = (view: { status: string; reasonText: string | null }): string | null =>
+  view.status === 'REVIEW_PENDING' || view.status === 'APPLIED' ? null : view.reasonText;
 
 /** Short line for the technician and the matching screen. */
 export function technicianGuaranteeText(guarantee: TechnicianGuarantee, highRisk = false): string {

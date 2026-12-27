@@ -3,6 +3,7 @@
 import { computed } from 'vue';
 import FhMoney from '../FhMoney.vue';
 import type { FinanceTraceGuarantee, FinanceTraceGuaranteeEntry } from '../../api/sm-finance-trace.api';
+import { guaranteeReason } from '../../utils/guarantee';
 import { vnDateTimeString } from '../../utils/vn-time';
 
 const props = defineProps<{ guarantee: FinanceTraceGuarantee; canReadSupport: boolean }>();
@@ -17,10 +18,10 @@ const share = computed(() => (props.guarantee.technicianShareBps === null ? null
 const amounts = computed(() => {
   const g = props.guarantee;
   return [
-    { label: 'Số tiền đã giữ', amount: g.amountVnd },
+    { label: 'Số tiền giữ lúc đặt lịch', amount: g.amountVnd },
     { label: 'Đã trả về ví khách', amount: g.releasedVnd },
     { label: 'Đã trừ vào hóa đơn', amount: g.appliedVnd },
-    { label: 'Đã giữ lại', amount: g.retainedVnd },
+    { label: 'Giữ lại theo kết luận', amount: g.retainedVnd },
     { label: `Phần kỹ thuật viên${share.value ? ` (${share.value})` : ''}`, amount: g.technicianShareVnd },
     { label: 'Phần FixHome', amount: g.platformShareVnd },
   ];
@@ -35,7 +36,7 @@ const open = computed(() => props.guarantee.status === 'HELD' || props.guarantee
     <div class="space-y-1 text-sm">
       <p class="font-medium text-ink-900">{{ STATUS[guarantee.status] ?? 'Đang xác minh kết quả' }}<template v-if="guarantee.scope === 'VISIT_GROUP'"> · Dùng chung cho cả lịch nhiều thiết bị</template></p>
       <p class="text-ink-600">Giữ lúc {{ at(guarantee.heldAt) }}<template v-if="!open"> · Kết quả lúc {{ at(guarantee.settledAt) }}</template></p>
-      <p v-if="guarantee.reasonText" class="text-ink-700 [overflow-wrap:anywhere]">Lý do: {{ guarantee.reasonText }}</p>
+      <p v-if="guaranteeReason(guarantee)" class="text-ink-700 [overflow-wrap:anywhere]">Lý do: {{ guaranteeReason(guarantee) }}</p>
       <router-link v-if="guarantee.supportCaseId && canReadSupport" :to="`/console/support/${encodeURIComponent(guarantee.supportCaseId)}`" class="inline-flex min-h-11 items-center font-medium text-brand-700 underline">Mở hồ sơ hỗ trợ</router-link>
     </div>
     <dl class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">

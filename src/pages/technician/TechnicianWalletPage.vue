@@ -430,7 +430,7 @@ const handleWithdraw = async () => {
           <h1 class="min-w-0 text-xl sm:text-2xl font-bold text-ink-900 tracking-tight text-balance">
             Ví của tôi
           </h1>
-          <p class="text-xs sm:text-sm text-ink-600">Theo dõi số dư ký quỹ, nạp tiền và rút về tài khoản ngân hàng.</p>
+          <p class="text-xs sm:text-sm text-ink-600">{{ jobState === 'exited' ? 'Theo dõi số dư và rút về tài khoản ngân hàng.' : 'Theo dõi số dư ký quỹ, nạp tiền và rút về tài khoản ngân hàng.' }}</p>
         </div>
         <button
           type="button"
@@ -523,7 +523,7 @@ const handleWithdraw = async () => {
       >
         Bạn đã dừng hợp tác với FixHome nên không nhận đơn mới.
         <template v-if="minimumReleased">
-          Việc cũ đã thanh lý{{ wallet.obligationsClearedAt ? ` lúc ${vnDateTimeString(wallet.obligationsClearedAt)}` : '' }}, bạn rút được toàn bộ số dư khả dụng.
+          Việc cũ đã thanh lý{{ wallet.obligationsClearedAt ? ` lúc ${vnDateTimeString(wallet.obligationsClearedAt)}` : '' }}{{ wallet.availableBalance > 0 ? ', bạn rút được toàn bộ số dư khả dụng' : '' }}.
         </template>
       </p>
 

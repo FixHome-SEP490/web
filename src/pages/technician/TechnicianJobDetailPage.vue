@@ -2342,7 +2342,7 @@ const toggleMore = async () => {
       <p v-if="historicalJob.serviceName" class="text-sm text-ink-700">{{ historicalJob.serviceName }}</p>
       <CancellationNote v-if="historicalJob.cancellation" :cancellation="historicalJob.cancellation" audience="technician" />
       <p v-else-if="historicalCancelNote(historicalJob)" class="text-sm text-ink-700" data-testid="historical-cancel-note">{{ historicalCancelNote(historicalJob) }}<template v-if="historicalJob.status === 'CANCELLED' && historicalJob.cancelledAt"> · <span class="font-num whitespace-nowrap">{{ vnDateTimeString(historicalJob.cancelledAt) }}</span></template></p>
-      <TechnicianGuaranteeNote v-if="historicalJob.guaranteeOutcome" :outcome="historicalJob.guaranteeOutcome" />
+      <TechnicianGuaranteeNote v-if="historicalJob.guaranteeOutcome" :outcome="historicalJob.guaranteeOutcome" :cancellation="historicalJob.cancellation" />
       <p v-if="historicalJob.workStopped" class="text-sm text-ink-600">Công việc đã dừng và phân công đã được nhả. Nghĩa vụ tiền cũ được đối soát riêng.</p>
       <p class="text-sm text-ink-600">Bạn không còn phụ trách đơn này nên không xem được thông tin của khách.</p>
       <p v-if="inspectionCollectLoading" role="status" class="text-sm text-ink-600" data-testid="inspection-fee-collect-loading">Đang kiểm tra phí kiểm tra…</p>

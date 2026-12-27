@@ -121,6 +121,12 @@ describe('Ví kỹ thuật viên: bố cục gọn', () => {
       expect(wrapper.get('[data-testid="wallet-job-state"]').text()).toBe('Đã dừng hợp tác');
     });
 
+    it('EXITED and cleared with an empty wallet does not offer to withdraw nothing, and no line speaks of the deposit', async () => {
+      const wrapper = await mountWith({ ...exited, balance: 0, availableBalance: 0, minimumReleased: true, retainedBalance: 0, obligationsClearedAt: '2026-12-26T03:00:00.000Z' });
+      expect(wrapper.get('[data-testid="wallet-cooperation-exited"]').text()).toMatch(/đã thanh lý lúc 10:00 26\/12\/2026\.$/);
+      expect(wrapper.text()).not.toMatch(/ký quỹ/i);
+    });
+
     it('ACTIVE below the minimum still says "Dưới mức ký quỹ" and asks for a top-up', async () => {
       const wrapper = await mountWith({ cooperationState: 'ACTIVE', eligibleForJobs: false, balance: 150_000, availableBalance: 150_000, withdrawableBalance: 0, retainedBalance: 150_000 });
       expect(wrapper.get('[data-testid="wallet-job-state"]').text()).toBe('Dưới mức ký quỹ');

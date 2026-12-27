@@ -74,6 +74,8 @@ function allocationRows(value: FinanceTraceAllocation): Array<{ label: string; a
     { label: 'Khách cần trả theo phân bổ', amount: value.customerDueVnd },
   ].filter((row) => row.amount !== undefined);
 }
+/** Money of the guarantee has its own section; the empty lists below point to it instead of reading as "nothing moved". */
+const guaranteeMoved = (kind: 'RELEASE' | 'COMPENSATION') => !!trace.value?.guarantee?.ledger.some((entry) => entry.kind === kind);
 function dueRows(rows: FinanceTraceDue[]) {
   return rows;
 }
@@ -282,7 +284,7 @@ onUnmounted(invalidate);
 
         <section class="space-y-3" aria-labelledby="finance-wallet-title">
           <h4 id="finance-wallet-title" class="font-semibold text-ink-900">Giao dịch ví đã lưu</h4>
-          <p v-if="!trace.technicianWalletTransactions.length" class="text-sm text-ink-500">Chưa có giao dịch ví thuộc nguồn đơn này.</p>
+          <p v-if="!trace.technicianWalletTransactions.length" class="text-sm text-ink-500">Chưa có giao dịch ví thuộc nguồn đơn này.<template v-if="guaranteeMoved('COMPENSATION')"> Khoản cộng từ đảm bảo xem ở mục Khoản đảm bảo.</template></p>
           <ul v-else class="space-y-2">
             <li v-for="entry in trace.technicianWalletTransactions" :key="entry.id" class="flex flex-wrap justify-between gap-2 rounded-xl border border-ink-100 p-3 text-sm"><span>{{ label(dueTypeLabels, entry.type) }}<span v-if="entry.direction"> · {{ directionLabels[entry.direction] }}</span><span v-if="entry.source === 'voucher_funding'"> · Từ sổ voucher</span></span><span class="font-num"><FhMoney v-if="entry.amount !== null" :amount="entry.amount" /><span v-else>Chưa có dữ liệu</span> · {{ formatDate(entry.createdAt) }}</span></li>
           </ul>
@@ -305,7 +307,7 @@ onUnmounted(invalidate);
         <section class="space-y-3" aria-labelledby="finance-refunds-title">
           <h4 id="finance-refunds-title" class="font-semibold text-ink-900">Hoàn tiền đã ghi nhận</h4>
           <p class="text-xs text-ink-600">Không có tổng hoàn tiền xác định từ các nguồn này; chỉ xem từng bản ghi riêng.</p>
-          <p v-if="!trace.refunds.customerWalletTransactions.length" class="text-sm text-ink-500">Chưa có giao dịch hoàn tiền vào ví khách hàng được ghi nhận.</p>
+          <p v-if="!trace.refunds.customerWalletTransactions.length" class="text-sm text-ink-500">Chưa có giao dịch hoàn tiền vào ví khách hàng được ghi nhận.<template v-if="guaranteeMoved('RELEASE')"> Khoản đảm bảo trả về ví xem ở mục Khoản đảm bảo.</template></p>
           <ul v-else class="space-y-2">
             <li v-for="refund in trace.refunds.customerWalletTransactions" :key="refund.id" class="flex justify-between gap-2 rounded-xl border border-ink-100 p-3 text-sm"><span>Hoàn vào ví khách hàng<span v-if="refund.warrantyClaimId"> · Bảo hành không khắc phục được</span> · {{ formatDate(refund.createdAt) }}</span><span class="font-num"><FhMoney v-if="refund.amount !== null" :amount="refund.amount" /><span v-else>Chưa có dữ liệu</span></span></li>
           </ul>

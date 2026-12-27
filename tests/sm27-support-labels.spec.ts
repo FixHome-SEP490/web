@@ -18,7 +18,7 @@ import { supportAuthorLabel, supportInternalNote } from '../src/pages/console/su
 import { useAuthStore } from '../src/stores/auth';
 import { UserRole } from '../src/types';
 
-const envelope = (data: unknown, meta?: unknown) => ({ data: { success: true, data, ...(meta ? { meta } : {}) } });
+const envelope = (data: unknown, meta?: unknown) => ({ data: { success: true, statusCode: 200, message: 'OK', data, ...(meta ? { meta } : {}) } });
 const id = (value: string) => `[data-testid="${value}"]`;
 const row = (over: Record<string, unknown> = {}, subject: Record<string, unknown> = {}) => ({
   caseId: 'case-1', channel: 'customer', caseStatus: 'open', assignment: null, needs: 'CLAIM',
@@ -80,6 +80,24 @@ describe('SM-04 inbox rows', () => {
     expect(first.get(id('inbox-row-subject')).text()).toBe('Tranh chấp báo giá');
     expect(first.get(id('inbox-row-preview')).text()).toBe('Đã gửi ảnh');
     expect(first.find(id('inbox-row-reason')).exists()).toBe(true);
+  });
+
+  it('the open case keeps the name its row has', async () => {
+    rows = [row({}, { target: { type: 'ADDITIONAL_COST', id: 'cost-1' } })];
+    const inbox = apiClientMock.get.getMockImplementation()!;
+    apiClientMock.get.mockImplementation(async (url: string) => {
+      // The next step is unavailable for now; the case itself still opens.
+      if (url.endsWith('/workbench')) throw Object.assign(new Error('500'), { response: { status: 500, data: {} } });
+      return url === '/support/cases/case-1'
+      ? envelope({ id: 'case-1', caseType: 'quote_dispute', status: 'open', reason: 'Khách báo chi phí phát sinh', customerId: 'c-1', technicianId: 't-1', createdByUserId: 'c-1',
+        serviceOrderId: 'order-1', serviceOrderCode: 'FH-3012', bookingId: null, assignedManagerId: null, workflowVersion: 0, scope: 'ORDER', category: null, evidenceRefs: [], createdAt: '2026-12-27T02:00:00.000Z', updatedAt: '2026-12-27T02:00:00.000Z' }) : inbox(url);
+    });
+    const wrapper = await mountInbox();
+    await wrapper.get(id('inbox-row-case-1-customer')).trigger('click');
+    await flushPromises();
+    await wrapper.get(id('inbox-open-details')).trigger('click');
+    await flushPromises();
+    expect(wrapper.get(id('inbox-details-problem')).text()).toBe('Chi phí phát sinh');
   });
 
   it('reads an unknown target or need from a newer server as nothing', async () => {

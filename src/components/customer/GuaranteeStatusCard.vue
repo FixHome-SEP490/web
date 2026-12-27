@@ -3,7 +3,7 @@
 import { computed } from 'vue';
 import { ShieldCheck } from 'lucide-vue-next';
 import { vnDateTimeString } from '../../utils/vn-time';
-import { guaranteeSummary, readGuarantee } from '../../utils/guarantee';
+import { guaranteeReason, guaranteeSummary, readGuarantee } from '../../utils/guarantee';
 
 const props = defineProps<{ guarantee: unknown }>();
 const view = computed(() => readGuarantee(props.guarantee) ?? null);
@@ -17,7 +17,7 @@ const summary = computed(() => (view.value ? guaranteeSummary(view.value) : null
       <p class="font-semibold text-ink-900">{{ summary.title }}</p>
       <p class="text-pretty text-ink-600">{{ summary.detail }}</p>
       <p v-if="view.settledAt" class="text-ink-600">Kết quả lúc <span class="font-num whitespace-nowrap">{{ vnDateTimeString(view.settledAt) }}</span></p>
-      <p v-if="view.reasonText" class="text-ink-700 [overflow-wrap:anywhere]">Lý do: {{ view.reasonText }}</p>
+      <p v-if="guaranteeReason(view)" class="text-ink-700 [overflow-wrap:anywhere]">Lý do: {{ guaranteeReason(view) }}</p>
       <router-link
         v-if="view.supportCaseId"
         :to="{ path: '/app/messages', query: { tab: 'support', caseId: view.supportCaseId } }"

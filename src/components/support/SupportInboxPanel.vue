@@ -1171,7 +1171,7 @@ function trapFocus(event: KeyboardEvent) {
           </section>
           <section aria-labelledby="inbox-details-case" data-testid="inbox-details-case">
             <h3 id="inbox-details-case" class="mb-1 text-xs font-semibold uppercase tracking-wide text-ink-500">Hồ sơ</h3>
-            <p class="font-medium text-ink-900">{{ supportCaseTitle(detail) }}</p>
+            <p class="font-medium text-ink-900" data-testid="inbox-details-problem">{{ (selectedRow && rowSubject(selectedRow)) || supportCaseTitle(detail) }}</p>
             <p class="text-xs"><SupportCaseCode :case-id="detail.id" label="Mã hồ sơ" /></p>
             <dl class="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-ink-700">
               <dt class="text-ink-500">Trạng thái</dt><dd>{{ supportCaseStatusLabels[detail.status] }}</dd>

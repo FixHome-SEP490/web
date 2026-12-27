@@ -379,7 +379,7 @@ const cooperationExited = computed(
           <span class="font-num text-xs text-ink-500">{{ vnDateString(entry.createdAt) }}</span>
           <CancellationNote v-if="entry.cancellation" :cancellation="entry.cancellation" audience="technician" class="basis-full" />
           <p v-else-if="historicalCancelNote(entry)" class="basis-full text-sm text-ink-600 [overflow-wrap:anywhere]">{{ historicalCancelNote(entry) }}</p>
-          <TechnicianGuaranteeNote v-if="entry.guaranteeOutcome" :outcome="entry.guaranteeOutcome" class="basis-full" />
+          <TechnicianGuaranteeNote v-if="entry.guaranteeOutcome" :outcome="entry.guaranteeOutcome" :cancellation="entry.cancellation" class="basis-full" />
           <!-- The refusal actions (end the job, ask for a review) are on the job page. -->
           <router-link v-if="entry.quoteDeclined" :to="`/tech/jobs/${entry.id}`" class="inline-flex min-h-9 basis-full items-center gap-1 rounded-lg text-sm font-medium text-brand-700 hover:text-brand-800" :class="focusRing" data-testid="technician-history-quote-declined">Khách đã từ chối báo giá, xem đơn <ChevronRight :size="16" aria-hidden="true" /></router-link>
         </li>
@@ -591,7 +591,7 @@ const cooperationExited = computed(
                   <span v-if="row.old.quoteDeclined" class="block text-sm font-medium text-ink-800" data-testid="technician-old-quote-declined">Khách đã từ chối báo giá.</span>
                   <CancellationNote v-if="row.old.cancellation" :cancellation="row.old.cancellation" audience="technician" :link="false" />
                   <span v-else class="block text-sm text-ink-500">{{ historicalCancelNote(row.old) ?? (isReleasedJob(row.old) ? 'Bạn không còn phụ trách đơn này, chỉ xem tóm tắt.' : 'Đơn cũ, chỉ xem tóm tắt.') }}</span>
-                  <TechnicianGuaranteeNote v-if="row.old.guaranteeOutcome" :outcome="row.old.guaranteeOutcome" :link="false" />
+                  <TechnicianGuaranteeNote v-if="row.old.guaranteeOutcome" :outcome="row.old.guaranteeOutcome" :cancellation="row.old.cancellation" :link="false" />
                 </span>
                 <ChevronRight :size="18" class="shrink-0 text-ink-400" aria-hidden="true" />
               </button>
