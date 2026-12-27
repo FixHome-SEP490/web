@@ -17,7 +17,7 @@ import {
   Wrench,
   UserCheck,
   Phone,
-  Paperclip,
+  ImagePlus,
   ShieldCheck,
 } from 'lucide-vue-next';
 import { RouterLink } from 'vue-router';
@@ -517,14 +517,14 @@ function handleHeaderClick() {
             />
             <button
               type="button"
-              class="w-9 h-9 rounded-full text-ink-500 hover:bg-ink-100 hover:text-brand-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors flex items-center justify-center flex-shrink-0"
+              class="w-9 h-9 rounded-full text-brand-600 hover:bg-brand-50 hover:text-brand-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors flex items-center justify-center flex-shrink-0"
               title="Gửi ảnh hoặc video"
               aria-label="Gửi ảnh hoặc video"
               :disabled="sending"
               data-testid="chat-attach"
               @click="pickAttachment"
             >
-              <Paperclip :size="17" />
+              <ImagePlus :size="17" />
             </button>
             <textarea
               ref="composer"
