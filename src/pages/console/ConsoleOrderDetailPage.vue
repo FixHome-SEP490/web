@@ -57,6 +57,7 @@ import { categoryIcon } from '../../components/booking/service-icons';
 import { useAuthStore } from '../../stores/auth';
 import { getHttpStatus, type StaffKycRequestScope } from '../../api/client';
 import { vnDateTimeString } from '../../utils/vn-time';
+import { costStatusLabel } from '../../utils/extra-cost-dispute';
 import { ordersApi, type AdditionalCostRecord, type ArrivalProof, type OrderEvidenceRecord } from '../../api/orders.api';
 import { consoleTextarea } from '../../components/console/console-ui';
 import { userFacingError } from '../../utils/user-facing-error';
@@ -208,6 +209,7 @@ function retrySupportCases() {
 function supportCaseTitle(item: SupportCaseSummary): string {
   return item.requestIntent === 'stop_or_replace'
     ? stopOrReplaceTitle(item)
+    : item.target?.type === 'ADDITIONAL_COST' ? 'Chi phí phát sinh'
     : (supportCaseTypeLabels[item.caseType] || 'Yêu cầu hỗ trợ');
 }
 
@@ -1521,7 +1523,7 @@ function scrollToAudit() {
                         <p v-if="cost.decidedAt" class="font-num text-xs text-ink-500">Quyết định lúc {{ vnDateTimeString(cost.decidedAt) }}</p>
                       </div>
                       <div class="flex items-center gap-2 shrink-0">
-                        <FhStatusPill :status="cost.status" :label="additionalCostStatusLabels[cost.status]" />
+                        <FhStatusPill :status="cost.status" :label="costStatusLabel(cost, additionalCostStatusLabels)" />
                         <span class="font-num font-semibold text-ink-950">
                           <FhMoney :amount="Number(cost.totalLaborDelta) + Number(cost.totalPartsDelta)" />
                         </span>

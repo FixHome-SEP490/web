@@ -322,6 +322,8 @@ export interface AdditionalCostRecord {
   supersedesId?: string | null;
   evidenceUrls?: string[] | null;
   createdAt: string;
+  /** The report about this cost; read with readQuoteDispute. Null when there is none, absent on an older backend. */
+  dispute?: unknown;
   items: {
     id: string;
     type: 'LABOR' | 'PARTS_EQUIPMENT';

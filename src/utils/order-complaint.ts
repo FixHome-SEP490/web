@@ -1,3 +1,4 @@
+import type { CaseTarget } from '../api/quote-dispute.api';
 import type { SupportCaseType } from '../api/support-cases.api';
 
 /** Mirrors the Backend policy for UX only; the Backend stays authoritative. */
@@ -57,6 +58,10 @@ const technicianLabelOverrides: Partial<Record<SupportCaseType, string>> = {
 export function complaintTypeLabel(type: SupportCaseType, role: ComplaintRole = 'customer'): string {
   return (role === 'technician' && technicianLabelOverrides[type]) || complaintTypeLabels[type];
 }
+
+/** SM-03: the type of a case row; the dispute of a cost added during the repair is not one about the first quotation. */
+export const caseRowTypeLabel = (row: { caseType: SupportCaseType; target?: CaseTarget | null }, role: ComplaintRole = 'customer'): string =>
+  (row.target?.type === 'ADDITIONAL_COST' ? 'Chi phí phát sinh' : complaintTypeLabel(row.caseType, role));
 
 export const ACTIVE_ORDER_STATUSES = ['ACCEPTED', 'EN_ROUTE', 'UNDER_REPAIR'];
 

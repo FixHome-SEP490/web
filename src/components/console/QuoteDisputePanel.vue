@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// The manager's conclusion on a disputed quotation, or on a guarantee held after a late cancellation. Buttons follow
+// The manager's conclusion on a disputed quotation or additional cost, or on a guarantee held after a late cancellation. Buttons follow
 // only allowedDecisions; each one needs a reason and a confirmation that says what happens to the order and the money.
 import { computed, ref, useId, watch } from 'vue';
 import FhButton from '../FhButton.vue';
@@ -31,22 +31,36 @@ const reason = ref('');
 const formError = ref('');
 const confirmOpen = ref(false);
 
-const LABELS: Record<QuoteDecision, string> = {
-  REASONABLE: 'Báo giá hợp lý',
-  UNREASONABLE: 'Báo giá không hợp lý',
-  REQUEST_REVISION: 'Yêu cầu gửi báo giá mới',
+/** SM-03: a cost added during the repair. Its conclusion never reaches the order, the approved work or the guarantee. */
+const extraCost = computed(() => props.dispute?.targetType === 'ADDITIONAL_COST');
+const LABELS = computed<Record<QuoteDecision, string>>(() => ({
+  REASONABLE: extraCost.value ? 'Chi phí phát sinh hợp lý' : 'Báo giá hợp lý',
+  UNREASONABLE: extraCost.value ? 'Chi phí phát sinh không hợp lý' : 'Báo giá không hợp lý',
+  REQUEST_REVISION: extraCost.value ? 'Yêu cầu gửi lại chi phí phát sinh' : 'Yêu cầu gửi báo giá mới',
   RELEASE: 'Trả khoản đảm bảo cho khách',
   RETAIN: 'Giữ lại khoản đảm bảo',
-};
+}));
 
-const view = computed(() => props.dispute?.guarantee ?? props.review?.guarantee ?? props.guarantee ?? null);
+const view = computed(() => extraCost.value ? null : props.dispute?.guarantee ?? props.review?.guarantee ?? props.guarantee ?? null);
 const live = computed(() => view.value?.status === 'HELD' || view.value?.status === 'REVIEW_PENDING');
 const unread = computed(() => view.value?.status === 'UNKNOWN');
 const allowed = computed(() => props.dispute?.allowedDecisions.length ? props.dispute.allowedDecisions : props.review?.allowedDecisions ?? []);
 const locked = computed(() => !!props.disabled || command.busy.value || unread.value);
 const itemType = (type: string) => (type.toLowerCase() === 'labor' ? 'Tiền công' : 'Linh kiện');
 
+function extraCostEffect(value: QuoteDecision): string {
+  if (!props.dispute?.targetPending) return 'Chỉ ghi nhận kết luận. Khoản này, đơn và khoản đảm bảo không thay đổi.';
+  const same = 'Đơn vẫn tiếp tục, phần đã duyệt và khoản đảm bảo không thay đổi.';
+  switch (value) {
+    case 'REASONABLE': return `Khách được đồng ý hoặc từ chối khoản này, với đủ thời gian như lúc mới gửi. ${same}`;
+    case 'UNREASONABLE': return `Chỉ khoản phát sinh này bị hủy, khách không phải trả. ${same}`;
+    case 'REQUEST_REVISION': return `Khoản này hết hiệu lực, kỹ thuật viên gửi lại khoản mới. ${same}`;
+    default: return '';
+  }
+}
+
 function effect(value: QuoteDecision): string {
+  if (extraCost.value) return extraCostEffect(value);
   const g = view.value;
   const amount = g?.amountVnd ? formatCurrencyVND(g.amountVnd) : '';
   const released = live.value ? `Trả đủ ${amount} đảm bảo về ví khách.` : 'Không có khoản đảm bảo cần trả.';
@@ -117,6 +131,8 @@ async function send() {
   const value = decision.value;
   if (!value || locked.value || !props.canDecide) return;
   const text = reason.value.trim();
+  // The answer may reload the case before this line of code runs again.
+  const label = LABELS.value[value];
   const caseId = props.caseId;
   const result = await command.run(`${caseId}:${value}:${text}`, (requestId) => quoteDisputeApi.decide(caseId, { requestId, decision: value, reason: text }));
   if (caseId !== props.caseId) return;
@@ -124,7 +140,7 @@ async function send() {
   if (result.ok) {
     decision.value = null;
     reason.value = '';
-    emit('done', `Đã ghi kết luận: ${LABELS[value]}.`);
+    emit('done', `Đã ghi kết luận: ${label}.`);
     return;
   }
   formError.value = failureText(result.failure);
@@ -134,11 +150,19 @@ async function send() {
 <template>
   <section v-if="dispute || review || view" id="case-quote-dispute" tabindex="-1" class="scroll-mt-24 space-y-4 rounded-2xl border border-ink-100 bg-white p-4 text-sm shadow-xs focus:outline-none sm:p-6" :aria-labelledby="`${uid}-title`" data-testid="quote-dispute-panel">
     <div class="flex flex-wrap items-baseline justify-between gap-2">
-      <h2 :id="`${uid}-title`" class="text-base font-semibold text-ink-900">{{ dispute ? 'Báo giá đang tranh chấp' : 'Khoản đảm bảo của khách' }}</h2>
-      <span v-if="dispute" class="text-ink-600"><template v-if="dispute.quotationNo">Báo giá <span class="font-num">{{ dispute.quotationNo }}</span> · </template>{{ dispute.orderClosed ? 'Đơn đã đóng' : 'Đơn còn mở' }}</span>
+      <h2 :id="`${uid}-title`" class="text-base font-semibold text-ink-900">{{ extraCost ? 'Chi phí phát sinh đang tranh chấp' : dispute ? 'Báo giá đang tranh chấp' : 'Khoản đảm bảo của khách' }}</h2>
+      <span v-if="dispute" class="text-ink-600"><template v-if="dispute.quotationNo">{{ extraCost ? 'Đề xuất' : 'Báo giá' }} <span class="font-num">{{ dispute.quotationNo }}</span> · </template>{{ dispute.orderClosed ? 'Đơn đã đóng' : 'Đơn còn mở' }}</span>
     </div>
 
     <template v-if="dispute">
+      <div v-if="extraCost && (dispute.proposalReason || dispute.proposalPhotoUrls.length)" class="space-y-2" data-testid="quote-dispute-proposal">
+        <div v-if="dispute.proposalReason"><p class="text-xs text-ink-500">Kỹ thuật viên đề xuất vì</p><p class="whitespace-pre-line text-ink-900 [overflow-wrap:anywhere]">{{ dispute.proposalReason }}</p></div>
+        <div v-if="dispute.proposalPhotoUrls.length" class="flex flex-wrap gap-2">
+          <a v-for="(url, index) in dispute.proposalPhotoUrls" :key="url" :href="url" target="_blank" rel="noopener noreferrer" class="rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
+            <img :src="url" :alt="`Ảnh đề xuất ${index + 1}`" loading="lazy" class="h-20 w-20 rounded-lg border border-ink-200 object-cover" />
+          </a>
+        </div>
+      </div>
       <ul class="divide-y divide-ink-100 rounded-xl border border-ink-100" data-testid="quote-dispute-items">
         <li v-for="item in dispute.items" :key="item.id" class="flex flex-wrap items-start justify-between gap-x-3 gap-y-1 px-3 py-2.5">
           <span class="min-w-0 flex-1 basis-44 break-words text-ink-900">
@@ -152,7 +176,7 @@ async function send() {
       <dl class="space-y-1.5">
         <div class="flex justify-between gap-3"><dt class="text-ink-500">Tiền công</dt><dd><FhMoney v-if="dispute.laborTotal !== null" :amount="dispute.laborTotal" /><template v-else>Chưa rõ</template></dd></div>
         <div class="flex justify-between gap-3"><dt class="text-ink-500">Linh kiện</dt><dd><FhMoney v-if="dispute.partsTotal !== null" :amount="dispute.partsTotal" /><template v-else>Chưa rõ</template></dd></div>
-        <div class="flex justify-between gap-3 font-semibold text-ink-900"><dt>Tổng báo giá</dt><dd><FhMoney v-if="dispute.grandTotal !== null" :amount="dispute.grandTotal" /><template v-else>Chưa rõ</template></dd></div>
+        <div class="flex justify-between gap-3 font-semibold text-ink-900"><dt>{{ extraCost ? 'Tổng chi phí phát sinh' : 'Tổng báo giá' }}</dt><dd><FhMoney v-if="dispute.grandTotal !== null" :amount="dispute.grandTotal" /><template v-else>Chưa rõ</template></dd></div>
       </dl>
       <div class="grid gap-3 md:grid-cols-2">
         <div><p class="text-xs text-ink-500">Lý do của khách</p><p class="whitespace-pre-line text-ink-900 [overflow-wrap:anywhere]">{{ dispute.customerReason ?? 'Khách chưa ghi lý do' }}</p></div>
@@ -160,7 +184,8 @@ async function send() {
       </div>
     </template>
 
-    <div class="rounded-xl bg-ink-50 px-3 py-2.5" data-testid="quote-dispute-guarantee">
+    <p v-if="extraCost" class="rounded-xl bg-ink-50 px-3 py-2.5 text-ink-700" data-testid="quote-dispute-scope">Chỉ xét khoản phát sinh này. Đơn, phần đã duyệt và khoản đảm bảo của khách không thay đổi.</p>
+    <div v-else class="rounded-xl bg-ink-50 px-3 py-2.5" data-testid="quote-dispute-guarantee">
       <template v-if="view">
         <p class="font-medium text-ink-900">{{ guaranteeSummary(view).title }}</p>
         <p v-if="view.status === 'RETAINED' && view.technicianShareVnd !== null && view.platformShareVnd !== null" class="text-ink-600">Kỹ thuật viên nhận <FhMoney :amount="view.technicianShareVnd" />, FixHome nhận <FhMoney :amount="view.platformShareVnd" />.</p>
