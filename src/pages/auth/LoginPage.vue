@@ -7,7 +7,7 @@ import { toast } from 'vue-sonner';
 import GoogleSignInButton from '../../components/common/GoogleSignInButton.vue';
 import TurnstileBox from '../../components/auth/TurnstileBox.vue';
 import { extractApiErrorMessage } from '../../utils/input-validation';
-import { usableLoginRedirect } from '../../utils/login-redirect';
+import { usableLoginRedirect, withLoginRedirect } from '../../utils/login-redirect';
 import { userFacingError } from '../../utils/user-facing-error';
 
 const router = useRouter();
@@ -144,7 +144,7 @@ const handleLogin = async () => {
             Mật khẩu <span class="text-red-500">*</span>
           </label>
           <router-link
-            to="/forgot-password"
+            :to="withLoginRedirect('/forgot-password', route.query.redirect)"
             class="text-[13px] text-brand-600 hover:text-brand-700 font-bold transition-colors"
           >
             Quên mật khẩu?
@@ -207,7 +207,7 @@ const handleLogin = async () => {
     <!-- Register Link (Mobile fallback) -->
     <div class="text-center text-[13px] text-slate-500 font-medium lg:hidden pt-8">
       Chưa có tài khoản?
-      <router-link to="/register" class="text-brand-600 hover:text-brand-700 font-bold ml-1">
+      <router-link :to="withLoginRedirect('/register', route.query.redirect)" class="text-brand-600 hover:text-brand-700 font-bold ml-1">
         Đăng ký miễn phí
       </router-link>
     </div>

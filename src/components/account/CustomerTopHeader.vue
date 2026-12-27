@@ -7,6 +7,7 @@ import {
   ChevronDown,
   Home,
   LayoutGrid,
+  LifeBuoy,
   MessageSquare,
   ShieldCheck,
   Sparkles,
@@ -19,6 +20,7 @@ import AccountMenu from './AccountMenu.vue';
 import { useAuthStore } from '../../stores/auth';
 import { useChatStore } from '../../stores/chat.store';
 import { useRoutePrefetch } from '../../composables/useCachedQuery';
+import { contactSupportPath } from '../../utils/my-support-case';
 
 const props = withDefaults(defineProps<{
   isSuspended?: boolean;
@@ -181,8 +183,8 @@ watch(
       <div class="flex items-center gap-3 sm:gap-5 min-w-0">
         <router-link to="/" class="inline-flex items-center gap-2.5 shrink-0 group" aria-label="FixHome — Trang chủ">
           <img :src="'/logo.png'" alt="" class="w-9 h-9 object-contain rounded-xl group-hover:scale-105 transition-transform" />
-          <!-- Below 440px the logo alone names the site, so the menu and actions keep their room (no overlap at 390). -->
-          <span class="hidden min-[440px]:inline text-xl font-bold tracking-tight whitespace-nowrap"><span class="text-brand-600">Fix</span><span class="text-success-600">Home</span></span>
+          <!-- Below 520px the logo alone names the site, so the menu and actions keep their room. -->
+          <span class="hidden min-[520px]:inline text-xl font-bold tracking-tight whitespace-nowrap"><span class="text-brand-600">Fix</span><span class="text-success-600">Home</span></span>
         </router-link>
 
         <nav
@@ -231,7 +233,7 @@ watch(
           <button
             ref="compactDesktopOverflowButtonRef"
             type="button"
-            class="h-9 px-3 sm:px-3.5 rounded-full border inline-flex items-center gap-2 whitespace-nowrap text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600"
+            class="relative h-9 px-3 sm:px-3.5 rounded-full border inline-flex items-center gap-2 whitespace-nowrap text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600"
             :class="compactDesktopNavActive
               ? 'border-brand-200 bg-brand-50/75 text-brand-700 font-semibold'
               : 'border-ink-200 bg-white text-ink-700 hover:bg-ink-50 hover:text-ink-950'"
@@ -243,10 +245,11 @@ watch(
             @keydown="onDesktopOverflowTriggerKeydown"
           >
             <component :is="activeNavItem?.icon ?? LayoutGrid" :size="16" :stroke-width="1.8" class="shrink-0" aria-hidden="true" />
-            <span class="hidden min-[440px]:inline">{{ activeNavItem?.label ?? 'Điều hướng' }}</span>
+            <!-- The label waits for 840px: between 440 and 800 it ran under the buttons on the right. -->
+            <span class="hidden min-[840px]:inline">{{ activeNavItem?.label ?? 'Điều hướng' }}</span>
             <span
               v-if="chatStore.totalUnreadCount > 0 && activeNavItem?.to !== '/app/messages'"
-              class="h-1.5 w-1.5 rounded-full bg-danger-600 shrink-0"
+              class="absolute right-2 top-1.5 h-1.5 w-1.5 rounded-full bg-danger-600 shrink-0 min-[840px]:static"
               aria-hidden="true"
             />
             <ChevronDown
@@ -317,6 +320,18 @@ watch(
           <!-- Icon only below xl: at 200% zoom (≈720px) the two labels no longer push the menu under the buttons. -->
           <span class="hidden xl:inline whitespace-nowrap">Chẩn đoán bằng AI</span>
         </FhButton>
+
+        <!-- One press to the support form. Below 390px there is no room left: the labelled button beside the chat covers it. -->
+        <router-link
+          :to="contactSupportPath('customer')"
+          class="hidden min-[390px]:inline-flex h-9 w-9 md:w-auto md:px-3 shrink-0 items-center justify-center gap-1.5 rounded-[var(--radius-sm)] border border-brand-200 bg-brand-50 text-sm font-medium text-brand-700 whitespace-nowrap transition-colors hover:bg-brand-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2"
+          title="Liên hệ hỗ trợ"
+          aria-label="Liên hệ hỗ trợ"
+          data-testid="header-support"
+        >
+          <LifeBuoy :size="16" aria-hidden="true" />
+          <span class="hidden md:inline">Hỗ trợ</span>
+        </router-link>
 
         <span class="hidden sm:block h-5 w-px bg-ink-200 mx-0.5" aria-hidden="true" />
 

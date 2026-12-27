@@ -9,6 +9,7 @@ import MySupportCasesPanel from '../../components/support/MySupportCasesPanel.vu
 import { supportCasesApi } from '../../api/support-cases.api';
 import { FhButton, FhSkeleton } from '../../components';
 import {
+  LifeBuoy,
   MessageSquare,
   Search,
   X,
@@ -22,6 +23,7 @@ import {
 } from 'lucide-vue-next';
 import { isSameVnDay, vnDateString, vnTimeString } from '../../utils/vn-time';
 import { useFillViewport } from '../../composables/useFillViewport';
+import { contactSupportPath } from '../../utils/my-support-case';
 
 const route = useRoute();
 const router = useRouter();
@@ -133,6 +135,7 @@ function handleBackFromThread() {
 }
 
 const isTechnician = computed(() => authStore.user?.role?.toUpperCase() === 'TECHNICIAN');
+const isCustomer = computed(() => authStore.user?.role?.toUpperCase() === 'CUSTOMER');
 
 // N01: "Hỗ trợ FixHome" tab beside the order chat. Kept in the query (?tab=support), so no new route.
 type PageTab = 'orders' | 'support';
@@ -233,6 +236,7 @@ watch(
 
 <template>
   <div ref="pageRoot" class="flex flex-col gap-3" :class="fillHeight === null ? 'h-[calc(100dvh-9rem)] min-h-[420px]' : ''" :style="fillHeight === null ? undefined : { height: `${fillHeight}px` }" data-testid="messages-page">
+    <div class="flex shrink-0 flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
     <div class="flex w-full shrink-0 gap-1 rounded-xl bg-ink-100 p-1 sm:w-fit" role="tablist" aria-label="Loại tin nhắn" data-testid="messages-page-tabs">
       <button
         v-for="tab in pageTabs"
@@ -256,6 +260,17 @@ watch(
         aria-hidden="true"
         data-testid="messages-tab-support-unread"
       >{{ supportUnread > 99 ? '99+' : supportUnread }}</span></button>
+    </div>
+    <!-- The support tab has its own button; inside an order chat on a phone the room goes to the messages. -->
+    <router-link
+      v-if="isCustomer && pageTab === 'orders' && !(isMobile && mobileShowThread)"
+      :to="contactSupportPath('customer')"
+      class="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl border border-brand-200 bg-brand-50 px-4 text-sm font-medium text-brand-700 whitespace-nowrap transition-colors hover:bg-brand-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+      data-testid="messages-support"
+    >
+      <LifeBuoy :size="16" aria-hidden="true" />
+      Liên hệ hỗ trợ
+    </router-link>
     </div>
     <!-- Main Messenger Interface Surface -->
     <div

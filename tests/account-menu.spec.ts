@@ -215,10 +215,10 @@ describe('public header', () => {
     expect(action.text()).toBe('Đặt thợ ngay');
     expect(wrapper.find('[data-testid="header-ai-booking"]').exists()).toBe(true);
     expect(wrapper.text()).not.toContain('Vào trang quản lý');
-    // Polish 390 / 200%: the wordmark yields below 440px and the AI label below xl, so the menu never slides under
+    // Polish 390 / 200%: the wordmark yields below 520px and the AI label below xl, so the menu never slides under
     // the action buttons (seen at 390 and ≈720px).
     const wordmark = wrapper.findAll('header span').find((span) => span.text() === 'FixHome')!;
-    expect(wordmark.classes()).toEqual(expect.arrayContaining(['hidden', 'min-[440px]:inline']));
+    expect(wordmark.classes()).toEqual(expect.arrayContaining(['hidden', 'min-[520px]:inline']));
     const aiLabel = wrapper.get('[data-testid="header-ai-booking"]').findAll('span').find((span) => span.text() === 'Chẩn đoán bằng AI')!;
     expect(aiLabel.classes()).toEqual(expect.arrayContaining(['hidden', 'xl:inline']));
     expect(aiLabel.classes()).not.toContain('sm:inline');
