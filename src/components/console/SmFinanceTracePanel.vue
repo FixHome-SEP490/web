@@ -2,6 +2,7 @@
 import { onUnmounted, ref, watch } from 'vue';
 import { ChevronDown, ChevronUp, ReceiptText } from 'lucide-vue-next';
 import FhMoney from '../FhMoney.vue';
+import FinanceGuaranteeSection from './FinanceGuaranteeSection.vue';
 import { partWarrantyLabel } from '../../utils/part-warranty';
 import { smFinanceTraceApi, type FinanceTrace, type FinanceTraceAllocation, type FinanceTraceDue } from '../../api/sm-finance-trace.api';
 import { vnDateTimeString } from '../../utils/vn-time';
@@ -145,6 +146,8 @@ onUnmounted(invalidate);
       </div>
       <template v-else-if="trace">
         <p class="text-xs text-ink-600">Chỉ hiển thị các bản ghi và snapshot đã lưu. Mỗi khoản nằm riêng theo nguồn; không cộng các dòng đối chiếu.</p>
+
+        <FinanceGuaranteeSection v-if="trace.guarantee" :guarantee="trace.guarantee" :can-read-support="canReadSupport" />
 
         <section class="space-y-3" aria-labelledby="finance-invoice-title">
           <h4 id="finance-invoice-title" class="font-semibold text-ink-900">Hóa đơn và snapshot</h4>
