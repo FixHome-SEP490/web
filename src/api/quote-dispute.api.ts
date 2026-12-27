@@ -14,9 +14,24 @@ export interface QuoteDisputeItem {
   reported: boolean;
 }
 
+/** What a quote dispute is about: the first quotation, or a cost added during the repair (SM-03). */
+export const QUOTE_DISPUTE_TARGETS = ['INITIAL_QUOTATION', 'ADDITIONAL_COST'] as const;
+export type QuoteDisputeTarget = (typeof QUOTE_DISPUTE_TARGETS)[number];
+/** `target` of a case row; null on every other case and on an older server. */
+export interface CaseTarget { type: QuoteDisputeTarget; id: string }
+
 /** The quote an SM looks at in a quote_dispute case. */
 export interface QuoteDisputeDetail {
-  quotationId: string;
+  targetType: QuoteDisputeTarget;
+  /** Set for the first quotation only. */
+  quotationId: string | null;
+  /** Set for an additional cost only. */
+  additionalCostRequestId: string | null;
+  /** The additional cost still waits for the customer, so a conclusion opens or cancels it. */
+  targetPending: boolean;
+  /** Why the technician asks for the additional cost, and the photos sent with it. */
+  proposalReason: string | null;
+  proposalPhotoUrls: string[];
   quotationNo: string | null;
   orderClosed: boolean;
   laborTotal: number | null;
@@ -46,12 +61,25 @@ const text = (value: unknown) => (typeof value === 'string' && value.trim() ? va
 /** A decision this screen does not know is left out: no button without a stated effect. */
 const decisions = (value: unknown): QuoteDecision[] => (Array.isArray(value) ? QUOTE_DECISIONS.filter((d) => value.includes(d)) : []);
 
+export function readCaseTarget(value: unknown): CaseTarget | null {
+  if (!isRecord(value)) return null;
+  const id = text(value.id);
+  return id && (QUOTE_DISPUTE_TARGETS as readonly unknown[]).includes(value.type) ? { type: value.type as QuoteDisputeTarget, id } : null;
+}
+
 export function readQuoteDisputeDetail(value: unknown): QuoteDisputeDetail | null {
   if (!isRecord(value)) return null;
   const quotationId = text(value.quotationId);
-  if (!quotationId) return null;
+  const additionalCostRequestId = text(value.additionalCostRequestId);
+  const targetType: QuoteDisputeTarget = value.targetType === 'ADDITIONAL_COST' ? 'ADDITIONAL_COST' : 'INITIAL_QUOTATION';
+  if (targetType === 'ADDITIONAL_COST' ? !additionalCostRequestId : !quotationId) return null;
   return {
+    targetType,
     quotationId,
+    additionalCostRequestId,
+    targetPending: value.targetPending === true,
+    proposalReason: text(value.proposalReason),
+    proposalPhotoUrls: (Array.isArray(value.proposalPhotoUrls) ? value.proposalPhotoUrls : []).filter((url): url is string => typeof url === 'string' && /^https:\/\//.test(url)),
     quotationNo: text(value.quotationNo),
     orderClosed: value.orderClosed === true,
     laborTotal: wholeVnd(value.laborTotal),
@@ -81,9 +109,11 @@ export function readGuaranteeReview(value: unknown): GuaranteeReview | null {
 }
 
 export const quoteDisputeApi = {
-  /** Customer while the quote waits for an answer; technician within 7 days after it was declined. */
-  async report(quotationId: string, body: { requestId: string; reason: string; itemIds?: string[]; evidenceRefs?: string[] }): Promise<QuoteReportResult> {
-    const res = await apiClient.post<{ data?: Record<string, unknown> }>(`/quotations/${encodeURIComponent(quotationId)}/report`, body);
+  /** Customer while the quote or the additional cost waits for an answer; technician within 7 days after it was declined. */
+  async report(targetId: string, body: { requestId: string; reason: string; itemIds?: string[]; evidenceRefs?: string[] },
+    target: QuoteDisputeTarget = 'INITIAL_QUOTATION'): Promise<QuoteReportResult> {
+    const path = target === 'ADDITIONAL_COST' ? 'additional-costs' : 'quotations';
+    const res = await apiClient.post<{ data?: Record<string, unknown> }>(`/${path}/${encodeURIComponent(targetId)}/report`, body);
     const supportCaseId = text(res.data?.data?.supportCaseId);
     if (!supportCaseId) throw new Error('Chưa xác nhận được yêu cầu. Vui lòng tải lại.');
     return { supportCaseId, caseCode: text(res.data?.data?.caseCode) };

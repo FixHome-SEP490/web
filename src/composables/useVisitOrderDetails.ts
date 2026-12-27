@@ -1,5 +1,6 @@
 import { ref } from 'vue';
 import { ordersApi, type AdditionalCostRecord, type OrderEvidenceRecord, type ServiceOrderItem } from '../api/orders.api';
+import { isCostUnderReview } from '../utils/extra-cost-dispute';
 import { canDecideOfficialQuotation } from '../utils/quotation-decision';
 import { userFacingError } from '../utils/user-facing-error';
 import { bookingsApi } from '../api/bookings.api';
@@ -70,7 +71,7 @@ export function useVisitOrderDetails(visitId: () => string, refresh: () => Promi
   function canDecideCost(bundle: VisitOrderDetails, cost: AdditionalCostRecord) {
     return !isStopped(bundle.order.id) && !bundle.order.workStopped && bundle.order.operationalDisposition !== 'STOPPED'
       && bundle.order.status.toUpperCase() === 'UNDER_REPAIR' && !bundle.order.completionRequestedAt
-      && cost.serviceOrderId === bundle.order.id && cost.status === 'PENDING_APPROVAL'
+      && cost.serviceOrderId === bundle.order.id && cost.status === 'PENDING_APPROVAL' && !isCostUnderReview(cost)
       && (!cost.expiresAt || new Date(cost.expiresAt).getTime() > Date.now());
   }
 

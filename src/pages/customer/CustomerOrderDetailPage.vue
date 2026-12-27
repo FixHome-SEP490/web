@@ -56,6 +56,7 @@ import CancellationNote from '../../components/common/CancellationNote.vue';
 import QuoteDisputeNotice from '../../components/common/QuoteDisputeNotice.vue';
 import QuoteReportDialog from '../../components/common/QuoteReportDialog.vue';
 import { extraCostPriceLabel, extraCostScopeText, legacyPartSourceLabel } from '../../utils/extra-cost-label';
+import { canCustomerReportCost, isCostUnderReview } from '../../utils/extra-cost-dispute';
 import { reviewsApi, type Review } from '../../api/reviews.api';
 import { useChatStore } from '../../stores/chat.store';
 import OrderComplaintPanel from '../../components/customer/OrderComplaintPanel.vue';
@@ -774,8 +775,26 @@ const confirmRejectQuotation = async () => {
   }
 };
 
+// SM-03: an additional cost the customer finds unreasonable goes to the manager from its own card.
+const costReport = ref<AdditionalCostRecord | null>(null);
+const costReportOpen = ref(false);
+function openCostReport(cost: AdditionalCostRecord) {
+  costReport.value = cost;
+  costReportOpen.value = true;
+}
+/** Only this cost is locked; the order is read again so its card shows the case. */
+async function onCostReported(result: QuoteReportResult) {
+  const costId = costReport.value?.id;
+  costReportOpen.value = false;
+  toast.success(`Đã gửi yêu cầu xem xét chi phí phát sinh.${result.caseCode ? ` Mã yêu cầu: ${result.caseCode}` : ''}`);
+  await loadOrder(true);
+  await nextTick();
+  // The button that opened the dialog is gone: the notice with the case code takes its place.
+  if (mounted && costId) document.getElementById(`cost-dispute-${costId}`)?.focus();
+}
+
 const handleDecideAdditionalCost = async (cost: AdditionalCostRecord, action: 'APPROVE' | 'REJECT') => {
-  if (oldFinanceReview.value || acDecidingId.value) return;
+  if (oldFinanceReview.value || acDecidingId.value || isCostUnderReview(cost)) return;
   acDecidingId.value = cost.id;
   actionMessage.value = null;
   try {
@@ -790,6 +809,7 @@ const handleDecideAdditionalCost = async (cost: AdditionalCostRecord, action: 'A
         : 'Đã từ chối chi phí phát sinh.',
     );
   } catch (err) {
+    if (apiErrorCode(err) === 'QUOTATION_UNDER_REVIEW') void loadOrder(true);
     actionMessage.value = { type: 'error', text: userFacingError(err, 'Chưa gửi được lựa chọn. Vui lòng thử lại.') };
   } finally {
     acDecidingId.value = '';
@@ -1226,6 +1246,8 @@ const showConfirmCompletion = computed(
 const showPayAfterCompletion = computed(
   () => !oldFinanceReview.value && !!order.value?.completionRequestedAt && !!order.value?.customerConfirmed && !isPaid.value && order.value?.status === 'UNDER_REPAIR',
 );
+/** All of them with the manager: nothing for the customer to decide now. */
+const pendingCostsTitle = computed(() => (pendingAdditionalCosts.value.every(isCostUnderReview) ? 'Chi phí phát sinh đang được xem xét' : 'Chi phí phát sinh chờ bạn duyệt'));
 const pendingAdditionalCosts = computed(() => oldFinanceReview.value ? [] : additionalCosts.value.filter((c) => c.status === 'PENDING_APPROVAL'));
 const decidedAdditionalCosts = computed(() => additionalCosts.value.filter((c) => c.status !== 'PENDING_APPROVAL'));
 /** Nothing quoted yet: one line instead of a list of zeros. */
@@ -1786,7 +1808,7 @@ const parsedReview = computed(() => {
         class="order-1 lg:col-start-1 rounded-2xl bg-white border border-ink-200/80 p-5 sm:p-6 space-y-4 shadow-2xs"
         data-testid="pending-additional-costs"
       >
-        <h2 class="text-base font-semibold text-ink-900">Chi phí phát sinh chờ bạn duyệt</h2>
+        <h2 class="text-base font-semibold text-ink-900">{{ pendingCostsTitle }}</h2>
         <div v-for="cost in pendingAdditionalCosts" :key="cost.id" class="space-y-3 pt-4 first-of-type:pt-0 border-t first-of-type:border-t-0 border-ink-100">
           <div class="flex items-start justify-between gap-3">
             <p class="text-sm text-ink-700 text-pretty">{{ cost.reason }}</p>
@@ -1808,8 +1830,12 @@ const parsedReview = computed(() => {
             </li>
           </ul>
 
+          <div v-if="cost.dispute" :id="`cost-dispute-${cost.id}`" tabindex="-1" class="rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-600">
+            <QuoteDisputeNotice :dispute="cost.dispute" target="ADDITIONAL_COST" />
+          </div>
+
           <div
-            v-if="hasExternalParts(cost)"
+            v-if="hasExternalParts(cost) && !isCostUnderReview(cost)"
             class="p-3 rounded-xl bg-warning-50 border border-warning-200 text-warning-800 text-sm space-y-2"
           >
             <p class="flex items-start gap-2 text-pretty">
@@ -1826,7 +1852,18 @@ const parsedReview = computed(() => {
             </label>
           </div>
 
-          <div class="flex flex-wrap items-center justify-end gap-2">
+          <div v-if="!isCostUnderReview(cost)" class="flex flex-wrap items-center justify-end gap-2">
+            <FhButton
+              v-if="canCustomerReportCost(cost)"
+              variant="secondary"
+              size="sm"
+              class="min-h-11 w-full sm:mr-auto sm:w-auto"
+              :disabled="acDecidingId === cost.id"
+              :data-testid="`cost-report-${cost.id}`"
+              @click="openCostReport(cost)"
+            >
+              <Flag :size="16" class="shrink-0" aria-hidden="true" /> Báo chi phí phát sinh không hợp lý
+            </FhButton>
             <FhButton
               variant="secondary"
               size="sm"
@@ -2157,6 +2194,7 @@ const parsedReview = computed(() => {
                           <span class="font-num whitespace-nowrap"><FhMoney :amount="item.lineTotal" /></span>
                         </li>
                       </ul>
+                      <QuoteDisputeNotice v-if="cost.dispute" :dispute="cost.dispute" target="ADDITIONAL_COST" :pending="false" />
                       <img
                         v-for="url in cost.evidenceUrls ?? []"
                         :key="url"
@@ -2334,6 +2372,15 @@ const parsedReview = computed(() => {
       :items="order.quotation.items"
       @close="quoteReportOpen = false"
       @reported="onQuoteReported"
+    />
+    <QuoteReportDialog
+      v-if="costReport"
+      :open="costReportOpen"
+      target="ADDITIONAL_COST"
+      :quotation-id="costReport.id"
+      :items="costReport.items"
+      @close="costReportOpen = false"
+      @reported="onCostReported"
     />
 
     <!-- Confirm Cancel Modal -->

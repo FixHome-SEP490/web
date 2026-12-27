@@ -1,7 +1,7 @@
 import apiClient from './client';
 import type { PaginationMeta } from '../types';
 import { readGuarantee, type GuaranteeView } from '../utils/guarantee';
-import { readGuaranteeReview, readQuoteDisputeDetail, type GuaranteeReview, type QuoteDisputeDetail } from './quote-dispute.api';
+import { readCaseTarget, readGuaranteeReview, readQuoteDisputeDetail, type CaseTarget, type GuaranteeReview, type QuoteDisputeDetail } from './quote-dispute.api';
 
 export type SupportCaseType =
   | 'matching_exhausted'
@@ -76,6 +76,8 @@ export interface SupportCaseSummary {
   nextActor?: 'service_manager' | 'admin' | null;
   id: string;
   caseType: SupportCaseType;
+  /** SM-03: what a quote dispute is about; missing on every other case. */
+  target?: CaseTarget | null;
   status: SupportCaseStatus;
   bookingId?: string | null;
   serviceOrderId?: string | null;
@@ -119,6 +121,8 @@ export interface SupportCaseSummary {
 export interface MySupportCase {
   id: string;
   caseType: SupportCaseType;
+  /** SM-03: what a quote dispute is about; null on every other case. */
+  target?: CaseTarget | null;
   status: SupportCaseStatus;
   bookingId: string | null;
   serviceOrderId: string | null;
@@ -188,6 +192,8 @@ export interface CreateHistoricalAppealPayload {
 export interface MySupportThread {
   caseId: string;
   caseType: SupportCaseType;
+  /** SM-03: what a quote dispute is about; null on every other case. */
+  target?: CaseTarget | null;
   scope: SupportCaseScope;
   category: SupportGeneralCategory | null;
   caseStatus: SupportCaseStatus;
@@ -779,6 +785,7 @@ function normalizeSummary(payload: unknown): SupportCaseSummary {
   return {
     id: requiredString(payload.id, 'Backend returned an invalid support case response.'),
     caseType: caseType as SupportCaseType,
+    ...targetOf(payload),
     status: status as SupportCaseStatus,
     ...(hasExecution ? { resolutionExecutionKind: executionKind!, needsManualAction: payload.needsManualAction as boolean,
       nextActor: payload.nextActor as SupportCaseSummary['nextActor'] } : {}),
@@ -881,12 +888,19 @@ function readWorkbenchRebookProposal(raw: unknown): WorkbenchRebookProposal | nu
   };
 }
 
+/** Left out when there is none, so every other row stays as it was. */
+function targetOf(payload: Record<string, unknown>): { target?: CaseTarget } {
+  const target = readCaseTarget(payload.target);
+  return target ? { target } : {};
+}
+
 function normalizeMine(payload: unknown): MySupportCase {
   const base = normalizeSummary(payload);
   const closed = base.status === 'resolved' || base.status === 'rejected';
   return {
     id: base.id,
     caseType: base.caseType,
+    ...(base.target ? { target: base.target } : {}),
     status: base.status,
     bookingId: base.bookingId ?? null,
     serviceOrderId: base.serviceOrderId ?? null,
@@ -953,6 +967,7 @@ function normalizeThread(payload: unknown): MySupportThread {
   return {
     caseId,
     caseType: payload.caseType as SupportCaseType,
+    ...targetOf(payload),
     scope,
     category: scope === 'GENERAL' ? category : null,
     caseStatus: payload.caseStatus as SupportCaseStatus,
