@@ -46,6 +46,7 @@ import { userFacingError } from '../../utils/user-facing-error';
 import { isPhoneNotVerified } from '../../utils/phone-verification';
 import { useCacheUpdates, useCachedQuery } from '../../composables/useCachedQuery';
 import { affectedBy, queryKeys } from '../../lib/query-keys';
+import { walletJobState } from '../../utils/technician-wallet-state';
 import { sharedQueries } from '../../lib/queries';
 
 const router = useRouter();
@@ -68,6 +69,7 @@ const invitations = computed<InvitationItem[]>(() => (invitationsQuery.error.val
 
 const walletQuery = useCachedQuery(sharedQueries.technicianWallet);
 const wallet = computed(() => (walletQuery.error.value ? null : (walletQuery.data.value ?? null)));
+const jobState = computed(() => (wallet.value ? walletJobState(wallet.value) : null));
 
 const profileQuery = useCachedQuery(sharedQueries.technicianProfile);
 const profile = computed<TechnicianProfileView | null>(() => (profileQuery.error.value ? null : (profileQuery.data.value ?? null)));
@@ -441,7 +443,7 @@ const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible
         <div class="relative z-10 flex items-start justify-between gap-3">
           <div>
             <h2 class="text-sm font-semibold text-ink-900">Số dư ví</h2>
-            <p class="text-xs text-ink-500">Ký quỹ nhận việc</p>
+            <p v-if="jobState !== 'exited'" class="text-xs text-ink-500">Ký quỹ nhận việc</p>
           </div>
 
           <router-link to="/tech/wallet" class="group/link inline-flex items-center gap-1 text-xs sm:text-sm font-semibold text-brand-700 hover:text-brand-800 whitespace-nowrap rounded" :class="focusRing">
@@ -458,7 +460,11 @@ const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible
         </div>
 
         <div class="relative z-10 pt-3 border-t border-ink-100 text-xs sm:text-sm">
-          <p v-if="wallet" class="inline-flex items-center gap-1.5 font-medium" :class="wallet.eligibleForJobs ? 'text-success-700' : 'text-danger-700 font-semibold'">
+          <p v-if="wallet && jobState === 'exited'" class="inline-flex items-center gap-1.5 font-medium text-ink-700" data-testid="dashboard-wallet-exited">
+            <span class="w-1.5 h-1.5 rounded-full shrink-0 bg-ink-400" aria-hidden="true" />
+            Đã dừng hợp tác
+          </p>
+          <p v-else-if="wallet" class="inline-flex items-center gap-1.5 font-medium" :class="wallet.eligibleForJobs ? 'text-success-700' : 'text-danger-700 font-semibold'">
             <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="wallet.eligibleForJobs ? 'bg-success-600' : 'bg-danger-600'" aria-hidden="true" />
             <template v-if="wallet.eligibleForJobs">Đủ điều kiện nhận việc</template>
             <template v-else>Dưới mức ký quỹ <span class="font-num font-bold whitespace-nowrap">{{ money(wallet.minimumBalance) }}</span></template>

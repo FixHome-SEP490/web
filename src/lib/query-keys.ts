@@ -184,6 +184,8 @@ const WRITE_EFFECTS: ReadonlyArray<readonly [RegExp, readonly QueryKey[]]> = [
   [/^\/bookings(\/|$)/, affectedBy.bookingChange],
   [/^\/warranty-claims(\/|$)/, affectedBy.warrantyChange],
   [/^\/notifications(\/|$)/, affectedBy.notificationsRead],
+  // SM-07: the wallet carries the cooperation state and what an exit keeps back.
+  [/^\/technicians\/me\/cooperation(\/|$)/, [...affectedBy.technicianSettings, queryKeys.wallet.technician]],
   [/^\/technicians\/me(\/|$)/, affectedBy.technicianSettings],
   [/^\/me(\/|$)/, affectedBy.addressChange],
   [/^\/admin\/(categories|services)(\/|$)/, [queryKeys.reference.all]],

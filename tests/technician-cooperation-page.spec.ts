@@ -7,7 +7,7 @@ import type { CooperationMine, ExitPreview, ExitReceipt } from '../src/api/techn
 // confirm 200 with a failed read, the return request and the preview clock. Only the data layer is mocked.
 const { api, ids, wallet } = vi.hoisted(() => ({
   wallet: vi.fn(),
-  api: { getMine: vi.fn(), preview: vi.fn(), confirm: vi.fn(), receipt: vi.fn(), requestReturn: vi.fn() },
+  api: { obligations: vi.fn(), getMine: vi.fn(), preview: vi.fn(), confirm: vi.fn(), receipt: vi.fn(), requestReturn: vi.fn() },
   ids: { n: 0 },
 }));
 vi.mock('../src/api/technician-cooperation.api', async (importOriginal) => ({
@@ -85,6 +85,7 @@ async function toStep2(wrapper: VueWrapper) {
 let wrapper: VueWrapper | null = null;
 beforeEach(() => {
   vi.resetAllMocks();
+  api.obligations.mockRejectedValue(serverError);
   ids.n = 0;
 });
 afterEach(() => {
@@ -402,7 +403,10 @@ describe('W8: after stopping', () => {
     wrapper = await mountPage();
     expect(wrapper.text()).toContain('Bạn không nhận đơn hoặc lời mời mới. Việc cũ và bảo hành của đơn cũ vẫn tiếp tục.');
     expect(byTest(wrapper, 'cooperation-receipt-reserve').exists()).toBe(false);
-    expect(byTest(wrapper, 'cooperation-remaining').text()).toContain('Chưa đọc được việc còn lại');
+    // SM-07: a failed read says so; it is never "nothing left".
+    expect(byTest(wrapper, 'cooperation-remaining').text()).toContain('Chưa tải được nghĩa vụ');
+    expect(byTest(wrapper, 'cooperation-remaining').text()).not.toMatch(/Đã thanh lý|Không còn/);
+    expect(byTest(wrapper, 'cooperation-remaining').attributes('id')).toBe('nghia-vu');
     expect(byTest(wrapper, 'cooperation-remaining').findAll('a').map((a) => a.attributes('href'))).toEqual(['/tech/jobs', '/tech/warranty', '/tech/wallet']);
     expect(byTest(wrapper, 'cooperation-past').text()).toContain('20 lần dừng gần nhất (kể cả lần hiện tại)');
   });

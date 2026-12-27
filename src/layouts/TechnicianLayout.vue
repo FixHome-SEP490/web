@@ -120,9 +120,9 @@ const walletSummary = computed<WalletSummary | null>(() =>
 
 // L06: the technician's own cooperation state, read on success only (a failed read changes nothing on screen).
 const cooperationQuery = useCachedQuery(sharedQueries.technicianCooperation);
-const cooperationExited = computed(
-  () => cooperationQuery.query.isSuccess.value && cooperationQuery.data.value?.state === 'EXITED',
-);
+// SM-07: when that read failed the wallet's own answer counts, so the top-up prompt never comes back by accident.
+const cooperationExited = computed(() => (cooperationQuery.query.isSuccess.value
+  ? cooperationQuery.data.value?.state : walletSummary.value?.cooperationState) === 'EXITED');
 
 /** Approved, but the deposit is below the floor: no new jobs until topped up. Not shown after stopping cooperation. */
 const needsDeposit = computed(

@@ -444,6 +444,31 @@ export interface CooperationMine {
   pastReceipts: PastReceipt[];
 }
 
+export const OBLIGATION_KINDS = ['ORDER', 'CLAIM', 'WARRANTY'] as const;
+export type ObligationKind = typeof OBLIGATION_KINDS[number];
+
+/** SM-07: one old job, warranty or open claim. The server decides whether it can be opened and whether it can be acted on. */
+export interface ObligationItem {
+  kind: ObligationKind;
+  orderId: string;
+  orderCode: string | null;
+  claimId: string | null;
+  status: string;
+  /** The appointment (ORDER, own CLAIM) or the last warranty day (WARRANTY); null when there is none. */
+  dueAt: string | null;
+  coverages: { id: string; label: string; status: string; expiresAt: string | null }[];
+  canOpen: boolean;
+  readOnly: boolean;
+  blockedReason: string | null;
+}
+
+export interface ObligationPage extends PageResult<ObligationItem> {
+  /** Read by the server at the same moment as the rows. */
+  counts: Obligations;
+  /** The server's own confirmation that nothing is left ("Đã thanh lý"); null until then. */
+  clearedAt: string | null;
+}
+
 export interface ExitPreviewReserve {
   status: ReserveQuoteStatus;
   amountVnd: number;
@@ -640,6 +665,25 @@ function readPreview(raw: unknown): ExitPreview {
   };
 }
 
+function readObligationItem(raw: unknown): ObligationItem {
+  const r = isRecord(raw) ? raw : invalid('Backend returned an invalid obligation.');
+  const kind = oneOf(r.kind, OBLIGATION_KINDS) ?? invalid('Backend returned an unknown obligation.');
+  return {
+    kind,
+    orderId: requiredText(r.orderId, 'Backend returned an obligation without an order.'),
+    orderCode: text(r.orderCode),
+    claimId: uuid(r.claimId),
+    status: text(r.status) ?? '',
+    dueAt: date(r.dueAt),
+    coverages: Array.isArray(r.coverages) ? r.coverages.filter(isRecord).map((c, index) => ({
+      id: text(c.id) ?? String(index), label: text(c.label) ?? 'Bảo hành dịch vụ', status: text(c.status) ?? '', expiresAt: date(c.expiresAt) })) : [],
+    canOpen: r.canOpen === true,
+    // Only an explicit false gives back the right to act.
+    readOnly: r.readOnly !== false,
+    blockedReason: text(r.blockedReason),
+  };
+}
+
 /** A shared hold is usable only with a known id and amount; anything else is none (null), never a guess. */
 function readSharedHold(raw: unknown): ExitPreviewReserve['sharedHold'] {
   if (!isRecord(raw)) return null;
@@ -661,6 +705,19 @@ export const technicianCooperationSelfApi = {
   async getMine(options: CooperationReadOptions = {}): Promise<CooperationMine> {
     const response = await apiClient.get<unknown>(SELF_BASE, { signal: options.signal });
     return readMine(entity(response.data));
+  },
+
+  /** SM-07: the obligations themselves. A body without readable rows or counts is an error, never an empty list. */
+  async obligations(query: { kind?: ObligationKind | null; page?: number; limit?: number } = {}, options: CooperationReadOptions = {}): Promise<ObligationPage> {
+    const page = Math.max(1, Math.trunc(query.page ?? 1) || 1);
+    const limit = Math.min(50, Math.max(1, Math.trunc(query.limit ?? 10) || 10));
+    const response = await apiClient.get<unknown>(`${SELF_BASE}/obligations`, {
+      params: { page, limit, ...(query.kind ? { kind: query.kind } : {}) }, signal: options.signal });
+    const body = isRecord(response.data) ? response.data : {};
+    const meta = isRecord(body.meta) ? body.meta : {};
+    const counts = readObligations(meta.obligations);
+    if (!Array.isArray(body.data) || !counts) throw new CooperationContractError('Backend returned an invalid obligations page.');
+    return { ...readPage(body, { page, pageSize: limit }, readObligationItem), counts, clearedAt: date(meta.obligationsClearedAt) };
   },
 
   /** Step 1: what stopping now means. No effect; expires on the server. */

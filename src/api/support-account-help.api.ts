@@ -32,12 +32,18 @@ export interface AccountHelpHistoryItem {
 }
 export interface AccountHelp {
   person: AccountHelpPerson;
-  passwordReset: { available: boolean; reason: string | null; lastRequestedAt: string | null };
+  passwordReset: {
+    available: boolean; reason: string | null; lastRequestedAt: string | null;
+    /** Masked. */
+    lastSentTo: string | null;
+    /** SM-06: another email can only be asked for after this moment; null when it can be now. */
+    retryAt: string | null;
+  };
   profileUpdate: { available: boolean; reason: string | null; fields: string[] };
   /** null: the server sent no readable history, which is not the same as an empty one. */
   history: AccountHelpHistoryItem[] | null;
 }
-export interface PasswordResetReceipt { sentTo: string | null; requestedAt: string | null }
+export interface PasswordResetReceipt { sentTo: string | null; requestedAt: string | null; retryAt: string | null }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 const record = (value: unknown): Record<string, unknown> => (isRecord(value) ? value : {});
@@ -72,7 +78,8 @@ function readHelp(payload: unknown): AccountHelp {
         ? person.signInMethods.filter((m): m is AccountHelpSignInMethod => m === 'password' || m === 'google') : null,
       identityStatus: text(person.identityStatus)?.toLowerCase() ?? null,
     },
-    passwordReset: { available: reset.available === true, reason: text(reset.reason), lastRequestedAt: date(reset.lastRequestedAt) },
+    passwordReset: { available: reset.available === true, reason: text(reset.reason), lastRequestedAt: date(reset.lastRequestedAt),
+      lastSentTo: masked(reset.lastSentTo), retryAt: date(reset.retryAt) },
     profileUpdate: {
       available: profile.available === true,
       reason: text(profile.reason),
@@ -104,7 +111,7 @@ export const supportAccountHelpApi = {
   async sendPasswordReset(caseId: string, requestId: string, scope: StaffKycRequestScope): Promise<PasswordResetReceipt> {
     const response = await apiClient.post<unknown>(`${base(caseId)}/password-reset`, { requestId }, staffKycRequestConfig(scope));
     const data = record(record(response.data).data);
-    return { sentTo: masked(data.sentTo), requestedAt: date(data.requestedAt) };
+    return { sentTo: masked(data.sentTo), requestedAt: date(data.requestedAt), retryAt: date(data.retryAt) };
   },
 
   async updateProfile(caseId: string, input: { requestId: string; fullName: string; reason: string }, scope: StaffKycRequestScope): Promise<AccountHelp> {
@@ -113,16 +120,27 @@ export const supportAccountHelpApi = {
   },
 };
 
+const errorCode = (error: unknown): string | null => text(record(record(record(record(error).response).data).error).code);
+
 /** No clear answer: the action may have run, so the same content keeps its requestId. */
 export function accountHelpUnclear(error: unknown): boolean {
   const status = getHttpStatus(error);
   return !status || status === 408 || status >= 500;
 }
 
+/** The server's own Vietnamese sentence, when it sent one. */
+function serverSentence(error: unknown): string | null {
+  const message = text(record(record(record(record(error).response).data).error).message);
+  return message && /[à-ỹđ]/i.test(message) ? message : null;
+}
+
 export function accountHelpErrorText(error: unknown, action: 'load' | 'reset' | 'profile'): string {
   const status = getHttpStatus(error);
-  if (status === 403) return 'Bạn không có quyền hỗ trợ tài khoản ở hồ sơ này. Kiểm tra người phụ trách hồ sơ.';
+  if (status === 403 || errorCode(error) === 'SUPPORT_CASE_NOT_OWNER') return 'Bạn không có quyền hỗ trợ tài khoản ở hồ sơ này. Kiểm tra người phụ trách hồ sơ.';
   if (action === 'load') return status === 404 ? 'Hồ sơ này chưa có phần hỗ trợ tài khoản.' : 'Chưa tải được thông tin tài khoản.';
+  // SM-06: 503 with a sentence is a clear answer: the mail server refused and nothing was recorded.
+  const said = serverSentence(error);
+  if (action === 'reset' && said && (status === 503 || status === 429)) return said;
   if (accountHelpUnclear(error)) return 'Chưa nhận được phản hồi. Tải lại và xem lịch sử trước khi gửi lại.';
   if (status === 429) return 'Đã gửi quá nhiều lần. Chờ ít phút rồi thử lại.';
   return userFacingError(error, action === 'reset' ? 'Chưa gửi được hướng dẫn. Tải lại rồi thử lại.' : 'Chưa cập nhật được thông tin. Tải lại rồi thử lại.');

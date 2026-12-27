@@ -16,6 +16,8 @@ import {
   type ExitReceipt,
   type SecurityHold,
 } from '../../api/technician-cooperation.api';
+import TechnicianObligations from '../../components/technician/TechnicianObligations.vue';
+import { OBLIGATIONS_ANCHOR } from '../../utils/technician-wallet-state';
 import { walletApi, type WalletSummary } from '../../api/wallet.api';
 import { getHttpStatus } from '../../api/client';
 import { queryKeys } from '../../lib/query-keys';
@@ -885,11 +887,9 @@ onBeforeUnmount(() => {
           <p v-else class="text-sm text-ink-700" data-testid="cooperation-receipt-missing">Chưa đọc được biên nhận của lần dừng này.</p>
         </FhCard>
 
-        <FhCard v-if="!receiptOnly" as="section" class="space-y-3" data-testid="cooperation-remaining">
-          <h2 class="text-lg font-semibold text-ink-900">Việc còn lại hiện tại</h2>
-          <ul class="list-disc space-y-1 pl-5 text-sm text-ink-700">
-            <li v-for="line in obligationsLines(mine?.currentObligations ?? null)" :key="line">{{ line }}</li>
-          </ul>
+        <FhCard v-if="!receiptOnly" :id="OBLIGATIONS_ANCHOR" as="section" class="scroll-mt-24 space-y-3" data-testid="cooperation-remaining">
+          <h2 class="text-lg font-semibold text-ink-900">Nghĩa vụ còn lại</h2>
+          <TechnicianObligations />
           <nav class="flex flex-wrap gap-x-4 gap-y-2 text-sm font-semibold" aria-label="Lối tắt">
             <router-link to="/tech/jobs" class="text-brand-700 hover:underline">Xem đơn đã nhận</router-link>
             <router-link to="/tech/warranty" class="text-brand-700 hover:underline">Bảo hành</router-link>
