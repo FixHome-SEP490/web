@@ -25,10 +25,11 @@ const reservationEvent = {
 };
 const zeroReservationEvent = { ...reservationEvent, preview: { ...reservationEvent.preview, customerDueVnd: 0, fixHomeDiscountSubsidyVnd: 300000 } };
 let paidOrder = false;
+let feeOrder = false; // a quote refused: the order is cancelled and its invoice is the inspection fee
 const mountPage = async (realChooser = false) => {
   api.get.mockImplementation(async (path: string) => {
     if (path === `/finance/cash-intents/SOLO/${recoveryRoute.id}`) return { data: { success: true, statusCode: 200, message: 'Success', data: state.cashIntent, ...(state.cashFirstEnabled !== null ? { meta: { cashFirstEnabled: state.cashFirstEnabled } } : {}) } };
-    if (path === `/service-orders/${recoveryRoute.id}`) return { data: { data: { id: recoveryRoute.id, code: 'FH-TEST', status: paidOrder ? 'completed' : 'under_repair', paymentStatus: paidOrder ? 'paid' : 'unpaid', completionRequestedAt: '2026-10-20', customerConfirmed: true, laborTotal: 0, partsTotal: 0, grandTotal: 0, quotation: state.quote } } };
+    if (path === `/service-orders/${recoveryRoute.id}`) return { data: { data: { id: recoveryRoute.id, code: 'FH-TEST', status: feeOrder ? 'cancelled' : paidOrder ? 'completed' : 'under_repair', paymentStatus: paidOrder ? 'paid' : 'unpaid', completionRequestedAt: '2026-10-20', customerConfirmed: true, laborTotal: 0, partsTotal: 0, grandTotal: 0, quotation: state.quote } } };
     if (path.endsWith('/invoice')) return { data: { data: state.invoice } };
     if (path.endsWith('/cash-settlement')) return { data: { data: state.cash } };
     if (path === '/customer/wallet') return { data: { data: { balance: state.balance } } };
@@ -360,6 +361,22 @@ describe('customer invoice payment UI', () => {
     expect(w.find('[data-testid="pay-method-cash"]').exists()).toBe(false);
     expect(w.get('[data-testid="pay-method-wallet"]').exists()).toBe(true);
     w.unmount();
+  });
+
+  it.each([[true, false], [false, true]])('FH-P03: the inspection fee offers cash only with cash-first off (on=%s → cash=%s)', async (on, cash) => {
+    feeOrder = true;
+    state.cashFirstEnabled = on;
+    state.invoice = { id: 'i1', kind: 'INSPECTION', laborTotal: 50000, partsTotal: 0, grandTotal: 50000, items: [] };
+    try {
+      const w = await mountPage();
+      await w.get('[data-testid="inspection-invoice-pay"]').trigger('click');
+      await flushPromises();
+      expect(w.find('[data-testid="pay-method-wallet"]').exists()).toBe(true);
+      expect(w.find('[data-testid="pay-method-vnpay"]').exists()).toBe(true);
+      expect(w.find('[data-testid="pay-method-cash"]').exists()).toBe(cash);
+      expect(api.post).not.toHaveBeenCalled();
+      w.unmount();
+    } finally { feeOrder = false; }
   });
 
   it('creates a server-priced cash intent and lets the customer cancel the pending request', async () => {

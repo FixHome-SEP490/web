@@ -124,6 +124,57 @@ describe('Customer VisitGroup finalized invoice summary', () => {
     expect(w.get('[data-testid="visit-cash-intent-cancelled"]').exists()).toBe(true);
   });
 
+  // FH-P03: the server refuses a cash request for the inspection fee of a cancelled visit, so the page must not offer one.
+  describe('one inspection fee due, every quote refused', () => {
+    beforeEach(() => {
+      snapshot.devices = snapshot.devices.map((device, index) => ({ ...device, state: 'quote_declined' as const,
+        amount: index === 0 ? 50000 : 0, invoiceId: index === 0 ? 'inv1' : null }));
+      snapshot.total = 50000;
+      snapshot.inspectionFee = { status: 'due', amountVnd: 50000, serviceOrderId: 'o1', invoiceId: 'inv1' };
+      visits.get.mockResolvedValue({ ...group(), status: 'cancelled' });
+    });
+
+    it('offers only the wallet and VNPay with cash-first on, says why, and sends no cash request', async () => {
+      cashIntents.get.mockResolvedValue({ cashFirstEnabled: true, intent: null });
+      const w = await open();
+      expect(w.find('[data-testid="visit-pay-method-wallet"]').exists()).toBe(true);
+      expect(w.find('[data-testid="visit-pay-method-vnpay"]').exists()).toBe(true);
+      expect(w.find('[data-testid="visit-pay-method-cash"]').exists()).toBe(false);
+      expect(w.get('[data-testid="visit-inspection-no-cash"]').text()).toContain('không nhận tiền mặt');
+      expect(cashIntents.create).not.toHaveBeenCalled();
+    });
+
+    it('drops a cash choice made before the server turned cash-first on', async () => {
+      const w = await open();
+      await w.get('[data-testid="visit-pay-method-cash"]').trigger('click');
+      cashIntents.get.mockResolvedValue({ cashFirstEnabled: true, intent: null });
+      live.orderChanges[0]!();
+      await new Promise(resolve => setTimeout(resolve, 180));
+      await flushPromises();
+      expect(w.find('[data-testid="visit-cash-intent"]').exists()).toBe(false);
+      expect(w.get('[data-testid="visit-pay-method-wallet"]').attributes('aria-checked')).toBe('true');
+      expect(cashIntents.create).not.toHaveBeenCalled();
+    });
+
+    it('keeps the older cash instructions while cash-first is off', async () => {
+      const w = await open();
+      await w.get('[data-testid="visit-pay-method-cash"]').trigger('click');
+      expect(w.get('[data-testid="visit-cash-intent"]').text()).toBe('Tiếp tục với tiền mặt');
+      expect(w.find('voucher-checkout-chooser-stub').exists()).toBe(false);
+      expect(w.find('[data-testid="visit-inspection-no-cash"]').exists()).toBe(false);
+      expect(cashIntents.create).not.toHaveBeenCalled();
+    });
+  });
+
+  it('keeps cash for a repaired visit whose fee is already in the labour, cash-first on', async () => {
+    snapshot.inspectionFee = { status: 'included_in_labor', amountVnd: 50000, serviceOrderId: null, invoiceId: null };
+    cashIntents.get.mockResolvedValue({ cashFirstEnabled: true, intent: null });
+    const w = await open();
+    expect(w.find('[data-testid="visit-pay-method-cash"]').exists()).toBe(true);
+    expect(w.find('voucher-checkout-chooser-stub').exists()).toBe(true);
+    expect(w.find('[data-testid="visit-inspection-no-cash"]').exists()).toBe(false);
+  });
+
   it('keeps the terminal failed-device action mounted while a realtime refresh is pending', async () => {
     snapshot.devices[1] = { ...snapshot.devices[1], state: 'failed', amount: 0, invoiceId: null };
     snapshot.total = 400000;
