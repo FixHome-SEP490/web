@@ -71,8 +71,11 @@ export interface FinanceTraceVoucherLink {
 export interface FinanceTraceGuaranteeEntry { id: string; side: 'CUSTOMER' | 'TECHNICIAN'; kind: 'HOLD' | 'RELEASE' | 'APPLY' | 'COMPENSATION'; amountVnd: number | null; createdAt: string | null }
 /** The customer's booking guarantee; exists with or without an invoice. */
 export interface FinanceTraceGuarantee {
-  id: string; scope: 'BOOKING' | 'VISIT_GROUP'; status: string; amountVnd: number | null; heldAt: string | null; settledAt: string | null;
+  /** Null: a state the server does not know. A VISIT_GROUP one is shared: every order of the visit reads the same amounts. */
+  id: string; scope: 'BOOKING' | 'VISIT_GROUP'; status: string | null; amountVnd: number | null; heldAt: string | null; settledAt: string | null;
   releasedVnd: number | null; appliedVnd: number | null; retainedVnd: number | null; technicianShareVnd: number | null; platformShareVnd: number | null;
+  /** The part of appliedVnd that paid this order's invoice. */
+  appliedToOrderVnd: number | null;
   technicianShareBps: number | null; reasonText: string | null; supportCaseId: string | null; ledger: FinanceTraceGuaranteeEntry[];
 }
 export interface FinanceTrace {
@@ -85,7 +88,7 @@ export interface FinanceTrace {
   refunds: FinanceTraceRefund;
   warranty: { claims: FinanceTraceWarrantyClaim[] };
   parts: FinanceTracePart[];
-  /** Null when there is none, or when the server does not send it yet. */
+  /** Null: the server confirms there is none. Absent: it could not be read, or an older server does not send it. */
   guarantee?: FinanceTraceGuarantee | null;
   voucherFunding: { available: boolean; link: FinanceTraceVoucherLink | null; entries: Array<{ id: string; invoiceId: string; kind: string | null; amountVnd: number | null; createdAt: string | null }> };
   dataAvailability: { voucherLedgerAvailable: boolean };
@@ -243,15 +246,17 @@ function normalizeFinanceTrace(value: unknown, expectedOrderId: string, includeS
   }).filter(c => c.id) };
   result.parts = (Array.isArray(x.parts) ? x.parts : []).map(p => { const o = raw(p); return { id: text(o.id) ?? '', name: text(o.name) ?? '', status: text(o.status), referencePriceVnd: amount(o.referencePriceVnd), billed: o.billed === true, warrantyClaimId: text(o.warrantyClaimId), warrantyDays: typeof o.warrantyDays === 'number' && o.warrantyDays >= 0 ? o.warrantyDays : null }; }).filter(p => p.id);
   const g = raw(x.guarantee);
+  const guaranteeRead = availability.guaranteeAvailable !== false;
   const time = (value: unknown): string | null => (Number.isFinite(Date.parse(text(value) ?? '')) ? text(value) : null);
   const entryKinds = ['HOLD', 'RELEASE', 'APPLY', 'COMPENSATION'];
-  result.guarantee = text(g.id) && text(g.status) ? {
-    id: text(g.id)!, scope: g.scope === 'VISIT_GROUP' ? 'VISIT_GROUP' : 'BOOKING', status: text(g.status)!, amountVnd: amount(g.amountVnd), heldAt: time(g.heldAt), settledAt: time(g.settledAt),
-    releasedVnd: amount(g.releasedVnd), appliedVnd: amount(g.appliedVnd), retainedVnd: amount(g.retainedVnd), technicianShareVnd: amount(g.technicianShareVnd), platformShareVnd: amount(g.platformShareVnd),
+  if (guaranteeRead && x.guarantee === null) result.guarantee = null;
+  else if (guaranteeRead && text(g.id)) result.guarantee = {
+    id: text(g.id)!, scope: g.scope === 'VISIT_GROUP' ? 'VISIT_GROUP' : 'BOOKING', status: text(g.status), amountVnd: amount(g.amountVnd), heldAt: time(g.heldAt), settledAt: time(g.settledAt),
+    releasedVnd: amount(g.releasedVnd), appliedVnd: amount(g.appliedVnd), appliedToOrderVnd: amount(g.appliedToOrderVnd), retainedVnd: amount(g.retainedVnd), technicianShareVnd: amount(g.technicianShareVnd), platformShareVnd: amount(g.platformShareVnd),
     technicianShareBps: amount(g.technicianShareBps), reasonText: text(g.reasonText), supportCaseId: text(g.supportCaseId),
-    ledger: (Array.isArray(g.ledger) ? g.ledger : []).map(raw).filter(e => text(e.id) && entryKinds.includes(String(e.kind))).map(e => ({
-      id: text(e.id)!, side: e.side === 'TECHNICIAN' ? 'TECHNICIAN' as const : 'CUSTOMER' as const, kind: e.kind as FinanceTraceGuaranteeEntry['kind'], amountVnd: amount(e.amountVnd), createdAt: time(e.createdAt) })),
-  } : null;
+    ledger: (Array.isArray(g.ledger) ? g.ledger : []).map(raw).filter(e => text(e.id) && entryKinds.includes(String(e.kind)) && (e.side === 'CUSTOMER' || e.side === 'TECHNICIAN')).map(e => ({
+      id: text(e.id)!, side: e.side as FinanceTraceGuaranteeEntry['side'], kind: e.kind as FinanceTraceGuaranteeEntry['kind'], amountVnd: amount(e.amountVnd), createdAt: time(e.createdAt) })),
+  };
   return result;
 }
 

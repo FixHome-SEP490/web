@@ -245,7 +245,7 @@ export function guaranteeSummary(view: GuaranteeView): { title: string; detail: 
 }
 
 /** The reason worth reading beside the state: while it is reviewed or once it is deducted, the server's text only repeats the state. */
-export const guaranteeReason = (view: { status: string; reasonText: string | null }): string | null =>
+export const guaranteeReason = (view: { status: string | null; reasonText: string | null }): string | null =>
   view.status === 'REVIEW_PENDING' || view.status === 'APPLIED' ? null : view.reasonText;
 
 /** Short line for the technician and the matching screen. */

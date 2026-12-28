@@ -111,12 +111,40 @@ describe('finance trace of the service manager', () => {
     expect(section.get('a').attributes('href')).toBe('/console/support/s1');
   });
 
-  it('hides the section while the server does not send it, or says there is none', async () => {
-    for (const extra of [{}, { guarantee: null }, { guarantee: 'x' }, { guarantee: {} }]) {
+  it('none, and could not be read, are said apart; reading again only reads', async () => {
+    const none = await open({ guarantee: null, dataAvailability: { voucherLedgerAvailable: true, guaranteeAvailable: true } });
+    expect(none.get('[data-testid="finance-guarantee-none"]').text()).toBe('Đơn này không có khoản đảm bảo.');
+    expect(none.find('[data-testid="finance-guarantee-unread"]').exists()).toBe(false);
+    const unavailable = { dataAvailability: { voucherLedgerAvailable: true, guaranteeAvailable: false } };
+    for (const extra of [{}, { guarantee: 'x' }, { guarantee: {} }, unavailable, { ...unavailable, guarantee: null }]) {
       const w = await open(extra);
+      expect(w.get('[data-testid="finance-guarantee-unread"]').text()).toContain('Chưa đọc được khoản đảm bảo.');
+      expect(w.find('[data-testid="finance-guarantee-none"]').exists()).toBe(false);
       expect(w.find('[data-testid="finance-guarantee"]').exists()).toBe(false);
       expect(w.text()).toContain('Hóa đơn đã chốt');
     }
+    const w = await open({});
+    const body = (await get.mock.results.at(-1)!.value).data.data;
+    get.mockResolvedValue({ data: { data: { ...body, guarantee } } });
+    const reads = get.mock.calls.length;
+    await w.get('[data-testid="finance-guarantee-unread"] button').trigger('click');
+    await flushPromises();
+    expect(get.mock.calls.length).toBe(reads + 1);
+    expect(w.find('[data-testid="finance-guarantee"]').exists()).toBe(true);
+  });
+
+  it('a cash order names the credit to the technician; a visit shows the whole and this order apart', async () => {
+    const applied = { ...guarantee, status: 'APPLIED', appliedVnd: 50000, appliedToOrderVnd: 20000, retainedVnd: 0, technicianShareVnd: 0, platformShareVnd: 0,
+      ledger: [guarantee.ledger[0], { id: 'e3', side: 'TECHNICIAN', kind: 'APPLY', amountVnd: 20000, createdAt: '2026-12-26T10:00:00Z' }] };
+    const solo = plain((await open({ guarantee: applied })).get('[data-testid="finance-guarantee"]').text());
+    expect(solo).toContain('Cộng vào ví kỹ thuật viên (phần hóa đơn khách trả bằng đảm bảo)');
+    expect(solo).not.toMatch(/cả lượt|của đơn này|Dùng chung/);
+    const visit = await open({ guarantee: { ...applied, scope: 'VISIT_GROUP' } });
+    const text = plain(visit.get('[data-testid="finance-guarantee"]').text());
+    expect(text).toContain('Dùng chung cho cả lịch nhiều thiết bị, không tính riêng từng thiết bị');
+    expect(text).toMatch(/Đã trừ vào hóa đơn \(cả lượt\) ?50\.000.*Trừ vào hóa đơn của đơn này ?20\.000/);
+    const empty = await open({ guarantee: { ...applied, ledger: [] } });
+    expect(empty.get('[data-testid="finance-guarantee"]').text()).toContain('Chưa đọc được giao dịch ví của khoản đảm bảo.');
   });
 
   it('missing figures are said to be missing, an unknown state is being verified, and the case link follows the permission', async () => {
@@ -125,5 +153,7 @@ describe('finance trace of the service manager', () => {
     expect(section.text()).toContain('Chưa có dữ liệu');
     expect(section.text()).not.toContain('0 ₫');
     expect(section.find('a').exists()).toBe(false);
+    // The server names no state it does not know: the record stays, its outcome is being verified.
+    expect((await open({ guarantee: { ...guarantee, status: null } })).get('[data-testid="finance-guarantee"]').text()).toContain('Đang xác minh kết quả');
   });
 });

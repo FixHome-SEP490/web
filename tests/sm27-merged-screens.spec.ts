@@ -95,9 +95,10 @@ describe('finance trace of a cancelled order without an invoice', () => {
     expect(released).toContain('Khoản đảm bảo trả về ví xem ở mục Khoản đảm bảo.');
   });
 
-  it('says nothing about a guarantee the server does not send', async () => {
+  it('says the guarantee could not be read when the server does not send it, never that there is none', async () => {
     const text = await open();
     expect(text).toContain('Đơn này chưa có hóa đơn được ghi nhận.');
-    expect(text).not.toMatch(/đảm bảo/i);
+    expect(text).toContain('Chưa đọc được khoản đảm bảo.');
+    expect(text).not.toContain('không có khoản đảm bảo');
   });
 });
