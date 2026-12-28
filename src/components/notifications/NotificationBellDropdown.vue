@@ -14,9 +14,9 @@ import NotificationSemanticIcon from './NotificationSemanticIcon.vue';
 import { useAuthStore } from '../../stores/auth';
 import { useNotificationsStore } from '../../stores/notifications.store';
 import { useNotificationClickGuard } from '../../composables/useNotificationClickGuard';
-import { resolveCustomerNotificationPath, resolveTechnicianSupportPath, staffHighRiskNotificationPath, staffSupportNotificationPath, getNotificationCategory, type NotificationItem } from '../../api/notifications.api';
+import { getNotificationCategory, type NotificationItem } from '../../api/notifications.api';
 import { vnRelativeTime } from '../../utils/vn-time';
-import { warrantyClaimNotificationPath } from '../../utils/warranty-notification-target';
+import { notificationFallbackPath, resolveNotificationPath } from '../../utils/notification-target';
 
 const router = useRouter();
 const authStore = useAuthStore();
@@ -101,149 +101,10 @@ const handleItemClick = async (item: NotificationItem) => {
   isOpen.value = false;
 
   const role = (authStore.userRole || '').toUpperCase();
-  const refType = (item.referenceType || '').trim().toUpperCase();
-  const itemType = (item.type || '').toUpperCase();
-
-  // A support reference identifies a case, never an order, regardless of the event name.
-  // Customers and technicians have no console access; do not fetch private staff context.
-  if (refType === 'SUPPORT_CASE') {
-    if (role === 'SERVICE_MANAGER' || role === 'ADMIN') {
-      router.push(staffSupportNotificationPath(item));
-    } else if (role === 'TECHNICIAN') {
-      // A case the technician can no longer read keeps the job list, never a blank page.
-      const path = await resolveTechnicianSupportPath(item);
-      if (!stillCurrent()) return;
-      router.push(path ?? '/tech/jobs');
-    } else if (role === 'CUSTOMER') {
-      const path = await resolveCustomerNotificationPath(item);
-      if (!stillCurrent()) return;
-      router.push(path ?? '/app/notifications');
-    } else {
-      router.push('/403');
-    }
-    return;
-  }
-
-  // 1. TECHNICIAN navigation
-  if (role === 'TECHNICIAN') {
-    const claimPath = warrantyClaimNotificationPath(item, 'TECHNICIAN');
-    if (claimPath) {
-      router.push(claimPath);
-      return;
-    }
-    // A return decision carries the exit, never an order; REJECTED/NEEDS_INFO notices carry the manager's own note as
-    // the message, so this goes before the message-text check below.
-    if (refType === 'TECHNICIAN_COOPERATION' || itemType === 'TECHNICIAN_RETURN_DECIDED') {
-      router.push('/tech/cooperation');
-      return;
-    }
-    // Older warranty notices carry the order, not the claim: the warranty list is where the claim to act on is.
-    if (itemType.startsWith('WARRANTY_')) {
-      router.push('/tech/warranty');
-      return;
-    }
-    // Visit and profile-review notices carry a visit or profile id, never an order.
-    if (['KYC_IDENTITY_APPROVED', 'OFFICE_VISIT_MISSED', 'OFFICE_VISIT_RESET', 'OFFICE_VISIT_REMINDER'].includes(itemType)) {
-      router.push('/tech/office-visit');
-      return;
-    }
-    if (['OFFICE_VISIT_BLOCKED', 'OFFICE_VISIT_ATTENDED', 'PROFILE_REJECTED'].includes(itemType)) {
-      router.push('/tech/onboarding');
-      return;
-    }
-    if (itemType.startsWith('SKILL_')) {
-      router.push('/tech/profile');
-      return;
-    }
-    // The words are a guess for notices without a reference: a reason typed by a person may say "tin nhắn" too.
-    if (refType === 'CONVERSATION' || itemType.includes('CHAT') || (!refType && item.message?.toLowerCase().includes('tin nhắn'))) {
-      router.push('/tech/messages');
-      return;
-    }
-    if (refType.includes('BOOKING') || itemType.includes('INVITATION')) {
-      router.push('/tech/invitations');
-      return;
-    }
-    if (refType === 'VISIT_GROUP' || refType === 'SUPPORT_CASE') {
-      router.push('/tech/jobs');
-      return;
-    }
-    if (item.referenceId) {
-      router.push(`/tech/jobs/${encodeURIComponent(item.referenceId)}`);
-      return;
-    }
-    router.push('/tech/jobs');
-    return;
-  }
-
-  // 2. SERVICE_MANAGER or ADMIN navigation
-  if (role === 'SERVICE_MANAGER' || role === 'ADMIN') {
-    const highRiskPath = staffHighRiskNotificationPath(item);
-    if (highRiskPath) {
-      router.push(highRiskPath);
-      return;
-    }
-    if (itemType.startsWith('WARRANTY_')) {
-      router.push('/console/warranty');
-      return;
-    }
-    if (refType === 'SUPPORT_CASE') {
-      router.push(staffSupportNotificationPath(item));
-      return;
-    }
-    if (itemType === 'OFFICE_VISIT_BOOKED') {
-      router.push('/console/office-visits');
-      return;
-    }
-    if (itemType === 'SKILL_VERIFICATION_RESUBMITTED') {
-      router.push('/console/admin/skill-verifications');
-      return;
-    }
-    if (itemType === 'TECHNICIAN_PROFILE_SUBMITTED') {
-      router.push('/console/technicians');
-      return;
-    }
-    if (itemType.startsWith('CHECKIN_FACE_')) {
-      router.push('/console/checkin-faces');
-      return;
-    }
-    if (role === 'SERVICE_MANAGER' && (itemType.includes('CANCEL') || itemType.includes('DISPUTE'))) {
-      router.push('/console/cancellations');
-      return;
-    }
-    if (refType.includes('BOOKING')) {
-      router.push('/console/orders');
-      return;
-    }
-    if (refType === 'VISIT_GROUP' || refType === 'CONVERSATION') {
-      router.push('/console/orders');
-      return;
-    }
-    if (item.referenceId) {
-      router.push(`/console/orders/${encodeURIComponent(item.referenceId)}`);
-      return;
-    }
-    router.push('/console/orders');
-    return;
-  }
-
-  // 3. CUSTOMER navigation
-  if (role !== 'CUSTOMER') {
-    router.push('/403');
-    return;
-  }
-  if (refType === 'CONVERSATION' || itemType.includes('CHAT') || (!refType && item.message?.toLowerCase().includes('tin nhắn'))) {
-    router.push('/app/messages');
-    return;
-  }
-  const customerPath = await resolveCustomerNotificationPath(item);
+  const path = await resolveNotificationPath(item, role);
   if (!stillCurrent()) return;
-  if (customerPath) {
-    router.push(customerPath);
-    return;
-  }
-
-  router.push('/app/notifications');
+  // Nothing this account can open: its list, never a guessed page.
+  router.push(path ?? notificationFallbackPath(role));
 };
 
 const handleMarkAllRead = async () => {

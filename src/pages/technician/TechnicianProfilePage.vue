@@ -57,13 +57,15 @@ import { reviewsApi, type Review } from '../../api/reviews.api';
 import { vnDateString } from '../../utils/vn-time';
 import { hasRating, ratingLabel } from '../../utils/formatters';
 import { userFacingError } from '../../utils/user-facing-error';
+import { useQueryChoice } from '../../composables/useQueryState';
 import { isLandPlace, NOT_AN_ADDRESS } from '../../utils/place-check';
 
 const authStore = useAuthStore();
 
 // ----------------- State & Navigation -----------------
 type TabKey = 'info' | 'services' | 'papers' | 'schedule' | 'location' | 'reviews';
-const activeTab = ref<TabKey>('info');
+// ?tab=reviews opens a tab directly (a new review notice, FH-P05).
+const activeTab = useQueryChoice<TabKey>('tab', ['info', 'services', 'papers', 'schedule', 'location', 'reviews'], 'info');
 const profileTabs: { key: TabKey; label: string }[] = [
   { key: 'info', label: 'Thông tin' },
   { key: 'services', label: 'Dịch vụ và giá công' },

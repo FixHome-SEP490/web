@@ -1,6 +1,7 @@
 // tests/notifications.spec.ts
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { setActivePinia, createPinia } from 'pinia';
+import { ordersApi, type ServiceOrderItem } from '../src/api/orders.api';
 import { supportCasesApi, type MySupportCase } from '../src/api/support-cases.api';
 import { customerNotificationPath, getNotificationCategory, resolveCustomerNotificationPath, resolveTechnicianSupportPath, type NotificationItem } from '../src/api/notifications.api';
 import { useNotificationsStore } from '../src/stores/notifications.store';
@@ -222,12 +223,15 @@ describe('Departure warning and matching exhausted notifications', () => {
   it('N01: opens a technician case about no job in the "Hỗ trợ FixHome" tab, the job otherwise', async () => {
     const item: NotificationItem = { ...base, id: 'case-event', title: '', message: '', type: 'SUPPORT_CASE_UPDATED', referenceType: 'SUPPORT_CASE', referenceId: 'case-1' };
     const read = vi.spyOn(supportCasesApi, 'getMine');
+    const job = vi.spyOn(ordersApi, 'getTechnicianOrder').mockResolvedValueOnce({ id: 'order-9', status: 'under_repair' } as ServiceOrderItem);
     read.mockResolvedValueOnce({ id: 'case-1', serviceOrderId: 'order-9', bookingId: null } as MySupportCase);
     await expect(resolveTechnicianSupportPath(item)).resolves.toBe('/tech/jobs/order-9?supportCaseId=case-1#order-support');
     read.mockResolvedValueOnce({ id: 'case-1', serviceOrderId: null, bookingId: null } as MySupportCase);
     await expect(resolveTechnicianSupportPath(item)).resolves.toBe('/tech/messages?tab=support&caseId=case-1');
     read.mockRejectedValueOnce(new Error('not found'));
     await expect(resolveTechnicianSupportPath(item)).resolves.toBeNull();
+    expect(job).toHaveBeenCalledTimes(1);
+    job.mockRestore();
     read.mockRestore();
   });
 
