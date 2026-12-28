@@ -757,8 +757,10 @@ const heldVoucherDue = computed(() => (activeFundedVoucher.value ? voucherPrevie
 const voucherDue = computed(() => heldVoucherDue.value ?? invoiceGuaranteeLines(checkout.value)?.due ?? checkout.value?.total ?? 0);
 const walletCovers = computed(() => walletBalance.value !== null && checkout.value !== null && walletBalance.value >= voucherDue.value);
 const vnpayAllowed = computed(() => voucherDue.value >= 5000);
+/** Cash requests are for repairs: with cash-first on the server refuses one for the inspection fee of refused quotes. */
+const inspectionCashRefused = computed(() => inspectionFee.value?.status === 'due' && cashFirstEnabled.value);
 const payMethods = computed<PayMethod[]>(() => (['wallet', 'vnpay', 'cash'] as PayMethod[]).filter((method) =>
-  (method !== 'cash' || cashIntentCapability.value !== null)
+  (method !== 'cash' || (cashIntentCapability.value !== null && !inspectionCashRefused.value))
   && (method !== 'vnpay' || vnpayAllowed.value)));
 function selectPayMethod(method: PayMethod) {
   payMethod.value = method;
@@ -837,7 +839,7 @@ async function createCashIntent() {
   if (voucherCollectionBlocked.value) return;
   if (voucherReconciliationRequired.value || checkoutError.value || loadError.value || heldVoucherDue.value === 0) return;
   const groupId = visitId.value;
-  if (financialFollowupRequired.value || !cashFirstEnabled.value || !checkout.value?.ready || checkout.value.paid || checkout.value.pendingCash
+  if (financialFollowupRequired.value || inspectionCashRefused.value || !cashFirstEnabled.value || !checkout.value?.ready || checkout.value.paid || checkout.value.pendingCash
     || busy.value || checkoutLoading.value || cashIntent.value?.status === 'pending' || cashIntent.value?.status === 'received') return;
   const held = reservationForAction();
   if (activeFundedVoucher.value && !held) return;
@@ -1678,6 +1680,7 @@ async function answerCash(agreed: boolean) {
             </section>
             <template v-else-if="checkout.ready && !checkout.paid && checkout.total > 0 && !voucherReconciliationRequired">
                 <p v-if="cashFirstEnabled && cashIntent?.status === 'cancelled'" class="rounded-xl border border-ink-200 bg-ink-50 p-3 text-ink-700" data-testid="visit-cash-intent-cancelled">Yêu cầu tiền mặt cho {{ checkout.devices.length }} thiết bị đã được huỷ. Bạn có thể chọn cách thanh toán khác.</p>
+                <p v-if="inspectionCashRefused" class="text-xs text-ink-500" data-testid="visit-inspection-no-cash">Phí kiểm tra không nhận tiền mặt. Bạn thanh toán bằng ví FixHome hoặc VNPay.</p>
                 <p v-if="inspectionFee?.status === 'due'" class="text-xs text-ink-500" data-testid="visit-inspection-no-voucher">Phí kiểm tra không áp dụng ưu đãi.</p>
                 <VoucherCheckoutChooser
                   v-else

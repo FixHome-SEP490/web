@@ -1027,7 +1027,8 @@ async function refreshCashIntent(serviceOrderId = order.value?.id ?? orderId) {
 async function createCashIntent() {
   if (voucherCollectionBlocked.value) return;
   if (voucherReconciliationRequired.value || heldVoucherDue.value === 0) return;
-  if (oldFinanceReview.value || !cashFirstEnabled.value || !order.value || actionLoading.value || walletPaying.value
+  // The server takes no cash request for the inspection fee, whatever was chosen before cash-first was turned on.
+  if (inspectionInvoice.value || oldFinanceReview.value || !cashFirstEnabled.value || !order.value || actionLoading.value || walletPaying.value
     || currentCashIntent.value?.status === 'pending' || currentCashIntent.value?.status === 'received') return;
   const held = reservationForAction();
   if (activeFundedVoucher.value && !held) return;
