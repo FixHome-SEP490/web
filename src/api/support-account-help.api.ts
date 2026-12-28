@@ -5,6 +5,8 @@ import apiClient, { getHttpStatus, staffKycRequestConfig, type StaffKycRequestSc
 import { userFacingError } from '../utils/user-facing-error';
 
 export const ACCOUNT_HELP_PERMISSIONS = ['support:resolve', 'user:read_all'] as const;
+/** UAT 27/12/2026: an admin on a case escalated to the admin. */
+export const ADMIN_ACCOUNT_HELP_PERMISSIONS = ['support:admin_respond', 'user:read_all'] as const;
 export const PROFILE_REASON_MIN = 10;
 export const PROFILE_REASON_MAX = 300;
 export const FULL_NAME_MIN = 2;

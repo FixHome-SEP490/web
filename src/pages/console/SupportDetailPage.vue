@@ -95,6 +95,7 @@ import {
   CONTACT_SOURCE_LABELS,
   supportCaseRef,
   supportCaseTitle,
+  adminConclusionLabels,
 } from './support-cases.utils';
 
 const route = useRoute();
@@ -131,7 +132,8 @@ const delegated = computed(() => !!supportCase.value?.assignedManagerId && suppo
 const canReadOrder = computed(() => auth.hasPermission('order:read_related'));
 const ownerLabel = computed(() => {
   if (!supportCase.value?.assignedManagerId) return 'Chưa có người nhận';
-  const name = auth.hasPermission('user:read_all') ? workbench.value?.ownerName : null;
+  // An admin reads no workbench: the case detail names the manager in charge (SM-06).
+  const name = auth.hasPermission('user:read_all') ? workbench.value?.ownerName ?? supportCase.value.assignedManager?.fullName : null;
   return name ?? (delegated.value ? 'Quản lý khác' : 'Bạn');
 });
 // Who opened the case, from ids already in the case payload; no directory lookup or new permission.
@@ -499,6 +501,29 @@ const contactAvailable = ref<boolean | null>(null);
 watch(() => supportCase.value?.id, () => { contactAvailable.value = null; });
 const hasRebookConsent = computed(() => !!workbench.value && (!!workbench.value.rebookProposal || workbench.value.canProposeRebook
   || workbench.value.canWithdrawProposal || workbench.value.canCloseRebook));
+/** UAT 27/12: what the admin needs to know about an escalated case, from the case detail (SM-06). Never a blank field. */
+const escalationView = computed(() => {
+  const row = supportCase.value;
+  if (!row || (!row.escalation && !row.requester)) return null;
+  const who = row.requester;
+  const roleWord = who?.role === 'technician' ? 'Kỹ thuật viên' : who?.role === 'customer' ? 'Khách hàng' : 'Người dùng';
+  const kind: 'customer' | 'technician' | null = who?.role === 'technician' ? 'technician' : who?.role === 'customer' ? 'customer' : null;
+  const esc = row.escalation;
+  const by = esc?.escalatedBy?.fullName;
+  const answer = esc?.adminResponse;
+  return {
+    requester: who ? `${who.fullName ?? 'Chưa đủ quyền xem tên'} · ${roleWord}` : 'Hồ sơ không gắn với tài khoản khách hàng hoặc kỹ thuật viên.',
+    contact: [who?.emailMasked, who?.phoneMasked].filter(Boolean).join(' · '),
+    locked: !!who?.status && who.status !== 'active',
+    profile: who && kind ? { kind, id: who.userId } : null,
+    manager: row.assignedManager ? row.assignedManager.fullName ?? 'Quản lý dịch vụ' : 'Chưa có người nhận',
+    when: esc ? `${formatSupportDate(esc.escalatedAt)}${by ? ` · ${by}` : ''}` : 'Chưa ghi nhận lần chuyển',
+    state: !esc ? 'Chưa chuyển quản trị viên' : esc.state === 'WAITING_ADMIN' ? 'Đang chờ quản trị viên' : esc.state === 'ANSWERED' ? 'Đã trả kết quả cho quản lý' : 'Hồ sơ đã kết thúc trước khi trả lời',
+    reason: esc?.reason ?? 'Quản lý không ghi lý do chuyển.',
+    evidence: esc?.evidenceRefs.length ? `${esc.evidenceRefs.length} chứng cứ nội bộ (xem ở phần chứng cứ của hồ sơ)` : '',
+    answer: answer ? `${adminConclusionLabels[answer.conclusion] ?? answer.conclusion}: ${answer.note}${answer.adminName ? ` (${answer.adminName}, ${formatSupportDate(answer.respondedAt)})` : ''}` : '',
+  };
+});
 /** D02: an Admin with support:admin_respond answers an escalated case that is still open. */
 const canAdminRespond = computed(() => auth.hasPermission('support:admin_respond')
   && supportCase.value?.status === 'in_review' && supportCase.value.resolutionCode === 'escalate_admin'
@@ -785,10 +810,12 @@ function submitIncidentEscalation() {
   submitResolution();
 }
 
-/** FH-12: account help on a general request of a customer or technician. Booking and wallet topics have their own tools. */
+/** FH-12: account help on a general request of a customer or technician. Booking and wallet topics have their own tools.
+ *  UAT 27/12: an admin gets the same tools while the case waits for the admin. */
+const adminHelpsAccount = computed(() => isAdmin.value && canAdminRespond.value);
 const showsAccountHelp = computed(() => {
   const row = supportCase.value;
-  return !!row && auth.userRole === 'SERVICE_MANAGER' && (!!row.customerId || !!row.technicianId)
+  return !!row && (auth.userRole === 'SERVICE_MANAGER' || adminHelpsAccount.value) && (!!row.customerId || !!row.technicianId)
     && (row.scope === 'GENERAL' || (row.scope === undefined && !!row.category))
     && row.category !== 'booking_help' && row.category !== 'wallet_payment';
 });
@@ -987,6 +1014,54 @@ watch([caseId, principal], ([id]) => {
         <template v-if="canAdminRespond">Quản lý dịch vụ chuyển hồ sơ này cho quản trị viên. Trả kết quả cho quản lý ở bên dưới; quản lý dịch vụ chốt hồ sơ.</template>
         <template v-else>Chỉ xem. Quản lý dịch vụ thực hiện các thao tác xử lý.</template>
       </div>
+
+      <!-- UAT 27/12: who the escalated case is about, who is in charge and why it came to the admin. -->
+      <section
+        v-if="isAdmin && escalationView"
+        class="rounded-2xl border border-ink-100 bg-white p-4 shadow-xs sm:p-6"
+        aria-labelledby="case-escalation-title"
+        data-testid="admin-escalation-context"
+      >
+        <h2 id="case-escalation-title" class="text-base font-semibold text-ink-900">Hồ sơ chuyển quản trị viên</h2>
+        <dl class="mt-3 grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2">
+          <div>
+            <dt class="text-xs text-ink-600">Người cần hỗ trợ</dt>
+            <dd class="font-medium text-ink-900 [overflow-wrap:anywhere]" data-testid="escalation-requester">{{ escalationView.requester }}</dd>
+            <dd v-if="escalationView.contact" class="text-ink-700">{{ escalationView.contact }}</dd>
+            <dd v-if="escalationView.locked" class="text-danger-700">Tài khoản đang bị khóa</dd>
+            <dd v-if="escalationView.profile" class="mt-1">
+              <FhButton size="sm" variant="secondary" data-testid="escalation-open-profile" @click="person = escalationView.profile">Mở hồ sơ người dùng</FhButton>
+            </dd>
+          </div>
+          <div>
+            <dt class="text-xs text-ink-600">Quản lý phụ trách</dt>
+            <dd class="font-medium text-ink-900" data-testid="escalation-manager">{{ escalationView.manager }}</dd>
+          </div>
+          <div>
+            <dt class="text-xs text-ink-600">Chuyển lúc</dt>
+            <dd class="font-num text-ink-900">{{ escalationView.when }}</dd>
+          </div>
+          <div>
+            <dt class="text-xs text-ink-600">Trạng thái</dt>
+            <dd class="text-ink-900">{{ escalationView.state }}</dd>
+          </div>
+          <div class="sm:col-span-2">
+            <dt class="text-xs text-ink-600">Lý do chuyển</dt>
+            <dd class="whitespace-pre-line text-ink-900 [overflow-wrap:anywhere]" data-testid="escalation-reason">{{ escalationView.reason }}</dd>
+          </div>
+          <div v-if="escalationView.evidence" class="sm:col-span-2">
+            <dt class="text-xs text-ink-600">Chứng cứ kèm theo</dt>
+            <dd class="text-ink-900">{{ escalationView.evidence }}</dd>
+          </div>
+          <div v-if="escalationView.answer" class="sm:col-span-2">
+            <dt class="text-xs text-ink-600">Kết quả đã trả cho quản lý</dt>
+            <dd class="whitespace-pre-line text-ink-900 [overflow-wrap:anywhere]">{{ escalationView.answer }}</dd>
+          </div>
+        </dl>
+        <p v-if="adminHelpsAccount && !showsAccountHelp" class="mt-3 text-sm text-ink-700">
+          Hồ sơ này không phải yêu cầu về tài khoản. Khóa hoặc mở tài khoản trong hồ sơ người dùng; các việc khác ghi hướng xử lý và trả kết quả cho quản lý ở bên dưới.
+        </p>
+      </section>
 
       <!-- Breadcrumb -->
       <nav class="flex items-center gap-1.5 text-xs text-slate-500" aria-label="Breadcrumb">
@@ -1288,7 +1363,8 @@ watch([caseId, principal], ([id]) => {
         :case-id="supportCase.id"
         :is-owner="!!auth.user?.id && supportCase.assignedManagerId === auth.user.id"
         :case-open="supportCase.status === 'open' || supportCase.status === 'in_review'"
-        :can-escalate="allowEscalation && (canEscalateIncident || canResolveNormally)"
+        :can-escalate="!isAdmin && allowEscalation && (canEscalateIncident || canResolveNormally)"
+        :as-admin="adminHelpsAccount"
         @escalate="openEscalation"
       />
 

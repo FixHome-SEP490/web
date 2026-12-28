@@ -1,5 +1,6 @@
 <script setup lang="ts">
-// FH-12: account help on a support case, for the service manager who owns it. The page mounts the panel and handles
+// FH-12: account help on a support case, for the service manager who owns it, and (UAT 27/12) for an admin while the case
+// waits for the admin: the same reads and actions, the server checks which case each may act on. The page mounts the panel and handles
 // "Chuyển Admin" with its own hold flow. Nothing here shows a code, a password or a full phone number or email.
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import ConsoleLoadError from './ConsoleLoadError.vue';
@@ -7,7 +8,7 @@ import FhButton from '../FhButton.vue';
 import FhConfirmDialog from '../FhConfirmDialog.vue';
 import { consoleField, consoleLabel, consoleTextarea } from './console-ui';
 import {
-  ACCOUNT_HELP_PERMISSIONS, FULL_NAME_MAX, FULL_NAME_MIN, PROFILE_REASON_MAX, PROFILE_REASON_MIN,
+  ACCOUNT_HELP_PERMISSIONS, ADMIN_ACCOUNT_HELP_PERMISSIONS, FULL_NAME_MAX, FULL_NAME_MIN, PROFILE_REASON_MAX, PROFILE_REASON_MIN,
   accountHelpErrorText, accountHelpUnclear, supportAccountHelpApi, type AccountHelp, type PasswordResetReceipt,
 } from '../../api/support-account-help.api';
 import { formatSupportDate } from '../../pages/console/support-cases.utils';
@@ -21,7 +22,9 @@ const props = withDefaults(defineProps<{
   caseOpen: boolean;
   /** The page can hand this case to an Admin right now. */
   canEscalate?: boolean;
-}>(), { canEscalate: false });
+  /** The signed-in admin may act on this case now: it was escalated and waits for the admin. */
+  asAdmin?: boolean;
+}>(), { canEscalate: false, asAdmin: false });
 const emit = defineEmits<{
   escalate: [];
   /** An action went through: the page may read the case again. */
@@ -30,8 +33,10 @@ const emit = defineEmits<{
 
 const auth = useAuthStore();
 const isManager = computed(() => auth.userRole === 'SERVICE_MANAGER');
-const permitted = computed(() => ACCOUNT_HELP_PERMISSIONS.every((code) => auth.hasPermission(code)));
-const canRead = computed(() => isManager.value && permitted.value && props.isOwner && !!props.caseId);
+const isAdminHelper = computed(() => auth.userRole === 'ADMIN' && props.asAdmin);
+const shown = computed(() => isManager.value || isAdminHelper.value);
+const permitted = computed(() => (isAdminHelper.value ? ADMIN_ACCOUNT_HELP_PERMISSIONS : ACCOUNT_HELP_PERMISSIONS).every((code) => auth.hasPermission(code)));
+const canRead = computed(() => shown.value && permitted.value && (isAdminHelper.value || props.isOwner) && !!props.caseId);
 
 const help = ref<AccountHelp | null>(null);
 const state = ref<'idle' | 'loading' | 'ready' | 'error'>('idle');
@@ -248,7 +253,7 @@ defineExpose({ load });
 
 <template>
   <section
-    v-if="isManager"
+    v-if="shown"
     id="case-account-help"
     tabindex="-1"
     aria-labelledby="case-account-help-title"
@@ -258,7 +263,7 @@ defineExpose({ load });
     <h2 id="case-account-help-title" class="text-base font-semibold text-ink-900">Hỗ trợ tài khoản</h2>
 
     <p v-if="!permitted" class="text-sm text-ink-700" data-testid="account-help-denied">Tài khoản của bạn chưa có quyền hỗ trợ tài khoản. Cần Admin cấp quyền này.</p>
-    <p v-else-if="!isOwner" class="text-sm text-ink-700" data-testid="account-help-not-owner">Chỉ người phụ trách hồ sơ mới xem và hỗ trợ được tài khoản.</p>
+    <p v-else-if="!isAdminHelper && !isOwner" class="text-sm text-ink-700" data-testid="account-help-not-owner">Chỉ người phụ trách hồ sơ mới xem và hỗ trợ được tài khoản.</p>
     <p v-else-if="state === 'loading'" class="text-sm text-ink-600" role="status">Đang tải thông tin tài khoản…</p>
     <ConsoleLoadError v-else-if="state === 'error'" :message="loadError" @retry="load()" />
 
@@ -327,6 +332,9 @@ defineExpose({ load });
         <p class="text-sm text-ink-700">Đổi email, số điện thoại, mở khoá hoặc tranh chấp chủ tài khoản cần Admin xử lý.</p>
         <FhButton variant="secondary" class="w-full sm:w-auto" :disabled="!!busy" data-testid="account-help-escalate" @click="emit('escalate')">Chuyển Admin</FhButton>
       </div>
+      <p v-if="isAdminHelper && caseOpen" class="border-t border-ink-100 pt-4 text-sm text-ink-700" data-testid="account-help-admin-next">
+        Khóa hoặc mở tài khoản trong hồ sơ người dùng. Đổi email hoặc số điện thoại hộ người dùng chưa có trên hệ thống: ghi hướng xử lý và trả kết quả cho quản lý.
+      </p>
 
       <div class="border-t border-ink-100 pt-4">
         <h3 class="text-sm font-semibold text-ink-900">Lịch sử hỗ trợ tài khoản</h3>

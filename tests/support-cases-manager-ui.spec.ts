@@ -594,6 +594,39 @@ describe('SupportDetailPage for a complaint', () => {
       expect(wrapper.text()).toContain('Đã trả kết quả cho quản lý dịch vụ');
     });
 
+    it('UAT 27/12: the Admin sees who the case is about, the manager in charge and why it was escalated, not a blank page', async () => {
+      asAdmin();
+      const wrapper = await mountPage(escalated({
+        requester: { userId: 'customer-1', role: 'customer', fullName: 'Nguyễn Văn Khách', status: 'locked', emailMasked: 'k***@example.test', phoneMasked: '090••••567' },
+        assignedManager: { id: 'sm-1', fullName: 'Quản lý Một' },
+        escalation: { state: 'WAITING_ADMIN', escalatedAt: '2026-12-27T08:00:00.000Z', escalatedBy: { id: 'sm-1', fullName: 'Quản lý Một' },
+          reason: 'Khách xin đổi email vì mất quyền truy cập email cũ.', evidenceRefs: ['ev-1', 'ev-2'], adminResponse: null },
+      }));
+      const box = wrapper.get('[data-testid="admin-escalation-context"]');
+      expect(box.get('[data-testid="escalation-requester"]').text()).toBe('Nguyễn Văn Khách · Khách hàng');
+      expect(box.text()).toContain('k***@example.test · 090••••567');
+      expect(box.text()).toContain('Tài khoản đang bị khóa');
+      expect(box.get('[data-testid="escalation-manager"]').text()).toBe('Quản lý Một');
+      expect(box.get('[data-testid="escalation-reason"]').text()).toBe('Khách xin đổi email vì mất quyền truy cập email cũ.');
+      expect(box.text()).toContain('Đang chờ quản trị viên');
+      expect(box.text()).toContain('2 chứng cứ nội bộ');
+      // The header no longer says "Quản lý khác" for the admin: it names the manager.
+      expect(wrapper.text()).toContain('Người xử lý: Quản lý Một');
+      await box.get('[data-testid="escalation-open-profile"]').trigger('click');
+      await flushPromises();
+      expect(wrapper.findComponent({ name: 'CustomerProfileDrawer' }).exists()).toBe(true);
+      wrapper.unmount();
+      // Without the person's details (no user:read_all) the line still says something.
+      const bare = await mountPage(escalated({ requester: { userId: 'customer-1', role: 'customer', fullName: null, status: null, emailMasked: null, phoneMasked: null },
+        escalation: { state: 'ANSWERED', escalatedAt: '2026-12-27T08:00:00.000Z', escalatedBy: null, reason: null, evidenceRefs: [],
+          adminResponse: { conclusion: 'NEED_MORE_INFO', note: 'Cần ảnh giấy tờ để đối chiếu.', respondedAt: '2026-12-27T09:00:00.000Z', adminName: 'Admin' } } }));
+      const plain = bare.get('[data-testid="admin-escalation-context"]');
+      expect(plain.get('[data-testid="escalation-requester"]').text()).toBe('Chưa đủ quyền xem tên · Khách hàng');
+      expect(plain.get('[data-testid="escalation-reason"]').text()).toBe('Quản lý không ghi lý do chuyển.');
+      expect(plain.text()).toContain('Cần thêm thông tin: Cần ảnh giấy tờ để đối chiếu.');
+      bare.unmount();
+    });
+
     it('V3 A03 (S07): an Admin with the answer panel open is never labelled "Chỉ xem"; a plain Admin view still is', async () => {
       asAdmin();
       const answering = await mountPage(escalated());

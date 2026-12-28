@@ -75,6 +75,16 @@ describe('account help panel (FH-12)', () => {
     expect(http.get).not.toHaveBeenCalled();
   });
 
+  it('UAT 27/12: an Admin on a case waiting for the admin reads and acts, with no owner check and no "Chuyển Admin"', async () => {
+    signIn(['support:admin_respond', 'user:read_all'], UserRole.ADMIN, 'admin-1');
+    const w = await mountPanel({ isOwner: false, asAdmin: true, canEscalate: false });
+    expect(http.get).toHaveBeenCalledWith(URL, expect.anything());
+    expect(w.find(at('not-owner')).exists()).toBe(false);
+    expect(w.get(at('name')).text()).toBe('Thợ Mẫu');
+    expect(w.find(at('escalate')).exists()).toBe(false);
+    expect(w.get(at('admin-next')).text()).toContain('trả kết quả cho quản lý');
+  });
+
   it('sends the reset only after the confirmation, once, then shows the masked recipient and the new history', async () => {
     const w = await mountPanel();
     await w.get(at('reset')).trigger('click');
