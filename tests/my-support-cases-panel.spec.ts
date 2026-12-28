@@ -23,9 +23,15 @@ vi.mock('../src/api/support-chat.api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/api/support-chat.api')>();
   return { ...actual, supportChatApi: chat };
 });
+const live = vi.hoisted(() => new Set<Record<string, ((event?: unknown) => void) | undefined>>());
 vi.mock('../src/services/chat-socket.service', () => ({
-  chatSocketService: { subscribe: () => () => undefined, connected: true },
+  chatSocketService: { subscribe: (handlers: Record<string, (event?: unknown) => void>) => { live.add(handlers); return () => { live.delete(handlers); }; }, connected: true },
 }));
+const emitLive = async (key: string, event?: unknown) => {
+  for (const handlers of [...live]) handlers[key]?.(event);
+  await new Promise((done) => setTimeout(done, 200));
+  await flushPromises();
+};
 
 import MySupportCasesPanel from '../src/components/support/MySupportCasesPanel.vue';
 import { resetSupportChatSession } from '../src/composables/useSupportChat';
@@ -113,6 +119,43 @@ describe('N01 Hỗ trợ FixHome tab', () => {
     await flushPromises();
     expect(router.currentRoute.value.query).toEqual({ tab: 'support', new: '1' });
     expect(wrapper.find('[data-testid="my-support-form"]').exists()).toBe(true);
+    wrapper.unmount();
+  });
+
+  it('follows a new support message while open: the row gets its count, and a failed read keeps the list', async () => {
+    cases.listMineThreads.mockResolvedValue(threads([thread(row())]));
+    const wrapper = await mountAt({ tab: 'support' });
+    expect(wrapper.find('[data-testid="my-support-row-unread"]').exists()).toBe(false);
+    cases.listMineThreads.mockResolvedValue(threads([thread(row(), { unreadCount: 2 })], 1, 1, 1));
+    await emitLive('onSupportChatMessage', { caseId: CASE, channel: 'customer', message: {} });
+    expect(wrapper.get('[data-testid="my-support-row-unread"]').text()).toBe('2');
+    cases.listMineThreads.mockRejectedValue(httpError(500));
+    await emitLive('onReconnected');
+    expect(wrapper.find('[data-testid="my-support-error"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="my-support-row-unread"]').text()).toBe('2');
+    wrapper.unmount();
+    expect(live.size).toBe(0);
+  });
+
+  it('a message during the first read is read once more after it, and a list that failed offline comes back', async () => {
+    let first!: (value: unknown) => void;
+    cases.listMineThreads.mockReturnValueOnce(new Promise((done) => { first = done; }));
+    let wrapper = await mountAt({ tab: 'support' });
+    await emitLive('onSupportChatMessage', { caseId: CASE, channel: 'customer', message: {} });
+    expect(cases.listMineThreads).toHaveBeenCalledTimes(1);
+    cases.listMineThreads.mockResolvedValue(threads([thread(row(), { unreadCount: 1 })], 1, 1, 1));
+    first(threads([thread(row())]));
+    await flushPromises();
+    expect(cases.listMineThreads).toHaveBeenCalledTimes(2);
+    expect(wrapper.get('[data-testid="my-support-row-unread"]').text()).toBe('1');
+    wrapper.unmount();
+
+    cases.listMineThreads.mockRejectedValueOnce(httpError(503));
+    wrapper = await mountAt({ tab: 'support' });
+    expect(wrapper.find('[data-testid="my-support-error"]').exists()).toBe(true);
+    await emitLive('onReconnected');
+    expect(wrapper.find('[data-testid="my-support-error"]').exists()).toBe(false);
+    expect(wrapper.findAll('[data-testid="my-support-row"]')).toHaveLength(1);
     wrapper.unmount();
   });
 
