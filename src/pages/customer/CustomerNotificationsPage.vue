@@ -1,4 +1,5 @@
 <script setup lang="ts">
+// Every notification of the signed-in customer (/app/notifications) or technician (/tech/notifications), by server page.
 import { ref, computed, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
 import {
@@ -9,6 +10,7 @@ import {
 } from 'lucide-vue-next';
 import { FhButton, FhEmptyState, FhPagination, FhSkeleton, ConsoleTabs } from '../../components';
 import NotificationSemanticIcon from '../../components/notifications/NotificationSemanticIcon.vue';
+import { useAuthStore } from '../../stores/auth';
 import { useNotificationsStore } from '../../stores/notifications.store';
 import { getNotificationCategory, notificationsApi, type NotificationItem } from '../../api/notifications.api';
 import { usePagedList } from '../../composables/usePagedList';
@@ -23,6 +25,8 @@ type Category = 'ALL' | 'TECHNICIAN' | 'SERVICE_MANAGER' | 'ADMIN';
 
 const router = useRouter();
 const notifStore = useNotificationsStore();
+const authStore = useAuthStore();
+const isTechnician = computed(() => (authStore.userRole || '').toUpperCase() === 'TECHNICIAN');
 const cache = useCacheUpdates();
 
 const searchQuery = ref('');
@@ -98,7 +102,7 @@ const handleItemClick = async (item: NotificationItem) => {
     // The bell keeps its own short list; read the count again so both agree.
     void notifStore.fetchUnreadCount();
   }
-  const path = await resolveNotificationPath(item, 'CUSTOMER');
+  const path = await resolveNotificationPath(item, isTechnician.value ? 'TECHNICIAN' : 'CUSTOMER');
   // A newer click, another account or leaving the page wins: this click no longer navigates.
   if (!stillCurrent()) return;
   if (path) router.push(path);
@@ -146,7 +150,7 @@ const formatFullDate = (dateStr: string): string => (dateStr ? vnDateTimeString(
             Thông báo
           </h1>
           <p class="text-sm text-ink-500 mt-1">
-            Cập nhật tiến độ đơn hàng, phản hồi từ kỹ thuật viên và thông báo từ hệ thống.
+            {{ isTechnician ? 'Lời mời, công việc, ví và các thông báo khác từ FixHome.' : 'Cập nhật tiến độ đơn hàng, phản hồi từ kỹ thuật viên và thông báo từ hệ thống.' }}
           </p>
         </div>
 
@@ -166,7 +170,9 @@ const formatFullDate = (dateStr: string): string => (dateStr ? vnDateTimeString(
 
     <!-- Search & Filters -->
     <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 animate-slide-up-delay-1">
+      <!-- Who sent it is a customer's question; a technician searches or filters by unread. -->
       <ConsoleTabs
+        v-if="!isTechnician"
         v-model="selectedCategory"
         variant="pill"
         class="self-start lg:self-auto"
@@ -259,7 +265,7 @@ const formatFullDate = (dateStr: string): string => (dateStr ? vnDateTimeString(
     >
       <FhEmptyState
         :title="hasFilter ? (total > PAGE_SIZE ? 'Trang này không có thông báo phù hợp.' : 'Không có thông báo nào phù hợp.') : 'Bạn chưa có thông báo nào.'"
-        :description="hasFilter ? 'Hãy thử thay đổi từ khóa hoặc bộ lọc danh mục để tìm thông báo.' : 'Các thông báo mới về đơn sửa chữa và tài khoản sẽ hiển thị ở đây.'"
+        :description="hasFilter ? isTechnician ? 'Hãy thử từ khóa khác hoặc bỏ lọc Chưa đọc.' : 'Hãy thử thay đổi từ khóa hoặc bộ lọc danh mục để tìm thông báo.' : isTechnician ? 'Các thông báo mới về công việc, ví và tài khoản sẽ hiển thị ở đây.' : 'Các thông báo mới về đơn sửa chữa và tài khoản sẽ hiển thị ở đây.'"
         :action-text="hasFilter ? 'Xóa bộ lọc' : ''"
         :illustration="hasFilter ? '/images/ui/empty-state-search-service.png' : '/images/ui/notifications-bell.png'"
         @action="clearFilters"

@@ -32,7 +32,7 @@ function closeDropdown() {
 }
 const viewAllLabel = computed(() => {
   const role = (authStore.userRole || '').toUpperCase();
-  return role === 'TECHNICIAN' ? 'Xem công việc' : ['SERVICE_MANAGER', 'ADMIN'].includes(role) ? 'Xem đơn sửa chữa' : 'Xem tất cả thông báo';
+  return ['SERVICE_MANAGER', 'ADMIN'].includes(role) ? 'Xem đơn sửa chữa' : 'Xem tất cả thông báo';
 });
 
 // Watch for incoming new unread notifications to alert user via toast
@@ -116,7 +116,7 @@ const handleViewAll = () => {
   isOpen.value = false;
   const role = (authStore.userRole || '').toUpperCase();
   if (role === 'TECHNICIAN') {
-    router.push('/tech/jobs');
+    router.push('/tech/notifications');
   } else if (role === 'SERVICE_MANAGER' || role === 'ADMIN') {
     router.push('/console/orders');
   } else {

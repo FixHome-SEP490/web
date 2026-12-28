@@ -29,7 +29,7 @@ export async function resolveNotificationPath(item: NotificationItem, role: stri
 export function notificationFallbackPath(role: string): string {
   switch (role) {
     case 'CUSTOMER': return '/app/notifications';
-    case 'TECHNICIAN': return '/tech/jobs';
+    case 'TECHNICIAN': return '/tech/notifications';
     case 'SERVICE_MANAGER':
     case 'ADMIN': return '/console/orders';
     default: return '/403';
