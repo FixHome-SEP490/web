@@ -489,7 +489,7 @@ const routes: RouteRecordRaw[] = [
         path: 'admin/revenue',
         name: 'admin-revenue',
         component: () => import('../pages/console/admin/AdminRevenuePage.vue'),
-        meta: { title: 'Doanh thu sàn', roles: ['ADMIN'] },
+        meta: { title: 'Doanh thu và lợi nhuận', roles: ['ADMIN'] },
       },
       {
         path: 'admin/payments',

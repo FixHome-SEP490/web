@@ -16,13 +16,30 @@ export interface WalletSummary {
   eligibleForJobs: boolean;
   /** V3 C03: security reserve held on the live wallet, already taken out of withdrawableBalance. null: unknown, never 0. */
   securityReserveHeld?: number | null;
+  /** FH-13: the live hold of a technician who stopped cooperating; absent when none is held or the server is older. */
+  securityHold?: { heldVnd: number; withdrawableVnd: number };
+  /** SM-07: whether the technician works with FixHome, apart from the deposit. Absent on an older server. */
+  cooperationState?: 'ACTIVE' | 'EXITED';
+  /** SM-07: the exit is in force, the minimum is no longer kept back. */
+  minimumReleased?: boolean;
+  /** SM-07: the part of availableBalance that cannot be withdrawn yet. */
+  retainedBalance?: number;
+  /** SM-07: when the server confirmed that no old work is left; null until then. */
+  obligationsClearedAt?: string | null;
 }
 
 /** Keeps the summary as sent and reads securityReserveHeld strictly: an unusable value is unknown (null), not 0. */
 function readWalletSummary(summary: WalletSummary): WalletSummary {
   if (!summary || typeof summary !== 'object') return summary;
-  const held: unknown = summary.securityReserveHeld;
-  return { ...summary, securityReserveHeld: typeof held === 'number' && Number.isFinite(held) && held >= 0 ? held : null };
+  const amount = (value: unknown): number | null => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null);
+  const { securityHold: rawHold, ...rest } = summary as WalletSummary & { securityHold?: { heldVnd?: unknown; withdrawableVnd?: unknown } | null };
+  const heldVnd = amount(rawHold?.heldVnd);
+  const withdrawableVnd = amount(rawHold?.withdrawableVnd);
+  return {
+    ...rest,
+    securityReserveHeld: amount(summary.securityReserveHeld),
+    ...(heldVnd !== null && withdrawableVnd !== null ? { securityHold: { heldVnd, withdrawableVnd } } : {}),
+  };
 }
 
 export interface TopUpResult {
@@ -73,6 +90,9 @@ export interface WalletTransactionLink {
   withdrawalRequestId: string | null;
   withdrawalStatus: WithdrawalReqStatus | null;
   voucherEntryKind: string | null;
+  /** The technician's share of a kept guarantee: the manager's reason and the case. */
+  guaranteeReason?: string | null;
+  guaranteeCaseId?: string | null;
 }
 
 /**
@@ -345,10 +365,10 @@ export const walletApi = {
   async getWalletTransactions(
     technicianId: string,
     query?: WalletLedgerQuery,
-  ): Promise<PaginatedResult<WalletTransaction> & { meta: PaginationMeta & { linksAvailable?: boolean } }> {
+  ): Promise<PaginatedResult<WalletTransaction> & { meta: PaginationMeta & { linksAvailable?: boolean; linksUnavailableReason?: string | null } }> {
     const res = await apiClient.get<{
       data: WalletTransaction[];
-      meta: PaginationMeta & { linksAvailable?: boolean };
+      meta: PaginationMeta & { linksAvailable?: boolean; linksUnavailableReason?: string | null };
     }>(`/service-manager/wallets/${technicianId}/transactions`, { params: query });
     return res.data;
   },

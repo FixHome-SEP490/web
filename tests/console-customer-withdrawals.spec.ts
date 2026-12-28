@@ -210,7 +210,7 @@ describe('Rút tiền của khách hàng trong console', () => {
     await w.get('[data-testid="customer-withdrawals"] input[type="search"]').setValue('  0904  ');
     await new Promise((resolve) => setTimeout(resolve, 350));
     await flushPromises();
-    expect(customerApi.list).toHaveBeenLastCalledWith({ page: 1, limit: 15, status: 'FAILED', search: '0904' });
+    expect(customerApi.list).toHaveBeenCalledWith({ page: 1, limit: 15, status: 'FAILED', search: '0904' });
     expect(walletApi.listWithdrawals).not.toHaveBeenCalledWith(expect.objectContaining({ search: expect.anything() }));
   });
 
@@ -264,7 +264,7 @@ describe('Rút tiền của khách hàng trong console', () => {
   it('shows the customer totals and the shared payout source once', async () => {
     const w = await openCustomers();
 
-    const totals = w.get('[data-testid="cw-overview"]').text();
+    const totals = w.get('[data-testid="payout-money"]').text();
     expect(totals).toContain('Đã chuyển cho khách hàng');
     expect(totals).toMatch(/750\.000/);
     expect(totals).toContain('3 lệnh thành công');

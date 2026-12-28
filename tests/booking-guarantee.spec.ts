@@ -52,12 +52,35 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe('booking wizard · optional guarantee', () => {
-  it.each([
-    ['the policy is off', () => m.policy.mockResolvedValue({ ...offered(), offered: false })],
-    ['the policy cannot be read', () => m.policy.mockRejectedValue(new Error('offline'))],
-  ])('books as before when %s', async (_name, arrange) => {
-    arrange();
+  it('says a failed read with a retry, holds nothing and still books; a retry brings both choices back', async () => {
+    m.policy.mockRejectedValue(new Error('offline'));
     const w = await toReview();
+    expect(w.find(id('booking-guarantee')).exists()).toBe(false);
+    expect(w.get(id('guarantee-load-error')).text()).toContain('chưa có khoản tiền nào bị giữ');
+    expect(w.get(id('booking-submit')).attributes('disabled')).toBeUndefined();
+    m.policy.mockResolvedValue(offered({ availableBalanceVnd: 0, shortfallVnd: 50000 }));
+    await w.get(id('guarantee-retry')).trigger('click');
+    await flushPromises();
+    expect(w.find(id('guarantee-load-error')).exists()).toBe(false);
+    expect(w.get(id('booking-guarantee')).text()).toContain('Đặt lịch không cần đảm bảo');
+    expect(w.find(id('guarantee-hold')).exists()).toBe(true);
+    // An empty wallet still books without the guarantee.
+    await submit(w);
+    expect(m.createBooking.mock.calls[0][0]).not.toHaveProperty('guaranteeConsent');
+  });
+
+  it('books without the choice when it could not be read', async () => {
+    m.policy.mockRejectedValue(new Error('offline'));
+    const w = await toReview();
+    await submit(w);
+    expect(m.createBooking).toHaveBeenCalledTimes(1);
+    expect(m.createBooking.mock.calls[0][0]).not.toHaveProperty('guaranteeConsent');
+  });
+
+  it('books as before when the policy is off', async () => {
+    m.policy.mockResolvedValue({ ...offered(), offered: false });
+    const w = await toReview();
+    expect(w.find(id('guarantee-load-error')).exists()).toBe(false);
     expect(w.find(id('booking-guarantee')).exists()).toBe(false);
     expect(w.find(id('guarantee-notice')).exists()).toBe(false);
     await submit(w);

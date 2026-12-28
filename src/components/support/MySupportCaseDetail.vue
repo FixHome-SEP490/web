@@ -93,6 +93,13 @@ watch(() => thread.state.value?.readOnlyReason, (reason) => {
   if (reason === 'case_closed' && caseOpen.value && !loading.value) void load();
 });
 
+// D2: the draft's own card in the chat opens the review; without one on screen (older server, older messages) the
+// card above the chat shows it whole.
+const draftCard = useTemplateRef<InstanceType<typeof AssistedDraftCard>>('draft-card');
+const chatShowsDraft = computed(() => thread.messages.value.some((message) => !!message.assistedDraft)
+  // The first read of the chat decides: nothing flashes above it meanwhile.
+  || (thread.loading.value && thread.messages.value.length === 0));
+
 const failureText = computed(() => {
   switch (failure.value) {
     case 'not_found': return 'Không tìm thấy yêu cầu này, hoặc bạn không có quyền xem.';
@@ -141,6 +148,7 @@ const failureText = computed(() => {
         <p v-if="item.parentCaseId" class="text-xs text-ink-600" data-testid="my-support-parent">
           Tiếp nối yêu cầu <span class="font-num font-semibold">{{ shortRef(item.parentCaseId) }}</span>
         </p>
+        <div class="flex flex-wrap gap-x-5">
         <RouterLink
           v-if="orderPath"
           :to="orderPath"
@@ -149,7 +157,7 @@ const failureText = computed(() => {
         >
           Xem tại đơn hàng<ChevronRight :size="14" aria-hidden="true" />
         </RouterLink>
-        <details class="group text-sm" data-testid="my-support-request">
+        <details class="group text-sm open:w-full" data-testid="my-support-request">
           <summary class="flex min-h-11 cursor-pointer items-center font-medium text-ink-800 focus-visible:ring-2 focus-visible:ring-brand-500">Nội dung yêu cầu</summary>
           <div class="space-y-1 pb-1 text-ink-700">
             <p class="whitespace-pre-line [overflow-wrap:anywhere]">{{ item.reason }}</p>
@@ -157,15 +165,18 @@ const failureText = computed(() => {
             <p v-if="item.evidenceRefs?.length" class="text-xs text-ink-600">Có {{ item.evidenceRefs.length }} ảnh đính kèm.</p>
           </div>
         </details>
+        </div>
       </header>
 
       <div class="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-3">
         <!-- D2: a booking FixHome prepared on this case for the customer to confirm or decline. -->
-        <AssistedDraftCard v-if="role === 'customer'" :case-id="item.id" />
+        <AssistedDraftCard v-if="role === 'customer'" ref="draft-card" :case-id="item.id" :compact="chatShowsDraft" @changed="thread.load(false)" />
         <p v-if="thread.notFound.value" class="text-sm text-ink-600" data-testid="my-support-chat-unavailable">
           Yêu cầu này chưa có trao đổi với FixHome.
         </p>
-        <SupportChatThread v-else :thread="thread" side="party" placeholder="Nhập tin nhắn cho FixHome" workspace />
+        <SupportChatThread v-else :thread="thread" side="party" placeholder="Nhập tin nhắn cho FixHome" workspace
+          :draft-actions="role === 'customer' && caseOpen"
+          @draft-book="draftCard?.openReview($event.id)" @draft-decline="draftCard?.openDecline($event.id)" />
 
         <div v-if="!caseOpen && item.resolutionReason" class="shrink-0 rounded-[var(--radius-sm)] bg-ink-50 p-3 text-sm text-ink-800" data-testid="my-support-resolution">
           <span class="font-semibold">Kết quả xử lý:</span> {{ item.resolutionReason }}

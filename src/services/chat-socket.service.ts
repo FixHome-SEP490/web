@@ -145,6 +145,13 @@ export interface SupportChatReadEvent {
   lastReadMessageId?: string | null;
 }
 
+/** A booking draft of a support case changed (revised, withdrawn, confirmed, declined). */
+export interface SupportChatDraftEvent {
+  caseId: string;
+  channel: 'customer';
+  draft: unknown;
+}
+
 export interface ChatSocketHandlers {
   onSupportCaseUpdated?: (event: { caseId: string; version: number; at: string }) => void;
   onOrderUpdated?: (event: OrderUpdatedEvent) => void;
@@ -169,6 +176,7 @@ export interface ChatSocketHandlers {
   onReady?: () => void;
   onSupportChatMessage?: (event: SupportChatMessageEvent) => void;
   onSupportChatRead?: (event: SupportChatReadEvent) => void;
+  onSupportChatDraft?: (event: SupportChatDraftEvent) => void;
   onCallIncoming?: (event: IncomingCallEvent) => void;
   onCallRinging?: (event: CallRingingEvent) => void;
   onCallAccepted?: (event: CallAcceptedEvent) => void;
@@ -321,6 +329,7 @@ class ChatSocketService {
       );
       socket.on('support-chat:message', (e: SupportChatMessageEvent) => this.emitToHandlers('onSupportChatMessage', e));
       socket.on('support-chat:read', (e: SupportChatReadEvent) => this.emitToHandlers('onSupportChatRead', e));
+      socket.on('support-chat:draft', (e: SupportChatDraftEvent) => this.emitToHandlers('onSupportChatDraft', e));
 
       // Call signalling. The server addresses every one of these from the call
       // it stored, so anything arriving here is genuinely for this account.

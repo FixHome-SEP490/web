@@ -53,7 +53,9 @@ describe('contact reveal (D4)', () => {
     const technician = mountLine({ kind: 'technician', maskedEmail: null });
     expect(technician.find('[data-testid="contact-reveal-phone"]').exists()).toBe(true);
     expect(technician.find('[data-testid="contact-reveal-email"]').exists()).toBe(false);
-    expect(technician.get('[data-testid="contact-email"]').text()).toBe('—');
+    expect(technician.get('[data-testid="contact-email"]').text()).toBe('Chưa có dữ liệu');
+    expect(customer.get('[data-testid="contact-hidden-phone"]').text()).toBe('Đã ẩn theo quyền');
+    expect(technician.find('[data-testid="contact-hidden-phone"]').exists()).toBe(false);
   });
 
   it('sends one field with the reason and reveals only that field, in memory only', async () => {

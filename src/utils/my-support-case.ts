@@ -2,7 +2,7 @@
 import { ref } from 'vue';
 import type { MySupportCase, MySupportThread, SupportCaseScope, SupportCaseStatus, SupportGeneralCategory } from '../api/support-cases.api';
 import { getHttpStatus } from '../api/client';
-import { complaintTypeLabel, type ComplaintRole } from './order-complaint';
+import { caseRowTypeLabel, type ComplaintRole } from './order-complaint';
 import { orderSupportPath, readSupportCaseIdQuery } from './support-link';
 
 export const MY_SUPPORT_PAGE_SIZE = 20;
@@ -90,13 +90,13 @@ export function shortRef(id: string | null | undefined): string {
 
 /** Line 1 of a row and the detail title: what the case is about. */
 export function mySupportContextLabel(
-  item: Pick<MySupportCase, 'caseType' | 'serviceOrderId' | 'bookingId' | 'scope' | 'category'>,
+  item: Pick<MySupportCase, 'caseType' | 'target' | 'serviceOrderId' | 'bookingId' | 'scope' | 'category'>,
   role: ComplaintRole,
 ): string {
   // E7: an appeal never shows the title or order code the service manager sees.
   if (isHistoricalAppeal(item)) return 'Khiếu nại sau hủy';
   if (isGeneralCase(item)) return item.category ? `Hỗ trợ chung · ${GENERAL_CATEGORY_LABELS[item.category]}` : 'Hỗ trợ chung';
-  const type = complaintTypeLabel(item.caseType, role) || 'Yêu cầu hỗ trợ';
+  const type = caseRowTypeLabel(item, role) || 'Yêu cầu hỗ trợ';
   if (item.serviceOrderId) return `Đơn ${shortRef(item.serviceOrderId)} · ${type}`;
   if (item.bookingId) return `Lịch hẹn ${shortRef(item.bookingId)} · ${type}`;
   return type;
@@ -106,6 +106,7 @@ export function mySupportContextLabel(
 export interface MySupportListRow {
   id: string;
   caseType: MySupportCase['caseType'];
+  target?: MySupportCase['target'];
   scope?: SupportCaseScope;
   category?: SupportGeneralCategory | null;
   serviceOrderId: string | null;
@@ -123,7 +124,7 @@ export function mySupportRowFromThread(thread: MySupportThread): MySupportListRo
   const last = thread.lastMessage;
   const summary = !last ? 'Chưa có tin nhắn' : last.mine ? `Bạn: ${last.preview}` : last.fromFixHome ? `FixHome: ${last.preview}` : last.preview;
   return {
-    id: thread.caseId, caseType: thread.caseType, scope: thread.scope, category: thread.category,
+    id: thread.caseId, caseType: thread.caseType, target: thread.target ?? null, scope: thread.scope, category: thread.category,
     serviceOrderId: thread.serviceOrderId, bookingId: thread.bookingId, status: thread.caseStatus,
     summary, time: thread.activityAt, unreadCount: thread.unreadCount,
   };
@@ -131,7 +132,7 @@ export function mySupportRowFromThread(thread: MySupportThread): MySupportListRo
 
 export function mySupportRowFromCase(item: MySupportCase): MySupportListRow {
   return {
-    id: item.id, caseType: item.caseType, scope: item.scope, category: item.category,
+    id: item.id, caseType: item.caseType, target: item.target ?? null, scope: item.scope, category: item.category,
     serviceOrderId: item.serviceOrderId, bookingId: item.bookingId, status: item.status,
     summary: item.reason, time: item.updatedAt, unreadCount: null,
   };

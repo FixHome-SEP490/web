@@ -46,6 +46,14 @@ export function claimToneToPillStatus(tone: ClaimTone): string {
   return claimTonePillMap[tone];
 }
 
+/** The claims a technician still has to act on: the "Cần xử lý" tab, the menu badge and the phone shortcut agree on it. */
+export const TECHNICIAN_TODO_STATUSES: readonly WarrantyClaimStatus[] = ['submitted', 'accepted', 'in_progress'];
+
+/** The technician's warranty list, opened on what needs doing when there is something to do. */
+export function technicianWarrantyPath(todoCount: number): string {
+  return todoCount > 0 ? '/tech/warranty?tab=todo' : '/tech/warranty';
+}
+
 const CLOSED_STATUSES: WarrantyClaimStatus[] = ['resolved', 'rejected'];
 
 export function isKnownClaimStatus(value: string): value is WarrantyClaimStatus {

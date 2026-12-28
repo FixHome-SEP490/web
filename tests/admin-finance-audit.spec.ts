@@ -73,6 +73,24 @@ describe('Admin PlatformDue audit API + route', () => {
     expect(result.data[0]?.orderCode).toBe('FH-20261222-ABCD1234');
   });
 
+  it('reads the technician and the frozen parts fee, null when an older server leaves them out (PO 26/12/2026)', async () => {
+    apiClientMock.get.mockResolvedValueOnce(
+      envelope(
+        [
+          { ...dueSample, technicianId: 'tech-1', technicianName: '  Nguyễn Văn A ', partsFeeSnapshot: '8000' },
+          { ...dueSample, id: 'due-2', technicianId: null, technicianName: '', partsFeeSnapshot: 'abc' },
+        ],
+        { page: 1, limit: 10, total: 2, totalPages: 1 },
+      ),
+    );
+    const result = await platformDuesApi.listDues({ page: 1, limit: 10 });
+    expect(result.data[0]).toMatchObject({ technicianId: 'tech-1', technicianName: 'Nguyễn Văn A', partsFeeSnapshot: 8000 });
+    expect(result.data[1]).toMatchObject({ technicianId: null, technicianName: null, partsFeeSnapshot: null });
+    apiClientMock.get.mockResolvedValueOnce(envelope([dueSample], { page: 1, limit: 10, total: 1, totalPages: 1 }));
+    const old = await platformDuesApi.listDues({ page: 1, limit: 10 });
+    expect(old.data[0]).toMatchObject({ technicianId: null, technicianName: null, partsFeeSnapshot: null });
+  });
+
   it('omits an empty status filter instead of sending noise to Backend', async () => {
     apiClientMock.get.mockResolvedValueOnce(
       envelope([], { page: 1, limit: 10, total: 0, totalPages: 0 }),

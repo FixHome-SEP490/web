@@ -76,6 +76,17 @@ describe('admin config groups', () => {
     expect(text).not.toContain('Hiệu lực');
   });
 
+  it('shows the additional cost approval time under orders, in minutes, in plain words (ADM-02)', async () => {
+    mocks.getConfigs.mockResolvedValue([
+      config('additional_cost.approval_ttl_minutes', '60', 'int', 'Additional cost approval timeout (minutes)'),
+    ]);
+    const w = await mountPage();
+    const order = w.get('[data-testid="config-group-ORDER"]').text();
+    expect(order).toContain('Thời gian khách được duyệt chi phí phát sinh thợ báo thêm');
+    expect(order).toContain('60 phút');
+    expect(w.text()).not.toContain('Additional cost approval timeout');
+  });
+
   it('one group pill shows only that group', async () => {
     const w = await mountPage();
     await w.findAll('button').find((b) => b.text() === 'Bảo hành')!.trigger('click');
@@ -88,5 +99,13 @@ describe('admin config groups', () => {
     const row = w.findAll('tr').find((r) => r.text().includes('Khách nào được mời chọn khoản đảm bảo'))!;
     await row.findAll('button').find((b) => b.text().includes('Sửa'))!.trigger('click');
     expect(w.findAll('#config-value option').map((o) => o.text())).toEqual(['Khách rủi ro cao', 'Mọi khách']);
+  });
+
+  it('warns that the choice of customers does nothing while the booking guarantee is off, and only then', async () => {
+    const notice = '[data-testid="config-no-effect-booking_guarantee.cohort"]';
+    mocks.getConfigs.mockResolvedValue([config('booking_guarantee.enabled', 'false', 'boolean'), config('booking_guarantee.cohort', 'all', 'enum')]);
+    expect((await mountPage()).get(notice).text()).toContain('Chưa có tác dụng');
+    mocks.getConfigs.mockResolvedValue([config('booking_guarantee.enabled', 'true', 'boolean'), config('booking_guarantee.cohort', 'all', 'enum')]);
+    expect((await mountPage()).find(notice).exists()).toBe(false);
   });
 });

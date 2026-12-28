@@ -2,6 +2,7 @@
 import { onUnmounted, ref, watch } from 'vue';
 import { ChevronDown, ChevronUp, ReceiptText } from 'lucide-vue-next';
 import FhMoney from '../FhMoney.vue';
+import FinanceGuaranteeSection from './FinanceGuaranteeSection.vue';
 import { partWarrantyLabel } from '../../utils/part-warranty';
 import { smFinanceTraceApi, type FinanceTrace, type FinanceTraceAllocation, type FinanceTraceDue } from '../../api/sm-finance-trace.api';
 import { vnDateTimeString } from '../../utils/vn-time';
@@ -73,6 +74,9 @@ function allocationRows(value: FinanceTraceAllocation): Array<{ label: string; a
     { label: 'Khách cần trả theo phân bổ', amount: value.customerDueVnd },
   ].filter((row) => row.amount !== undefined);
 }
+/** Money of the guarantee has its own section; the empty lists below point to it instead of reading as "nothing moved". */
+const guaranteeReturned = () => !!trace.value?.guarantee?.ledger.some((entry) => entry.kind === 'RELEASE');
+const guaranteeCredited = () => !!trace.value?.guarantee?.ledger.some((entry) => entry.kind === 'COMPENSATION' || (entry.kind === 'APPLY' && entry.side === 'TECHNICIAN'));
 function dueRows(rows: FinanceTraceDue[]) {
   return rows;
 }
@@ -144,10 +148,17 @@ onUnmounted(invalidate);
         <button type="button" class="min-h-11 rounded-lg px-3 text-sm font-semibold text-brand-700 hover:bg-brand-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500" @click="void load()">Tải lại</button>
       </div>
       <template v-else-if="trace">
-        <p class="text-xs text-ink-600">Chỉ hiển thị các bản ghi và snapshot đã lưu. Mỗi khoản nằm riêng theo nguồn; không cộng các dòng đối chiếu.</p>
+        <p class="text-xs text-ink-600">Chỉ hiển thị số liệu đã chốt và lưu lại. Mỗi khoản nằm riêng theo nguồn; không cộng các dòng đối chiếu.</p>
+
+        <FinanceGuaranteeSection v-if="trace.guarantee" :guarantee="trace.guarantee" :can-read-support="canReadSupport" />
+        <p v-else-if="trace.guarantee === null" class="text-sm text-ink-600" data-testid="finance-guarantee-none">Đơn này không có khoản đảm bảo.</p>
+        <div v-else class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-ink-200 bg-ink-25 px-4 py-3" role="status" data-testid="finance-guarantee-unread">
+          <p class="text-sm text-ink-700">Chưa đọc được khoản đảm bảo.</p>
+          <button type="button" class="min-h-11 rounded-lg px-3 text-sm font-semibold text-brand-700 hover:bg-brand-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500" @click="void load()">Tải lại</button>
+        </div>
 
         <section class="space-y-3" aria-labelledby="finance-invoice-title">
-          <h4 id="finance-invoice-title" class="font-semibold text-ink-900">Hóa đơn và snapshot</h4>
+          <h4 id="finance-invoice-title" class="font-semibold text-ink-900">Hóa đơn đã chốt</h4>
           <p v-if="!trace.invoice" class="rounded-xl border border-dashed border-ink-200 px-4 py-4 text-sm text-ink-600">Đơn này chưa có hóa đơn được ghi nhận.</p>
           <template v-else>
             <dl class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -155,22 +166,22 @@ onUnmounted(invalidate);
                 { label: 'Trạng thái hóa đơn', value: label(statusLabels, trace.invoice.paymentStatus) },
                 { label: 'Ngày phát hành', value: formatDate(trace.invoice.issuedAt) },
                 { label: 'Ngày thanh toán', value: formatDate(trace.invoice.paidAt) },
-                { label: 'Tiền công snapshot', amount: trace.invoice.laborTotal },
-                { label: 'Linh kiện snapshot', amount: trace.invoice.partsTotal },
-                { label: 'Linh kiện FixHome snapshot', amount: trace.invoice.fixHomePartsTotal },
-                { label: 'Linh kiện kỹ thuật viên snapshot', amount: trace.invoice.technicianPartsTotal },
-                { label: 'Phí vận hành bảo hành (snapshot)', amount: trace.invoice.technicianPartWarrantyFeeTotal },
-                { label: 'Phí giao hàng snapshot', amount: trace.invoice.shippingFee },
+                { label: 'Tiền công lúc chốt', amount: trace.invoice.laborTotal },
+                { label: 'Linh kiện lúc chốt', amount: trace.invoice.partsTotal },
+                { label: 'Linh kiện FixHome lúc chốt', amount: trace.invoice.fixHomePartsTotal },
+                { label: 'Linh kiện kỹ thuật viên lúc chốt', amount: trace.invoice.technicianPartsTotal },
+                { label: 'Phí vận hành bảo hành lúc chốt', amount: trace.invoice.technicianPartWarrantyFeeTotal },
+                { label: 'Phí giao hàng lúc chốt', amount: trace.invoice.shippingFee },
                 { label: 'Phần giao hàng của khách', amount: trace.invoice.customerShippingShare },
                 { label: 'Phần giao hàng của kỹ thuật viên', amount: trace.invoice.technicianShippingShare },
-                { label: 'Tổng hóa đơn theo snapshot', amount: trace.invoice.grandTotal },
+                { label: 'Tổng hóa đơn lúc chốt', amount: trace.invoice.grandTotal },
                 { label: 'Giảm voucher trên hóa đơn', amount: trace.invoice.voucherDiscount },
                 { label: 'Số tiền khách cần trả theo hóa đơn', amount: trace.invoice.amountDue },
-                { label: 'Cơ sở tính hoa hồng snapshot', value: label(baseLabels, trace.invoice.commissionBase) },
-                { label: 'Tỷ lệ hoa hồng snapshot', value: rateLabel(trace.invoice.commissionRateSnapshot) },
-                { label: 'Hoa hồng snapshot', amount: trace.invoice.commissionAmount },
+                { label: 'Cơ sở tính hoa hồng lúc chốt', value: label(baseLabels, trace.invoice.commissionBase) },
+                { label: 'Tỷ lệ hoa hồng lúc chốt', value: rateLabel(trace.invoice.commissionRateSnapshot) },
+                { label: 'Hoa hồng lúc chốt', amount: trace.invoice.commissionAmount },
                 { label: 'Phí vận hành bảo hành (trừ vào tiền thợ nhận, không cộng vào tổng)', amount: trace.invoice.partsWarrantyOpsFee },
-                { label: 'Tỷ lệ phí vận hành bảo hành snapshot', value: rateLabel(trace.invoice.partsWarrantyOpsRateSnapshot) },
+                { label: 'Tỷ lệ phí vận hành bảo hành lúc chốt', value: rateLabel(trace.invoice.partsWarrantyOpsRateSnapshot) },
                 { label: 'Tiền thợ thực nhận = tổng − hoa hồng − phí vận hành − linh kiện FixHome − giao hàng', amount: netPayout(trace.invoice) },
                 { label: 'Chính sách giao hàng', value: label(shippingPolicyLabels, trace.invoice.shippingPolicyVersion) },
               ]" :key="entry.label" class="rounded-xl border border-ink-100 bg-ink-25/60 p-3">
@@ -239,7 +250,7 @@ onUnmounted(invalidate);
               <p class="text-sm font-medium text-ink-900">{{ intent.scopeKind === 'VISIT_GROUP' ? 'Ý định tiền mặt của nhóm' : 'Ý định tiền mặt của đơn' }} · {{ label(statusLabels, intent.status) }}</p>
               <dl class="mt-2 grid gap-2 sm:grid-cols-2 text-xs">
                 <div><dt class="text-ink-600">{{ intent.scopeKind === 'VISIT_GROUP' ? 'Giá trị gốc phân bổ cho đơn' : 'Giá trị gốc đã lưu' }}</dt><dd class="mt-1 font-num"><FhMoney v-if="intent.grossVnd !== null" :amount="intent.grossVnd" /><span v-else>Chưa có dữ liệu</span></dd></div>
-                <div><dt class="text-ink-600">{{ intent.scopeKind === 'VISIT_GROUP' ? 'Phần khách cần trả cho đơn' : 'Khách cần trả theo snapshot' }}</dt><dd class="mt-1 font-num"><FhMoney v-if="intent.customerDueVnd !== null" :amount="intent.customerDueVnd" /><span v-else>Chưa có dữ liệu</span></dd></div>
+                <div><dt class="text-ink-600">{{ intent.scopeKind === 'VISIT_GROUP' ? 'Phần khách cần trả cho đơn' : 'Khách cần trả lúc chốt' }}</dt><dd class="mt-1 font-num"><FhMoney v-if="intent.customerDueVnd !== null" :amount="intent.customerDueVnd" /><span v-else>Chưa có dữ liệu</span></dd></div>
                 <div v-if="intent.receivedAmountVnd !== undefined"><dt class="text-ink-600">Đã nhận cho đơn</dt><dd class="mt-1 font-num"><FhMoney v-if="intent.receivedAmountVnd !== null" :amount="intent.receivedAmountVnd" /><span v-else>Chưa có dữ liệu</span></dd></div>
                 <div v-if="intent.groupReceivedAmountVnd !== undefined"><dt class="text-ink-600">Đã nhận cho toàn nhóm</dt><dd class="mt-1 font-num"><FhMoney v-if="intent.groupReceivedAmountVnd !== null" :amount="intent.groupReceivedAmountVnd" /><span v-else>Chưa có dữ liệu</span></dd></div>
                 <div><dt class="text-ink-600">Nhận lúc</dt><dd class="mt-1">{{ formatDate(intent.receivedAt) }}</dd></div>
@@ -270,7 +281,7 @@ onUnmounted(invalidate);
             <ul v-else class="grid gap-2 md:grid-cols-2">
               <li v-for="due in rows" :key="due.id" class="rounded-xl border border-ink-100 p-3 text-xs">
                 <p class="font-medium text-ink-900">{{ label(statusLabels, due.status) }}</p>
-                <dl class="mt-2 grid grid-cols-2 gap-2"><dt class="text-ink-600">Tiền công snapshot</dt><dd class="text-right font-num"><FhMoney v-if="due.laborTotalSnapshot !== null" :amount="due.laborTotalSnapshot" /><span v-else>Chưa có dữ liệu</span></dd><dt v-if="due.fixHomePartsTotalSnapshot !== undefined" class="text-ink-600">Linh kiện FixHome snapshot</dt><dd v-if="due.fixHomePartsTotalSnapshot !== undefined" class="text-right font-num"><FhMoney v-if="due.fixHomePartsTotalSnapshot !== null" :amount="due.fixHomePartsTotalSnapshot" /><span v-else>Chưa có dữ liệu</span></dd><dt class="text-ink-600">Tỷ lệ snapshot</dt><dd class="text-right">{{ rateLabel(due.commissionRateSnapshot) }}</dd><dt v-if="due.commissionAmountSnapshot !== undefined" class="text-ink-600">Hoa hồng snapshot</dt><dd v-if="due.commissionAmountSnapshot !== undefined" class="text-right font-num"><FhMoney v-if="due.commissionAmountSnapshot !== null" :amount="due.commissionAmountSnapshot" /><span v-else>Chưa có dữ liệu</span></dd><dt class="text-ink-600">Khoản đã ghi</dt><dd class="text-right font-num"><FhMoney v-if="due.dueAmount !== null" :amount="due.dueAmount" /><span v-else>Chưa có dữ liệu</span></dd></dl>
+                <dl class="mt-2 grid grid-cols-2 gap-2"><dt class="text-ink-600">Tiền công lúc chốt</dt><dd class="text-right font-num"><FhMoney v-if="due.laborTotalSnapshot !== null" :amount="due.laborTotalSnapshot" /><span v-else>Chưa có dữ liệu</span></dd><dt v-if="due.fixHomePartsTotalSnapshot !== undefined" class="text-ink-600">Linh kiện FixHome lúc chốt</dt><dd v-if="due.fixHomePartsTotalSnapshot !== undefined" class="text-right font-num"><FhMoney v-if="due.fixHomePartsTotalSnapshot !== null" :amount="due.fixHomePartsTotalSnapshot" /><span v-else>Chưa có dữ liệu</span></dd><dt class="text-ink-600">Tỷ lệ lúc chốt</dt><dd class="text-right">{{ rateLabel(due.commissionRateSnapshot) }}</dd><dt v-if="due.commissionAmountSnapshot !== undefined" class="text-ink-600">Hoa hồng lúc chốt</dt><dd v-if="due.commissionAmountSnapshot !== undefined" class="text-right font-num"><FhMoney v-if="due.commissionAmountSnapshot !== null" :amount="due.commissionAmountSnapshot" /><span v-else>Chưa có dữ liệu</span></dd><dt class="text-ink-600">Khoản đã ghi</dt><dd class="text-right font-num"><FhMoney v-if="due.dueAmount !== null" :amount="due.dueAmount" /><span v-else>Chưa có dữ liệu</span></dd></dl>
                 <p class="mt-2 text-ink-600">{{ due.settledAt !== undefined ? `Tất toán ${formatDate(due.settledAt)}` : `Đã trả ${formatDate(due.paidAt)} · Đến hạn ${formatDate(due.dueDate)}` }}</p>
               </li>
             </ul>
@@ -279,7 +290,7 @@ onUnmounted(invalidate);
 
         <section class="space-y-3" aria-labelledby="finance-wallet-title">
           <h4 id="finance-wallet-title" class="font-semibold text-ink-900">Giao dịch ví đã lưu</h4>
-          <p v-if="!trace.technicianWalletTransactions.length" class="text-sm text-ink-500">Chưa có giao dịch ví thuộc nguồn đơn này.</p>
+          <p v-if="!trace.technicianWalletTransactions.length" class="text-sm text-ink-500">Chưa có giao dịch ví thuộc nguồn đơn này.<template v-if="guaranteeCredited()"> Khoản cộng từ đảm bảo xem ở mục Khoản đảm bảo.</template></p>
           <ul v-else class="space-y-2">
             <li v-for="entry in trace.technicianWalletTransactions" :key="entry.id" class="flex flex-wrap justify-between gap-2 rounded-xl border border-ink-100 p-3 text-sm"><span>{{ label(dueTypeLabels, entry.type) }}<span v-if="entry.direction"> · {{ directionLabels[entry.direction] }}</span><span v-if="entry.source === 'voucher_funding'"> · Từ sổ voucher</span></span><span class="font-num"><FhMoney v-if="entry.amount !== null" :amount="entry.amount" /><span v-else>Chưa có dữ liệu</span> · {{ formatDate(entry.createdAt) }}</span></li>
           </ul>
@@ -302,7 +313,7 @@ onUnmounted(invalidate);
         <section class="space-y-3" aria-labelledby="finance-refunds-title">
           <h4 id="finance-refunds-title" class="font-semibold text-ink-900">Hoàn tiền đã ghi nhận</h4>
           <p class="text-xs text-ink-600">Không có tổng hoàn tiền xác định từ các nguồn này; chỉ xem từng bản ghi riêng.</p>
-          <p v-if="!trace.refunds.customerWalletTransactions.length" class="text-sm text-ink-500">Chưa có giao dịch hoàn tiền vào ví khách hàng được ghi nhận.</p>
+          <p v-if="!trace.refunds.customerWalletTransactions.length" class="text-sm text-ink-500">Chưa có giao dịch hoàn tiền vào ví khách hàng được ghi nhận.<template v-if="guaranteeReturned()"> Khoản đảm bảo trả về ví xem ở mục Khoản đảm bảo.</template></p>
           <ul v-else class="space-y-2">
             <li v-for="refund in trace.refunds.customerWalletTransactions" :key="refund.id" class="flex justify-between gap-2 rounded-xl border border-ink-100 p-3 text-sm"><span>Hoàn vào ví khách hàng<span v-if="refund.warrantyClaimId"> · Bảo hành không khắc phục được</span> · {{ formatDate(refund.createdAt) }}</span><span class="font-num"><FhMoney v-if="refund.amount !== null" :amount="refund.amount" /><span v-else>Chưa có dữ liệu</span></span></li>
           </ul>

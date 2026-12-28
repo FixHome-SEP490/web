@@ -18,7 +18,9 @@ const props = withDefaults(defineProps<{
   busyHint?: string;
   /** Booking wizard only: show a compact date rail with a calendar for farther dates. */
   compact?: boolean;
-}>(), { allowBusy: false, busyHint: '', compact: false });
+  /** With compact, inside a console card on a phone: the days take the whole row and the times stack when the room is under 17rem. */
+  narrow?: boolean;
+}>(), { allowBusy: false, busyHint: '', compact: false, narrow: false });
 
 const emit = defineEmits<{ (e: 'update:modelValue', value: { date: string; slot: BookingSlot }): void }>();
 
@@ -131,12 +133,12 @@ function selectCalendarDate(date: string) {
 </script>
 
 <template>
-  <div class="space-y-4" data-testid="session-picker">
+  <div class="space-y-4" :class="narrow ? '@container' : ''" data-testid="session-picker">
     <p v-if="dates.length === 0" class="text-xs text-ink-500">Không còn khung giờ nào trong 14 ngày tới.</p>
     <template v-else>
       <template v-if="compact">
-        <div class="flex items-center gap-2">
-          <div class="flex min-w-0 flex-1 gap-2">
+        <div class="flex items-center gap-2" :class="narrow ? '@max-[17rem]:flex-wrap' : ''">
+          <div class="flex min-w-0 flex-1 gap-2" :class="narrow ? '@max-[17rem]:basis-full' : ''">
             <div class="flex min-w-0 flex-1 gap-2 min-[900px]:hidden" role="tablist" aria-label="Chọn ngày" data-testid="session-days-mobile">
               <button
                 v-for="day in mobileDays"
@@ -154,7 +156,7 @@ function selectCalendarDate(date: string) {
                 @click="activeDate = day.date"
               >
                 <span class="block text-xs font-medium">{{ day.weekday }}</span>
-                <span class="block text-sm font-bold font-num">{{ day.dayMonth }}</span>
+                <span class="block text-sm font-bold font-num" :class="narrow ? '@max-[17rem]:text-xs' : ''">{{ day.dayMonth }}</span>
               </button>
             </div>
             <div class="hidden min-w-0 flex-1 gap-2 min-[900px]:flex" role="tablist" aria-label="Chọn ngày" data-testid="session-days-desktop">
@@ -174,7 +176,7 @@ function selectCalendarDate(date: string) {
                 @click="activeDate = day.date"
               >
                 <span class="block text-xs font-medium">{{ day.weekday }}</span>
-                <span class="block text-sm font-bold font-num">{{ day.dayMonth }}</span>
+                <span class="block text-sm font-bold font-num" :class="narrow ? '@max-[17rem]:text-xs' : ''">{{ day.dayMonth }}</span>
               </button>
             </div>
           </div>
@@ -216,7 +218,7 @@ function selectCalendarDate(date: string) {
             @update:model-value="selectCalendarDate"
           />
         </div>
-      <div class="grid grid-cols-3 gap-2" data-testid="session-time-columns">
+      <div class="grid grid-cols-3 gap-2" :class="narrow ? '@max-[17rem]:grid-cols-1' : ''" data-testid="session-time-columns">
         <button
           v-for="s in activeSessions"
           :key="s.slot"

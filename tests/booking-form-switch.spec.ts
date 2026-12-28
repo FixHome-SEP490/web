@@ -11,6 +11,10 @@ describe('switching between the two booking forms', () => {
     expect(bookingFormKey({ name: 'ai-booking' })).toBe('ai-booking');
     expect(bookingFormKey({ name: 'customer-dashboard' })).toBeUndefined();
     expect(bookingFormKey({ name: undefined })).toBeUndefined();
+    // A form filled from a FixHome draft never shares what was typed on the customer's own form, or on another draft.
+    expect(bookingFormKey({ name: 'new-booking', query: { assistedDraft: 'd-1', step: '2' } })).toBe('new-booking:d-1');
+    expect(bookingFormKey({ name: 'new-booking', query: { step: '2' } })).toBe('new-booking');
+    expect(bookingFormKey({ name: 'ai-booking', query: { assistedDraft: 'd-1' } })).toBe('ai-booking');
   });
 
   it('uses a distinct route key for each customer order, without changing other page keys', () => {

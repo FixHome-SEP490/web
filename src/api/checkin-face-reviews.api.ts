@@ -1,6 +1,6 @@
 // Check-in faces that did not match the technician's registered face, waiting for a service manager (PO 20/11/2026).
 import apiClient from './client';
-import { readPage, type PageResult } from './paging';
+import { readCountGroup, readPage, type PageResult } from './paging';
 
 export type CheckinFaceReviewStatus = 'pending' | 'approved' | 'rejected';
 
@@ -36,12 +36,21 @@ export interface CheckinFaceReviewDetail extends CheckinFaceReview {
 
 export type CheckinFacePhotoState = 'ready' | 'missing' | 'unreadable';
 
+/** `counts` covers every request whatever the status asked for; null from a server that does not send it. */
+export interface CheckinFaceReviewPage extends PageResult<CheckinFaceReview> {
+  counts: Record<CheckinFaceReviewStatus, number | null> | null;
+}
+
 const BASE = '/service-manager/checkin-face-reviews';
 
 export const checkinFaceReviewsApi = {
-  async list(status: CheckinFaceReviewStatus, page: number, pageSize: number): Promise<PageResult<CheckinFaceReview>> {
-    const res = await apiClient.get<unknown>(BASE, { params: { status, page, limit: pageSize } });
-    return readPage<CheckinFaceReview>(res.data, { page, pageSize });
+  async list(status: CheckinFaceReviewStatus, page: number, pageSize: number): Promise<CheckinFaceReviewPage> {
+    const res = await apiClient.get<{ meta?: { counts?: unknown } }>(BASE, { params: { status, page, limit: pageSize } });
+    const counts = res.data?.meta?.counts;
+    return {
+      ...readPage<CheckinFaceReview>(res.data, { page, pageSize }),
+      counts: counts ? readCountGroup(counts, ['pending', 'approved', 'rejected']) : null,
+    };
   },
 
   async get(id: string): Promise<CheckinFaceReviewDetail> {

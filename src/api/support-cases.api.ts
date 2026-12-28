@@ -1,7 +1,7 @@
 import apiClient from './client';
 import type { PaginationMeta } from '../types';
 import { readGuarantee, type GuaranteeView } from '../utils/guarantee';
-import { readGuaranteeReview, readQuoteDisputeDetail, type GuaranteeReview, type QuoteDisputeDetail } from './quote-dispute.api';
+import { readCaseTarget, readGuaranteeReview, readQuoteDisputeDetail, type CaseTarget, type GuaranteeReview, type QuoteDisputeDetail } from './quote-dispute.api';
 
 export type SupportCaseType =
   | 'matching_exhausted'
@@ -76,6 +76,8 @@ export interface SupportCaseSummary {
   nextActor?: 'service_manager' | 'admin' | null;
   id: string;
   caseType: SupportCaseType;
+  /** SM-03: what a quote dispute is about; missing on every other case. */
+  target?: CaseTarget | null;
   status: SupportCaseStatus;
   bookingId?: string | null;
   serviceOrderId?: string | null;
@@ -119,6 +121,8 @@ export interface SupportCaseSummary {
 export interface MySupportCase {
   id: string;
   caseType: SupportCaseType;
+  /** SM-03: what a quote dispute is about; null on every other case. */
+  target?: CaseTarget | null;
   status: SupportCaseStatus;
   bookingId: string | null;
   serviceOrderId: string | null;
@@ -188,6 +192,8 @@ export interface CreateHistoricalAppealPayload {
 export interface MySupportThread {
   caseId: string;
   caseType: SupportCaseType;
+  /** SM-03: what a quote dispute is about; null on every other case. */
+  target?: CaseTarget | null;
   scope: SupportCaseScope;
   category: SupportGeneralCategory | null;
   caseStatus: SupportCaseStatus;
@@ -386,7 +392,33 @@ export interface SupportTechnicianDelay {
   currentOrderCode: string | null;
 }
 
+/** SM-06 (Backend b7546a7): who the case is about. Name, status and masked contact are null without user:read_all. */
+export interface SupportCaseRequester {
+  userId: string;
+  role: 'customer' | 'technician' | string;
+  fullName: string | null;
+  status: string | null;
+  emailMasked: string | null;
+  phoneMasked: string | null;
+}
+
+export interface SupportCaseStaff { id: string; fullName: string | null }
+
+/** SM-06: the latest escalation to an admin; the service manager stays in charge throughout. */
+export interface SupportCaseEscalation {
+  state: 'WAITING_ADMIN' | 'ANSWERED' | 'CLOSED';
+  escalatedAt: string;
+  escalatedBy: SupportCaseStaff | null;
+  reason: string | null;
+  evidenceRefs: string[];
+  adminResponse: { conclusion: string; note: string; respondedAt: string; adminName: string | null } | null;
+}
+
 export interface SupportCaseDetail extends SupportCaseSummary {
+  /** GET /support/cases/:id only. UAT 27/12: these were dropped here, so an admin saw neither the person nor the manager. */
+  requester?: SupportCaseRequester | null;
+  assignedManager?: SupportCaseStaff | null;
+  escalation?: SupportCaseEscalation | null;
   technicianDelay?: SupportTechnicianDelay | null;
   booking?: SupportBookingContext | null;
   serviceOrder?: SupportServiceOrderContext | null;
@@ -779,6 +811,7 @@ function normalizeSummary(payload: unknown): SupportCaseSummary {
   return {
     id: requiredString(payload.id, 'Backend returned an invalid support case response.'),
     caseType: caseType as SupportCaseType,
+    ...targetOf(payload),
     status: status as SupportCaseStatus,
     ...(hasExecution ? { resolutionExecutionKind: executionKind!, needsManualAction: payload.needsManualAction as boolean,
       nextActor: payload.nextActor as SupportCaseSummary['nextActor'] } : {}),
@@ -881,12 +914,19 @@ function readWorkbenchRebookProposal(raw: unknown): WorkbenchRebookProposal | nu
   };
 }
 
+/** Left out when there is none, so every other row stays as it was. */
+function targetOf(payload: Record<string, unknown>): { target?: CaseTarget } {
+  const target = readCaseTarget(payload.target);
+  return target ? { target } : {};
+}
+
 function normalizeMine(payload: unknown): MySupportCase {
   const base = normalizeSummary(payload);
   const closed = base.status === 'resolved' || base.status === 'rejected';
   return {
     id: base.id,
     caseType: base.caseType,
+    ...(base.target ? { target: base.target } : {}),
     status: base.status,
     bookingId: base.bookingId ?? null,
     serviceOrderId: base.serviceOrderId ?? null,
@@ -953,6 +993,7 @@ function normalizeThread(payload: unknown): MySupportThread {
   return {
     caseId,
     caseType: payload.caseType as SupportCaseType,
+    ...targetOf(payload),
     scope,
     category: scope === 'GENERAL' ? category : null,
     caseStatus: payload.caseStatus as SupportCaseStatus,
@@ -1067,6 +1108,28 @@ function normalizeTechnicianDelay(payload: unknown): SupportTechnicianDelay {
   };
 }
 
+// Read-only context: anything malformed is left out (null), never a reason to refuse the whole case.
+const text = (value: unknown): string | null => (typeof value === 'string' && value.trim() ? value.trim() : null);
+function readStaff(value: unknown): SupportCaseStaff | null {
+  return isRecord(value) && typeof value.id === 'string' && SAFE_ID.test(value.id) ? { id: value.id, fullName: text(value.fullName) } : null;
+}
+function readRequester(value: unknown): SupportCaseRequester | null {
+  if (!isRecord(value) || typeof value.userId !== 'string' || !SAFE_ID.test(value.userId) || !text(value.role)) return null;
+  return { userId: value.userId, role: text(value.role)!, fullName: text(value.fullName), status: text(value.status),
+    emailMasked: text(value.emailMasked), phoneMasked: text(value.phoneMasked) };
+}
+function readEscalation(value: unknown): SupportCaseEscalation | null {
+  if (!isRecord(value) || !['WAITING_ADMIN', 'ANSWERED', 'CLOSED'].includes(String(value.state)) || !text(value.escalatedAt)) return null;
+  const answer = isRecord(value.adminResponse) && text(value.adminResponse.conclusion) && text(value.adminResponse.respondedAt)
+    ? { conclusion: text(value.adminResponse.conclusion)!, note: text(value.adminResponse.note) ?? '',
+      respondedAt: text(value.adminResponse.respondedAt)!, adminName: text(value.adminResponse.adminName) } : null;
+  return {
+    state: value.state as SupportCaseEscalation['state'], escalatedAt: text(value.escalatedAt)!, escalatedBy: readStaff(value.escalatedBy),
+    reason: text(value.reason), evidenceRefs: Array.isArray(value.evidenceRefs) ? value.evidenceRefs.filter((ref): ref is string => typeof ref === 'string') : [],
+    adminResponse: answer,
+  };
+}
+
 function normalizeDetail(payload: unknown): SupportCaseDetail {
   if (!isRecord(payload)) invalid('Backend returned an invalid support case response.');
   const summary = normalizeSummary(payload);
@@ -1083,6 +1146,9 @@ function normalizeDetail(payload: unknown): SupportCaseDetail {
     ...(payload.guarantee == null ? {} : { guarantee: readGuarantee(payload.guarantee) }),
     followUpCaseIds: Array.isArray(payload.followUpCaseIds)
       ? payload.followUpCaseIds.filter((id): id is string => typeof id === 'string' && SAFE_ID.test(id)) : [],
+    requester: readRequester(payload.requester),
+    assignedManager: readStaff(payload.assignedManager),
+    escalation: readEscalation(payload.escalation),
   };
 }
 

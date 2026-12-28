@@ -128,6 +128,22 @@ describe('L01 customer candidates page: picker follows the request', () => {
     expect(nav.push).toHaveBeenCalledWith({ name: 'booking-detail', params: { id: BOOKING } });
   });
 
+  it('FH-08: names who was invited after a reload, never as assigned, then who said no', async () => {
+    const technician = { id: 't1', fullName: 'Thợ Một', avatarUrl: null, ratingAverage: 4.5, ratingCount: 2, trades: ['Điện lạnh'] };
+    api.getBooking
+      .mockResolvedValueOnce(booking('MATCHING', { invitations: [{ ...invitation('PENDING', inFuture(30_000)), technician }] }))
+      .mockResolvedValue(booking('CLOSED', { invitations: [{ ...invitation('DECLINED', inFuture(-1_000)), technician }] }));
+    const page = await render();
+    const panel = () => page.get('[data-testid="invited-technicians"]');
+    expect(panel().text()).toContain('Đang chờ Thợ Một xác nhận');
+    expect(panel().text()).toContain('Điện lạnh');
+    expect(panel().text()).not.toMatch(/đã nhận|phụ trách|được giao/i);
+    await bookingEvent(BOOKING, 'closed');
+    expect(panel().text()).toContain('Đã từ chối lời mời');
+    expect(page.get('[data-testid="invited-next-step"]').text()).toContain('chọn kỹ thuật viên khác');
+    expect(checkboxes(page).length).toBeGreaterThan(0);
+  });
+
   it('re-reads itself when the invitation should be over, even if no event arrives (the sweep can lag)', async () => {
     api.getBooking
       .mockResolvedValueOnce(booking('MATCHING', { invitations: [invitation('PENDING', inFuture(30_000))] }))

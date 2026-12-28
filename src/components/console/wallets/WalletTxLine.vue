@@ -19,6 +19,9 @@ const SOURCE_LABELS: Record<string, string> = {
   WITHDRAWAL_REQUEST: 'Yêu cầu rút tiền',
 };
 
+/** FH-06: money that never belongs to an order, read from the stored source; said plainly so nobody looks for a link. */
+const NO_ORDER_SOURCES = new Set(['TOP_UP', 'WITHDRAWAL_REQUEST', 'ADMIN_ADJUSTMENT']);
+
 /** L08: the withdrawal's state now, as the server reports it. A ledger line itself stays "Đã ghi sổ". */
 const WITHDRAWAL_STATUS_LABELS: Record<WithdrawalReqStatus, string> = {
   PENDING: 'chờ xử lý',
@@ -62,6 +65,7 @@ function txDetails(tx: WalletTransaction) {
     desc: tx.description || '',
     source,
     withdrawal,
+    noOrder: Boolean(sourceType && NO_ORDER_SOURCES.has(sourceType)) && !link?.serviceOrderId,
     isCredit: credit,
   };
 }
@@ -101,6 +105,7 @@ const details = computed(() => txDetails(props.tx));
           <span v-if="details.withdrawal" class="text-ink-500" data-testid="tx-withdrawal-status">
             · Lệnh rút hiện {{ details.withdrawal }}
           </span>
+          <span v-if="details.noOrder" class="text-ink-500" data-testid="tx-no-order">· Không gắn với đơn</span>
           <span v-if="details.desc" class="text-ink-400">· {{ details.desc }}</span>
         </div>
         <div class="mt-0.5 text-[11px] text-ink-400">

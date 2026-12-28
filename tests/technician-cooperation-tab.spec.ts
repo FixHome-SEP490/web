@@ -119,7 +119,7 @@ describe('TechnicianCooperationTab', () => {
   });
   afterEach(() => { document.body.innerHTML = ''; });
 
-  it('lists exits with their request, old obligations and display-only reserve', async () => {
+  it('lists exits with their request and old obligations; PO 26/12/2026: no reserve column any more', async () => {
     signIn(UserRole.SERVICE_MANAGER, ['technician_cooperation:read', 'technician_cooperation:decide']);
     routeGets();
     const wrapper = await mountTab();
@@ -128,7 +128,8 @@ describe('TechnicianCooperationTab', () => {
     expect(row.text()).toContain('EXIT-2026-000012');
     expect(row.text()).toContain('Xin quay lại');
     expect(row.text()).toContain('0 đơn · 1 bảo hành · 0 claim');
-    expect(row.text()).toContain('Chưa áp dụng');
+    expect(row.text()).not.toContain('Chưa áp dụng');
+    expect(wrapper.text()).not.toContain('Bảo đảm');
     wrapper.unmount();
   });
 
@@ -143,54 +144,32 @@ describe('TechnicianCooperationTab', () => {
     expect(drawer.textContent).toContain('Lý do khác · Chuyển nhà');
     expect(drawer.querySelector('[data-testid="cooperation-public-note"]')!.textContent).toContain('Cần hoàn tất bảo hành đang mở trước.');
     expect(drawer.querySelector('[data-testid="cooperation-internal-note"]')!.textContent).toContain('Đã gọi xác nhận lúc 9h.');
-    expect(drawer.querySelector('[data-testid="cooperation-reserve"]')!.textContent).toBe('Chưa áp dụng');
+    expect(drawer.querySelector('[data-testid="cooperation-reserve"]')).toBeNull();
     expect(drawer.querySelectorAll('[data-testid^="cooperation-decide-"]')).toHaveLength(3);
     wrapper.unmount();
   });
 
-  it('L06: a reserve without state or amount says "Chưa có dữ liệu", never "Chưa áp dụng" or 0đ', async () => {
+  it('PO 26/12/2026: an exit that held nothing shows no reserve line, whatever its old reserve row says', async () => {
     signIn(UserRole.SERVICE_MANAGER, ['technician_cooperation:read']);
     const shown: string[] = [];
     for (const reserve of [unknownReserve, { ...unknownReserve, state: 'NONE' }, { ...unknownReserve, amountVnd: 300000 }]) {
       routeGets(() => detail({ episodes: [episodeWith(reserve)] }));
       const wrapper = await mountTab();
       await openDrawer(wrapper);
-      shown.push(document.body.querySelector('[data-testid="cooperation-reserve"]')!.textContent ?? '');
+      shown.push(document.body.querySelector('[data-testid="cooperation-reserve"]')?.textContent ?? 'none');
       wrapper.unmount();
       document.body.innerHTML = '';
     }
-    expect(shown).toEqual(['Chưa có dữ liệu', 'Chưa có dữ liệu', 'Chưa có dữ liệu']);
+    expect(shown).toEqual(['none', 'none', 'none']);
   });
 
-  it('L06: a reserve state this build does not know reads "Chưa có dữ liệu" in the drawer, never "Chưa áp dụng · 300.000đ"', async () => {
+  it('a reserve state this build does not know shows no reserve line', async () => {
     signIn(UserRole.SERVICE_MANAGER, ['technician_cooperation:read']);
     routeGets(() => detail({ episodes: [episodeWith({ ...unknownReserve, state: 'DEDUCTED', amountVnd: 300000 })] }));
     const wrapper = await mountTab();
     await openDrawer(wrapper);
-    expect(document.body.querySelector('[data-testid="cooperation-reserve"]')!.textContent).toBe('Chưa có dữ liệu');
+    expect(document.body.querySelector('[data-testid="cooperation-reserve"]')).toBeNull();
     wrapper.unmount();
-  });
-
-  it('L06: the list reserve column: unknown state or half a row is "Chưa có dữ liệu"; no reserve row is "Chưa áp dụng"', async () => {
-    signIn(UserRole.SERVICE_MANAGER, ['technician_cooperation:read']);
-    const shown: string[] = [];
-    for (const over of [
-      { reserveState: 'DEDUCTED', reserveAmountVnd: 300000 },
-      { reserveState: 'NONE', reserveAmountVnd: null },
-      { reserveState: null, reserveAmountVnd: 300000 },
-      { reserveState: null, reserveAmountVnd: null },
-      { reserveState: 'NONE', reserveAmountVnd: 300000 },
-      { reserveState: 'HELD', reserveAmountVnd: null },
-    ]) {
-      routeGets(undefined, () => listRow(over));
-      const wrapper = await mountTab();
-      // The last cell of the row is the reserve column.
-      const cells = wrapper.get(`[data-testid="cooperation-row-${TECH}"]`).findAll('td');
-      shown.push(cells[cells.length - 1].text());
-      wrapper.unmount();
-      document.body.innerHTML = '';
-    }
-    expect(shown).toEqual(['Chưa có dữ liệu', 'Chưa có dữ liệu', 'Chưa có dữ liệu', 'Chưa áp dụng', 'Chưa áp dụng · 300.000đ', 'Đang giữ']);
   });
 
   it('L06: a known reserve state keeps its label even when the amount is missing', async () => {
@@ -200,6 +179,30 @@ describe('TechnicianCooperationTab', () => {
     await openDrawer(wrapper);
     expect(document.body.querySelector('[data-testid="cooperation-reserve"]')!.textContent).toBe('Đang giữ');
     wrapper.unmount();
+  });
+
+  function routeCounts(answer: () => Promise<unknown>) {
+    signIn(UserRole.SERVICE_MANAGER, ['technician_cooperation:read']);
+    routeGets();
+    const plain = apiClientMock.get.getMockImplementation()!;
+    apiClientMock.get.mockImplementation((url: string) => (url.endsWith('/technician-cooperation/counts') ? answer() : plain(url)));
+  }
+
+  it('FH-10: the cards are filled by one read of the counts route', async () => {
+    routeCounts(() => Promise.resolve(envelope({ state: { all: 12, EXITED: 8, RETURNED: 4 }, returnStatus: { all: 12, REQUESTED: 3, NEEDS_INFO: 1 } })));
+    const w = await mountTab();
+    const card = (key: string) => w.get(`[data-testid="count-card-${key}"]`).text().match(/\d+/)?.[0];
+    expect(['all', 'exited', 'returned', 'requested', 'needs_info'].map(card)).toEqual(['12', '8', '4', '3', '1']);
+    expect(apiClientMock.get.mock.calls.filter(([url]) => String(url).endsWith('/counts'))).toHaveLength(1);
+    w.unmount();
+  });
+
+  it('FH-10: a server without the counts route hides the cards and keeps the list', async () => {
+    routeCounts(() => Promise.reject(Object.assign(new Error('x'), { isAxiosError: true, response: { status: 404 } })));
+    const w = await mountTab();
+    expect(w.find('[data-testid^="count-card"]').exists()).toBe(false);
+    expect(w.find(`[data-testid="cooperation-row-${TECH}"]`).exists()).toBe(true);
+    w.unmount();
   });
 
   it('REJECT needs a public note, then sends expectedVersion and a commandId once', async () => {
@@ -304,7 +307,7 @@ describe('TechnicianCooperationTab: security holds', () => {
     const block = text('cooperation-hold') ?? '';
     expect(block).toContain('300.000đ');
     expect(block).toContain('Đang giữ');
-    expect(text('cooperation-hold-ledger')).toBe('Sổ thử nghiệm');
+    expect(text('cooperation-hold-ledger')).toContain('tiền giả');
     expect(text('cooperation-hold-pending')).toBe('Còn bảo hành đang hiệu lực');
     expect(text('cooperation-hold-checked')).toBe('09:00 22/12/2026');
     expect(text('cooperation-hold-review')).toContain('số tiền thấp hơn mức quy định');
@@ -314,12 +317,33 @@ describe('TechnicianCooperationTab: security holds', () => {
     wrapper.unmount();
   });
 
-  it('missing data reads "Chưa có dữ liệu"; a live hold reads "Thật"; no holds at all reads "Chưa có dữ liệu"', async () => {
+  it('FH-13: a live hold says the money is locked and why; once released it shows when and no longer says locked', async () => {
+    const drawer = () => document.body.querySelector('[data-testid="cooperation-drawer"]')!;
+    const has = (id: string) => drawer().querySelector(`[data-testid="${id}"]`) !== null;
+    routeGets(() => detail({ securityHolds: [{ ...hold, ledger: 'LIVE' }] }));
+    const w = await mountTab();
+    await openDrawer(w);
+    expect(drawer().textContent).toContain('300.000');
+    expect(has('cooperation-hold-live-note')).toBe(true);
+    expect(has('cooperation-hold-fake')).toBe(false);
+    expect(drawer().textContent).toContain('Còn giữ vì');
+    w.unmount();
+
+    routeGets(() => detail({ securityHolds: [{ ...hold, ledger: 'LIVE', state: 'RELEASED', pendingReason: null, releasedAt: '2026-12-23T02:00:00.000Z' }] }));
+    const released = await mountTab();
+    await openDrawer(released);
+    expect(has('cooperation-hold-live-note')).toBe(false);
+    expect(drawer().textContent).not.toContain('Còn giữ vì');
+    expect(drawer().textContent).toContain('23/12/2026');
+    released.unmount();
+  });
+
+  it('missing data reads "Chưa có dữ liệu"; a live hold reads "Tiền thật"; no holds at all shows no holds block', async () => {
     routeGets(() => detail({ securityHolds: [{ ...hold, ledger: 'LIVE', pendingReason: null, lastCheckedAt: null, episodeIds: [] }] }));
     let wrapper = await mountTab();
     await openDrawer(wrapper);
-    expect(text('cooperation-hold-ledger')).toBe('Thật');
-    expect(text('cooperation-hold-pending')).toBe('Chưa có dữ liệu');
+    expect(text('cooperation-hold-ledger')).toContain('Tiền thật');
+    expect(text('cooperation-hold-pending')).toBe('Chờ kiểm tra đơn và bảo hành còn lại');
     expect(text('cooperation-hold-checked')).toBe('Chưa có dữ liệu');
     expect(text('cooperation-hold-review')).toBe('Không');
     expect(text('cooperation-hold-episodes')).toBe('Chưa có dữ liệu');
@@ -329,7 +353,7 @@ describe('TechnicianCooperationTab: security holds', () => {
     routeGets(() => detail());
     wrapper = await mountTab();
     await openDrawer(wrapper);
-    expect(text('cooperation-holds-empty')).toBe('Chưa có dữ liệu');
+    expect(document.body.querySelector('[data-testid="cooperation-holds"]')).toBeNull();
     expect(document.body.querySelector('[data-testid="cooperation-hold"]')).toBeNull();
     wrapper.unmount();
   });

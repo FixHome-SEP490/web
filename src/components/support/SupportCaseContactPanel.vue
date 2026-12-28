@@ -9,6 +9,7 @@ import { supportChatApi, supportChatFailure, type SupportChatChannel, type Suppo
 import { useSupportChatThread } from '../../composables/useSupportChat';
 import { chatSocketService } from '../../services/chat-socket.service';
 import { useAuthStore } from '../../stores/auth';
+import type { AssistedDraftSummary } from '../../api/assisted-booking-drafts.api';
 
 const props = defineProps<{
   caseId: string;
@@ -27,11 +28,15 @@ const props = defineProps<{
   workspace?: boolean;
   /** V4b inbox: bump to move focus to this channel's composer (the "Nhắn khách hàng" next step). */
   focusComposer?: number;
+  /** The signed-in manager may revise or withdraw the booking draft shown in the customer's thread. */
+  canManageDraft?: boolean;
 }>();
+defineSlots<{ /** Actions next to the customer's composer ("Soạn đơn hộ khách"). */ 'customer-tools'?: () => unknown }>();
 const emit = defineEmits<{
   (e: 'claim'): void;
   /** True once the case is known to have a thread, false when it has none (404); the next step hides its button. */
   (e: 'availability', available: boolean): void;
+  (e: 'draft-manage', draft: AssistedDraftSummary): void;
 }>();
 
 const auth = useAuthStore();
@@ -181,7 +186,11 @@ function selectChannel(channel: SupportChatChannel) {
 function focusChannel(channel: SupportChatChannel) {
   if (channels.value.some((item) => item.channel === channel)) selected.value = channel;
 }
-defineExpose({ focusChannel });
+/** The page sent, revised or withdrew a booking draft: its message is read without waiting for the socket. */
+function reloadThread() {
+  if (loaded.value && !hidden.value) void thread.load(true);
+}
+defineExpose({ focusChannel, reloadThread });
 </script>
 
 <template>
@@ -241,8 +250,13 @@ defineExpose({ focusChannel });
           :claiming="claiming"
           :workspace="workspace"
           :focus-request="focusComposer"
+          :draft-actions="canManageDraft"
+          :can-open-booking="auth.hasPermission('booking:read_all')"
           @claim="emit('claim')"
-        />
+          @draft-manage="emit('draft-manage', $event)"
+        >
+          <template v-if="$slots['customer-tools'] && selected === 'customer'" #composer-tools><slot name="customer-tools" /></template>
+        </SupportChatThread>
       </div>
     </template>
   </section>

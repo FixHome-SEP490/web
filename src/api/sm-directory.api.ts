@@ -3,7 +3,7 @@
 // and omits identity documents, addresses, coordinates, wallets and totals,
 // so this module never asks for or renders them. There is no write here.
 import apiClient, { staffKycRequestConfig } from './client';
-import { readPage, type PageResult } from './paging';
+import { readCountGroup, readPage, type PageResult } from './paging';
 
 export type AccountStatus = 'active' | 'suspended' | 'locked' | 'pending_verification';
 export type IdentityStatus = 'verified' | 'pending' | 'rejected' | 'none';
@@ -657,6 +657,19 @@ async function contactLookup<T>(
   return { ...result, match: meta.match === 'phone' || meta.match === 'email' ? meta.match : null };
 }
 
+const AVAILABILITY_COUNT_KEYS = ['all', 'receiving', 'paused', 'off_hours', 'time_off', 'no_schedule'] as const;
+const VERIFICATION_COUNT_KEYS = ['all', 'pending', 'verified', 'rejected'] as const;
+const CUSTOMER_STATUS_COUNT_KEYS = ['all', 'active', 'suspended', 'locked', 'pending_verification'] as const;
+
+/** `data` of a directory counts route: the server counts every row the viewer may read. */
+async function readCounts(url: string, search: string, options: SmReadOptions): Promise<Record<string, unknown>> {
+  const params: Record<string, string | number> = {};
+  optionalParam(params, 'search', search.trim().slice(0, 100));
+  const response = await apiClient.get<unknown>(url, staffKycRequestConfig(options, { params }));
+  const data = entityBody(response.data);
+  return isRecord(data) ? data : invalid('Backend returned invalid counts.');
+}
+
 export const smDirectoryApi = {
   contactLookupCustomers(body: ContactLookupBody, query: { page?: number; pageSize?: number }, options: SmReadOptions) {
     return contactLookup('/service-manager/customers/contact-lookup', body, query, options, mapCustomerRow);
@@ -685,6 +698,20 @@ export const smDirectoryApi = {
       staffKycRequestConfig(options, { params }),
     );
     return readPage(listBody(response.data), { page, pageSize }, mapTechnicianRow);
+  },
+
+  /** FH-10: numbers of the filter cards for one search, over every page. */
+  async technicianCounts(search: string, options: SmReadOptions) {
+    const data = await readCounts('/service-manager/technicians/counts', search, options);
+    return {
+      availability: readCountGroup(data.availability, AVAILABILITY_COUNT_KEYS),
+      verificationStatus: readCountGroup(data.verificationStatus, VERIFICATION_COUNT_KEYS),
+    };
+  },
+
+  async customerCounts(search: string, options: SmReadOptions) {
+    const data = await readCounts('/service-manager/customers/counts', search, options);
+    return { status: readCountGroup(data.status, CUSTOMER_STATUS_COUNT_KEYS) };
   },
 
   async getTechnician(id: string, options: SmReadOptions): Promise<TechnicianDirectoryDetail> {

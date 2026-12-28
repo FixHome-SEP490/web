@@ -253,7 +253,7 @@ async function load() {
     await Promise.all([loadEvidences(), loadCoverages()]);
   } catch (reason) {
     claim.value = null;
-    if (getHttpStatus(reason) === 404) gone.value = true;
+    if ([403, 404].includes(getHttpStatus(reason) ?? 0)) gone.value = true;
     else error.value = getSupportErrorMessage(reason, 'Không thể tải yêu cầu bảo hành. Vui lòng thử lại.');
   } finally {
     loading.value = false;

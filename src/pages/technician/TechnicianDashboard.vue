@@ -31,7 +31,9 @@ import type { ServiceOrderItem } from '../../api/orders.api';
 import { technicianEarningsApi, type EarningsSummary } from '../../api/technician-earnings.api';
 import { periodContaining } from '../../utils/earnings-period';
 import { hasRating, ratingLabel } from '../../utils/formatters';
+import TechnicianWarrantyShortcut from '../../components/technician/TechnicianWarrantyShortcut.vue';
 import GuaranteeIndicator from '../../components/technician/GuaranteeIndicator.vue';
+import InvitationContactActions from '../../components/technician/InvitationContactActions.vue';
 import InvitationAcceptDialog from '../../components/technician/InvitationAcceptDialog.vue';
 import { useInvitationAccept } from '../../composables/useInvitationAccept';
 import CustomerHighRiskBadge from '../../components/technician/CustomerHighRiskBadge.vue';
@@ -44,6 +46,7 @@ import { userFacingError } from '../../utils/user-facing-error';
 import { isPhoneNotVerified } from '../../utils/phone-verification';
 import { useCacheUpdates, useCachedQuery } from '../../composables/useCachedQuery';
 import { affectedBy, queryKeys } from '../../lib/query-keys';
+import { walletJobState } from '../../utils/technician-wallet-state';
 import { sharedQueries } from '../../lib/queries';
 
 const router = useRouter();
@@ -66,6 +69,7 @@ const invitations = computed<InvitationItem[]>(() => (invitationsQuery.error.val
 
 const walletQuery = useCachedQuery(sharedQueries.technicianWallet);
 const wallet = computed(() => (walletQuery.error.value ? null : (walletQuery.data.value ?? null)));
+const jobState = computed(() => (wallet.value ? walletJobState(wallet.value) : null));
 
 const profileQuery = useCachedQuery(sharedQueries.technicianProfile);
 const profile = computed<TechnicianProfileView | null>(() => (profileQuery.error.value ? null : (profileQuery.data.value ?? null)));
@@ -151,7 +155,9 @@ const availabilityQuery = useCachedQuery({
 const availability = computed<TechnicianAvailability | null>(() =>
   availabilityQuery.error.value ? null : (availabilityQuery.data.value ?? null),
 );
-const availabilityView = computed(() => availabilityText(availability.value, isAvailable.value));
+const availabilityView = computed(() => (jobState.value === 'exited'
+  ? { receiving: false, title: 'Đã dừng hợp tác', detail: '' }
+  : availabilityText(availability.value, isAvailable.value)));
 /** The one line under the name: "Ngoài giờ làm · Tự nhận việc lại lúc 08:00 T7 10/10". */
 const availabilityDetail = computed(() =>
   availability.value && availability.value.state !== 'paused' ? availabilityView.value.detail : '',
@@ -301,7 +307,7 @@ const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible
             </span>
           </div>
           <CustomerHighRiskBadge v-if="topInvitation.customerHighRisk === true" stage="invite" />
-          <GuaranteeIndicator :guarantee="topInvitation.guarantee" :high-risk="topInvitation.customerHighRisk === true" />
+          <GuaranteeIndicator :guarantee="topInvitation.guarantee" :high-risk="topInvitation.customerHighRisk === true" always />
 
           <div>
             <h2 class="text-lg sm:text-xl font-bold text-ink-900 tracking-tight text-balance">
@@ -319,6 +325,14 @@ const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible
               </span>
             </div>
           </div>
+          <InvitationContactActions
+            v-if="topInvitation.contactAvailable === true"
+            :invitation-id="topInvitation.id"
+            test-prefix="dashboard-invitation"
+            :disabled="acceptingInvitation || decliningInvitation"
+            class="max-w-md"
+            @refresh="invitationsQuery.refetch()"
+          />
         </div>
 
         <div class="grid grid-cols-2 lg:flex items-center gap-3 shrink-0 pt-2 lg:pt-0 border-t lg:border-t-0 border-ink-100">
@@ -345,6 +359,7 @@ const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible
       </section>
     </Transition>
 
+    <TechnicianWarrantyShortcut />
 
     <InvitationAcceptDialog
       :invitation="acceptInvitation"
@@ -408,9 +423,9 @@ const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible
           <div v-if="earningsSummary" class="flex flex-wrap items-center gap-x-3 gap-y-1 text-ink-600">
             <span><strong class="font-num font-semibold text-ink-900">{{ earningsSummary.totalCompletedOrders }}</strong> đơn xong</span>
             <span class="text-ink-300">·</span>
-            <span>Tiền công <strong class="font-num font-semibold text-ink-800 whitespace-nowrap">{{ money(earningsSummary.totalGross) }}</strong></span>
+            <span>Doanh thu <strong class="font-num font-semibold text-ink-800 whitespace-nowrap">{{ money(earningsSummary.totalGross) }}</strong></span>
           </div>
-          <span v-else class="text-ink-500 text-xs sm:text-sm">Theo dõi tiền công và trạng thái thanh toán.</span>
+          <span v-else class="text-ink-500 text-xs sm:text-sm">Theo dõi doanh thu và trạng thái thanh toán.</span>
           <router-link to="/tech/earnings" class="group/link inline-flex items-center gap-1 font-semibold text-brand-700 hover:text-brand-800 whitespace-nowrap rounded" :class="focusRing">
             <span>Chi tiết</span>
             <ChevronRight :size="15" class="transition-transform duration-150 group-hover/link:translate-x-0.5" />
@@ -430,7 +445,7 @@ const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible
         <div class="relative z-10 flex items-start justify-between gap-3">
           <div>
             <h2 class="text-sm font-semibold text-ink-900">Số dư ví</h2>
-            <p class="text-xs text-ink-500">Ký quỹ nhận việc</p>
+            <p v-if="jobState !== 'exited'" class="text-xs text-ink-500">Ký quỹ nhận việc</p>
           </div>
 
           <router-link to="/tech/wallet" class="group/link inline-flex items-center gap-1 text-xs sm:text-sm font-semibold text-brand-700 hover:text-brand-800 whitespace-nowrap rounded" :class="focusRing">
@@ -447,7 +462,11 @@ const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible
         </div>
 
         <div class="relative z-10 pt-3 border-t border-ink-100 text-xs sm:text-sm">
-          <p v-if="wallet" class="inline-flex items-center gap-1.5 font-medium" :class="wallet.eligibleForJobs ? 'text-success-700' : 'text-danger-700 font-semibold'">
+          <p v-if="wallet && jobState === 'exited'" class="inline-flex items-center gap-1.5 font-medium text-ink-700" data-testid="dashboard-wallet-exited">
+            <span class="w-1.5 h-1.5 rounded-full shrink-0 bg-ink-400" aria-hidden="true" />
+            Đã dừng hợp tác
+          </p>
+          <p v-else-if="wallet" class="inline-flex items-center gap-1.5 font-medium" :class="wallet.eligibleForJobs ? 'text-success-700' : 'text-danger-700 font-semibold'">
             <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="wallet.eligibleForJobs ? 'bg-success-600' : 'bg-danger-600'" aria-hidden="true" />
             <template v-if="wallet.eligibleForJobs">Đủ điều kiện nhận việc</template>
             <template v-else>Dưới mức ký quỹ <span class="font-num font-bold whitespace-nowrap">{{ money(wallet.minimumBalance) }}</span></template>
@@ -600,7 +619,8 @@ const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible
           </div>
           <h3 class="text-base font-bold text-ink-900">Chưa có việc đang làm</h3>
           <p class="text-sm text-ink-500 max-w-sm mx-auto text-pretty">
-            Khi có đơn đặt lịch mới phù hợp với khu vực và chuyên môn của bạn, thông báo và lời mời nhận việc sẽ hiển thị tại đây.
+            <template v-if="jobState === 'exited'">Bạn đã dừng hợp tác nên không nhận lời mời mới. Đơn cũ chưa xong, nếu có, hiển thị tại đây.</template>
+            <template v-else>Khi có đơn đặt lịch mới phù hợp với khu vực và chuyên môn của bạn, thông báo và lời mời nhận việc sẽ hiển thị tại đây.</template>
           </p>
         </div>
       </section>

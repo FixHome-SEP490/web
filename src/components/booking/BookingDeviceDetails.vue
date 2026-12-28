@@ -30,6 +30,8 @@ const props = defineProps<{
   serviceId: string;
   deviceAttributes: BookingDeviceAttributes;
   selectedVariantCode: string | null;
+  /** The service manager fills it for the customer: the same questions, worded for them. */
+  forCustomer?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -101,7 +103,7 @@ const showScopeOptions = computed(() => scopeOptions.value.length > 0 && (
   missingAttributes.value.has('service-specific-scope-confirmation')
   || (preview.value?.status === 'FIXED_PRICE' && scopeOptions.value.length > 1)
 ));
-const title = computed(() => showFacts.value ? 'Máy của bạn' : 'Phạm vi công việc');
+const title = computed(() => showFacts.value ? (props.forCustomer ? 'Máy của khách' : 'Máy của bạn') : 'Phạm vi công việc');
 
 /** A server-confirmed variant code is the only one the booking POST may carry. */
 function announceVariantCode(code: string | null): void {
@@ -316,7 +318,7 @@ const choice = 'flex min-h-11 items-center justify-center rounded-[10px] border 
     </div>
     <div v-else-if="priceVisible && preview" class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-t border-ink-100 pt-4" data-testid="pricing-inspection">
       <span class="text-sm text-ink-600">Cần khảo sát để báo giá</span>
-      <span class="text-sm text-ink-500">Thợ báo giá tại nhà, bạn duyệt trước khi sửa</span>
+      <span class="text-sm text-ink-500">Thợ báo giá tại nhà, {{ forCustomer ? 'khách' : 'bạn' }} duyệt trước khi sửa</span>
     </div>
 
     <div v-if="loadState === 'failed'" role="alert" class="flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-danger-200 bg-danger-50 p-3 text-sm text-danger-700" data-testid="pricing-load-error">

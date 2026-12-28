@@ -95,6 +95,12 @@ describe('Technician earnings page', () => {
     expect(wrapper.get('[data-testid="earnings-gross"]').text()).toContain('370.000');
     expect(wrapper.get('[data-testid="earnings-net"]').text()).toContain('333.000');
     expect(wrapper.get('[data-testid="earnings-order-value"]').text()).toContain('2.570.000');
+    // PO 26/12/2026: revenue includes parts; an older server sends one fee total only.
+    const totals = wrapper.get('[data-testid="earnings-totals"]').text();
+    expect(totals).toContain('Doanh thu (công + linh kiện)');
+    expect(totals).toContain('Thu nhập ròng');
+    expect(totals).not.toContain('Tiền công');
+    expect(wrapper.get('[data-testid="earnings-fees"]').text()).toBe('Phí nền tảng 37.000 ₫');
     expect(wrapper.text()).toContain('11.493.000');
     expect(wrapper.text()).not.toMatch(/DEMO|minh họa|Khách demo/);
 
@@ -105,6 +111,25 @@ describe('Technician earnings page', () => {
     expect(push).toHaveBeenCalledWith('/tech/jobs/a');
     // Two orders fit on one page.
     expect(wrapper.find('[data-testid="pagination"]').exists()).toBe(false);
+  });
+
+  it('splits revenue into labour and parts and the fees into service fee and parts fee (PO 26/12/2026)', async () => {
+    getMyEarnings.mockResolvedValue(summary({
+      totalLabor: 300000, totalParts: 70000, totalServiceFee: 30000, totalPartsFee: 7000,
+      payouts: [payout('a', { laborTotal: 200000, partsTotal: 20000, serviceFee: 20000, partsFee: 2000 }), payout('b', { platformFee: 0, net: 220000 })],
+    }));
+    getMyWallet.mockResolvedValue(null);
+    const wrapper = mount(TechnicianEarningsPage);
+    await flushPromises();
+    expect(wrapper.get('[data-testid="earnings-fees"]').text()).toBe('Phí dịch vụ 30.000 ₫ · phí linh kiện 7.000 ₫');
+    const [first, second] = wrapper.findAll('[data-testid^="earning-row-"]').filter((r) => /^earning-row-[ab]$/.test(r.attributes('data-testid') ?? ''));
+    expect(first.text()).toContain('Doanh thu');
+    expect(first.text()).not.toContain('Tiền công');
+    expect(first.get('[data-testid="earning-split"]').text()).toBe('Công 200.000 ₫ · linh kiện 20.000 ₫');
+    expect(first.get('[data-testid="earning-fees"]').text()).toBe('Phí dịch vụ 20.000 ₫ · phí linh kiện 2.000 ₫');
+    // No split from the server and no fee: nothing extra on the row.
+    expect(second.find('[data-testid="earning-split"]').exists()).toBe(false);
+    expect(second.find('[data-testid="earning-fees"]').exists()).toBe(false);
   });
 
   it('switches between today, this week and all time, and steps back a week', async () => {

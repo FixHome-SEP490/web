@@ -87,6 +87,59 @@ describe('Ví kỹ thuật viên: bố cục gọn', () => {
     expect(wrapper.text()).not.toContain('Đang tải thông tin ví');
   });
 
+  describe('SM-07: cooperation state and deposit state', () => {
+    const RouterLink = { props: ['to'], template: '<a :href="to"><slot /></a>' };
+    const mountWith = async (over: Record<string, unknown>) => {
+      walletApi.getMyWallet.mockResolvedValue({ ...WALLET, ...over });
+      const wrapper = mount(TechnicianWalletPage, { global: { stubs: { ...stubs, 'router-link': RouterLink, RouterLink } } });
+      await flushPromises();
+      return wrapper;
+    };
+    const exited = { cooperationState: 'EXITED', eligibleForJobs: false, minimumReleased: false, retainedBalance: 150_000, obligationsClearedAt: null,
+      balance: 150_000, availableBalance: 150_000, withdrawableBalance: 0 };
+
+    it('EXITED with old work: "Đã dừng hợp tác", what stays back and why, a link to it, no deposit and no top-up prompt', async () => {
+      const wrapper = await mountWith(exited);
+      expect(wrapper.get('[data-testid="wallet-job-state"]').text()).toBe('Đã dừng hợp tác');
+      expect(wrapper.text()).not.toMatch(/Dưới mức ký quỹ|ngưỡng nhận việc|Nạp thêm/i);
+      expect(wrapper.find('[data-testid="wallet-below-threshold"]').exists()).toBe(false);
+      expect(wrapper.get('[data-testid="wallet-retained"]').text()).toContain('150.000');
+      expect(wrapper.get('[data-testid="wallet-retained-why"]').text()).toContain('tới khi đơn, bảo hành và yêu cầu bảo hành cũ kết thúc');
+      expect(wrapper.get('[data-testid="wallet-obligations-link"]').attributes('href')).toBe('/tech/cooperation#nghia-vu');
+    });
+
+    it('holds even when the separate cooperation read failed', async () => {
+      cooperation.getMine.mockRejectedValue(new Error('offline'));
+      const wrapper = await mountWith(exited);
+      expect(wrapper.get('[data-testid="wallet-job-state"]').text()).toBe('Đã dừng hợp tác');
+    });
+
+    it('EXITED and cleared: the server time, everything withdrawable, nothing kept back', async () => {
+      const wrapper = await mountWith({ ...exited, minimumReleased: true, retainedBalance: 0, withdrawableBalance: 150_000, obligationsClearedAt: '2026-12-26T03:00:00.000Z' });
+      expect(wrapper.get('[data-testid="wallet-cooperation-exited"]').text()).toContain('đã thanh lý lúc 10:00 26/12/2026');
+      expect(wrapper.find('[data-testid="wallet-retained-why"]').exists()).toBe(false);
+      expect(wrapper.get('[data-testid="wallet-job-state"]').text()).toBe('Đã dừng hợp tác');
+    });
+
+    it('EXITED and cleared with an empty wallet does not offer to withdraw nothing, and no line speaks of the deposit', async () => {
+      const wrapper = await mountWith({ ...exited, balance: 0, availableBalance: 0, minimumReleased: true, retainedBalance: 0, obligationsClearedAt: '2026-12-26T03:00:00.000Z' });
+      expect(wrapper.get('[data-testid="wallet-cooperation-exited"]').text()).toMatch(/đã thanh lý lúc 10:00 26\/12\/2026\.$/);
+      expect(wrapper.text()).not.toMatch(/ký quỹ/i);
+    });
+
+    it('ACTIVE below the minimum still says "Dưới mức ký quỹ" and asks for a top-up', async () => {
+      const wrapper = await mountWith({ cooperationState: 'ACTIVE', eligibleForJobs: false, balance: 150_000, availableBalance: 150_000, withdrawableBalance: 0, retainedBalance: 150_000 });
+      expect(wrapper.get('[data-testid="wallet-job-state"]').text()).toBe('Dưới mức ký quỹ');
+      expect(wrapper.get('[data-testid="wallet-below-threshold"]').text()).toContain('Nạp thêm để nhận việc lại');
+      expect(wrapper.find('[data-testid="wallet-retained"]').exists()).toBe(false);
+    });
+
+    it('ACTIVE above the minimum is unchanged', async () => {
+      const wrapper = await mountWith({});
+      expect(wrapper.get('[data-testid="wallet-job-state"]').text()).toBe('Đủ điều kiện nhận việc');
+    });
+  });
+
   it('refresh is one icon button with a label for screen readers', async () => {
     const wrapper = await mountPage();
     expect(wrapper.get('[data-testid="tech-wallet-header-artwork"]').attributes('src')).toBe('/images/ui/wallet-3d.png');
@@ -232,15 +285,27 @@ describe('Ví kỹ thuật viên: bố cục gọn', () => {
     wrapper.unmount();
   });
 
-  it('the withdraw caption names the threshold and, when held, the security reserve', async () => {
+  it('the withdraw caption names the threshold kept back, and never a security reserve (PO 26/12/2026)', async () => {
     walletApi.getMyBankAccount.mockResolvedValue({ bankBin: '970436', bankName: 'VCB', accountNumber: '0123456789', accountName: 'NGUYEN VAN A' });
-    walletApi.getMyWallet.mockResolvedValue({ ...WALLET, securityReserveHeld: 300_000 });
+    walletApi.getMyWallet.mockResolvedValue({ ...WALLET, securityReserveHeld: 0 });
     const wrapper = await mountPage();
     await buttonsWith(wrapper, 'Rút tiền về ngân hàng')[0].trigger('click');
     await flushPromises();
     const caption = document.body.querySelector('[data-testid="withdraw-caption"]') ?? wrapper.find('[data-testid="withdraw-caption"]').element;
     expect(caption?.textContent).toContain('Đã trừ ngưỡng nhận việc (ký quỹ) 200.000');
-    expect(caption?.textContent).toContain('khoản bảo đảm đang giữ 300.000');
+    expect(caption?.textContent).not.toContain('khoản bảo đảm');
+    wrapper.unmount();
+  });
+
+  it('once an exit is in force the caption says the whole balance can be withdrawn', async () => {
+    walletApi.getMyBankAccount.mockResolvedValue({ bankBin: '970436', bankName: 'VCB', accountNumber: '0123456789', accountName: 'NGUYEN VAN A' });
+    walletApi.getMyWallet.mockResolvedValue({ ...WALLET, eligibleForJobs: false, withdrawableBalance: WALLET.availableBalance });
+    const wrapper = await mountPage();
+    await buttonsWith(wrapper, 'Rút tiền về ngân hàng')[0].trigger('click');
+    await flushPromises();
+    const caption = document.body.querySelector('[data-testid="withdraw-caption"]') ?? wrapper.find('[data-testid="withdraw-caption"]').element;
+    expect(caption?.textContent).toContain('rút được cả số dư');
+    expect(caption?.textContent).not.toContain('Đã trừ ngưỡng');
     wrapper.unmount();
   });
 });

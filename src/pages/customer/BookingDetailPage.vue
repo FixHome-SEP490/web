@@ -12,6 +12,7 @@ import PartySupportChat from '../../components/support/PartySupportChat.vue';
 import { readSupportCaseIdQuery, useOrderSupportAnchor } from '../../composables/useOrderSupportAnchor';
 import RebookDialog from '../../components/customer/RebookDialog.vue';
 import CustomerCancelledRebookAction from '../../components/customer/CustomerCancelledRebookAction.vue';
+import InvitedTechnicians from '../../components/customer/InvitedTechnicians.vue';
 import GuaranteeStatusCard from '../../components/customer/GuaranteeStatusCard.vue';
 import { bookingsApi, type BookingItem, type BookingMedia } from '../../api/bookings.api';
 import { ordersApi } from '../../api/orders.api';
@@ -759,6 +760,8 @@ const confirmMatchingExtension = async () => {
             {{ rebookedNotice }}
           </p>
         </div>
+
+        <InvitedTechnicians v-if="!serviceOrderId && ['SUBMITTED', 'MATCHING', 'CLOSED'].includes(booking.status)" :invitations="booking.invitations" />
 
         <!-- Primary Action Blocks -->
         <!-- Case 1: Service Order Created -->

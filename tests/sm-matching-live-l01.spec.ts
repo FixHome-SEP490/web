@@ -22,6 +22,12 @@ vi.mock('../src/api/sm-matching.api', async () => {
   return { ...actual, smMatchingApi: { listQueue, getUnitDetail, getCandidateDiagnostics, sendInvitation } };
 });
 
+const { getTechnician } = vi.hoisted(() => ({ getTechnician: vi.fn() }));
+vi.mock('../src/api/sm-directory.api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/api/sm-directory.api')>();
+  return { ...actual, smDirectoryApi: { ...actual.smDirectoryApi, getTechnician } };
+});
+
 type Handlers = Record<string, ((...args: unknown[]) => void) | undefined>;
 const socket = vi.hoisted(() => {
   const handlers = new Set<Handlers>();
@@ -186,14 +192,14 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-function signIn() {
+function signIn(extra: string[] = []) {
   useAuthStore().setAuth('token-sm-live', {
     id: 'sm-live',
     email: 'sm-live@fixhome.vn',
     fullName: 'Quản lý dịch vụ',
     role: UserRole.SERVICE_MANAGER,
     status: 'active',
-    permissions: ['booking:read_all', 'order:read_related', 'support:read_all', 'assignment:override'],
+    permissions: ['booking:read_all', 'order:read_related', 'support:read_all', 'assignment:override', ...extra],
   });
 }
 
@@ -240,7 +246,7 @@ describe('SM matching queue live refresh (L01)', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'], now: NOW });
     vi.clearAllMocks();
     // Also drop queued once-answers, so a failing test cannot leak into the next one.
-    for (const api of [listQueue, getUnitDetail, getCandidateDiagnostics, sendInvitation]) api.mockReset();
+    for (const api of [listQueue, getUnitDetail, getCandidateDiagnostics, sendInvitation, getTechnician]) api.mockReset();
     localStorage.clear();
     setActivePinia(createPinia());
     signIn();
@@ -626,6 +632,118 @@ describe('SM matching queue live refresh (L01)', () => {
     expect(listQueue).toHaveBeenCalledTimes(2);
     expect(wrapper.find('[data-testid="matching-row-b3"]').exists()).toBe(true);
     expect(wrapper.text()).not.toContain('Thử lại');
+  });
+
+  // ---- FH-09: the profile in place, and a page that does not move under the finger.
+  const technician = {
+    id: 't2', code: 'KTV-00020002', fullName: 'Lê Kỹ Thuật', maskedPhone: '090••••222', maskedEmail: 'l***@fixhome.vn',
+    accountStatus: 'active', identityStatus: 'verified', serviceAreas: [], categories: [], currentOrder: null,
+    availability: { state: 'receiving', receiving: true, until: null, nextStartAt: null, certainty: 'known', isManualAvailable: true, workSuspendedUntil: null },
+    averageRating: 4.8, ratingCount: 15, reliabilityScore: 98, reputationPoints: 100, completedOrdersCount: 42, yearsExperience: 7,
+    serviceRadiusKm: 10, schedules: [], recentOrders: null, orderCounts: null,
+    skills: [
+      { id: 's1', serviceCode: 'WM', serviceName: 'Sửa máy giặt', level: 'expert', verificationStatus: 'verified', isActive: true },
+      { id: 's2', serviceCode: 'AC', serviceName: 'Vệ sinh điều hòa', level: 'expert', verificationStatus: 'verified', isActive: true },
+    ],
+    availableSections: { orders: false, bookings: false, support: false, warranty: false, reputation: false, kyc: false },
+  };
+  const rowIds = (wrapper: ReturnType<typeof mount>) =>
+    wrapper.findAll('[data-testid^="matching-row-"]').map((item) => item.attributes('data-testid')!.replace('matching-row-', ''));
+
+  it('FH-09: opens a candidate profile by exact id over the drawer, keeps it through a live refresh, then invites once', async () => {
+    signIn(['user:read_all']);
+    getUnitDetail.mockImplementation((unitId: string) => Promise.resolve(pendingDetail(row(unitId), { invitations: [] })));
+    getTechnician.mockResolvedValue(technician);
+    sendInvitation.mockReturnValue(new Promise(() => undefined));
+    const { wrapper } = await mountPage();
+    await openUnit(wrapper, 'b2');
+    await wrapper.get('[data-testid="matching-profile-t2"]').trigger('click');
+    await flushPromises();
+    expect(getTechnician.mock.calls).toEqual([['t2', { accessToken: 'token-sm-live', signal: expect.any(AbortSignal) }]]);
+    const profile = () => wrapper.find('[data-testid="candidate-profile"]');
+    expect(profile().text()).toContain('42');
+    expect(profile().get('[data-testid="candidate-profile-skills"] li').text()).toMatch(/Vệ sinh điều hòa[\s\S]*Đúng dịch vụ cần làm/);
+    expect(profile().text()).not.toContain('090');
+
+    bookingEvent('b2');
+    await advance(EVENT_TO_READ_MS);
+    expect(getUnitDetail).toHaveBeenCalledTimes(2);
+    expect(profile().exists()).toBe(true);
+    expect(getTechnician).toHaveBeenCalledTimes(1);
+
+    await profile().get('[data-testid="candidate-profile-invite"]').trigger('click');
+    await flushPromises();
+    expect(profile().exists()).toBe(false);
+    expect(sendInvitation).not.toHaveBeenCalled();
+    await wrapper.get('[data-testid="matching-invite-reason"]').setValue('Khách cần thợ gấp trong sáng nay');
+    await wrapper.get('[data-testid="matching-invite-confirm"]').trigger('click');
+    await wrapper.get('[data-testid="matching-invite-confirm"]').trigger('click');
+    await flushPromises();
+    expect(sendInvitation).toHaveBeenCalledTimes(1);
+  });
+
+  it('FH-09: closing the profile returns to the same candidates; a failed read can be tried again', async () => {
+    signIn(['user:read_all']);
+    getTechnician.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(technician);
+    const { wrapper } = await mountPage();
+    await openUnit(wrapper, 'b2');
+    await wrapper.get('[data-testid="matching-profile-t2"]').trigger('click');
+    await flushPromises();
+    await wrapper.get('[data-testid="candidate-profile-error"] button').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[data-testid="candidate-profile-facts"]').exists()).toBe(true);
+    await wrapper.get('[data-testid="candidate-profile-back"]').trigger('click');
+    expect(wrapper.find('[data-testid="candidate-profile"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="matching-profile-t2"]').exists()).toBe(true);
+    expect(getUnitDetail).toHaveBeenCalledTimes(1);
+  });
+
+  it('FH-09: without the directory permission there is no profile button', async () => {
+    const { wrapper } = await mountPage();
+    await openUnit(wrapper, 'b2');
+    expect(wrapper.text()).toContain('Lê Kỹ Thuật');
+    expect(wrapper.find('[data-testid="matching-profile-t2"]').exists()).toBe(false);
+  });
+
+  it('FH-09: a live refresh keeps the order on screen: gone units leave, new ones go last', async () => {
+    listQueue.mockResolvedValueOnce(pageOf([row('a'), row('b'), row('c')]));
+    const { wrapper } = await mountPage();
+    listQueue.mockResolvedValue(pageOf([row('n'), row('c'), row('a')]));
+    bookingEvent('b');
+    await advance(EVENT_TO_READ_MS);
+    expect(rowIds(wrapper)).toEqual(['a', 'c', 'n']);
+  });
+
+  it('FH-09: focusing the window reads again with the rows and the open drawer still on screen', async () => {
+    const { wrapper } = await mountPage();
+    await openUnit(wrapper, 'b2');
+    const readsBefore = listQueue.mock.calls.length;
+    const late = deferred<ReturnType<typeof pageOf<MatchingQueueRow>>>();
+    listQueue.mockReturnValueOnce(late.promise);
+    window.dispatchEvent(new Event('focus'));
+    await advance(EVENT_TO_READ_MS);
+    expect(listQueue.mock.calls.length).toBe(readsBefore + 1);
+    expect(rowIds(wrapper)).toHaveLength(20);
+    expect(wrapper.text()).toContain('Lê Kỹ Thuật');
+    late.resolve(pageOf(fullPage, 45));
+    await flushPromises();
+    expect(rowIds(wrapper)).toHaveLength(20);
+    expect(wrapper.text()).toContain('Lê Kỹ Thuật');
+  });
+
+  it('FH-09: hiding the tab clears the drawer, returning opens the same unit again', async () => {
+    const { wrapper } = await mountPage();
+    await openUnit(wrapper, 'b2');
+    setVisibility('hidden');
+    document.dispatchEvent(new Event('visibilitychange'));
+    await flushPromises();
+    expect(wrapper.text()).not.toContain('Lê Kỹ Thuật');
+    setVisibility('visible');
+    document.dispatchEvent(new Event('visibilitychange'));
+    await advance(EVENT_TO_READ_MS);
+    expect(getUnitDetail.mock.calls.at(-1)![0]).toBe('b2');
+    expect(wrapper.text()).toContain('Lê Kỹ Thuật');
+    expect(sendInvitation).not.toHaveBeenCalled();
   });
 
   it('stops listening, polling and the deadline timer once closed', async () => {

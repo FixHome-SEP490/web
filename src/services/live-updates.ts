@@ -283,8 +283,10 @@ export function startLiveUpdates(client: QueryClient): () => void {
       paymentsChanged = true;
       schedule();
     },
-    onNotificationNew() {
+    onNotificationNew(event) {
       notificationsChanged = true;
+      // Keeping a guarantee moves no money, so no wallet event follows: the notice is what tells an open wallet.
+      if (String(event.type ?? '').startsWith('GUARANTEE_')) walletsChanged = true;
       schedule();
     },
     onReconnected: resync,

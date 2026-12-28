@@ -6,6 +6,7 @@ import { Mail, Smartphone, ArrowLeft, Clock, RotateCcw } from 'lucide-vue-next';
 import type { OtpChannel } from '../../types';
 import { toast } from 'vue-sonner';
 import { extractApiErrorMessage } from '../../utils/input-validation';
+import { usableLoginRedirect, withLoginRedirect } from '../../utils/login-redirect';
 
 const router = useRouter();
 const route = useRoute();
@@ -160,7 +161,7 @@ const handleVerify = async () => {
     if (role === 'TECHNICIAN') {
       router.push('/tech/onboarding');
     } else {
-      router.push('/app');
+      router.push(usableLoginRedirect(router, route.query.redirect, role) ?? '/app');
     }
   } catch (err: unknown) {
     errorMessage.value = extractApiErrorMessage(
@@ -212,7 +213,7 @@ const handleResend = async () => {
     <!-- Back Navigation -->
     <div class="mb-5">
       <router-link
-        to="/register"
+        :to="withLoginRedirect('/register', route.query.redirect)"
         class="inline-flex items-center gap-1.5 text-[13px] font-bold text-slate-500 hover:text-slate-800 transition-colors group cursor-pointer"
       >
         <ArrowLeft :size="16" class="transition-transform group-hover:-translate-x-0.5 text-slate-400 group-hover:text-slate-700" />
@@ -240,7 +241,7 @@ const handleResend = async () => {
         </div>
       </div>
       <router-link
-        to="/register"
+        :to="withLoginRedirect('/register', route.query.redirect)"
         class="text-[12px] text-brand-600 hover:text-brand-700 font-bold px-2.5 py-1.5 rounded-lg hover:bg-brand-50/70 transition-colors cursor-pointer shrink-0"
       >
         {{ isSms ? 'Đổi thông tin' : 'Đổi email' }}
@@ -322,7 +323,7 @@ const handleResend = async () => {
     <!-- Footer Links -->
     <div class="text-center text-[13px] text-slate-500 font-medium pt-6">
       {{ isSms ? 'Chưa nhận được tin nhắn? Đợi hết thời gian chờ để gửi lại hoặc' : 'Chưa nhận được email? Kiểm tra hộp thư Rác (Spam) hoặc' }}
-      <router-link to="/login" class="text-brand-600 hover:text-brand-700 font-bold ml-1">
+      <router-link :to="withLoginRedirect('/login', route.query.redirect)" class="text-brand-600 hover:text-brand-700 font-bold ml-1">
         Đăng nhập
       </router-link>
     </div>

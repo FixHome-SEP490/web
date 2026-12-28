@@ -4,13 +4,18 @@ import {
   normalizeSupportChatMessage,
   supportChatApi,
   supportChatFailure,
+  supportChatImageProblem,
+  SUPPORT_CHAT_IMAGE_REFUSED,
   SUPPORT_CHAT_MAX_LENGTH,
   type SupportChatChannel,
   type SupportChatChannelState,
   type SupportChatMessage,
   type SupportChatPage,
 } from '../api/support-chat.api';
-import { chatSocketService, type SupportChatMessageEvent, type SupportChatReadEvent } from '../services/chat-socket.service';
+import { readAssistedDraftSummary, type AssistedDraftSummary } from '../api/assisted-booking-drafts.api';
+import { getHttpStatus } from '../api/client';
+import { uploadWithRetry } from '../lib/upload-retry';
+import { chatSocketService, type SupportChatDraftEvent, type SupportChatMessageEvent, type SupportChatReadEvent } from '../services/chat-socket.service';
 
 /** How long the send button rests after a 429; the browser cannot read Retry-After (CORS). */
 export const SUPPORT_CHAT_RATE_LIMIT_MS = 5000;
@@ -23,6 +28,10 @@ export interface PendingSupportMessage {
   error: string;
   /** A failed send that must not reuse its id (409): the retry takes a new one. */
   needsNewId: boolean;
+  /** SM-04: the photo this bubble sends, its local copy and how far the upload is (0..1). */
+  image?: { file: File; previewUrl: string; progress: number };
+  /** The server refused this very photo: sending it again cannot help. */
+  final?: boolean;
 }
 
 export interface SupportChatThreadOptions {
@@ -60,10 +69,19 @@ const sessionDrafts = new Map<string, string>();
 const sessionPending = new Map<string, PendingSupportMessage[]>();
 let sessionOwner: string | null | undefined;
 
+function releaseImages(items: Iterable<PendingSupportMessage>) {
+  for (const item of items) if (item.image) URL.revokeObjectURL(item.image.previewUrl);
+}
+
+function forgetPending() {
+  for (const items of sessionPending.values()) releaseImages(items);
+  sessionPending.clear();
+}
+
 function claimSession(userId: string | null | undefined) {
   if (sessionOwner !== undefined && sessionOwner !== (userId ?? null)) {
     sessionDrafts.clear();
-    sessionPending.clear();
+    forgetPending();
   }
   sessionOwner = userId ?? null;
 }
@@ -71,12 +89,19 @@ function claimSession(userId: string | null | undefined) {
 /** Test helper: forget every kept draft and bubble. */
 export function resetSupportChatSession() {
   sessionDrafts.clear();
-  sessionPending.clear();
+  forgetPending();
   sessionOwner = undefined;
 }
 
 function byTime(left: SupportChatMessage, right: SupportChatMessage): number {
   return Date.parse(left.createdAt) - Date.parse(right.createdAt) || left.id.localeCompare(right.id);
+}
+
+/** The later state of one draft: a higher version, or the end of a draft that still reads as waiting (it expired). */
+function newerDraft(known: AssistedDraftSummary | undefined, next: AssistedDraftSummary): AssistedDraftSummary {
+  if (!known || next.version > known.version) return next;
+  if (next.version === known.version && (known.status === 'PENDING' || next.status !== 'PENDING')) return next;
+  return known;
 }
 
 /**
@@ -87,6 +112,8 @@ function byTime(left: SupportChatMessage, right: SupportChatMessage): number {
 export function useSupportChatThread(options: SupportChatThreadOptions) {
   const state = ref<SupportChatChannelState | null>(options.initialState?.value ?? null);
   const byId = ref(new Map<string, SupportChatMessage>());
+  /** The latest known state of each booking draft of this thread, whichever message or event brought it. */
+  const draftsById = ref(new Map<string, AssistedDraftSummary>());
   const pending = ref<PendingSupportMessage[]>([]);
   const nextBefore = ref<string | null>(null);
   const loading = ref(false);
@@ -97,6 +124,10 @@ export function useSupportChatThread(options: SupportChatThreadOptions) {
   /** 401/403 other than read-only: everything shown is cleared. */
   const lostAccess = ref(false);
   const draft = ref('');
+  /** Why the picked file was not sent (wrong type, too large); cleared by the next pick. */
+  const imageError = ref('');
+  /** Photos this tab just sent, by message id: shown from the local copy instead of being downloaded again. */
+  const localImages = ref(new Map<string, string>());
   const rateLimitedUntil = ref(0);
   const now = ref(Date.now());
   let generation = 0;
@@ -110,7 +141,8 @@ export function useSupportChatThread(options: SupportChatThreadOptions) {
   const active = computed(() => (options.active?.value ?? true) && foreground.value);
   // A party has one thread per case; deriving it from the state read would reset the view each time it is read.
   const channel = computed<SupportChatChannel | null>(() => options.side === 'party' ? null : options.channel?.value ?? state.value?.channel ?? null);
-  const messages = computed(() => [...byId.value.values()].sort(byTime));
+  const messages = computed(() => [...byId.value.values()].sort(byTime).map((message) => (
+    message.assistedDraft ? { ...message, assistedDraft: draftsById.value.get(message.assistedDraft.id) ?? message.assistedDraft } : message)));
   const closed = computed(() => options.closed?.value === true);
   const canSend = computed(() => !!state.value?.canSend && !lostAccess.value && !closed.value);
   const readOnlyReason = computed(() => closed.value ? 'case_closed' as const : state.value?.readOnlyReason ?? null);
@@ -141,11 +173,19 @@ export function useSupportChatThread(options: SupportChatThreadOptions) {
     pending.value = sessionPending.get(at) ?? [];
   }
 
+  function releaseLocalImages() {
+    for (const url of localImages.value.values()) URL.revokeObjectURL(url);
+    localImages.value = new Map();
+  }
+
   function resetView() {
     state.value = null;
+    imageError.value = '';
+    releaseLocalImages();
     loading.value = false;
     loadingOlder.value = false;
     byId.value = new Map();
+    draftsById.value = new Map();
     nextBefore.value = null;
     loadError.value = '';
     notFound.value = false;
@@ -160,12 +200,27 @@ export function useSupportChatThread(options: SupportChatThreadOptions) {
     return message;
   }
 
+  function mergeDrafts(list: AssistedDraftSummary[]) {
+    if (!list.length) return;
+    const next = new Map(draftsById.value);
+    for (const item of list) next.set(item.id, newerDraft(next.get(item.id), item));
+    draftsById.value = next;
+  }
+
   function merge(list: SupportChatMessage[]) {
     const next = new Map(byId.value);
+    mergeDrafts(list.flatMap((message) => message.assistedDraft ?? []));
     for (const raw of list) {
       const message = own(raw);
       next.set(message.id, message);
-      if (message.clientMessageId) pending.value = pending.value.filter((item) => item.clientMessageId !== message.clientMessageId);
+      if (message.clientMessageId) {
+        const sentItem = pending.value.find((item) => item.clientMessageId === message.clientMessageId);
+        if (sentItem?.image) {
+          if (message.attachment) localImages.value = new Map(localImages.value).set(message.id, sentItem.image.previewUrl);
+          else releaseImages([sentItem]);
+        }
+        pending.value = pending.value.filter((item) => item.clientMessageId !== message.clientMessageId);
+      }
     }
     byId.value = next;
   }
@@ -190,6 +245,7 @@ export function useSupportChatThread(options: SupportChatThreadOptions) {
     lostAccess.value = true;
     // Access is gone: this thread's draft and unsent bubbles go too.
     draft.value = '';
+    releaseImages(pending.value);
     pending.value = [];
     sessionDrafts.delete(draftKey());
     sessionPending.delete(draftKey());
@@ -334,12 +390,13 @@ export function useSupportChatThread(options: SupportChatThreadOptions) {
     item.error = '';
     pending.value = [...pending.value];
     try {
-      const result = options.side === 'party'
+      const result = item.image ? await uploadImage(id, item, item.image) : options.side === 'party'
         ? await supportChatApi.mineSend(id, item.content, item.clientMessageId)
         : await supportChatApi.send(id, channel.value!, item.content, item.clientMessageId);
       if (epoch !== scopeEpoch || owner !== key()) {
         // Never let a previous account's response alter the current account's pending messages.
         if (sessionOwner !== (user ?? null)) return;
+        releaseImages([item]);
         const kept = (sessionPending.get(at) ?? []).filter((entry) => entry.clientMessageId !== item.clientMessageId);
         if (kept.length) sessionPending.set(at, kept);
         else sessionPending.delete(at);
@@ -361,7 +418,17 @@ export function useSupportChatThread(options: SupportChatThreadOptions) {
         if (epoch !== scopeEpoch || owner !== key() || !pending.value.some(entry => entry.clientMessageId === item.clientMessageId)) return;
       }
       item.state = 'failed';
-      if (kind === 'rate_limited') {
+      const status = getHttpStatus(failure);
+      if (item.image && (kind === 'invalid' || status === 413 || status === 415)) {
+        item.final = true;
+        item.error = SUPPORT_CHAT_IMAGE_REFUSED;
+      } else if (item.image && kind === 'not_found') {
+        // The thread itself is read again: that read decides whether the conversation is gone.
+        item.error = 'Chưa gửi được ảnh. Bấm Gửi lại.';
+        void load(true);
+      } else if (item.image && kind === 'network') {
+        item.error = 'Mạng yếu hoặc máy chủ đang bận nên chưa gửi được ảnh. Bấm Gửi lại.';
+      } else if (kind === 'rate_limited') {
         startRateLimit();
         item.error = 'Gửi quá nhanh. Thử lại sau ít giây.';
       } else if (kind === 'read_only') {
@@ -385,6 +452,47 @@ export function useSupportChatThread(options: SupportChatThreadOptions) {
     }
   }
 
+  /** Sent again by itself on a dropped connection, always with the same id, so a photo is never stored twice. */
+  function uploadImage(id: string, item: PendingSupportMessage, image: NonNullable<PendingSupportMessage['image']>) {
+    const at = channel.value;
+    image.progress = 0;
+    return uploadWithRetry(({ onProgress, signal }) => {
+      const photo = { file: image.file, clientMessageId: item.clientMessageId, onProgress, signal };
+      return options.side === 'party' ? supportChatApi.mineSendImage(id, photo) : supportChatApi.sendImage(id, at!, photo);
+    }, {
+      onProgress: (fraction) => {
+        // Progress only moves forward across attempts; 99% until the server has stored it.
+        const shown = Math.max(image.progress, Math.min(fraction, 0.99));
+        if (shown === image.progress) return;
+        image.progress = shown;
+        pending.value = [...pending.value];
+      },
+    });
+  }
+
+  /** SM-04: one picked photo is one message, sent at once; the text being written stays. */
+  async function sendImage(file: File) {
+    imageError.value = '';
+    if (!canSend.value || rateLimited.value) return;
+    const problem = supportChatImageProblem(file);
+    if (problem) {
+      imageError.value = problem;
+      return;
+    }
+    const item: PendingSupportMessage = {
+      clientMessageId: newClientMessageId(), content: '', state: 'sending', error: '', needsNewId: false,
+      image: { file, previewUrl: URL.createObjectURL(file), progress: 0 },
+    };
+    pending.value = [...pending.value, item];
+    await deliver(item);
+  }
+
+  /** The bytes of one photo of this thread. */
+  function readImage(messageId: string): Promise<Blob> {
+    const id = options.caseId.value ?? '';
+    return options.side === 'party' ? supportChatApi.mineImage(id, messageId) : supportChatApi.image(id, channel.value!, messageId);
+  }
+
   async function send() {
     const content = draft.value.trim();
     if (!content || draftTooLong.value || !canSend.value || rateLimited.value) return;
@@ -396,7 +504,7 @@ export function useSupportChatThread(options: SupportChatThreadOptions) {
 
   async function retry(clientMessageId: string) {
     const item = pending.value.find((entry) => entry.clientMessageId === clientMessageId);
-    if (!item || item.state === 'sending' || rateLimited.value || !canSend.value) return;
+    if (!item || item.final || item.state === 'sending' || rateLimited.value || !canSend.value) return;
     if (item.needsNewId) {
       item.clientMessageId = newClientMessageId();
       item.needsNewId = false;
@@ -409,6 +517,7 @@ export function useSupportChatThread(options: SupportChatThreadOptions) {
   }
 
   function discard(clientMessageId: string) {
+    releaseImages(pending.value.filter((entry) => entry.clientMessageId === clientMessageId));
     pending.value = pending.value.filter((entry) => entry.clientMessageId !== clientMessageId);
   }
 
@@ -446,9 +555,18 @@ export function useSupportChatThread(options: SupportChatThreadOptions) {
     }
   }
 
+  /** A draft was revised, withdrawn, confirmed or declined: every card of it shows the new state at once. */
+  function onSocketDraft(event: SupportChatDraftEvent) {
+    if (!active.value || lostAccess.value || notFound.value || event.caseId !== options.caseId.value) return;
+    if (options.side === 'staff' && event.channel !== channel.value) return;
+    const next = readAssistedDraftSummary(event.draft);
+    if (next && next.caseId === options.caseId.value) mergeDrafts([next]);
+  }
+
   const unsubscribe = chatSocketService.subscribe({
     onSupportChatMessage: onSocketMessage,
     onSupportChatRead: onSocketRead,
+    onSupportChatDraft: onSocketDraft,
     // Anything said while the socket was down is read again; pending bubbles and the draft stay.
     onReady: () => {
       if (options.reloadOnReady === false) return;
@@ -461,6 +579,7 @@ export function useSupportChatThread(options: SupportChatThreadOptions) {
   restore(currentDraftKey);
   onScopeDispose(() => {
     stash(currentDraftKey);
+    releaseLocalImages();
     unsubscribe();
     if (rateTimer) clearTimeout(rateTimer);
     if (peekTimer) clearTimeout(peekTimer);
@@ -480,9 +599,10 @@ export function useSupportChatThread(options: SupportChatThreadOptions) {
     const userChanged = previous && (previous[2] !== options.userId.value || previous[3] !== options.sessionKey?.value);
     if (userChanged) {
       sessionDrafts.clear();
-      sessionPending.clear();
+      forgetPending();
       claimSession(options.userId.value);
       draft.value = '';
+      releaseImages(pending.value);
       pending.value = [];
     } else {
       stash(currentDraftKey);
@@ -503,8 +623,8 @@ export function useSupportChatThread(options: SupportChatThreadOptions) {
 
   return {
     state, messages, pending, nextBefore, loading, loadingOlder, loadError, notFound, lostAccess, viewAtLatest,
-    draft, draftLength, draftTooLong, canSend, rateLimited, readOnlyReason,
-    load, loadOlder, send, retry, discard, markRead, setDraft, peek,
+    draft, draftLength, draftTooLong, canSend, rateLimited, readOnlyReason, imageError, localImages,
+    load, loadOlder, send, sendImage, readImage, retry, discard, markRead, setDraft, peek,
   };
 }
 

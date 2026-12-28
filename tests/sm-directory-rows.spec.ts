@@ -398,12 +398,14 @@ describe('L07e compact drawers', () => {
     expect(badges).toContain('KTV-0001');
     expect(badges).toContain('Đã xác minh');
     expect(badges).toContain('Đang nhận việc');
-    expect(wrapper.get('[data-testid="technician-drawer-contact"]').text()).toBe('Liên hệ: 090••••000 · t***@fixhome.vn');
+    expect(wrapper.get('[data-testid="contact-phone"]').text()).toBe('090••••000');
+    expect(wrapper.get('[data-testid="contact-email"]').text()).toBe('t***@fixhome.vn');
+    expect(wrapper.get('[data-testid="contact-hidden-email"]').text()).toBe('Đã ẩn theo quyền');
 
-    // Orders, warranty and today open; support, areas and skills folded with a one-line summary.
+    // Only the orders are open; every other part is folded with its count or a one-line summary (FH-05).
     expect(isOpen(wrapper, 'orders')).toBe(true);
-    expect(isOpen(wrapper, 'warranty')).toBe(true);
-    expect(isOpen(wrapper, 'today')).toBe(true);
+    expect(isOpen(wrapper, 'warranty')).toBe(false);
+    expect(isOpen(wrapper, 'today')).toBe(false);
     expect(isOpen(wrapper, 'support')).toBe(false);
     expect(isOpen(wrapper, 'areas')).toBe(false);
     expect(isOpen(wrapper, 'skills')).toBe(false);

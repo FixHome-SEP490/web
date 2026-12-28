@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 
-// V3 C (design 7.7, decisions 21/12/2026): "Hợp tác kỹ thuật viên" on the System Configuration page. Exit on/off,
-// the reserve amount 0..100 000 000 kept apart from the job minimum, and real holding locked at "Tắt".
+// V3 C (design 7.7): "Hợp tác kỹ thuật viên" on the System Configuration page. PO 26/12/2026: only the exit switch stays;
+// the exit security reserve and its real/test holding are gone, and the wallet minimum is the one amount the admin sets.
 const mocks = vi.hoisted(() => ({ getConfigs: vi.fn(), updateConfig: vi.fn() }));
 vi.mock('../src/api/admin-config.api', () => ({ adminConfigApi: { getConfigs: mocks.getConfigs, updateConfig: mocks.updateConfig } }));
 import AdminConfigPage from '../src/pages/console/admin/AdminConfigPage.vue';
@@ -29,27 +29,25 @@ describe('admin technician cooperation settings', () => {
   beforeEach(() => {
     mocks.getConfigs.mockReset().mockResolvedValue([
       config('technician.cooperation_exit_enabled', 'off', 'enum'),
-      config('wallet.technician_cooperation_security_reserve_vnd', '0', 'bigint'),
-      config('technician.cooperation_reserve_live', 'off', 'enum', 'NOT_IMPLEMENTED'),
+      config('wallet.minimum_balance', '200000', 'bigint'),
     ]);
     mocks.updateConfig.mockReset();
   });
 
-  it('lists the three settings in their own group; real holding shows "Tắt" and cannot be edited', async () => {
+  it('lists the exit switch in its own group and no security reserve setting at all', async () => {
     const w = await mountPage();
     expect(w.text()).toContain('Hợp tác kỹ thuật viên');
     expect(w.text()).toContain('Cho phép tạo lần dừng mới');
-    expect(w.text()).toContain('Khoản bảo đảm khi dừng (VND)');
-    expect(w.text()).toContain('Tách khỏi mức tối thiểu nhận việc');
-    expect(w.text()).toContain('Giữ tiền thật');
-    expect(w.get('[data-testid="config-locked-technician.cooperation_reserve_live"]').text()).toBe('Đã khóa');
+    expect(w.text()).not.toMatch(/Giữ tiền thật|Số tiền giữ khi kỹ thuật viên dừng hợp tác|khoản bảo đảm/i);
+    expect(w.text()).toContain('Số dư ví tối thiểu để thợ được nhận việc');
     expect(editButtons(w)).toHaveLength(2);
   });
 
   it('offers Tắt/Bật for new exits and saves through the existing PATCH', async () => {
     mocks.updateConfig.mockResolvedValue(config('technician.cooperation_exit_enabled', 'on', 'enum'));
     const w = await mountPage();
-    await editButtons(w)[0]!.trigger('click');
+    const exitRow = w.findAll('tr').find(row => row.text().includes('Cho phép tạo lần dừng mới'))!;
+    await exitRow.findAll('button').find(button => button.text().includes('Sửa'))!.trigger('click');
     expect(w.findAll('#config-value option').map(option => option.text())).toEqual(['Tắt', 'Bật']);
     await w.get('#config-value').setValue('on');
     await w.get('form').trigger('submit');
@@ -57,9 +55,10 @@ describe('admin technician cooperation settings', () => {
     expect(mocks.updateConfig).toHaveBeenCalledWith('technician.cooperation_exit_enabled', 'on');
   });
 
-  it.each(['-1', '100000001'])('refuses a reserve of %s outside 0..100 000 000 without calling the server', async value => {
+  it.each(['-1', '100000001'])('refuses a wallet minimum of %s outside 0..100 000 000 without calling the server', async value => {
     const w = await mountPage();
-    await editButtons(w)[1]!.trigger('click');
+    const minRow = w.findAll('tr').find(row => row.text().includes('Số dư ví tối thiểu'))!;
+    await minRow.findAll('button').find(button => button.text().includes('Sửa'))!.trigger('click');
     await w.get('#config-value').setValue(value);
     await w.get('form').trigger('submit');
     await flushPromises();

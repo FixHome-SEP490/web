@@ -1,16 +1,18 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
+import { ClipboardX, Headset, ShieldCheck, UserRound, Wrench, Zap } from 'lucide-vue-next';
 import { FhStatusPill, FhButton } from '../../components';
 import ConsolePageHeader from '../../components/console/ConsolePageHeader.vue';
 import ConsoleLoadError from '../../components/console/ConsoleLoadError.vue';
 import ConsolePagination from '../../components/console/ConsolePagination.vue';
 import ConsoleTable, { type ConsoleColumn } from '../../components/console/ConsoleTable.vue';
-import ConsoleTabs from '../../components/console/ConsoleTabs.vue';
+import ConsoleCountCards from '../../components/console/ConsoleCountCards.vue';
 import { cancelReasonLabel, orderStatusLabel, roleLabel } from '../../components/console/console-labels';
 import { ordersApi, type CancellationListFilter, type CancellationPage, type CancellationRecord } from '../../api/orders.api';
 import { technicianAtCancelView, type CancelActorKey, type TechnicianAtCancelView } from '../../utils/cancellation-history';
 import { useAuthStore } from '../../stores/auth';
 import { usePagedList } from '../../composables/usePagedList';
+import { useQueryChoice } from '../../composables/useQueryState';
 import { useCacheUpdates } from '../../composables/useCachedQuery';
 import { affectedBy, queryKeys } from '../../lib/query-keys';
 
@@ -38,7 +40,7 @@ const canDecideCompensation = computed(() => auth.userRole === 'SERVICE_MANAGER'
 const boostError = ref('');
 const busyId = ref('');
 const cache = useCacheUpdates();
-const tab = ref<CancellationTab>('all');
+const tab = useQueryChoice<CancellationTab>('view', ['all', 'customer', 'technician', 'service_manager', 'admin', 'boost'], 'all');
 const filter = computed<CancellationListFilter>(() => {
   if (tab.value === 'boost') return { boostPending: true };
   if (tab.value === 'all') return {};
@@ -71,17 +73,17 @@ const rows = computed<CancellationRow[]>(() =>
   })),
 );
 
-/** L02: whole-list counts from the server; a tab shows no number rather than a made-up one. */
+/** L02: whole-list counts from the server, the same whatever the filter; a card shows "—" rather than a made-up number. */
 const counts = computed(() => result.value?.counts ?? null);
-const tabs = computed(() => {
+const cards = computed(() => {
   const c = counts.value;
   return [
-    { key: 'all' as const, label: 'Tất cả', count: c?.all ?? null, testId: 'cancellation-tab-all' },
-    { key: 'customer' as const, label: 'Khách huỷ', count: c?.byActor.customer ?? null, testId: 'cancellation-tab-customer' },
-    { key: 'technician' as const, label: 'Thợ huỷ', count: c?.byActor.technician ?? null, testId: 'cancellation-tab-technician' },
-    { key: 'service_manager' as const, label: 'Quản lý huỷ', count: c?.byActor.service_manager ?? null, testId: 'cancellation-tab-service_manager' },
-    { key: 'admin' as const, label: 'Quản trị huỷ', count: c?.byActor.admin ?? null, testId: 'cancellation-tab-admin' },
-    { key: 'boost' as const, label: 'Chờ xét Boost', count: c?.boostReviewPending ?? null, testId: 'cancellation-tab-boost' },
+    { key: 'all' as const, label: 'Tất cả', count: c?.all ?? null, icon: ClipboardX, testId: 'cancellation-tab-all' },
+    { key: 'customer' as const, label: 'Khách huỷ', count: c?.byActor.customer ?? null, icon: UserRound, testId: 'cancellation-tab-customer' },
+    { key: 'technician' as const, label: 'Thợ huỷ', count: c?.byActor.technician ?? null, icon: Wrench, testId: 'cancellation-tab-technician' },
+    { key: 'service_manager' as const, label: 'Quản lý huỷ', count: c?.byActor.service_manager ?? null, icon: Headset, testId: 'cancellation-tab-service_manager' },
+    { key: 'admin' as const, label: 'Quản trị huỷ', count: c?.byActor.admin ?? null, icon: ShieldCheck, testId: 'cancellation-tab-admin' },
+    { key: 'boost' as const, label: 'Chờ xét Boost', count: c?.boostReviewPending ?? null, icon: Zap, testId: 'cancellation-tab-boost' },
   ];
 });
 const emptyText = computed(() => (tab.value === 'all' ? 'Chưa có đơn nào bị huỷ.' : 'Không có đơn huỷ nào trong mục này.'));
@@ -135,7 +137,7 @@ async function handleGrantBoost(row: CancellationRow) {
     </Transition>
 
     <div class="animate-slide-up-delay-1 space-y-5">
-      <ConsoleTabs v-model="tab" :tabs="tabs" aria-label="Lọc đơn huỷ" />
+      <ConsoleCountCards v-model="tab" :cards="cards" clear-to="all" group-label="Lọc đơn huỷ" :loading="!result && loading" @retry="loadCancellations" />
       <ConsoleLoadError v-if="loadError" @retry="loadCancellations" />
       <ConsoleTable
         v-else

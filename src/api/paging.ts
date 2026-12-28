@@ -41,6 +41,12 @@ export function readPage<T, R = unknown>(
   return { items, total, page, pageSize };
 }
 
+/** One group of card counts (`{ all: 12, pending: 3 }`). A number the server left out stays null, never 0. */
+export function readCountGroup<K extends string>(raw: unknown, keys: readonly K[]): Record<K, number | null> {
+  const group = isRecord(raw) ? raw : {};
+  return Object.fromEntries(keys.map((key) => [key, toCount(group[key])])) as Record<K, number | null>;
+}
+
 /** Pages needed for `total` rows; at least one so "page 1 of 1" stays true for an empty list. */
 export function pageCount(total: number, pageSize: number): number {
   if (!Number.isFinite(total) || total <= 0 || pageSize <= 0) return 1;

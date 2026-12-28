@@ -22,8 +22,9 @@ import {
   TechnicianProfileModal,
 } from '../../components';
 import TechnicianRadarLoader from '../../components/customer/TechnicianRadarLoader.vue';
+import InvitedTechnicians from '../../components/customer/InvitedTechnicians.vue';
 import NearbyTechniciansMap from '../../components/customer/NearbyTechniciansMap.vue';
-import { bookingsApi, type BookingItem, type TechnicianCandidate, type CandidateEmptyReason } from '../../api/bookings.api';
+import { bookingsApi, type BookingInvitation, type BookingItem, type TechnicianCandidate, type CandidateEmptyReason } from '../../api/bookings.api';
 import { visitGroupsApi, type Visit } from '../../api/visit-groups.api';
 import { ordersApi } from '../../api/orders.api';
 import { onBookingChange, onResync, whileOffline } from '../../services/live-updates';
@@ -103,11 +104,13 @@ const emptyState = computed(() => {
  * L01 (06 L01-S1/S2/S3): whether the request can still take a shortlist, read over REST only.
  * 'unknown' keeps the picker as before (a failed read proves nothing; the server still refuses a
  * shortlist it cannot take). 'waiting' = a live invitation, the customer's own or the SM's: the
- * customer DTO cannot tell them apart, so the wording stays neutral. 'syncing' = a technician took
+ * customer DTO cannot tell them apart, so the wording stays neutral about who sent it. 'syncing' = a technician took
  * it but the owned order could not be read yet.
  */
 type PickerState = 'unknown' | 'open' | 'waiting' | 'closed' | 'syncing';
 const pickerState = ref<PickerState>('unknown');
+/** Whom the server says was invited (FH-08), from the booking or the visit's lead booking. */
+const invitations = ref<BookingInvitation[] | undefined>();
 const pickerOpen = computed(() => pickerState.value === 'unknown' || pickerState.value === 'open');
 const lockedNotice = computed(() => pickerState.value === 'waiting'
   ? {
@@ -433,6 +436,7 @@ const readLead = async (leadId: string): Promise<BookingItem | null> => {
 };
 
 const applyBooking = async (booking: BookingItem, id: string, current: () => boolean) => {
+  invitations.value = booking.invitations;
   if (booking.status === 'MATCHED') {
     const orderId = booking.serviceOrderId?.trim();
     if (!orderId) {
@@ -498,8 +502,15 @@ const applyVisit = async (visit: Visit, id: string, current: () => boolean, lead
       lead = await readLead(visitLeadId);
       if (!current()) return;
     }
+    if (lead) invitations.value = lead.invitations;
     scheduleExpiryCheck(lead ? [lead] : active);
     return;
+  }
+  // Who declined or ran out of time, so the customer knows why they are choosing again.
+  const sent = leadRead?.invitations ?? active.find((booking) => booking.invitations?.length)?.invitations;
+  if (sent) invitations.value = sent;
+  else if (visitLeadId && active.some((booking) => booking.status === 'CLOSED')) {
+    void readLead(visitLeadId).then((lead) => { if (lead && current()) invitations.value = lead.invitations; });
   }
   setPickerState(active.every((booking) => ['SUBMITTED', 'CLOSED'].includes(booking.status))
     && futureWindow(visit.preferredStartAt, visit.preferredEndAt) ? 'open' : 'closed');
@@ -585,6 +596,7 @@ const resetForRoute = (nextId: string | undefined, nextVisit: boolean) => {
   visitRetries = 0;
   visitMemberIds = [];
   visitLeadId = null;
+  invitations.value = undefined;
   handedOff = false;
   pickerState.value = 'unknown';
   bookingId.value = nextId;
@@ -788,6 +800,12 @@ const selectedTechs = computed(() => {
       <div class="w-2 h-2 rounded-full bg-danger-500 shrink-0"></div>
       {{ sendError }}
     </div>
+
+    <InvitedTechnicians
+      v-if="pickerState === 'waiting' || (pickerState === 'open' && !sending && !inviteSent)"
+      :invitations="invitations"
+      class="animate-slide-up-delay-1"
+    />
 
     <!-- A technician took the request but the owned order is not readable yet (L01, 05 §A) -->
     <div

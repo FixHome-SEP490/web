@@ -31,8 +31,6 @@ interface ConfigDefinition {
   enumValues?: string[];
   /** One short line shown under the setting and in its edit box. */
   help?: string;
-  /** Shown but never editable here (V3 C: real money holding stays off until D01–D03 are settled). */
-  locked?: boolean;
 }
 
 // Ranges the server enforces (admin-config.service KEY_VALIDATION) for settings this page
@@ -47,7 +45,7 @@ const REMOTE_DESCRIPTIONS: Record<string, string> = {
   'booking_guarantee.amount_vnd': 'Số tiền đảm bảo mỗi lượt đặt (đổi mức không ảnh hưởng khoản đang giữ)',
   'booking_guarantee.cohort': 'Khách nào được mời chọn khoản đảm bảo',
   'booking_guarantee.technician_share_bps': 'Phần của thợ khi khoản đảm bảo bị giữ hợp lệ, tính theo phần vạn (9000 = 90%)',
-  'wallet.minimum_balance': 'Số dư ví tối thiểu để thợ được nhận việc',
+  'wallet.minimum_balance': 'Số dư ví tối thiểu để thợ được nhận việc. Thợ không rút được phần này khi còn hợp tác, dừng hợp tác có hiệu lực mới rút được',
   'parts.receipt_required_from_vnd': 'Linh kiện thợ mua hộ có giá từ mức này phải chụp hoá đơn và ghi số tiền trên hoá đơn',
   'parts.markup_flag_pct': 'Giá thợ khai cao hơn hoá đơn quá bấy nhiêu % thì báo quản lý dịch vụ kiểm tra',
   'parts.reference_ratio_flag': 'Tiền linh kiện cao hơn tiền công quá bấy nhiêu lần thì báo quản lý dịch vụ kiểm tra',
@@ -64,8 +62,8 @@ const REMOTE_DESCRIPTIONS: Record<string, string> = {
   'office.support_phone': 'Số điện thoại thợ gọi cho quản lý khi bị khoá đặt lịch lên trụ sở (để trống thì không hiện)',
   'office.max_missed_visits': 'Thợ vắng buổi hẹn lên trụ sở bấy nhiêu lần thì bị khoá đặt lịch',
   'office.visit_days_ahead': 'Thợ được đặt lịch lên trụ sở trong bấy nhiêu ngày tới',
+  'additional_cost.approval_ttl_minutes': 'Thời gian khách được duyệt chi phí phát sinh thợ báo thêm. Quá thời gian này khách không duyệt được nữa',
   'office.min_notice_hours': 'Lịch lên trụ sở phải đặt trước giờ hẹn ít nhất bấy nhiêu giờ',
-  'technician.cooperation_reserve_sandbox': 'Ghi khoản bảo đảm vào sổ thử bằng tiền giả (chỉ dùng khi chạy thử, không đụng ví thật)',
 };
 
 // Choices for on/off and pick-one settings this page lists without a definition of its own.
@@ -73,7 +71,6 @@ const REMOTE_CHOICES: Record<string, string[]> = {
   'invitation_contact.enabled': ['true', 'false'],
   'booking_guarantee.enabled': ['true', 'false'],
   'booking_guarantee.cohort': ['high_risk', 'all'],
-  'technician.cooperation_reserve_sandbox': ['off', 'on'],
 };
 
 const SERVER_LIMITS: Record<string, { min?: number; max?: number; maxLength?: number }> = {
@@ -100,7 +97,6 @@ const SERVER_LIMITS: Record<string, { min?: number; max?: number; maxLength?: nu
   'office.visit_days_ahead': { min: 1, max: 30 },
   'office.min_notice_hours': { min: 0, max: 72 },
   'inspection_fee.amount_vnd': { min: 5000, max: 1_000_000 },
-  'wallet.technician_cooperation_security_reserve_vnd': { min: 0, max: 100_000_000 },
 };
 
 const INSPECTION_FEE_HELP = 'Chỉ áp dụng cho lượt đặt mới; lượt đã đặt giữ mức đã đồng ý.';
@@ -111,17 +107,12 @@ interface ConfigRow extends ConfigDefinition {
   available: boolean;
 }
 
-// V3 C (decisions 21/12/2026): "Hợp tác kỹ thuật viên". Exit off by default, the reserve is display only (D01 has no
-// real amount) and holding real money stays off: the server accepts only "off" for it.
-const COOPERATION_KEYS = ['technician.cooperation_exit_enabled', 'wallet.technician_cooperation_security_reserve_vnd', 'technician.cooperation_reserve_live'];
+// "Hợp tác kỹ thuật viên": only the exit switch. PO 26/12/2026 removed the exit security reserve and its live/sandbox
+// switches; the only money kept back is wallet.minimum_balance.
+const COOPERATION_KEYS = ['technician.cooperation_exit_enabled'];
 const configDefinitions: ConfigDefinition[] = [
   { key: 'technician.cooperation_exit_enabled', valueType: 'enum', effectStatus: 'ACTIVE', enumValues: ['off', 'on'],
     description: 'Cho phép tạo lần dừng mới', help: 'Tắt không đảo lần dừng đã có và không dừng việc xem biên nhận, xin quay lại.' },
-  { key: 'wallet.technician_cooperation_security_reserve_vnd', valueType: 'bigint', effectStatus: 'ACTIVE',
-    ...SERVER_LIMITS['wallet.technician_cooperation_security_reserve_vnd'],
-    description: 'Khoản bảo đảm khi dừng (VND)', help: 'Tách khỏi mức tối thiểu nhận việc. Hiện chỉ để hiển thị, chưa giữ tiền.' },
-  { key: 'technician.cooperation_reserve_live', valueType: 'enum', effectStatus: 'NOT_IMPLEMENTED', enumValues: ['off'], locked: true,
-    description: 'Giữ tiền thật', help: 'Đang khóa ở Tắt cho tới khi chốt mức tiền và cách xử lý số dư.' },
   { key: 'matching.max_shortlist', valueType: 'int', effectStatus: 'NOT_IMPLEMENTED', min: 1, max: 2, description: 'Số kỹ thuật viên khách được chọn (cố định 1 đến 2, chỉ để tham khảo).' },
   { key: 'matching.mode', valueType: 'enum', effectStatus: 'STALE_REVIEW', enumValues: ['SEQUENTIAL'], description: 'Cách mời kỹ thuật viên.' },
   { key: 'matching.invitation_ttl_minutes', valueType: 'int', effectStatus: 'ACTIVE', min: 5, max: 1440, description: 'Thời gian thợ được mời có để nhận việc (phút).' },
@@ -151,7 +142,7 @@ const configDefinitions: ConfigDefinition[] = [
   { key: 'commission.base', valueType: 'enum', effectStatus: 'STALE_REVIEW', enumValues: ['LABOR'], description: 'Hoa hồng tính trên phần nào của đơn (chỉ tiền công).' },
   { key: 'commission.rate_bps', valueType: 'int', effectStatus: 'ACTIVE', min: 0, max: 5000, description: 'Hoa hồng sàn thu trên tiền công.', help: 'Tính theo phần vạn: 1000 = 10%. Chỉ áp cho hoá đơn tạo sau khi đổi.' },
   { key: 'parts.warranty_ops_fee_bps', valueType: 'int', effectStatus: 'ACTIVE', min: 0, max: 500, description: 'Phí sàn thu trên tiền linh kiện thợ tự mua cho khách.', help: 'Trừ vào tiền thợ nhận. Tính theo phần vạn: 150 = 1,5%, tối đa 500 = 5%.' },
-  { key: 'additional_cost.approval_ttl_minutes', valueType: 'int', effectStatus: 'STALE_REVIEW', min: 5, max: 1440, description: 'Thời gian chờ khách duyệt chi phí phát sinh (phút).' },
+  { key: 'additional_cost.approval_ttl_minutes', valueType: 'int', effectStatus: 'ACTIVE', min: 5, max: 1440, description: 'Thời gian khách được duyệt chi phí phát sinh thợ báo thêm. Quá thời gian này khách không duyệt được nữa.' },
   { key: 'warranty.default_days', valueType: 'int', effectStatus: 'TO_WIRE', min: 0, max: 3650, description: 'Thời hạn bảo hành tiền công mặc định (ngày).' },
   { key: 'warranty.max_days', valueType: 'int', effectStatus: 'TO_WIRE', min: 0, max: 3650, description: 'Thời hạn bảo hành tối đa (ngày).' },
   { key: 'ai.provider', valueType: 'enum', effectStatus: 'STALE_REVIEW', enumValues: ['stub', 'gemini', 'openai', 'fixhome'], description: 'Nguồn chẩn đoán AI đang dùng.' },
@@ -284,8 +275,6 @@ const configRows = computed<ConfigRow[]>(() => {
       consumerEvidence: remote?.consumerEvidence ?? definition.consumerEvidence ?? null,
       updatedAt: remote?.updatedAt ?? '',
       available: Boolean(remote),
-      // A locked setting keeps its local choices and stays read-only whatever the server reports.
-      ...(definition.locked ? { enumValues: definition.enumValues, effectStatus: definition.effectStatus } : {}),
     };
   });
   const unknownRows = remoteConfigs.value
@@ -307,11 +296,20 @@ const configRows = computed<ConfigRow[]>(() => {
   // PO 12/11/2026: a setting the server does not apply yet (TO_WIRE, NOT_IMPLEMENTED,
   // STALE_REVIEW) would save and change nothing, so the page lists only applied settings.
   return [...knownRows, ...unknownRows].filter((row) =>
-    row.available && (row.effectStatus === 'ACTIVE' || ('locked' in row && row.locked === true))
+    row.available && row.effectStatus === 'ACTIVE'
     && (selectedCategory.value === 'ALL' || categoryOf(row.key) === selectedCategory.value)
     && (!query || foldText(`${row.key} ${row.description} ${STATUS_LABELS[row.effectStatus] ?? ''}`).includes(query)),
   );
 });
+
+/** A saved setting that changes nothing because of another one is said on the row, before anybody relies on it. */
+function noEffectNotice(key: string): string {
+  const valueOf = (other: string) => remoteConfigs.value.find((config) => config.key === other)?.value;
+  if (key === 'booking_guarantee.cohort' && valueOf('booking_guarantee.enabled') === 'false') {
+    return 'Chưa có tác dụng: khoản đảm bảo khi đặt lịch đang Tắt nên không khách nào được mời, kể cả khi chọn "Tất cả khách". Hãy Bật mục đó trước.';
+  }
+  return '';
+}
 
 // One table per group, groups in a fixed order; an empty group is not shown.
 const configSections = computed(() => CATEGORY_GROUPS
@@ -350,7 +348,7 @@ const saveLoading = ref(false);
 const validationError = ref('');
 
 const canEdit = (config: ConfigRow) =>
-  !config.locked && config.available && config.effectStatus !== 'STALE_REVIEW' && config.effectStatus !== 'NOT_IMPLEMENTED';
+  config.available && config.effectStatus !== 'STALE_REVIEW' && config.effectStatus !== 'NOT_IMPLEMENTED';
 
 const openEdit = (config: ConfigRow) => {
   if (!canEdit(config) || config.value === null) return;
@@ -476,6 +474,7 @@ const saveConfig = async () => {
             <div class="max-w-xl space-y-1">
               <p class="font-medium text-ink-900 text-pretty">{{ row.description }}</p>
               <p v-if="row.help" class="text-xs text-ink-500 text-pretty">{{ row.help }}</p>
+              <p v-if="noEffectNotice(row.key)" class="rounded-lg border border-warning-200 bg-warning-50 px-2.5 py-1.5 text-xs text-warning-800 text-pretty" role="status" :data-testid="`config-no-effect-${row.key}`">{{ noEffectNotice(row.key) }}</p>
             </div>
           </template>
           <template #cell-value="{ row }">
@@ -486,7 +485,6 @@ const saveConfig = async () => {
             <FhButton v-if="canEdit(row)" variant="secondary" size="sm" @click="openEdit(row)">
               <Pencil :size="13" aria-hidden="true" /> Sửa
             </FhButton>
-            <span v-else-if="row.locked" class="whitespace-nowrap text-xs font-medium text-ink-500" :data-testid="`config-locked-${row.key}`">Đã khóa</span>
           </template>
           </ConsoleTable>
         </section>
@@ -522,6 +520,7 @@ const saveConfig = async () => {
             Giới hạn: <span class="font-num font-medium text-ink-900">{{ configToEdit.min ?? '—' }}</span> đến <span class="font-num font-medium text-ink-900">{{ configToEdit.max ?? '—' }}</span>
           </p>
           <p v-if="configToEdit?.help" class="text-xs text-ink-500" data-testid="config-help">{{ configToEdit.help }}</p>
+          <p v-if="configToEdit && noEffectNotice(configToEdit.key)" class="rounded-lg border border-warning-200 bg-warning-50 px-2.5 py-1.5 text-xs text-warning-800 text-pretty">{{ noEffectNotice(configToEdit.key) }}</p>
           <p v-if="validationError" class="text-sm text-danger-600" role="alert">{{ validationError }}</p>
           <div class="flex justify-end gap-2 pt-1">
             <FhButton variant="secondary" size="sm" :disabled="saveLoading" @click="showEditModal = false">Huỷ</FhButton>

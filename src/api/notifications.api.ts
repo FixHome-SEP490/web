@@ -1,6 +1,7 @@
 // src/api/notifications.api.ts
 import { supportCasesApi } from './support-cases.api';
 import { orderSupportPath } from '../utils/support-link';
+import { warrantyClaimNotificationPath } from '../utils/warranty-notification-target';
 import apiClient from './client';
 import { readPage } from './paging';
 
@@ -60,6 +61,7 @@ function toneOf(severity: NotificationSeverity): Pick<NotificationCategoryMeta, 
 const GUARANTEE_NOTICES: Record<string, { label: string; severity: NotificationSeverity; icon: NotificationCategoryMeta['iconName']; manager?: boolean } | undefined> = {
   QUOTE_DISPUTE_OPENED: { label: 'Xem xét báo giá', severity: 'warning', icon: 'shield', manager: true },
   QUOTE_DISPUTE_DECIDED: { label: 'Kết luận báo giá', severity: 'info', icon: 'shield', manager: true },
+  GUARANTEE_HELD: { label: 'Giữ khoản đảm bảo', severity: 'info', icon: 'dollar' },
   GUARANTEE_RELEASED: { label: 'Trả khoản đảm bảo', severity: 'success', icon: 'dollar' },
   GUARANTEE_RETAINED: { label: 'Giữ lại khoản đảm bảo', severity: 'warning', icon: 'dollar' },
   GUARANTEE_APPLIED: { label: 'Trừ đảm bảo vào hóa đơn', severity: 'info', icon: 'dollar' },
@@ -326,6 +328,8 @@ export function getNotificationCategory(item: NotificationItem): NotificationCat
  * booking, and the remaining references keep their existing order fallback.
  */
 export function customerNotificationPath(item: NotificationItem): string | null {
+  const claimPath = warrantyClaimNotificationPath(item, 'CUSTOMER');
+  if (claimPath) return claimPath;
   if (!item.referenceId) return null;
   const type = (item.type || '').toUpperCase();
   const refType = (item.referenceType || '').toUpperCase();
@@ -363,7 +367,7 @@ export function isAssistedDraftNotification(item: Pick<NotificationItem, 'type'>
 }
 
 /**
- * Where a service manager or admin lands from a support-case notice: the case page, at the "Soạn lịch hộ khách" block
+ * Where a service manager or admin lands from a support-case notice: the case page, at the "Soạn đơn hộ khách" block
  * for the customer's answer to a booking draft (D2).
  */
 export function staffSupportNotificationPath(item: Pick<NotificationItem, 'type' | 'referenceId'>): string {

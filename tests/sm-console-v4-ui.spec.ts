@@ -596,7 +596,7 @@ describe('W2/W3 · inbox thread', () => {
     expect(wrapper.find('[data-testid="inbox-next-step"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="inbox-next-contact"]').exists()).toBe(false);
     // A quiet link to look at the case is still there.
-    expect(wrapper.get('[data-testid="inbox-open-case"]').text()).toBe('Xem hồ sơ');
+    expect(wrapper.get('[data-testid="inbox-case-file"]').text()).toBe('Hồ sơ hỗ trợ');
   });
 
   it('V4b: "Nhắn khách hàng" from the technician thread switches to the customer thread and asks for its composer', async () => {

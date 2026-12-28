@@ -2,8 +2,12 @@
 // Admin (PO 23/12/2026): what the platform earned in a period, from the invoices of the orders
 // completed in it. The cards, the per-day bars and the table come from one server query scope,
 // and the table's total row is the cards' numbers, so they always agree.
+// PO 26/12/2026: revenue = total bill of completed orders, profit = the fees (service fee + parts fee), less the
+// vouchers the platform paid. The "Phí chưa thu" card (and ?unpaid=1 from the dashboard) lists only the orders
+// whose fees are not collected yet.
 import { computed, onMounted, ref, watch } from 'vue';
-import { Banknote, CircleDollarSign, Download, HandCoins, Hourglass } from 'lucide-vue-next';
+import { useRoute, useRouter } from 'vue-router';
+import { Banknote, CircleDollarSign, Download, HandCoins, Hourglass, X } from 'lucide-vue-next';
 import { FhMoney, FhStatusPill } from '../../../components';
 import ConsolePageHeader from '../../../components/console/ConsolePageHeader.vue';
 import ConsoleLoadError from '../../../components/console/ConsoleLoadError.vue';
@@ -25,20 +29,35 @@ import { downloadCsv, readAllPages } from '../../../utils/csv-export';
 import { PERIOD_OPTIONS, periodBounds, periodLabel, type PeriodPreset } from '../../../utils/period-presets';
 import { userFacingError } from '../../../utils/user-facing-error';
 import { vnDateTimeString, vnDayKey } from '../../../utils/vn-time';
+import { unpaidFeesSublabel } from '../../../utils/revenue-labels';
 
 const money = (value: number) => `${value.toLocaleString('vi-VN')} ₫`;
 
-const columns: ConsoleColumn[] = [
+const baseColumns: ConsoleColumn[] = [
   { key: 'order', label: 'Đơn' },
   { key: 'completedAt', label: 'Hoàn thành', hideBelow: 'lg' },
   { key: 'technician', label: 'Kỹ thuật viên', hideBelow: 'xl' },
   { key: 'orderValue', label: 'Giá trị đơn', align: 'right' },
-  { key: 'commission', label: 'Hoa hồng', align: 'right', hideBelow: 'xl' },
+  { key: 'commission', label: 'Phí dịch vụ', align: 'right', hideBelow: 'xl' },
   { key: 'partsOpsFee', label: 'Phí linh kiện', align: 'right', hideBelow: 'xl' },
-  { key: 'platformFee', label: 'Doanh thu sàn', align: 'right' },
+  { key: 'platformFee', label: 'Phí (lợi nhuận)', align: 'right' },
+  { key: 'voucher', label: 'Voucher', align: 'right', hideBelow: 'xl' },
   { key: 'technicianNet', label: 'Thợ thực nhận', align: 'right', hideBelow: 'lg' },
   { key: 'paid', label: 'Thanh toán' },
 ];
+/** The unpaid view is about who owes which fee: technician and both fees stay on screen at every width. */
+const UNPAID_ALWAYS_SHOWN = new Set(['technician', 'commission', 'partsOpsFee']);
+
+// No router in some unit tests: the filter then lives on the page only.
+const route = useRoute() as ReturnType<typeof useRoute> | undefined;
+const router = useRouter() as ReturnType<typeof useRouter> | undefined;
+const isOn = (value: unknown) => value === '1' || value === 'true';
+const unpaidOnly = ref(isOn(route?.query?.unpaid));
+const columns = computed<ConsoleColumn[]>(() =>
+  unpaidOnly.value
+    ? baseColumns.map((c) => (UNPAID_ALWAYS_SHOWN.has(c.key) ? { ...c, hideBelow: undefined } : c))
+    : baseColumns,
+);
 
 const preset = ref<PeriodPreset | 'CUSTOM'>('THIS_MONTH');
 const initial = periodBounds('THIS_MONTH');
@@ -67,7 +86,7 @@ async function load(options: { quiet?: boolean } = {}) {
     error.value = '';
   }
   try {
-    const result = await adminRevenueApi.report({ from: from.value, to: to.value, page: page.value, pageSize });
+    const result = await adminRevenueApi.report({ from: from.value, to: to.value, page: page.value, pageSize, ...(unpaidOnly.value ? { unpaid: true } : {}) });
     if (id !== latest) return;
     rows.value = result.rows;
     summary.value = result.summary;
@@ -94,7 +113,19 @@ function choose(value: PeriodPreset | 'CUSTOM') {
   to.value = bounds.to;
 }
 
-watch([from, to], () => {
+/** Turns the "fees not collected" filter on or off, and keeps it in the address so back and refresh keep it. */
+function setUnpaid(on: boolean) {
+  if (unpaidOnly.value === on) return;
+  unpaidOnly.value = on;
+  const query = { ...(route?.query ?? {}) };
+  if (on) query.unpaid = '1';
+  else delete query.unpaid;
+  void router?.replace({ query });
+}
+// The menu link or browser back changes the address without this page reloading.
+watch(() => route?.query?.unpaid, (value) => { unpaidOnly.value = isOn(value); });
+
+watch([from, to, unpaidOnly], () => {
   if (page.value !== 1) page.value = 1;
   else void load();
 });
@@ -109,6 +140,8 @@ const bars = computed(() => {
   return trend.value.map((t) => ({ ...t, height: Math.max(4, Math.round((t.platformFee / max) * 100)) }));
 });
 
+const sumOf = (rows: AdminRevenueRow[], pick: (r: AdminRevenueRow) => number) => rows.reduce((acc, r) => acc + pick(r), 0);
+
 const paidLabel = (paid: boolean) => (paid ? { status: 'COMPLETED', label: 'Đã thanh toán' } : { status: 'PENDING', label: 'Chưa thanh toán' });
 
 async function exportFile() {
@@ -120,21 +153,27 @@ async function exportFile() {
   exporting.value = true;
   try {
     const { rows: all, total: matched } = await readAllPages(async (p) => {
-      const result = await adminRevenueApi.report({ from: from.value, to: to.value, page: p, pageSize: 500 });
+      const result = await adminRevenueApi.report({ from: from.value, to: to.value, page: p, pageSize: 500, ...(unpaidOnly.value ? { unpaid: true } : {}) });
       return { rows: result.rows, total: result.total, totalPages: result.totalPages };
     });
     const s = summary.value;
     downloadCsv(`fixhome-doanh-thu-${from.value}_${to.value}.csv`, [
-      ['FixHome - Doanh thu sàn theo kỳ', `Kỳ: ${shownPeriod.value}`, `Xuất lúc: ${vnDateTimeString(new Date())}`],
+      [
+        'FixHome - Doanh thu và lợi nhuận theo kỳ', `Kỳ: ${shownPeriod.value}`, `Xuất lúc: ${vnDateTimeString(new Date())}`,
+        ...(unpaidOnly.value ? ['Chỉ đơn chưa thu phí'] : []),
+      ],
       [],
-      ['Mã đơn', 'Hoàn thành lúc', 'Dịch vụ', 'Khách hàng', 'Kỹ thuật viên', 'Giá trị đơn (VNĐ)', 'Tiền công (VNĐ)', 'Linh kiện (VNĐ)', 'Hoa hồng (VNĐ)', 'Phí linh kiện (VNĐ)', 'Doanh thu sàn (VNĐ)', 'Thợ thực nhận (VNĐ)', 'Thanh toán'],
+      ['Mã đơn', 'Hoàn thành lúc', 'Dịch vụ', 'Khách hàng', 'Kỹ thuật viên', 'Doanh thu hệ thống (VNĐ)', 'Tiền công (VNĐ)', 'Linh kiện (VNĐ)', 'Phí dịch vụ (VNĐ)', 'Phí linh kiện (VNĐ)', 'Phí - lợi nhuận (VNĐ)', 'Voucher hệ thống chịu (VNĐ)', 'Lợi nhuận sau voucher (VNĐ)', 'Thợ thực nhận (VNĐ)', 'Thanh toán'],
       ...all.map((r) => [
         r.code ?? r.orderId, r.completedAt ? vnDateTimeString(r.completedAt) : '',
         r.kind === 'INSPECTION' ? [r.serviceName, INSPECTION_REVENUE_LABEL].filter(Boolean).join(' · ') : r.serviceName,
         r.customerName, r.technicianName,
-        r.orderValue, r.laborTotal, r.partsTotal, r.commission, r.partsOpsFee, r.platformFee, r.technicianNet, r.paid ? 'Đã thanh toán' : 'Chưa thanh toán',
+        r.orderValue, r.laborTotal, r.partsTotal, r.commission, r.partsOpsFee, r.platformFee, r.voucherSubsidy ?? '', r.platformProfit ?? '', r.technicianNet, r.paid ? 'Đã thanh toán' : 'Chưa thanh toán',
       ]),
-      ['Tổng kỳ', '', '', '', `${s.orders} đơn`, s.orderValue, s.laborTotal, s.partsTotal, s.commission, s.partsOpsFee, s.platformFee, s.technicianNet, `${s.paidOrders} đã thanh toán`],
+      // The unpaid file totals its own rows; the period cards count every completed order.
+      unpaidOnly.value
+        ? [`Tổng ${all.length} đơn chưa thu phí`, '', '', '', '', ...(['orderValue', 'laborTotal', 'partsTotal', 'commission', 'partsOpsFee', 'platformFee'] as const).map((k) => sumOf(all, (r) => r[k])), sumOf(all, (r) => r.voucherSubsidy ?? 0), sumOf(all, (r) => r.platformProfit ?? 0), sumOf(all, (r) => r.technicianNet), '']
+        : ['Tổng kỳ', '', '', '', `${s.orders} đơn`, s.orderValue, s.laborTotal, s.partsTotal, s.commission, s.partsOpsFee, s.platformFee, s.voucherSubsidy ?? '', s.platformProfit ?? '', s.technicianNet, `${s.paidOrders} đã thanh toán`],
     ]);
     toast.success(all.length < matched
       ? `Đã xuất ${all.length.toLocaleString('vi-VN')} trên ${matched.toLocaleString('vi-VN')} đơn. Thu hẹp kỳ để xuất phần còn lại.`
@@ -149,7 +188,7 @@ async function exportFile() {
 
 <template>
   <div class="space-y-5">
-    <ConsolePageHeader class="animate-slide-up" title="Doanh thu sàn" :count="loading || error ? null : total">
+    <ConsolePageHeader class="animate-slide-up" title="Doanh thu và lợi nhuận" :count="loading || error ? null : total">
       <template #actions>
         <button
           type="button"
@@ -174,6 +213,22 @@ async function exportFile() {
         <input v-model.lazy="to" type="date" :class="consoleField" aria-label="Đến ngày" data-testid="revenue-to" />
       </template>
       <span class="text-xs text-ink-500">Đơn hoàn thành từ {{ shownPeriod }}</span>
+      <span
+        v-if="unpaidOnly"
+        class="inline-flex items-center gap-1 rounded-full border border-warning-200 bg-warning-50 py-1 pl-3 pr-1 text-xs font-medium text-warning-800"
+        data-testid="revenue-unpaid-filter"
+      >
+        Đang xem đơn chưa thu phí
+        <button
+          type="button"
+          class="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-full hover:bg-warning-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+          aria-label="Bỏ lọc đơn chưa thu phí"
+          data-testid="revenue-unpaid-clear"
+          @click="setUnpaid(false)"
+        >
+          <X :size="14" aria-hidden="true" />
+        </button>
+      </span>
       <p v-if="rangeError" class="w-full text-sm text-danger-600" role="alert">{{ rangeError }}</p>
     </div>
 
@@ -183,15 +238,15 @@ async function exportFile() {
         <ConsoleStatCard
           featured
           :loading="loading && !rows.length"
-          label="Doanh thu sàn"
+          label="Lợi nhuận (phí)"
           :value="money(summary.platformFee)"
-          :sublabel="`Hoa hồng ${money(summary.commission)} · phí linh kiện ${money(summary.partsOpsFee)}`"
+          :sublabel="`Phí dịch vụ ${money(summary.commission)} · phí linh kiện ${money(summary.partsOpsFee)}`"
           :icon="CircleDollarSign"
           tone="success"
         />
         <ConsoleStatCard
           :loading="loading && !rows.length"
-          label="Giá trị đơn hoàn thành"
+          label="Doanh thu hệ thống"
           :value="money(summary.orderValue)"
           :sublabel="`${summary.orders.toLocaleString('vi-VN')} đơn`"
           :icon="Banknote"
@@ -201,37 +256,52 @@ async function exportFile() {
           :loading="loading && !rows.length"
           label="Thợ thực nhận"
           :value="money(summary.technicianNet)"
-          sublabel="Tiền công và linh kiện sau phí sàn"
+          sublabel="Tiền công và linh kiện sau phí"
           :icon="HandCoins"
           tone="neutral"
         />
         <ConsoleStatCard
+          interactive
+          :active="unpaidOnly"
           :loading="loading && !rows.length"
-          label="Doanh thu chưa thu"
+          label="Phí chưa thu"
           :value="money(summary.unpaidPlatformFee)"
-          :sublabel="`${(summary.orders - summary.paidOrders).toLocaleString('vi-VN')} đơn chưa thanh toán`"
+          :sublabel="unpaidFeesSublabel(summary)"
           :icon="Hourglass"
           tone="warning"
+          :aria-label="unpaidOnly ? 'Bỏ lọc đơn chưa thu phí' : 'Xem các đơn chưa thu phí'"
+          data-testid="revenue-unpaid-card"
+          @click="setUnpaid(!unpaidOnly)"
         />
       </div>
 
-      <!-- Not part of "Doanh thu sàn": also shown when no order was completed in the period. -->
+      <!-- PO 26/12/2026: the platform pays vouchers, so profit after them = fees - voucher subsidy. -->
+      <p
+        v-if="typeof summary.platformProfit === 'number'"
+        class="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1 rounded-[var(--radius-md)] border border-ink-200 bg-white px-4 py-3 text-sm text-ink-700 shadow-(--shadow-e1)"
+        data-testid="revenue-voucher"
+      >
+        <span>Voucher hệ thống chịu <strong class="font-num text-ink-900">{{ money(summary.voucherSubsidy ?? 0) }}</strong></span>
+        <span>Lợi nhuận sau voucher <strong class="font-num text-ink-900">{{ money(summary.platformProfit) }}</strong></span>
+      </p>
+
+      <!-- Not part of the fees: also shown when no order was completed in the period. -->
       <p
         v-if="summary.guaranteePlatformShare > 0"
         class="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1 rounded-[var(--radius-md)] border border-ink-200 bg-white px-4 py-3 text-sm text-ink-700 shadow-(--shadow-e1)"
         data-testid="revenue-guarantee-share"
       >
-        <span>Phần sàn từ khoản đảm bảo được giữ (tính riêng, chưa gồm trong Doanh thu sàn)</span>
+        <span>Phần sàn từ khoản đảm bảo được giữ (tính riêng, chưa gồm trong Lợi nhuận (phí))</span>
         <strong class="font-num text-ink-900">{{ money(summary.guaranteePlatformShare) }}</strong>
       </p>
 
       <section
         v-if="bars.length > 1"
         class="animate-slide-up-delay-2 rounded-[var(--radius-md)] border border-ink-200 bg-white p-4 shadow-(--shadow-e1)"
-        aria-label="Doanh thu sàn theo ngày"
+        aria-label="Lợi nhuận (phí) theo ngày"
         data-testid="revenue-trend"
       >
-        <h2 class="mb-3 text-sm font-semibold text-ink-900">Doanh thu sàn theo ngày</h2>
+        <h2 class="mb-3 text-sm font-semibold text-ink-900">Lợi nhuận (phí) theo ngày</h2>
         <div class="flex h-28 items-end gap-1">
           <div
             v-for="bar in bars"
@@ -248,7 +318,7 @@ async function exportFile() {
       </section>
 
       <div class="animate-slide-up-delay-2 space-y-5">
-        <ConsoleTable :columns="columns" :rows="rows" :loading="loading" :row-key="(row) => row.orderId" empty-text="Chưa có đơn hoàn thành trong kỳ này.">
+        <ConsoleTable :columns="columns" :rows="rows" :loading="loading" :row-key="(row) => row.orderId" :empty-text="unpaidOnly ? 'Không có đơn chưa thu phí trong kỳ này.' : 'Chưa có đơn hoàn thành trong kỳ này.'">
           <template #cell-order="{ row }">
             <router-link :to="`/console/orders/${row.orderId}`" class="whitespace-nowrap font-num font-medium text-brand-700 hover:underline">{{ row.code || 'Xem đơn' }}</router-link>
             <div class="max-w-48 truncate text-xs text-ink-500">{{ row.serviceName || '—' }}</div>
@@ -262,6 +332,10 @@ async function exportFile() {
           <template #cell-commission="{ row }"><FhMoney :amount="row.commission" /></template>
           <template #cell-partsOpsFee="{ row }"><FhMoney :amount="row.partsOpsFee" /></template>
           <template #cell-platformFee="{ row }"><span class="font-semibold"><FhMoney :amount="row.platformFee" /></span></template>
+          <template #cell-voucher="{ row }">
+            <FhMoney v-if="typeof row.voucherSubsidy === 'number'" :amount="row.voucherSubsidy" />
+            <span v-else class="text-ink-400">—</span>
+          </template>
           <template #cell-technicianNet="{ row }"><FhMoney :amount="row.technicianNet" /></template>
           <template #cell-paid="{ row }"><FhStatusPill :status="paidLabel(row.paid).status" :label="paidLabel(row.paid).label" /></template>
         </ConsoleTable>
@@ -272,8 +346,9 @@ async function exportFile() {
           data-testid="revenue-total-row"
         >
           <span>Tổng kỳ ({{ summary.orders.toLocaleString('vi-VN') }} đơn)</span>
-          <span>Giá trị đơn <strong class="font-num">{{ money(summary.orderValue) }}</strong></span>
-          <span>Doanh thu sàn <strong class="font-num">{{ money(summary.platformFee) }}</strong></span>
+          <span>Doanh thu hệ thống <strong class="font-num">{{ money(summary.orderValue) }}</strong></span>
+          <span>Lợi nhuận (phí) <strong class="font-num">{{ money(summary.platformFee) }}</strong></span>
+          <span v-if="typeof summary.platformProfit === 'number'">Sau voucher <strong class="font-num">{{ money(summary.platformProfit) }}</strong></span>
           <span>Thợ thực nhận <strong class="font-num">{{ money(summary.technicianNet) }}</strong></span>
         </div>
 

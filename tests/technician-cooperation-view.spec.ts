@@ -35,6 +35,9 @@ describe('previewReserveLine', () => {
     expect(previewReserveLine(shared, hold())).toBe('Khoản bảo đảm: dùng lại khoản đang giữ 250.000 ₫ (sổ thử nghiệm, ví của bạn không bị trừ), giữ tới khi các việc trên kết thúc. Không giữ thêm.');
     expect(previewReserveLine(shared, hold({ ledger: 'LIVE' }))).toBe('Khoản bảo đảm: dùng lại khoản đang giữ 250.000 ₫, giữ tới khi các việc trên kết thúc. Không giữ thêm.');
     expect(previewReserveLine(shared, hold({ id: 'another-hold' }))).toBe('Khoản bảo đảm: dùng lại khoản đang giữ 250.000 ₫, giữ tới khi các việc trên kết thúc. Không giữ thêm.');
+    // The ledger of the shared hold decides, whatever live or the page's hold say.
+    expect(previewReserveLine(quote({ sharedHold: { id: HOLD_ID, amountVnd: 250000, ledger: 'LIVE' } }), hold())).not.toContain('thử nghiệm');
+    expect(previewReserveLine(quote({ live: true, sharedHold: { id: HOLD_ID, amountVnd: 250000, ledger: 'SANDBOX' } }), null)).toContain('sổ thử nghiệm');
     expect(previewHoldsLiveMoney(quote({ live: true, sharedHold: { id: HOLD_ID, amountVnd: 1 } }), null)).toBe(false);
   });
 
@@ -101,6 +104,9 @@ describe('currentHoldLine and the test-ledger label', () => {
     expect(isTestLedger({ holdId: HOLD_ID })).toBe(true);
     expect(isTestLedger({ ledger: 'SANDBOX' })).toBe(true);
     expect(isTestLedger({ holdId: null, ledger: 'LIVE' })).toBe(false);
+    // FH-13: a live hold has an id as well.
+    expect(isTestLedger({ holdId: HOLD_ID, live: true })).toBe(false);
+    expect(isTestLedger({ holdId: HOLD_ID, sandbox: false })).toBe(false);
     expect(isTestLedger({})).toBe(false);
   });
 });

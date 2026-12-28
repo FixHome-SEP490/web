@@ -42,6 +42,14 @@ export function ledgerPickProblem(pick: WalletLedgerPick): string | null {
   return null;
 }
 
+/** Why wallet lines cannot be traced to their order, naming the missing right. The server needs both rights. */
+export function orderLinkProblem(canReadOrder: boolean, canReadInvoice: boolean): string {
+  const right = canReadOrder && !canReadInvoice ? 'xem hóa đơn liên quan'
+    : canReadInvoice && !canReadOrder ? 'xem đơn liên quan'
+      : 'xem đơn liên quan và quyền xem hóa đơn liên quan';
+  return `Tài khoản của bạn chưa có quyền ${right}, nên chưa lọc được theo mã đơn và chưa mở được đơn từ lịch sử ví. Hãy nhờ quản trị viên cấp quyền.`;
+}
+
 export function hasLedgerPick(pick: WalletLedgerPick): boolean {
   return Boolean(pick.dateFrom || pick.dateTo || pick.order.trim());
 }

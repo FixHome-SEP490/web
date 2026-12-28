@@ -3,14 +3,19 @@
 // strict on ids, statuses and the quote fingerprint; anything else that is missing reads as null, never as a guess.
 // Requests carry only the fields the contract accepts. Address text is shown on screen only, never put in a URL or a log.
 import apiClient from './client';
-import type { BookingSlot } from '../utils/booking-session';
+import type { BookingDeviceAttributes } from './catalog-pricing.api';
+import type { BookingMode, BookingSlot } from '../utils/booking-session';
 
 export const ASSISTED_DRAFT_STATUSES = ['PENDING', 'ACCEPTED', 'DECLINED', 'WITHDRAWN', 'EXPIRED', 'INVALIDATED'] as const;
 export type AssistedDraftStatus = (typeof ASSISTED_DRAFT_STATUSES)[number];
 const SLOTS: readonly BookingSlot[] = ['morning', 'afternoon', 'evening'];
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const FINGERPRINT = /^[0-9a-f]{64}$/;
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const NOTE_MAX = 500;
+/** Limits of the booking request, as on the customer's own booking form. */
+export const ASSISTED_CUSTOMER_NOTE_MAX = 1000;
+export const ASSISTED_BRAND_MAX = 64;
 
 export interface AssistedDraftAddress {
   id: string;
@@ -54,17 +59,24 @@ export interface AssistedAvailability {
   customerSuspended: boolean;
 }
 
-/** The single-device request (`kind: "booking"`) this screen prepares: scheduled date and session only. */
-export interface AssistedBookingData {
+/** A date and a session, or "Tới ngay" with neither: the same two arrivals as when customers book themselves. */
+export type AssistedSchedule =
+  | { mode: 'scheduled'; date: string; slot: BookingSlot }
+  | { mode: 'urgent'; date?: undefined; slot?: undefined };
+
+/** The single-device request (`kind: "booking"`) of a draft. */
+export type AssistedBookingData = AssistedSchedule & {
   serviceId: string;
   addressId: string;
-  mode: 'scheduled';
-  date: string;
-  slot: BookingSlot;
   quantity?: number;
   selectedVariantCode?: string;
   description?: string;
-}
+  /** Read by the technician ("Ghi chú cho thợ"); not the note FixHome writes to the customer. */
+  customerNote?: string;
+  deviceAttributes?: BookingDeviceAttributes;
+  /** Only the customer adds these, while confirming; a service manager's request never carries them. */
+  photoUploadIds?: string[];
+};
 
 export type AssistedRequest = { kind: 'booking'; data: AssistedBookingData };
 
@@ -83,6 +95,8 @@ export interface AssistedDraft {
   kind: 'booking' | 'visit_group' | null;
   /** Devices of a visit draft (request.data.items); null when not sent. */
   itemCount: number | null;
+  mode: BookingMode;
+  /** Both null for "Tới ngay". */
   date: string | null;
   slot: BookingSlot | null;
   /** The stored single-device request, to fill the form again on "Sửa"; null for a visit group or an unreadable one. */
@@ -109,6 +123,24 @@ export interface MyAssistedDraft extends AssistedDraft {
   quoteChanged: boolean;
 }
 
+/** The draft as a support chat message carries it: what the card shows, without the address or the request. */
+export interface AssistedDraftSummary {
+  id: string;
+  caseId: string;
+  status: AssistedDraftStatus;
+  version: number;
+  kind: 'booking' | 'visit_group' | null;
+  mode: BookingMode;
+  /** Both null for "Tới ngay". */
+  date: string | null;
+  slot: BookingSlot | null;
+  quote: AssistedQuote | null;
+  contextNote: string | null;
+  expiresAt: string | null;
+  bookingId: string | null;
+  visitGroupId: string | null;
+}
+
 export interface AssistedPreview {
   quote: AssistedQuote;
   availability: AssistedAvailability;
@@ -123,6 +155,12 @@ export interface AssistedReceipt {
   bookingId: string | null;
   visitGroupId: string | null;
   replayed: boolean;
+}
+
+/** What the customer, and only the customer, agrees to when confirming a draft. */
+export interface AssistedConsent {
+  guaranteeConsent?: { policyVersion: string };
+  inspectionFeeConsent?: { policyVersion: string };
 }
 
 export class AssistedDraftContractError extends Error {}
@@ -177,20 +215,65 @@ function normalizeAvailability(raw: unknown): AssistedAvailability | null {
   };
 }
 
+/** Only the facts the booking form knows, each with a value it can show; anything else is left out. */
+function deviceFacts(raw: unknown): BookingDeviceAttributes | null {
+  if (!isRecord(raw)) return null;
+  const facts: BookingDeviceAttributes = {};
+  const brand = typeof raw.brand === 'string' ? raw.brand.trim().slice(0, ASSISTED_BRAND_MAX) : '';
+  if (brand) facts.brand = brand;
+  const mounting = oneOf(raw.acMounting, ['wall', 'ceiling', 'floor'] as const);
+  if (mounting) facts.acMounting = mounting;
+  const horsepower = oneOf(raw.acHorsepower, ['up_to_1_5', '2_to_2_5'] as const);
+  if (horsepower) facts.acHorsepower = horsepower;
+  const style = oneOf(raw.washerLoadingStyle, ['top', 'front'] as const);
+  if (style) facts.washerLoadingStyle = style;
+  if (typeof raw.washerCapacityKg === 'number' && raw.washerCapacityKg > 0) facts.washerCapacityKg = raw.washerCapacityKg;
+  if (typeof raw.washerHasDryer === 'boolean') facts.washerHasDryer = raw.washerHasDryer;
+  return Object.keys(facts).length ? facts : null;
+}
+
 function readBooking(raw: unknown): AssistedBookingData | null {
   if (!isRecord(raw) || raw.kind !== 'booking' || !isRecord(raw.data)) return null;
   const data = raw.data;
   const serviceId = str(data.serviceId);
   const addressId = str(data.addressId);
-  const day = typeof data.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.date) ? data.date : null;
+  const day = typeof data.date === 'string' && DAY.test(data.date) ? data.date : null;
   const slot = oneOf(data.slot, SLOTS);
-  if (!serviceId || !addressId || !day || !slot) return null;
+  const schedule: AssistedSchedule | null = data.mode === 'urgent' ? { mode: 'urgent' }
+    : day && slot ? { mode: 'scheduled', date: day, slot } : null;
+  if (!serviceId || !addressId || !schedule) return null;
   const quantity = count(data.quantity);
+  const facts = deviceFacts(data.deviceAttributes);
   return {
-    serviceId, addressId, mode: 'scheduled', date: day, slot,
+    serviceId, addressId, ...schedule,
     ...(quantity ? { quantity } : {}),
     ...(str(data.selectedVariantCode) ? { selectedVariantCode: data.selectedVariantCode as string } : {}),
     ...(typeof data.description === 'string' ? { description: data.description } : {}),
+    ...(str(data.customerNote) ? { customerNote: data.customerNote as string } : {}),
+    ...(facts ? { deviceAttributes: facts } : {}),
+  };
+}
+
+/** The draft carried by a chat message or a draft event; null when absent or unreadable, so a thread never breaks. */
+export function readAssistedDraftSummary(raw: unknown): AssistedDraftSummary | null {
+  if (!isRecord(raw)) return null;
+  const id = str(raw.id);
+  const caseId = str(raw.caseId);
+  const status = oneOf(raw.status, ASSISTED_DRAFT_STATUSES);
+  const version = count(raw.version);
+  if (!id || !caseId || !status || version === null) return null;
+  const schedule = isRecord(raw.schedule) ? raw.schedule : {};
+  return {
+    id, caseId, status, version,
+    kind: oneOf(raw.kind, ['booking', 'visit_group'] as const),
+    mode: schedule.mode === 'urgent' ? 'urgent' : 'scheduled',
+    date: typeof schedule.date === 'string' ? schedule.date : null,
+    slot: oneOf(schedule.slot, SLOTS),
+    quote: normalizeQuote(raw.quote),
+    contextNote: str(raw.contextNote),
+    expiresAt: date(raw.expiresAt),
+    bookingId: str(raw.bookingId),
+    visitGroupId: str(raw.visitGroupId),
   };
 }
 
@@ -208,6 +291,7 @@ export function normalizeAssistedDraft(raw: unknown): AssistedDraft {
     id, caseId, status, version,
     kind: oneOf(raw.kind, ['booking', 'visit_group'] as const),
     itemCount: isRecord(raw.request) && isRecord(raw.request.data) && Array.isArray(raw.request.data.items) ? raw.request.data.items.length : null,
+    mode: schedule.mode === 'urgent' ? 'urgent' : 'scheduled',
     date: typeof schedule.date === 'string' ? schedule.date : null,
     slot: oneOf(schedule.slot, SLOTS),
     booking: readBooking(raw.request),
@@ -273,21 +357,46 @@ function assertId(value: string): string {
   return value.trim();
 }
 
-/** Only the fields the contract accepts for a staff request, in a fixed shape. */
-function requestBody(request: AssistedRequest): AssistedRequest {
+/** Only the fields the contract accepts, in a fixed shape. The customer's photos go with their confirmation alone. */
+function requestBody(request: AssistedRequest, withPhotos = false): AssistedRequest {
   const data = request.data;
-  if (!data.serviceId || !data.addressId || !/^\d{4}-\d{2}-\d{2}$/.test(data.date) || !SLOTS.includes(data.slot)) {
-    invalid('Invalid assisted booking request.');
-  }
+  const scheduleOk = data.mode === 'urgent' || (DAY.test(data.date) && SLOTS.includes(data.slot));
+  if (!data.serviceId || !data.addressId || !scheduleOk) invalid('Invalid assisted booking request.');
+  // "Tới ngay" never carries a day or a session: the server refuses the pair.
+  const schedule: AssistedSchedule = data.mode === 'urgent' ? { mode: 'urgent' } : { mode: 'scheduled', date: data.date, slot: data.slot };
+  const customerNote = data.customerNote?.trim() ?? '';
+  if (customerNote.length > ASSISTED_CUSTOMER_NOTE_MAX) invalid('A customer note has at most 1000 characters.');
+  const facts = deviceFacts(data.deviceAttributes);
   return {
     kind: 'booking',
     data: {
-      serviceId: data.serviceId, addressId: data.addressId, mode: 'scheduled', date: data.date, slot: data.slot,
+      serviceId: data.serviceId, addressId: data.addressId, ...schedule,
       ...(data.quantity && data.quantity > 1 ? { quantity: data.quantity } : {}),
       ...(data.selectedVariantCode ? { selectedVariantCode: data.selectedVariantCode } : {}),
       ...(data.description?.trim() ? { description: data.description.trim() } : {}),
+      ...(customerNote ? { customerNote } : {}),
+      ...(facts ? { deviceAttributes: facts } : {}),
+      ...(withPhotos && data.photoUploadIds?.length ? { photoUploadIds: [...data.photoUploadIds] } : {}),
     },
   };
+}
+
+/** Two requests with the same content after trimming: nothing was edited. */
+export function sameAssistedRequest(left: AssistedRequest, right: AssistedRequest): boolean {
+  const key = (request: AssistedRequest) => {
+    const { deviceAttributes, ...rest } = requestBody(request, true).data;
+    return JSON.stringify([rest, Object.entries(deviceAttributes ?? {}).sort(([a], [b]) => a.localeCompare(b))]);
+  };
+  return key(left) === key(right);
+}
+
+function readPreview(body: unknown): AssistedPreview {
+  const message = 'Backend returned an invalid assisted draft preview.';
+  const { data } = unwrap(body, message);
+  const quote = isRecord(data) ? normalizeQuote(data.quote) : null;
+  const availability = isRecord(data) ? normalizeAvailability(data.availability) : null;
+  if (!quote || !availability) return invalid(message);
+  return { quote, availability };
 }
 
 function noteBody(note: string | undefined): { contextNote?: string } {
@@ -353,11 +462,7 @@ export const assistedBookingDraftsApi = {
   /** Writes nothing: the quote and the checks a send would run now. */
   async preview(caseId: string, request: AssistedRequest): Promise<AssistedPreview> {
     const response = await apiClient.post<unknown>('/assisted-booking-drafts/preview', { caseId: assertId(caseId), request: requestBody(request) });
-    const { data } = unwrap(response.data, 'Backend returned an invalid assisted draft preview.');
-    const quote = isRecord(data) ? normalizeQuote(data.quote) : null;
-    const availability = isRecord(data) ? normalizeAvailability(data.availability) : null;
-    if (!quote || !availability) return invalid('Backend returned an invalid assisted draft preview.');
-    return { quote, availability };
+    return readPreview(response.data);
   },
 
   async propose(payload: { caseId: string; commandId: string; request: AssistedRequest; contextNote?: string; expectedQuoteFingerprint: string }): Promise<AssistedReceipt> {
@@ -402,12 +507,24 @@ export const assistedBookingDraftsApi = {
     return normalizeMine(data);
   },
 
-  async accept(draftId: string, payload: { operationKey: string; expectedVersion: number; quoteFingerprint: string; guaranteeConsent?: { policyVersion: string } }): Promise<AssistedReceipt> {
+  /** The price and the checks of the draft with the customer's changes; writes nothing. */
+  async previewMine(draftId: string, request: AssistedRequest): Promise<AssistedPreview> {
+    const response = await apiClient.post<unknown>(`/assisted-booking-drafts/mine/${encodeURIComponent(assertId(draftId))}/preview`, { request: requestBody(request) });
+    return readPreview(response.data);
+  },
+
+  /**
+   * `request` only when the customer changed something: without it the draft is confirmed as FixHome wrote it.
+   * The two consents sit beside it, never inside, and only one is sent: with the guarantee no inspection fee applies.
+   */
+  async accept(draftId: string, payload: { operationKey: string; expectedVersion: number; quoteFingerprint: string; request?: AssistedRequest } & AssistedConsent): Promise<AssistedReceipt> {
     assertUuidV4(payload.operationKey, 'operationKey');
     assertFingerprint(payload.quoteFingerprint);
     const response = await apiClient.post<unknown>(`/assisted-booking-drafts/mine/${encodeURIComponent(assertId(draftId))}/accept`, {
       operationKey: payload.operationKey, expectedVersion: payload.expectedVersion, quoteFingerprint: payload.quoteFingerprint,
-      ...(payload.guaranteeConsent ? { guaranteeConsent: payload.guaranteeConsent } : {}),
+      ...(payload.request ? { request: requestBody(payload.request, true) } : {}),
+      ...(payload.guaranteeConsent ? { guaranteeConsent: payload.guaranteeConsent }
+        : payload.inspectionFeeConsent ? { inspectionFeeConsent: payload.inspectionFeeConsent } : {}),
     });
     return normalizeReceipt(response.data);
   },

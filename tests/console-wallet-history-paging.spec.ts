@@ -29,7 +29,7 @@ const stubs = {
   Teleport: true,
 };
 const openHistory = async (w: VueWrapper) => {
-  await w.findAll('button').find((b) => b.text().includes('Lịch sử'))!.trigger('click');
+  await w.findAll('button').find((b) => b.text().includes('Xem lịch sử'))!.trigger('click');
   await flushPromises();
 };
 const rows = (w: VueWrapper) => w.get('[role="dialog"]').findAll('li');

@@ -63,6 +63,8 @@ import { recoverVoucherHold } from '../../utils/voucher-hold-recovery';
 import { canDecideOfficialQuotation } from '../../utils/quotation-decision';
 import { isDelayUnanswered, visitDelayedOrder } from '../../utils/customer-delay-notice';
 import { billingAmount } from '../../utils/order-billing';
+import { bookingsApi, type BookingInvitation } from '../../api/bookings.api';
+import InvitedTechnicians from '../../components/customer/InvitedTechnicians.vue';
 import { LIVE_DEBOUNCE_MS, onBookingChange, onOrderChange, onResync } from '../../services/live-updates';
 import { chatSocketService } from '../../services/chat-socket.service';
 
@@ -429,6 +431,27 @@ const failedBookingIds = computed(() => {
 const held = computed(() => (checkout.value?.devices ?? []).some((device) => device.serviceOrderId));
 const matchingState = computed(() => lead.value?.status ?? 'SUBMITTED');
 const actionVisibilityPending = computed(() => !hasCompletedInitialRead.value && checkoutLoading.value);
+/** FH-08: the visit answer names them when the server sends invitations there; an older one needs the lead booking. */
+const leadInvitations = ref<BookingInvitation[] | undefined>();
+const showsInvited = computed(() => !cancelled.value && ['MATCHING', 'CLOSED'].includes(matchingState.value));
+watch(visit, async (next) => {
+  const leadId = showsInvited.value ? next?.leadBookingId : null;
+  if (!leadId) {
+    leadInvitations.value = undefined;
+    return;
+  }
+  const sent = next?.items.find((item) => item.booking?.invitations?.length)?.booking?.invitations;
+  if (sent) {
+    leadInvitations.value = sent;
+    return;
+  }
+  try {
+    const read = await bookingsApi.getBooking(leadId);
+    if (visit.value === next && read.id === leadId) leadInvitations.value = read.invitations;
+  } catch {
+    // The visit's own status line stays; the next change reads again.
+  }
+}, { immediate: true });
 const canChooseTechnician = computed(() => !actionVisibilityPending.value && !checkoutError.value && !cancelled.value && !held.value && ['SUBMITTED', 'CLOSED'].includes(matchingState.value));
 const rescheduled = computed(() => (visit.value?.items ?? []).some((item) => (item.booking?.rescheduleCount ?? 0) >= 1));
 const repairStarted = computed(() => (checkout.value?.devices ?? []).some((device) => device.state !== 'open')
@@ -1222,6 +1245,8 @@ async function answerCash(agreed: boolean) {
               </div>
             </div>
           </div>
+
+          <InvitedTechnicians v-if="showsInvited" :invitations="leadInvitations" />
 
           <!-- Hàng nút thao tác (Action Bar) -->
           <div v-if="!cancelled && (canChooseTechnician || canReschedule || (rescheduled && !repairStarted) || canCancel)" class="flex flex-wrap items-center gap-3 pt-3 border-t border-ink-100/70">

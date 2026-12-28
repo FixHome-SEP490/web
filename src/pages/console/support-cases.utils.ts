@@ -2,6 +2,7 @@ import { SUPPORT_CASE_SCOPES, SUPPORT_GENERAL_CATEGORIES } from '../../api/suppo
 import type { ManagerOpenableCaseType, SupportCaseScope, SupportCaseContactSource, SupportCaseStatus, SupportCaseType, SupportCaseSummary, TechnicianReportReasonCode } from '../../api/support-cases.api';
 import { userFacingError } from '../../utils/user-facing-error';
 import { vnDateTimeString } from '../../utils/vn-time';
+import { GENERAL_CATEGORY_LABELS } from '../../utils/my-support-case';
 
 /** The reason the technician picked when reporting; the queue shows it instead of one generic label for every report. */
 export const technicianReportCodeLabels: Record<TechnicianReportReasonCode, string> = {
@@ -177,10 +178,32 @@ export function supportWaitingLabel(row: Pick<SupportCaseSummary, 'status' | 'as
   return row.assignedManagerId === viewerId ? 'Chờ bạn xử lý' : 'Quản lý khác đang xử lý';
 }
 
+/**
+ * The manager's note inside a case that is still open (escalation to an admin). Once the case is closed the same field is the
+ * outcome the parties read, except a note that was only ever written for the admin.
+ */
+export function supportInternalNote(row: Pick<SupportCaseSummary, 'status' | 'resolutionCode' | 'resolutionReason'>): string | null {
+  const note = row.resolutionReason?.trim();
+  if (!note) return null;
+  const open = row.status === 'open' || row.status === 'in_review';
+  return open || row.resolutionCode === 'escalate_admin' || row.resolutionCode === 'admin_responded' ? note : null;
+}
+
 /** Who holds the case, without naming another manager (the list carries no name). */
 export function supportOwnerLabel(row: Pick<SupportCaseSummary, 'assignedManagerId'>, viewerId: string | null | undefined): string {
   if (!row.assignedManagerId) return 'Chưa có người nhận';
   return row.assignedManagerId === viewerId ? 'Bạn phụ trách' : 'Quản lý khác phụ trách';
+}
+
+/** SM-04: who wrote the content of a case. A case a manager recorded or the system opened is never shown as the reporter's words. */
+export function supportAuthorLabel(row: Pick<SupportCaseSummary, 'createdByUserId' | 'customerId' | 'technicianId' | 'contactSource'>
+  & { quoteDispute?: unknown }): string {
+  // The title of a disputed quotation is written by the system; both sides' own reasons are in the dispute itself.
+  if (row.quoteDispute) return 'Nội dung yêu cầu';
+  if (row.contactSource) return 'Quản lý ghi nhận';
+  if (row.createdByUserId && row.createdByUserId === row.customerId) return 'Khách báo';
+  if (row.createdByUserId && row.createdByUserId === row.technicianId) return 'Kỹ thuật viên báo';
+  return row.createdByUserId ? 'Nội dung yêu cầu' : 'Hệ thống ghi nhận';
 }
 
 /**
@@ -192,6 +215,22 @@ export function stopOrReplaceTitle(row: Pick<SupportCaseSummary, 'createdByUserI
     return 'Khách yêu cầu dừng sửa / Đổi thợ';
   }
   return 'Dừng sửa / Đổi kỹ thuật viên';
+}
+
+/**
+ * FH-04: the case's name on every manager screen. A general case is named by the topic the person picked ("Đặt dịch vụ"),
+ * never "Trường hợp khác"; an appeal of a cancelled order says so.
+ */
+export function supportCaseTitle(
+  row: Pick<SupportCaseSummary, 'caseType' | 'target' | 'requestIntent' | 'scope' | 'category' | 'createdByUserId' | 'customerId' | 'contactSource'>,
+): string {
+  if (row.requestIntent === 'stop_or_replace') return stopOrReplaceTitle(row);
+  if (row.scope === 'HISTORICAL_APPEAL') return SUPPORT_CASE_SCOPE_LABELS.HISTORICAL_APPEAL;
+  if (row.category && row.category !== 'other') return GENERAL_CATEGORY_LABELS[row.category];
+  if (row.scope === 'GENERAL' || row.category) return SUPPORT_CASE_SCOPE_LABELS.GENERAL;
+  // SM-03: both are quote disputes; the words match the inbox row.
+  if (row.target?.type === 'ADDITIONAL_COST') return 'Chi phí phát sinh';
+  return supportCaseTypeLabels[row.caseType] ?? 'Yêu cầu hỗ trợ';
 }
 
 export function isCashCase(caseType: SupportCaseType): boolean {
@@ -296,6 +335,8 @@ export function normalizeSupportQueueQuery(query: Record<string, unknown>): Reco
   if (firstString(query.iunread) === '1') out.iunread = '1';
   const assignee = firstString(query.iassignee);
   if (assignee === 'MINE' || assignee === 'UNASSIGNED') out.iassignee = assignee;
+  const iside = firstString(query.iside);
+  if (iside === 'customer' || iside === 'technician') out.iside = iside;
   const ipage = Number(firstString(query.ipage));
   if (Number.isInteger(ipage) && ipage > 1) out.ipage = String(ipage);
   const icase = (firstString(query.icase) ?? '').trim();

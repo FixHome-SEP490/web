@@ -30,13 +30,13 @@ import CallOverlay from '../components/chat/CallOverlay.vue';
 import { useCallStore } from '../stores/call.store';
 import NotificationBellDropdown from '../components/notifications/NotificationBellDropdown.vue';
 import { ordersApi } from '../api/orders.api';
-import { warrantyClaimsApi } from '../api/warranty-claims.api';
 import { technicianProfileApi } from '../api/technician-profile.api';
 import type { WalletSummary } from '../api/wallet.api';
 import { toast } from 'vue-sonner';
 import { useCacheUpdates, useCachedQuery, useRoutePrefetch } from '../composables/useCachedQuery';
 import { affectedBy } from '../lib/query-keys';
 import { sharedQueries } from '../lib/queries';
+import { technicianWarrantyPath } from '../utils/warranty-claim';
 
 const authStore = useAuthStore();
 const route = useRoute();
@@ -66,8 +66,6 @@ const isAvailable = ref(true);
 const togglingAvailability = ref(false);
 const avatarMenuOpen = ref(false);
 const activeJobs = ref<number>(0);
-/** Warranty claims waiting for this technician to take them. */
-const pendingClaims = ref<number>(0);
 /** Jobs being worked on; the server leaves out orders the technician no longer holds. */
 const ACTIVE_JOB_STATUSES = ['accepted', 'en_route', 'under_repair'] as const;
 
@@ -88,16 +86,15 @@ async function countActiveJobs() {
   }
 }
 
-async function countPendingClaims() {
-  try {
-    pendingClaims.value = (await warrantyClaimsApi.listMine({ page: 1, pageSize: 1, status: 'submitted' })).total;
-  } catch {
-    // ignore
-  }
-}
+/** Warranty claims this technician has to act on; live updates read it again when a claim changes. */
+const warrantyTodoQuery = useCachedQuery<number>(sharedQueries.technicianWarrantyTodoCount);
+const warrantyTodo = computed(() => warrantyTodoQuery.data.value ?? 0);
+const warrantyTodoLabel = computed(() => (warrantyTodo.value > 99 ? '99+' : String(warrantyTodo.value)));
 
-// Taking or handing back a claim on the warranty pages changes the badge: read it again when the page changes.
-watch(() => route.name, () => void countPendingClaims());
+// An action on the warranty pages marks the count as old without reading it: read it again when the page changes.
+watch(() => route.name, () => {
+  if (warrantyTodoQuery.query.isStale.value) void warrantyTodoQuery.refetch();
+});
 
 const profileQuery = useCachedQuery(sharedQueries.technicianProfile);
 watch(
@@ -123,9 +120,9 @@ const walletSummary = computed<WalletSummary | null>(() =>
 
 // L06: the technician's own cooperation state, read on success only (a failed read changes nothing on screen).
 const cooperationQuery = useCachedQuery(sharedQueries.technicianCooperation);
-const cooperationExited = computed(
-  () => cooperationQuery.query.isSuccess.value && cooperationQuery.data.value?.state === 'EXITED',
-);
+// SM-07: when that read failed the wallet's own answer counts, so the top-up prompt never comes back by accident.
+const cooperationExited = computed(() => (cooperationQuery.query.isSuccess.value
+  ? cooperationQuery.data.value?.state : walletSummary.value?.cooperationState) === 'EXITED');
 
 /** Approved, but the deposit is below the floor: no new jobs until topped up. Not shown after stopping cooperation. */
 const needsDeposit = computed(
@@ -163,12 +160,8 @@ onMounted(async () => {
   // A technician must be reachable by voice from any screen, not only the chat.
   callStore.initCallSignalling();
   await countActiveJobs();
-  void countPendingClaims();
   // The count follows a job that starts, finishes or changes hands, as it happens.
-  stopJobCount = onOrderListsChange(() => {
-    void countActiveJobs();
-    void countPendingClaims();
-  });
+  stopJobCount = onOrderListsChange(() => void countActiveJobs());
   invitationPoll = whileOffline(() => void refreshInvitationCount(), 30000);
   // Location is reported only while taking jobs: wait for the switch's state.
   await profileQuery.query.suspense();
@@ -187,7 +180,6 @@ onUnmounted(() => {
 
 const toggleAvailability = async () => {
   if (togglingAvailability.value) return;
-  togglingAvailability.value = true;
   const next = !isAvailable.value;
   // The only availability switch of the technician area: below the deposit floor it points to the wallet.
   if (next && walletSummary.value && !walletSummary.value.eligibleForJobs) {
@@ -197,6 +189,7 @@ const toggleAvailability = async () => {
     });
     return;
   }
+  togglingAvailability.value = true;
   try {
     await technicianProfileApi.updateMyProfile({ isAvailable: next });
     isAvailable.value = next;
@@ -259,7 +252,7 @@ const sidebarNavigation = computed<SidebarNavGroup[]>(() => [
         path: '/tech/warranty',
         label: 'Bảo hành',
         icon: ShieldCheck,
-        badge: () => (pendingClaims.value > 0 ? String(pendingClaims.value) : null),
+        badge: () => (warrantyTodo.value > 0 ? warrantyTodoLabel.value : null),
       },
     ],
   },
@@ -317,7 +310,7 @@ const tabItems: TabNavItem[] = [
 
     <div class="flex-1 min-w-0 min-h-screen flex flex-col">
       <header class="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-ink-200/80">
-        <div class="h-16 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3 max-w-360 mx-auto">
+        <div class="h-16 px-3 min-[380px]:px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3 max-w-360 mx-auto">
           <!-- Logo only when the sidebar is hidden (narrow screens) -->
           <router-link to="/" class="lg:hidden inline-flex items-center gap-2 shrink-0 group" aria-label="FixHome - Trang chủ">
             <img src="/logo.png" alt="" class="w-8 h-8 object-contain rounded-lg transition-transform group-hover:scale-105" />
@@ -336,7 +329,7 @@ const tabItems: TabNavItem[] = [
               v-if="cooperationExited"
               type="button"
               disabled
-              class="h-9 px-3.5 rounded-full border border-ink-200 bg-ink-100 text-ink-600 flex items-center gap-2 text-sm font-medium whitespace-nowrap cursor-not-allowed"
+              class="h-9 px-2.5 min-[380px]:px-3.5 rounded-full border border-ink-200 bg-ink-100 text-ink-600 flex items-center gap-2 text-sm font-medium whitespace-nowrap cursor-not-allowed"
               title="Bạn đã dừng hợp tác với FixHome"
               aria-describedby="availability-exited-hint"
               data-testid="availability-exited"
@@ -433,9 +426,14 @@ const tabItems: TabNavItem[] = [
                       <Wallet :size="16" class="text-ink-500" />
                       Ví của tôi
                     </router-link>
-                    <router-link to="/tech/warranty" class="mx-1.5 flex items-center gap-3 rounded-xl px-3 py-2 hover:bg-ink-50">
+                    <router-link :to="technicianWarrantyPath(warrantyTodo)" class="mx-1.5 flex items-center gap-3 rounded-xl px-3 py-2 hover:bg-ink-50">
                       <ShieldCheck :size="16" class="text-ink-500" />
                       Bảo hành
+                      <span
+                        v-if="warrantyTodo > 0"
+                        class="ml-auto inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-danger-600 px-1.5 font-num text-xs font-semibold leading-none text-white"
+                        data-testid="tech-menu-warranty-badge"
+                      >{{ warrantyTodoLabel }}<span class="sr-only"> yêu cầu cần xử lý</span></span>
                     </router-link>
                     <router-link to="/tech/kyc" class="mx-1.5 flex items-center gap-3 rounded-xl px-3 py-2 hover:bg-ink-50">
                       <BadgeCheck :size="16" class="text-ink-500" />
@@ -548,7 +546,8 @@ const tabItems: TabNavItem[] = [
       </div>
 
       <main class="flex-1 w-full max-w-360 mx-auto px-4 sm:px-6 lg:px-8" :class="onChatPage ? 'pt-4 sm:pt-6 pb-4' : 'pt-6 sm:pt-8 pb-36 lg:pb-10'">
-        <router-view />
+        <!-- One claim to another (from the bell) starts the page afresh: its photos, camera and forms belong to one claim. -->
+        <router-view :key="route.name === 'tech-warranty-detail' ? String(route.params.id) : undefined" />
       </main>
     </div>
 

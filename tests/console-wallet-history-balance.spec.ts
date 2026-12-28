@@ -29,7 +29,7 @@ const stubs = {
   FhStatusPill: { props: ['status', 'label'], template: '<span>{{ label || status }}</span>' },
   Teleport: true,
 };
-const historyButtons = (w: VueWrapper) => w.findAll('button').filter((b) => b.text().includes('Lịch sử'));
+const historyButtons = (w: VueWrapper) => w.findAll('button').filter((b) => b.text().includes('Xem lịch sử'));
 const header = (w: VueWrapper) => w.get('#tx-modal-title').element.parentElement!.textContent ?? '';
 
 describe('F01 · technician wallet history balance', () => {

@@ -27,10 +27,16 @@ import SupportWorkbenchPanel from '../../components/console/SupportWorkbenchPane
 import SupportCaseContactPanel from '../../components/support/SupportCaseContactPanel.vue';
 import SupportCaseCode from '../../components/support/SupportCaseCode.vue';
 import SupportEvidenceGallery from '../../components/support/SupportEvidenceGallery.vue';
+import SupportReporterText from '../../components/support/SupportReporterText.vue';
 import TechnicianReplacementPanel from '../../components/console/TechnicianReplacementPanel.vue';
 import RebookProposalPanel from '../../components/console/RebookProposalPanel.vue';
 import RefundProposalPanel from '../../components/console/RefundProposalPanel.vue';
 import AssistedBookingDraftPanel from '../../components/console/AssistedBookingDraftPanel.vue';
+import DraftAssistAction from '../../components/console/DraftAssistAction.vue';
+import { draftAssistAccess } from '../../utils/assisted-draft-access';
+import SupportAccountHelpPanel from '../../components/console/SupportAccountHelpPanel.vue';
+import CustomerProfileDrawer from '../../components/console/CustomerProfileDrawer.vue';
+import TechnicianProfileDrawer from '../../components/console/TechnicianProfileDrawer.vue';
 import type { RefundPanelState } from '../../api/refund-proposals.api';
 import ContactAttemptsPanel from '../../components/console/ContactAttemptsPanel.vue';
 import QuoteDisputePanel from '../../components/console/QuoteDisputePanel.vue';
@@ -80,14 +86,16 @@ import {
   cashResolutionCodeLabels,
   CASH_CONFIRMED_BY_MANAGER,
   supportCaseStatusLabels,
-  supportCaseTypeLabels,
   technicianReportCodeLabels,
   delayDecisionLabel,
   delayReasonLabel,
+  supportAuthorLabel,
   supportExecutionLabel,
+  supportInternalNote,
   CONTACT_SOURCE_LABELS,
   supportCaseRef,
-  stopOrReplaceTitle,
+  supportCaseTitle,
+  adminConclusionLabels,
 } from './support-cases.utils';
 
 const route = useRoute();
@@ -124,7 +132,8 @@ const delegated = computed(() => !!supportCase.value?.assignedManagerId && suppo
 const canReadOrder = computed(() => auth.hasPermission('order:read_related'));
 const ownerLabel = computed(() => {
   if (!supportCase.value?.assignedManagerId) return 'Chưa có người nhận';
-  const name = auth.hasPermission('user:read_all') ? workbench.value?.ownerName : null;
+  // An admin reads no workbench: the case detail names the manager in charge (SM-06).
+  const name = auth.hasPermission('user:read_all') ? workbench.value?.ownerName ?? supportCase.value.assignedManager?.fullName : null;
   return name ?? (delegated.value ? 'Quản lý khác' : 'Bạn');
 });
 // Who opened the case, from ids already in the case payload; no directory lookup or new permission.
@@ -174,16 +183,34 @@ const canProposeRefund = computed(() => canManage.value && writeReady.value && a
 watch(caseId, () => { refundState.value = { known: false, live: false, any: false }; });
 
 /**
- * D2: "Soạn lịch hộ khách" on a booking_help case: an SM with booking:draft_assist who is in charge, the case open or in
- * review with a customer, never an appeal. The server checks all of it again on every read and command.
+ * D2/FH-04: "Soạn đơn hộ khách" on every case with a customer to chat with. The button (top of the page) and the block
+ * are always there for a service manager: the form, or every reason it cannot be used now.
  */
-const canAssistDraft = computed(() => {
-  const row = supportCase.value;
-  return !!row && auth.userRole === 'SERVICE_MANAGER' && auth.hasPermission('booking:draft_assist')
-    && !!auth.user?.id && row.assignedManagerId === auth.user.id
-    && (row.status === 'open' || row.status === 'in_review') && !!row.customerId
-    && row.scope !== 'HISTORICAL_APPEAL' && row.category === 'booking_help';
+const draftAccess = computed(() => draftAssistAccess(supportCase.value, {
+  userId: auth.user?.id, role: auth.userRole, can: (permission) => auth.hasPermission(permission),
+}));
+/** Brings the form into view, from the button at the top or from the draft card in the chat. */
+function openDraftForm() {
+  const target = document.getElementById('case-draft');
+  const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  target?.scrollIntoView?.({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+  target?.focus({ preventScroll: true });
+}
+/** Opened from a notification (#case-draft) while the form is not available: the reason is brought into view. */
+const draftReason = useTemplateRef<HTMLElement>('draft-reason');
+let draftReasonShownFor = '';
+watch(draftReason, (el) => {
+  // Once per case: reading the case again must not take the focus away.
+  if (el && route.hash === '#case-draft' && draftReasonShownFor !== caseId.value) {
+    draftReasonShownFor = caseId.value;
+    el.scrollIntoView?.({ block: 'start' });
+    el.focus();
+  }
 });
+
+/** FH-05: a person's profile opened over this case by its exact id. */
+const person = ref<{ kind: 'customer' | 'technician'; id: string } | null>(null);
+watch(caseId, () => { person.value = null; });
 
 let workbenchRequest = 0;
 // quiet keeps the current advice visible while the same case is re-read; a failure still fails closed.
@@ -468,12 +495,35 @@ const showReplacementPanel = computed(() => isReplacementCase.value && !isTermin
 // B7: staff read every thread of a case with support:read_all; the server decides who may write.
 const canReadChat = computed(() => ['SERVICE_MANAGER', 'ADMIN'].includes(String(auth.userRole ?? '').toUpperCase())
   && auth.hasPermission('support:read_all'));
-const contactPanel = ref<{ focusChannel: (channel: 'customer' | 'technician') => void } | null>(null);
+const contactPanel = ref<{ focusChannel: (channel: 'customer' | 'technician') => void; reloadThread: () => void } | null>(null);
 /** Null until the panel knows; false when the case has no thread (404, e.g. a technician delay). */
 const contactAvailable = ref<boolean | null>(null);
 watch(() => supportCase.value?.id, () => { contactAvailable.value = null; });
 const hasRebookConsent = computed(() => !!workbench.value && (!!workbench.value.rebookProposal || workbench.value.canProposeRebook
   || workbench.value.canWithdrawProposal || workbench.value.canCloseRebook));
+/** UAT 27/12: what the admin needs to know about an escalated case, from the case detail (SM-06). Never a blank field. */
+const escalationView = computed(() => {
+  const row = supportCase.value;
+  if (!row || (!row.escalation && !row.requester)) return null;
+  const who = row.requester;
+  const roleWord = who?.role === 'technician' ? 'Kỹ thuật viên' : who?.role === 'customer' ? 'Khách hàng' : 'Người dùng';
+  const kind: 'customer' | 'technician' | null = who?.role === 'technician' ? 'technician' : who?.role === 'customer' ? 'customer' : null;
+  const esc = row.escalation;
+  const by = esc?.escalatedBy?.fullName;
+  const answer = esc?.adminResponse;
+  return {
+    requester: who ? `${who.fullName ?? 'Chưa đủ quyền xem tên'} · ${roleWord}` : 'Hồ sơ không gắn với tài khoản khách hàng hoặc kỹ thuật viên.',
+    contact: [who?.emailMasked, who?.phoneMasked].filter(Boolean).join(' · '),
+    locked: !!who?.status && who.status !== 'active',
+    profile: who && kind ? { kind, id: who.userId } : null,
+    manager: row.assignedManager ? row.assignedManager.fullName ?? 'Quản lý dịch vụ' : 'Chưa có người nhận',
+    when: esc ? `${formatSupportDate(esc.escalatedAt)}${by ? ` · ${by}` : ''}` : 'Chưa ghi nhận lần chuyển',
+    state: !esc ? 'Chưa chuyển quản trị viên' : esc.state === 'WAITING_ADMIN' ? 'Đang chờ quản trị viên' : esc.state === 'ANSWERED' ? 'Đã trả kết quả cho quản lý' : 'Hồ sơ đã kết thúc trước khi trả lời',
+    reason: esc?.reason ?? 'Quản lý không ghi lý do chuyển.',
+    evidence: esc?.evidenceRefs.length ? `${esc.evidenceRefs.length} chứng cứ nội bộ (xem ở phần chứng cứ của hồ sơ)` : '',
+    answer: answer ? `${adminConclusionLabels[answer.conclusion] ?? answer.conclusion}: ${answer.note}${answer.adminName ? ` (${answer.adminName}, ${formatSupportDate(answer.respondedAt)})` : ''}` : '',
+  };
+});
 /** D02: an Admin with support:admin_respond answers an escalated case that is still open. */
 const canAdminRespond = computed(() => auth.hasPermission('support:admin_respond')
   && supportCase.value?.status === 'in_review' && supportCase.value.resolutionCode === 'escalate_admin'
@@ -760,6 +810,25 @@ function submitIncidentEscalation() {
   submitResolution();
 }
 
+/** FH-12: account help on a general request of a customer or technician. Booking and wallet topics have their own tools.
+ *  UAT 27/12: an admin gets the same tools while the case waits for the admin. */
+const adminHelpsAccount = computed(() => isAdmin.value && canAdminRespond.value);
+const showsAccountHelp = computed(() => {
+  const row = supportCase.value;
+  return !!row && (auth.userRole === 'SERVICE_MANAGER' || adminHelpsAccount.value) && (!!row.customerId || !!row.technicianId)
+    && (row.scope === 'GENERAL' || (row.scope === undefined && !!row.category))
+    && row.category !== 'booking_help' && row.category !== 'wallet_payment';
+});
+/** The same hand-over to an Admin as the rest of the page: the incident form, or that choice in the conclusion form. */
+async function openEscalation() {
+  if (!allowEscalation.value) return;
+  if (!canEscalateIncident.value) resolutionCode.value = 'escalate_admin';
+  await nextTick();
+  const el = document.getElementById(canEscalateIncident.value ? 'case-escalate' : 'case-resolve');
+  el?.scrollIntoView({ block: 'start' });
+  el?.focus();
+}
+
 /** D01: while a safety pause holds the order, no command closes the case (escalation to Admin keeps it open). */
 const safetyPaused = computed(() => !!workbench.value?.safetyPause);
 const SAFETY_PAUSE_CLOSE_HINT = 'Gỡ tạm dừng trước khi đóng ca.';
@@ -946,6 +1015,54 @@ watch([caseId, principal], ([id]) => {
         <template v-else>Chỉ xem. Quản lý dịch vụ thực hiện các thao tác xử lý.</template>
       </div>
 
+      <!-- UAT 27/12: who the escalated case is about, who is in charge and why it came to the admin. -->
+      <section
+        v-if="isAdmin && escalationView"
+        class="rounded-2xl border border-ink-100 bg-white p-4 shadow-xs sm:p-6"
+        aria-labelledby="case-escalation-title"
+        data-testid="admin-escalation-context"
+      >
+        <h2 id="case-escalation-title" class="text-base font-semibold text-ink-900">Hồ sơ chuyển quản trị viên</h2>
+        <dl class="mt-3 grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2">
+          <div>
+            <dt class="text-xs text-ink-600">Người cần hỗ trợ</dt>
+            <dd class="font-medium text-ink-900 [overflow-wrap:anywhere]" data-testid="escalation-requester">{{ escalationView.requester }}</dd>
+            <dd v-if="escalationView.contact" class="text-ink-700">{{ escalationView.contact }}</dd>
+            <dd v-if="escalationView.locked" class="text-danger-700">Tài khoản đang bị khóa</dd>
+            <dd v-if="escalationView.profile" class="mt-1">
+              <FhButton size="sm" variant="secondary" data-testid="escalation-open-profile" @click="person = escalationView.profile">Mở hồ sơ người dùng</FhButton>
+            </dd>
+          </div>
+          <div>
+            <dt class="text-xs text-ink-600">Quản lý phụ trách</dt>
+            <dd class="font-medium text-ink-900" data-testid="escalation-manager">{{ escalationView.manager }}</dd>
+          </div>
+          <div>
+            <dt class="text-xs text-ink-600">Chuyển lúc</dt>
+            <dd class="font-num text-ink-900">{{ escalationView.when }}</dd>
+          </div>
+          <div>
+            <dt class="text-xs text-ink-600">Trạng thái</dt>
+            <dd class="text-ink-900">{{ escalationView.state }}</dd>
+          </div>
+          <div class="sm:col-span-2">
+            <dt class="text-xs text-ink-600">Lý do chuyển</dt>
+            <dd class="whitespace-pre-line text-ink-900 [overflow-wrap:anywhere]" data-testid="escalation-reason">{{ escalationView.reason }}</dd>
+          </div>
+          <div v-if="escalationView.evidence" class="sm:col-span-2">
+            <dt class="text-xs text-ink-600">Chứng cứ kèm theo</dt>
+            <dd class="text-ink-900">{{ escalationView.evidence }}</dd>
+          </div>
+          <div v-if="escalationView.answer" class="sm:col-span-2">
+            <dt class="text-xs text-ink-600">Kết quả đã trả cho quản lý</dt>
+            <dd class="whitespace-pre-line text-ink-900 [overflow-wrap:anywhere]">{{ escalationView.answer }}</dd>
+          </div>
+        </dl>
+        <p v-if="adminHelpsAccount && !showsAccountHelp" class="mt-3 text-sm text-ink-700">
+          Hồ sơ này không phải yêu cầu về tài khoản. Khóa hoặc mở tài khoản trong hồ sơ người dùng; các việc khác ghi hướng xử lý và trả kết quả cho quản lý ở bên dưới.
+        </p>
+      </section>
+
       <!-- Breadcrumb -->
       <nav class="flex items-center gap-1.5 text-xs text-slate-500" aria-label="Breadcrumb">
         <router-link
@@ -972,7 +1089,7 @@ watch([caseId, principal], ([id]) => {
             <div class="min-w-0 flex-1">
               <div class="mb-1.5 flex flex-wrap items-center gap-2">
                 <h1 class="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
-                  {{ supportCase.requestIntent === 'stop_or_replace' ? stopOrReplaceTitle(supportCase) : (supportCaseTypeLabels[supportCase.caseType] || 'Yêu cầu hỗ trợ') }}
+                  {{ supportCaseTitle(supportCase) }}
                 </h1>
                 <SupportCaseCode :case-id="supportCase.id" class="text-sm" />
 
@@ -1029,8 +1146,8 @@ watch([caseId, principal], ([id]) => {
               </p>
 
               <!-- Subtitle / Reason -->
-              <p class="mb-3 text-sm text-slate-500">
-                {{ supportCase.reason || 'Quản lý yêu cầu hỗ trợ liên quan đến đơn và lịch làm việc.' }}
+              <p class="mb-3 text-sm text-slate-500" data-testid="case-reason">
+                <span v-if="supportCase.reason" class="font-medium text-slate-700">{{ supportAuthorLabel(supportCase) }}: </span>{{ supportCase.reason || 'Quản lý yêu cầu hỗ trợ liên quan đến đơn và lịch làm việc.' }}
               </p>
 
               <!-- Meta info bar -->
@@ -1055,6 +1172,8 @@ watch([caseId, principal], ([id]) => {
 
           <!-- Header Actions -->
           <div class="flex flex-wrap items-center gap-2 self-start lg:self-auto">
+            <FhButton v-if="supportCase.customerId" variant="secondary" size="sm" data-testid="case-customer-file" @click="person = { kind: 'customer', id: supportCase.customerId }">Hồ sơ khách</FhButton>
+            <FhButton v-if="supportCase.technicianId" variant="secondary" size="sm" data-testid="case-technician-file" @click="person = { kind: 'technician', id: supportCase.technicianId }">Hồ sơ thợ</FhButton>
             <ConsoleMoreMenu
               v-if="canHold || (canReadOrder && supportCase.serviceOrderId && !workbench) || (canManage && isCashCase(supportCase.caseType))"
               show-label
@@ -1078,6 +1197,14 @@ watch([caseId, principal], ([id]) => {
             </ConsoleMoreMenu>
           </div>
         </div>
+        <DraftAssistAction
+          class="my-4"
+          :access="draftAccess"
+          :can-claim="canClaim && writeReady && !replacementLocked && !responsibilitySubmitting && nextStepCta !== 'claim'"
+          :claiming="actionBusy"
+          @open="openDraftForm"
+          @claim="startReview"
+        />
         <SupportWorkbenchPanel v-if="workbench" :row="supportCase" :workbench="workbench" :admin-responding="canAdminRespond"
           :refreshing="workbenchPending" @refresh="refreshRebookProgress">
           <template #cta>
@@ -1149,7 +1276,9 @@ watch([caseId, principal], ([id]) => {
         :case-closed="isTerminal"
         :claiming="actionBusy"
         @claim="startReview"
+        :can-manage-draft="draftAccess.ready"
         @availability="contactAvailable = $event"
+        @draft-manage="openDraftForm"
       />
 
       <!-- Replacement Action Panel -->
@@ -1214,12 +1343,29 @@ watch([caseId, principal], ([id]) => {
       />
 
       <AssistedBookingDraftPanel
-        v-if="canAssistDraft"
+        v-if="draftAccess.ready"
         :key="supportCase.id"
         :support-case="supportCase"
         :current-user-id="auth.user?.id ?? null"
         :focus-on-load="route.hash === '#case-draft'"
         :disabled="resolutionNeedsReload || actionBusy || submitting || showConfirm"
+        @changed="contactPanel?.reloadThread()"
+      />
+      <section v-else-if="draftAccess.visible" id="case-draft" ref="draft-reason" tabindex="-1" aria-labelledby="case-draft-title"
+        class="scroll-mt-24 rounded-2xl border border-ink-100 bg-white p-4 shadow-xs focus:outline-none sm:p-6" data-testid="assisted-draft-unavailable">
+        <h2 id="case-draft-title" class="text-base font-semibold text-ink-900">Soạn đơn hộ khách</h2>
+        <p v-for="reason in draftAccess.reasons" :key="reason" class="mt-1 text-sm text-ink-700 [overflow-wrap:anywhere]">{{ reason }}</p>
+      </section>
+
+      <SupportAccountHelpPanel
+        v-if="showsAccountHelp"
+        :key="`account-${supportCase.id}`"
+        :case-id="supportCase.id"
+        :is-owner="!!auth.user?.id && supportCase.assignedManagerId === auth.user.id"
+        :case-open="supportCase.status === 'open' || supportCase.status === 'in_review'"
+        :can-escalate="!isAdmin && allowEscalation && (canEscalateIncident || canResolveNormally)"
+        :as-admin="adminHelpsAccount"
+        @escalate="openEscalation"
       />
 
       <form v-if="canEscalateIncident" id="case-escalate" tabindex="-1" class="scroll-mt-24 space-y-3 rounded-2xl border border-ink-100 bg-white p-4 shadow-xs sm:p-6"
@@ -1309,17 +1455,15 @@ watch([caseId, principal], ([id]) => {
                 </dt>
                 <dd>
                   <span class="inline-flex items-center rounded-full border border-blue-200/80 bg-blue-50 px-2.5 py-0.5 text-xs font-medium text-blue-700">
-                    {{ supportCaseTypeLabels[supportCase.caseType] || 'Thay đổi kỹ thuật viên' }}
+                    {{ supportCaseTitle(supportCase) }}
                   </span>
                 </dd>
               </div>
             </dl>
           </div>
 
-          <div v-if="supportCase.description" class="mt-5 border-t border-slate-100 pt-4">
-            <div class="mb-1 text-xs font-medium text-slate-400">Mô tả thêm</div>
-            <p class="text-pretty text-sm text-slate-700">{{ supportCase.description }}</p>
-          </div>
+          <!-- SM-04: the reporter's own words, apart from the managers' notes. -->
+          <SupportReporterText detail-only class="mt-5 border-t border-slate-100 pt-4" :support-case="supportCase" />
         </div>
 
         <!-- Cột phải: Đơn liên quan -->
@@ -1631,7 +1775,10 @@ watch([caseId, principal], ([id]) => {
           <div v-if="supportCase.liableParty" class="flex justify-between gap-3"><dt class="text-slate-500">Bên chịu trách nhiệm</dt><dd class="text-slate-800">{{ liablePartyLabels[supportCase.liableParty] ?? 'Chưa xác định' }}</dd></div>
           <div v-if="supportCase.amount != null" class="flex justify-between gap-3"><dt class="text-slate-500">Số tiền</dt><dd><FhMoney :amount="supportCase.amount" /></dd></div>
         </dl>
-        <p v-if="supportCase.resolutionReason" class="mt-4 border-t border-slate-100 pt-4 text-pretty text-sm text-slate-800">{{ supportCase.resolutionReason }}</p>
+        <div v-if="supportCase.resolutionReason" class="mt-4 border-t border-slate-100 pt-4 text-sm">
+          <p v-if="supportInternalNote(supportCase)" class="mb-0.5 text-xs text-slate-500" data-testid="case-internal-note-label">Ghi chú nội bộ, khách và thợ không thấy</p>
+          <p class="text-pretty text-slate-800">{{ supportCase.resolutionReason }}</p>
+        </div>
       </div>
 
       <!-- Section G: Ghi nhận kết quả (Form cho Service Manager khi chưa hoàn tất; không dùng cho case đổi thợ/dừng sửa) -->
@@ -1658,8 +1805,8 @@ watch([caseId, principal], ([id]) => {
           <p v-else-if="canReadRefunds && refundEligible" class="text-sm text-slate-600" data-testid="resolve-refund-proposal-hint">
             Cần hoàn tiền cho khách? Dùng <a href="#case-refund" class="text-brand-700 underline">Đề xuất hoàn tiền</a>, Admin sẽ duyệt.
           </p>
-          <fieldset :disabled="submitting || !!resolutionRetry || resolutionNeedsReload || refundLocksResolve" class="space-y-4">
-            <div class="grid gap-4 sm:grid-cols-2">
+          <fieldset :disabled="submitting || !!resolutionRetry || resolutionNeedsReload || refundLocksResolve" class="min-w-0 space-y-4">
+            <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <label :class="consoleLabel">
                 Trạng thái cuối
                 <select v-model="finalStatus" :disabled="escalating || adminIncidentClosure" :class="consoleField" class="h-10">
@@ -1682,7 +1829,7 @@ watch([caseId, principal], ([id]) => {
               </label>
             </div>
 
-            <div v-if="usesStandardCodes && !escalating && !adminIncidentClosure" class="grid gap-4 sm:grid-cols-2">
+            <div v-if="usesStandardCodes && !escalating && !adminIncidentClosure" class="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <label :class="consoleLabel">
                 Bên chịu trách nhiệm
                 <select v-model="liableParty" :class="consoleField" class="h-10">
@@ -1750,5 +1897,8 @@ watch([caseId, principal], ([id]) => {
         @cancel="cancelResolution"
       />
     </template>
+
+    <CustomerProfileDrawer :person-id="person?.kind === 'customer' ? person.id : null" @close="person = null" />
+    <TechnicianProfileDrawer :person-id="person?.kind === 'technician' ? person.id : null" @close="person = null" />
   </div>
 </template>

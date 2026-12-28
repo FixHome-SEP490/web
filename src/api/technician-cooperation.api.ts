@@ -2,7 +2,7 @@
 // cooperating, and the decision on their return request. Everything except the decision is read only.
 // L06: below the staff part, the technician's own client (technicianCooperationSelfApi, /technicians/me/cooperation).
 import apiClient from './client';
-import { readPage, type PageResult } from './paging';
+import { readCountGroup, readPage, type PageResult } from './paging';
 
 export type CooperationState = 'EXITED' | 'RETURNED';
 export type ReturnStatus = 'NONE' | 'REQUESTED' | 'NEEDS_INFO' | 'APPROVED' | 'REJECTED';
@@ -160,9 +160,10 @@ const PENDING_REASONS = ['ACTIVE_ORDERS', 'ACTIVE_WARRANTIES', 'OPEN_CLAIMS', 'R
  * may just mean "not applied", so the answer is null (unknown): the screen then stays neutral, neither "sổ thử
  * nghiệm" nor "giữ trong ví" (SM UAT L06 review, 23/12/2026).
  */
-function sandboxOf(raw: unknown, holdId: string | null = null): boolean | null {
+function sandboxOf(raw: unknown, holdId: string | null = null, live = false): boolean | null {
   if (typeof raw === 'boolean') return raw;
-  return holdId ? true : null;
+  // FH-13: a hold in the live wallet has an id as well.
+  return holdId && !live ? true : null;
 }
 
 /** Without a known id, ledger, state and amount the hold is dropped, never guessed. */
@@ -208,7 +209,7 @@ function readReserve(raw: unknown): ExitReserve | null {
     heldAt: date(raw.heldAt),
     releasedAt: date(raw.releasedAt),
     holdId: uuid(raw.holdId),
-    sandbox: sandboxOf(raw.sandbox, uuid(raw.holdId)),
+    sandbox: sandboxOf(raw.sandbox, uuid(raw.holdId), live),
   };
 }
 
@@ -305,6 +306,18 @@ export const technicianCooperationApi = {
     if (search) params.search = search;
     const response = await apiClient.get<unknown>('/service-manager/technician-cooperation', { params, signal: options.signal });
     return readPage(response.data, { page, pageSize: limit }, readListRow);
+  },
+
+  /** FH-10: numbers of the filter cards for one search, over every page. */
+  async counts(search = '') {
+    const text = search.trim().slice(0, 100);
+    const response = await apiClient.get<unknown>('/service-manager/technician-cooperation/counts', { params: text ? { search: text } : {} });
+    const data = entity(response.data);
+    const group = (key: string) => (isRecord(data) ? data[key] : null);
+    return {
+      state: readCountGroup(group('state'), ['all', 'EXITED', 'RETURNED']),
+      returnStatus: readCountGroup(group('returnStatus'), ['all', 'NONE', 'REQUESTED', 'NEEDS_INFO', 'APPROVED', 'REJECTED']),
+    };
   },
 
   async detail(technicianId: string, options: CooperationReadOptions = {}): Promise<CooperationDetail> {
@@ -431,6 +444,31 @@ export interface CooperationMine {
   pastReceipts: PastReceipt[];
 }
 
+export const OBLIGATION_KINDS = ['ORDER', 'CLAIM', 'WARRANTY'] as const;
+export type ObligationKind = typeof OBLIGATION_KINDS[number];
+
+/** SM-07: one old job, warranty or open claim. The server decides whether it can be opened and whether it can be acted on. */
+export interface ObligationItem {
+  kind: ObligationKind;
+  orderId: string;
+  orderCode: string | null;
+  claimId: string | null;
+  status: string;
+  /** The appointment (ORDER, own CLAIM) or the last warranty day (WARRANTY); null when there is none. */
+  dueAt: string | null;
+  coverages: { id: string; label: string; status: string; expiresAt: string | null }[];
+  canOpen: boolean;
+  readOnly: boolean;
+  blockedReason: string | null;
+}
+
+export interface ObligationPage extends PageResult<ObligationItem> {
+  /** Read by the server at the same moment as the rows. */
+  counts: Obligations;
+  /** The server's own confirmation that nothing is left ("Đã thanh lý"); null until then. */
+  clearedAt: string | null;
+}
+
 export interface ExitPreviewReserve {
   status: ReserveQuoteStatus;
   amountVnd: number;
@@ -443,7 +481,7 @@ export interface ExitPreviewReserve {
    * L06 (Backend 47734de): the HELD hold this exit would share instead of holding anything new. null when none, when an
    * older server did not send it, or when it came in the wrong shape.
    */
-  sharedHold: { id: string; amountVnd: number } | null;
+  sharedHold: { id: string; amountVnd: number; /** Real or test money; absent on an older server. */ ledger?: 'LIVE' | 'SANDBOX' } | null;
 }
 
 export interface ExitPreview {
@@ -525,7 +563,7 @@ function readReceiptReserve(raw: unknown): ExitReceiptReserve | null {
     heldAt: date(raw.heldAt),
     releasedAt: date(raw.releasedAt),
     holdId: uuid(raw.holdId),
-    sandbox: sandboxOf(raw.sandbox, uuid(raw.holdId)),
+    sandbox: sandboxOf(raw.sandbox, uuid(raw.holdId), live),
   };
 }
 
@@ -627,12 +665,32 @@ function readPreview(raw: unknown): ExitPreview {
   };
 }
 
+function readObligationItem(raw: unknown): ObligationItem {
+  const r = isRecord(raw) ? raw : invalid('Backend returned an invalid obligation.');
+  const kind = oneOf(r.kind, OBLIGATION_KINDS) ?? invalid('Backend returned an unknown obligation.');
+  return {
+    kind,
+    orderId: requiredText(r.orderId, 'Backend returned an obligation without an order.'),
+    orderCode: text(r.orderCode),
+    claimId: uuid(r.claimId),
+    status: text(r.status) ?? '',
+    dueAt: date(r.dueAt),
+    coverages: Array.isArray(r.coverages) ? r.coverages.filter(isRecord).map((c, index) => ({
+      id: text(c.id) ?? String(index), label: text(c.label) ?? 'Bảo hành dịch vụ', status: text(c.status) ?? '', expiresAt: date(c.expiresAt) })) : [],
+    canOpen: r.canOpen === true,
+    // Only an explicit false gives back the right to act.
+    readOnly: r.readOnly !== false,
+    blockedReason: text(r.blockedReason),
+  };
+}
+
 /** A shared hold is usable only with a known id and amount; anything else is none (null), never a guess. */
 function readSharedHold(raw: unknown): ExitPreviewReserve['sharedHold'] {
   if (!isRecord(raw)) return null;
   const id = uuid(raw.id);
   const amountVnd = typeof raw.amountVnd === 'number' ? count(raw.amountVnd) : null;
-  return id && amountVnd !== null ? { id, amountVnd } : null;
+  const ledger = oneOf(raw.ledger, ['LIVE', 'SANDBOX'] as const);
+  return id && amountVnd !== null ? { id, amountVnd, ...(ledger ? { ledger } : {}) } : null;
 }
 
 /** A replayed command (same requestId) says so in meta. */
@@ -647,6 +705,19 @@ export const technicianCooperationSelfApi = {
   async getMine(options: CooperationReadOptions = {}): Promise<CooperationMine> {
     const response = await apiClient.get<unknown>(SELF_BASE, { signal: options.signal });
     return readMine(entity(response.data));
+  },
+
+  /** SM-07: the obligations themselves. A body without readable rows or counts is an error, never an empty list. */
+  async obligations(query: { kind?: ObligationKind | null; page?: number; limit?: number } = {}, options: CooperationReadOptions = {}): Promise<ObligationPage> {
+    const page = Math.max(1, Math.trunc(query.page ?? 1) || 1);
+    const limit = Math.min(50, Math.max(1, Math.trunc(query.limit ?? 10) || 10));
+    const response = await apiClient.get<unknown>(`${SELF_BASE}/obligations`, {
+      params: { page, limit, ...(query.kind ? { kind: query.kind } : {}) }, signal: options.signal });
+    const body = isRecord(response.data) ? response.data : {};
+    const meta = isRecord(body.meta) ? body.meta : {};
+    const counts = readObligations(meta.obligations);
+    if (!Array.isArray(body.data) || !counts) throw new CooperationContractError('Backend returned an invalid obligations page.');
+    return { ...readPage(body, { page, pageSize: limit }, readObligationItem), counts, clearedAt: date(meta.obligationsClearedAt) };
   },
 
   /** Step 1: what stopping now means. No effect; expires on the server. */

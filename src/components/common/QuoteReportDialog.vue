@@ -1,22 +1,25 @@
 <script setup lang="ts">
 // "Báo giá không hợp lý" (customer) and "Báo SM xem xét" (technician after a refusal): a required reason,
-// the lines it is about and up to three photos. One request id per content, so a resend never opens a second case.
+// the lines it is about and up to three photos. The same form reports an additional cost (SM-03).
+// One request id per content, so a resend never opens a second case.
 import { computed, ref, useId, useTemplateRef, watch } from 'vue';
 import { X } from 'lucide-vue-next';
 import FhButton from '../FhButton.vue';
 import FhMoney from '../FhMoney.vue';
 import WarrantyLinePhotos from '../technician/WarrantyLinePhotos.vue';
-import { quoteDisputeApi, type QuoteReportResult } from '../../api/quote-dispute.api';
+import { quoteDisputeApi, type QuoteDisputeTarget, type QuoteReportResult } from '../../api/quote-dispute.api';
 import { useDialogFocus } from '../../composables/useDialogFocus';
 import { useEvidencePhotos } from '../../composables/useEvidencePhotos';
 import { userFacingError } from '../../utils/user-facing-error';
 
 const props = withDefaults(defineProps<{
   open: boolean;
+  /** The quotation, or the additional cost when `target` says so. */
   quotationId: string;
+  target?: QuoteDisputeTarget;
   audience?: 'customer' | 'technician';
   items?: Array<{ id?: string; description: string; lineTotal: number }>;
-}>(), { audience: 'customer', items: () => [] });
+}>(), { audience: 'customer', target: 'INITIAL_QUOTATION', items: () => [] });
 const emit = defineEmits<{ close: []; reported: [result: QuoteReportResult] }>();
 
 const MIN = 10;
@@ -33,7 +36,18 @@ let request: { id: string; content: string } | null = null;
 const close = () => { if (!sending.value) emit('close'); };
 const { onDialogKeydown } = useDialogFocus(root, () => props.open, close);
 const choosable = computed(() => props.items.filter((item): item is { id: string; description: string; lineTotal: number } => !!item.id));
-const title = computed(() => (props.audience === 'customer' ? 'Báo giá không hợp lý' : 'Báo SM xem xét'));
+const extraCost = computed(() => props.target === 'ADDITIONAL_COST');
+const title = computed(() => (props.audience === 'technician' ? 'Báo SM xem xét' : extraCost.value ? 'Báo chi phí phát sinh không hợp lý' : 'Báo giá không hợp lý'));
+const intro = computed(() => {
+  if (extraCost.value) {
+    return props.audience === 'customer'
+      ? 'Quản lý dịch vụ sẽ xem khoản này và phản hồi. Trong lúc chờ, bạn chưa cần đồng ý hay từ chối. Phần việc đã duyệt vẫn tiếp tục.'
+      : 'Quản lý dịch vụ sẽ xem khoản đã bị từ chối và phản hồi cho bạn. Đơn vẫn tiếp tục với phần đã duyệt.';
+  }
+  return props.audience === 'customer'
+    ? 'Quản lý dịch vụ sẽ xem báo giá và phản hồi. Trong lúc chờ, bạn chưa cần duyệt hay từ chối.'
+    : 'Quản lý dịch vụ sẽ xem báo giá đã bị từ chối và phản hồi cho bạn.';
+});
 const length = computed(() => reason.value.trim().length);
 const canSend = computed(() => length.value >= MIN && length.value <= MAX && !sending.value && !evidence.uploading.value);
 
@@ -60,7 +74,7 @@ async function send() {
   sending.value = true;
   error.value = '';
   try {
-    const result = await quoteDisputeApi.report(props.quotationId, { requestId: request.id, ...body });
+    const result = await quoteDisputeApi.report(props.quotationId, { requestId: request.id, ...body }, props.target);
     request = null;
     reason.value = '';
     picked.value = [];
@@ -94,9 +108,7 @@ async function send() {
           </header>
           <div class="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
             <p class="text-pretty text-ink-700">
-              {{ audience === 'customer'
-                ? 'Quản lý dịch vụ sẽ xem báo giá và phản hồi. Trong lúc chờ, bạn chưa cần duyệt hay từ chối.'
-                : 'Quản lý dịch vụ sẽ xem báo giá đã bị từ chối và phản hồi cho bạn.' }}
+              {{ intro }}
             </p>
             <label class="block space-y-1.5">
               <span class="font-medium text-ink-800">Lý do (bắt buộc)</span>

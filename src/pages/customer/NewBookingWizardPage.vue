@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { tidyAddressText } from '../../utils/address-text';
+import { useAssistedDraftBooking } from '../../composables/useAssistedDraftBooking';
 import { useBookingGuarantee } from '../../composables/useBookingGuarantee';
+import { useInspectionFeeConsent } from '../../composables/useInspectionFeeConsent';
 import { toast } from 'vue-sonner';
 // src/pages/customer/NewBookingWizardPage.vue
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
@@ -27,8 +29,11 @@ import {
 import { FhButton, FhConfirmDialog, FhMoney, FhSkeleton } from '../../components';
 import BookingDraftBanner from '../../components/booking/BookingDraftBanner.vue';
 import { describeBookingDraft, formatDraftExpiry, isBookingDraft } from '../../utils/booking-draft-summary';
+import AssistedBookingIntro from '../../components/booking/AssistedBookingIntro.vue';
 import BookingDeviceDetails from '../../components/booking/BookingDeviceDetails.vue';
+import BookingModeSwitch from '../../components/booking/BookingModeSwitch.vue';
 import BookingGuaranteeChoice from '../../components/booking/BookingGuaranteeChoice.vue';
+import InspectionFeeConsent from '../../components/booking/InspectionFeeConsent.vue';
 import BookingStepDock from '../../components/booking/BookingStepDock.vue';
 import BookingSummary, { type SummaryDevice } from '../../components/booking/BookingSummary.vue';
 import BookingNoticeBanner from '../../components/booking/BookingNoticeBanner.vue';
@@ -72,9 +77,11 @@ import { SLOT_SHORT, isSessionUpcoming, sessionDayLabel, upcomingSessions, type 
 import { toUserFacingMessage, userFacingError } from '../../utils/user-facing-error';
 import { serviceAreaPausedMessage } from '../../utils/service-area-paused';
 import { formatCurrencyVND } from '../../utils/formatters';
-import { inspectionFeeApi } from '../../api/inspection-fee.api';
-import { deviceMayNeedInspection, inspectionConsentPayload, inspectionFeeError, showsInspectionConsent, type InspectionFeePolicy } from '../../utils/inspection-fee';
+import { deviceMayNeedInspection } from '../../utils/inspection-fee';
 import { getServiceArtworkUrl } from '../../utils/service-presentation';
+import { ASSISTED_BRAND_MAX, type AssistedBookingData, type AssistedRequest } from '../../api/assisted-booking-drafts.api';
+import { customerDraftBookingPath, customerLineName, customerLineValue, quoteMayNeedInspection } from '../../utils/assisted-draft';
+import { assistedDraftBookingPath, assistedDraftIdOf } from '../../utils/booking-form-key';
 
 const route = useRoute();
 const router = useRouter();
@@ -101,6 +108,20 @@ const setBookingLayoutWidth = inject<(wide: boolean) => void>('customer-booking-
  * and only then can the customer change it.
  */
 const isAiFlow = route.meta?.bookingFlow === 'ai';
+/**
+ * PO 27/12/2026: the same form filled from a draft FixHome prepared (?assistedDraft=<id>, opened from the support chat).
+ * The draft is read from the server; the service stays the one prepared; confirming only ever accepts that draft and
+ * never sends a booking of its own. The customer's own saved draft is not read, changed or used here.
+ */
+const assistedDraftId = isAiFlow ? '' : assistedDraftIdOf(route.query);
+const assisted = assistedDraftId ? useAssistedDraftBooking(assistedDraftId, { onContent: fillFromAssistedDraft }) : null;
+/** Reactive views for the template; all empty on the customer's own form. */
+const assistedDraft = computed(() => assisted?.draft.value ?? null);
+/** A new address is added in its own tab: what is being filled in here is not saved anywhere else. */
+const newTab = assisted ? '_blank' : undefined;
+const assistedOpen = computed(() => !assisted || assisted.view.value === 'open');
+/** The brand FixHome wrote down; the price questions never ask for it. */
+const assistedBrand = ref('');
 const step = ref(1);
 const aiBookingPanel = ref<HTMLElement | null>(null);
 const aiBookingHeight = useFillViewport(aiBookingPanel, 240);
@@ -182,7 +203,7 @@ function isPendingVisitLimitError(error: unknown): { isLimit: boolean; message: 
 
 async function saveDraftQuietly() {
   try {
-    if (!isAiFlow && hasBookingInput()) {
+    if (!isAiFlow && !assisted && hasBookingInput()) {
       const saved = await bookingDraftsApi.save(buildSafeDraftSnapshot(), currentBookingDraft.value?.version ?? null);
       currentBookingDraft.value = saved;
     }
@@ -594,15 +615,14 @@ const visitSummaryPrice = computed<SummaryPrice>(() => visitSummaryDevices.value
   ? summarizeVisitDevicePrices(visitSummaryDevices.value.map((device) => device.price))
   : summaryPrice.value);
 
+// ── Optional guarantee: read at the confirm step only; not offered shows nothing, not readable says so with a retry ──
+const guarantee = useBookingGuarantee({
+  returnPath: () => (isAiFlow ? '/app' : assisted ? router.resolve(assistedDraftBookingPath(assistedDraftId)).fullPath : '/app/bookings/new?resumeDraft=1'),
+  // A saved draft the customer has not looked at yet is never overwritten.
+  beforeTopUp: () => (draftPromptVisible.value ? undefined : saveDraftQuietly()),
+});
+
 // ── Inspection fee (Phí kiểm tra): shown and agreed once per request; the server decides and freezes it ──
-const inspectionPolicy = ref<InspectionFeePolicy | null>(null);
-const inspectionPolicyLoading = ref(false);
-const inspectionPolicyFailed = ref(false);
-const inspectionConsentChecked = ref(false);
-/** The server refused the request for a missing or outdated consent: the block stays shown. */
-const inspectionServerAsked = ref(false);
-const inspectionNotice = ref('');
-let inspectionPolicyRead = 0;
 /** A device without a firm price (no confirmed variant, not fixed-price) may be charged the fee. */
 const anyInspectionDevice = computed(() => {
   const current = selectedServiceId.value && !editingSavedDeviceKey.value
@@ -611,62 +631,20 @@ const anyInspectionDevice = computed(() => {
     deviceMayNeedInspection(findServiceById(device.input.serviceId)?.pricingMode, device.input.selectedVariantCode));
   return [...current, ...saved].some(Boolean);
 });
-const showInspectionFee = computed(() => showsInspectionConsent(inspectionPolicy.value, anyInspectionDevice.value, inspectionServerAsked.value));
-/**
- * Submit waits only for a shown fee that is not agreed yet (or, after the server asked,
- * for the policy to be read again). An unknown or unreadable policy never blocks: the
- * request goes without consent and the server answers 422/409 when a fee applies.
- */
-const inspectionBlocksSubmit = computed(() =>
-  showInspectionFee.value && (!inspectionPolicy.value || !inspectionConsentChecked.value));
+/** A FixHome draft goes by its own price; the last one read counts while it is read again. */
+const assistedNeedsInspection = ref(false);
+if (assisted) watch(assisted.quote, (quote) => { if (quote) assistedNeedsInspection.value = quoteMayNeedInspection(quote); });
+const inspection = useInspectionFeeConsent(assisted
+  ? { needed: () => assistedNeedsInspection.value, waived: () => !!guarantee.payload().guaranteeConsent }
+  : { needed: () => anyInspectionDevice.value });
 
-async function loadInspectionPolicy() {
-  const read = ++inspectionPolicyRead;
-  inspectionPolicyLoading.value = true;
-  inspectionPolicyFailed.value = false;
-  try {
-    const next = await inspectionFeeApi.policy();
-    if (read !== inspectionPolicyRead) return;
-    const previous = inspectionPolicy.value;
-    if (previous && (previous.policyVersion !== next.policyVersion || previous.enabled !== next.enabled)) inspectionConsentChecked.value = false;
-    inspectionPolicy.value = next;
-  } catch {
-    if (read === inspectionPolicyRead) inspectionPolicyFailed.value = true;
-  } finally {
-    if (read === inspectionPolicyRead) inspectionPolicyLoading.value = false;
-  }
-}
-
-/** 422 consent required / 409 policy changed: show the current policy again, unticked. */
+/** 422 consent required / 409 policy changed: the current policy is shown again, unticked. */
 function handleInspectionFeeError(error: unknown): boolean {
-  const fee = inspectionFeeError(error);
-  if (!fee || fee.code === 'INSPECTION_FEE_ACK_REQUIRED') return false;
-  inspectionServerAsked.value = true;
-  inspectionConsentChecked.value = false;
-  inspectionNotice.value = fee.code === 'INSPECTION_FEE_POLICY_CHANGED'
-    ? 'Phí kiểm tra vừa thay đổi, vui lòng xem lại và xác nhận.'
-    : 'Vui lòng đọc và đồng ý phí kiểm tra trước khi gửi yêu cầu.';
+  if (!inspection.handleError(error)) return false;
   submitOutcomeUnknown.value = false;
-  if (fee.policy) {
-    ++inspectionPolicyRead;
-    inspectionPolicy.value = fee.policy;
-    inspectionPolicyFailed.value = false;
-    inspectionPolicyLoading.value = false;
-  } else {
-    // An older read (e.g. "off") must not hide the block the server just asked for.
-    inspectionPolicy.value = null;
-    void loadInspectionPolicy();
-  }
-  toast.warning(inspectionNotice.value);
+  toast.warning(inspection.notice.value);
   return true;
 }
-
-// ── Optional guarantee: read at the confirm step only; not offered or not readable means nothing is shown ──
-const guarantee = useBookingGuarantee({
-  returnPath: () => (isAiFlow ? '/app' : '/app/bookings/new?resumeDraft=1'),
-  // A saved draft the customer has not looked at yet is never overwritten.
-  beforeTopUp: () => (draftPromptVisible.value ? undefined : saveDraftQuietly()),
-});
 
 /** The server refused the guarantee: nothing was booked, the form stays and the customer decides again. */
 function handleGuaranteeError(error: unknown): boolean {
@@ -1436,6 +1414,7 @@ function readServiceIdFromQuery(): string {
  * A stale reply (a previous id, or after an explicit choice) is dropped.
  */
 async function hydrateServiceFromLink(rawId?: string) {
+  if (assisted) return; // The service comes from the draft, never from the address bar.
   const id = (rawId ?? readServiceIdFromQuery()).trim();
   invalidatePendingLink();
   const token = linkRequestToken;
@@ -1553,7 +1532,8 @@ async function loadAddresses() {
     addresses.value = loaded;
     // Retry keeps the customer's choice when that address still exists.
     if (!loaded.some((address) => address.id === selectedAddressId.value)) {
-      const preferred = loaded.find((address) => address.isDefault) ?? loaded[0];
+      // The address of a FixHome draft is never swapped for another one without the customer choosing it.
+      const preferred = assisted ? undefined : loaded.find((address) => address.isDefault) ?? loaded[0];
       selectedAddressId.value = preferred?.id ?? '';
     }
   } catch {
@@ -1903,6 +1883,13 @@ async function submitThroughSavedDraft(request: BookingDraftSubmitRequest) {
 
 onMounted(() => {
   if (isFailedRepairEntry.value || isInterruptionRebookEntry.value) return;
+  if (assisted) {
+    void loadCategories();
+    void loadAddresses();
+    void assisted.load();
+    armStepFooterObserver();
+    return;
+  }
   applyIncomingDescription();
   void loadCategories();
   void loadAddresses();
@@ -1921,7 +1908,8 @@ onMounted(() => {
 
 // The policy is read when the customer reaches the final review, so the amount shown is current.
 watch(step, (current) => {
-  if (current === 4 && !isFailedRepairEntry.value && !isInterruptionRebookEntry.value && !inspectionPolicyLoading.value) void loadInspectionPolicy();
+  if (current === 4 && assisted) void priceAssistedDraft();
+  if (current === 4 && !isFailedRepairEntry.value && !isInterruptionRebookEntry.value && !inspection.loading.value) void inspection.load();
   if (current === 4 && !isFailedRepairEntry.value && !isInterruptionRebookEntry.value) void guarantee.load();
 }, { immediate: true });
 
@@ -2457,7 +2445,7 @@ async function submitVisit(current: VisitDeviceInput[]) {
       idempotencyKey: visitKey,
       // The conversation that suggested the visit; the first device keeps its summary for the technician.
       ...(aiVisitSession && aiVisitDevices.value.length ? { aiSessionId: aiVisitSession } : {}),
-      ...inspectionConsentPayload(inspectionPolicy.value, showInspectionFee.value, inspectionConsentChecked.value),
+      ...inspection.payload(),
       ...guarantee.payload(),
       items,
     };
@@ -2549,10 +2537,123 @@ async function renewExpiredPhotosBeforeSend(): Promise<boolean> {
   }
 }
 
+// ── A draft FixHome prepared: the same steps, one final confirmation that accepts it ──
+async function fillFromAssistedDraft({ booking }: { booking: AssistedBookingData }) {
+  inspection.reset();
+  const { brand, ...facts } = booking.deviceAttributes ?? {};
+  resetCatalogV2Pricing();
+  selectedServiceId.value = booking.serviceId;
+  deviceAttributes.value = facts;
+  assistedBrand.value = brand ?? '';
+  selectedVariantCode.value = booking.selectedVariantCode ?? null;
+  devicePricingRevision.value += 1;
+  quantity.value = booking.quantity ?? 1;
+  description.value = booking.description ?? '';
+  userModifiedDescription.value = !!description.value;
+  customerNote.value = booking.customerNote ?? '';
+  bookingMode.value = booking.mode;
+  sessions.value = upcomingSessions(14);
+  selectedSession.value = booking.mode === 'scheduled' && isSessionUpcoming(booking.date, booking.slot)
+    ? { date: booking.date, slot: booking.slot } : null;
+  // Read already without it: that address was removed, so another one has to be picked.
+  selectedAddressId.value = addressesLoading.value || addressesLoadFailed.value || addresses.value.some((row) => row.id === booking.addressId)
+    ? booking.addressId : '';
+  step.value = 1;
+  if (findServiceById(booking.serviceId)) return;
+  try {
+    const service = await catalogApi.getService(booking.serviceId);
+    if (!isPageDisposed.value && selectedServiceId.value === service.id) hydratedService.value = service;
+  } catch {
+    if (!isPageDisposed.value && !findServiceById(booking.serviceId)) deepLinkError.value = 'Chưa tải được dịch vụ trong đơn nháp. Tải lại trang, hoặc nhắn FixHome trong cuộc trò chuyện.';
+  }
+}
+
+/** What the form holds now, as the draft's request; null while something required is missing. */
+function assistedRequest(photoUploadIds: string[] = []): AssistedRequest | null {
+  const schedule = scheduleForBooking();
+  if (!selectedServiceId.value || !selectedAddressId.value || 'error' in schedule) return null;
+  const facts: BookingDeviceAttributes = { ...deviceAttributes.value, ...(assistedBrand.value.trim() ? { brand: assistedBrand.value.trim() } : {}) };
+  return {
+    kind: 'booking',
+    data: {
+      ...(schedule.mode === 'urgent' ? { mode: 'urgent' } : { mode: 'scheduled', date: schedule.date!, slot: schedule.slot! }),
+      serviceId: selectedServiceId.value,
+      addressId: selectedAddressId.value,
+      ...(quantity.value > 1 ? { quantity: quantity.value } : {}),
+      ...(selectedVariantCode.value ? { selectedVariantCode: selectedVariantCode.value } : {}),
+      ...(description.value.trim() ? { description: description.value.trim() } : {}),
+      ...(customerNote.value.trim() ? { customerNote: customerNote.value.trim() } : {}),
+      ...(Object.keys(facts).length ? { deviceAttributes: facts } : {}),
+      ...(photoUploadIds.length ? { photoUploadIds } : {}),
+    },
+  };
+}
+
+async function priceAssistedDraft() {
+  const request = assistedRequest();
+  if (request) await assisted?.price(request);
+}
+
+const assistedConfirmLabel = computed(() => {
+  if (assisted?.retry.value) return 'Gửi lại';
+  return assisted?.changedLines.value ? 'Xác nhận với giá mới' : 'Xác nhận đặt dịch vụ';
+});
+const assistedBlocksConfirm = computed(() => !!assisted && (!assisted.quote.value || assisted.pricing.value || assisted.problems.value.length > 0));
+
+/** The one final confirmation of a draft: it accepts the draft and never creates a booking beside it. */
+async function confirmAssistedDraft() {
+  if (!assisted || loading.value || assistedBlocksConfirm.value) return;
+  loading.value = true;
+  try {
+    if (!(await renewExpiredPhotosBeforeSend())) return;
+    const photoUploadIds = uploadedPhotos.value.flatMap((photo) => photo.uploadId ? [photo.uploadId] : []);
+    if (photoUploadIds.length !== uploadedPhotos.value.length) {
+      toast.warning('Không thể xác nhận ảnh. Vui lòng chọn lại ảnh trước khi đặt lịch.');
+      return;
+    }
+    const request = assistedRequest(photoUploadIds);
+    if (!request) {
+      // The session started, or the address went away, while the customer was reading.
+      const schedule = scheduleForBooking();
+      toast.warning('error' in schedule ? schedule.error : 'Vui lòng chọn địa chỉ sửa chữa.');
+      sessions.value = upcomingSessions(14);
+      step.value = 2;
+      return;
+    }
+    const result = await assisted.confirm(request, { ...inspection.payload(), ...guarantee.payload() });
+    if (isPageDisposed.value) return;
+    if (result.kind === 'booked') {
+      // Back never returns to a draft that was used.
+      await router.replace(customerDraftBookingPath(result.receipt) ?? '/app/orders');
+      return;
+    }
+    if (result.kind === 'busy') return;
+    if (handleInspectionFeeError(result.error)) return;
+    const quota = isPendingVisitLimitError(result.error);
+    const paused = serviceAreaPausedMessage(result.error);
+    if (quota.isLimit) {
+      pendingVisitLimitReached.value = true;
+      pendingLimitMessage.value = quota.message;
+    } else if (paused) {
+      showAreaPaused(paused);
+    } else if (!isPhoneNotVerified(result.error) && !handleGuaranteeError(result.error)) {
+      return;
+    }
+    // Said by its own notice.
+    assisted.error.value = '';
+  } finally {
+    loading.value = false;
+  }
+}
+
 async function createAndFindTech() {
   if (guarantee.blocksSubmit.value) return;
-  if (inspectionBlocksSubmit.value) {
-    toast.warning(inspectionPolicyFailed.value ? 'Chưa tải được phí kiểm tra. Bấm Thử lại rồi gửi yêu cầu.' : 'Vui lòng đọc và đồng ý phí kiểm tra trước khi gửi yêu cầu.');
+  if (inspection.blocksSubmit.value) {
+    toast.warning(inspection.failed.value ? 'Chưa tải được phí kiểm tra. Bấm Thử lại rồi gửi yêu cầu.' : 'Vui lòng đọc và đồng ý phí kiểm tra trước khi gửi yêu cầu.');
+    return;
+  }
+  if (assisted) {
+    await confirmAssistedDraft();
     return;
   }
   if (editingSavedDeviceKey.value) {
@@ -2644,7 +2745,7 @@ async function createAndFindTech() {
       // ever travel; the booking transaction re-validates both.
       ...(Object.keys(deviceAttributes.value).length > 0 ? { deviceAttributes: { ...deviceAttributes.value } } : {}),
       ...(selectedVariantCode.value ? { selectedVariantCode: selectedVariantCode.value } : {}),
-      ...inspectionConsentPayload(inspectionPolicy.value, showInspectionFee.value, inspectionConsentChecked.value),
+      ...inspection.payload(),
       ...guarantee.payload(),
     };
     if (await submitThroughSavedDraft({ kind: 'booking', data: request })) return;
@@ -2725,6 +2826,7 @@ async function createAndFindTech() {
   <p v-else-if="isFailedRepairEntry || isInterruptionRebookEntry" role="alert" class="rounded-xl border border-danger-200 bg-danger-50 p-4 text-sm text-danger-800">
     Liên kết đặt lịch không hợp lệ. Hãy mở lại từ chi tiết đơn.
   </p>
+  <AssistedBookingIntro v-else-if="assisted && !assistedOpen" :view="assisted.view.value" :draft="assistedDraft" @retry="assisted.load()" />
   <div
     v-else
     class="w-full space-y-5 sm:space-y-6"
@@ -2767,7 +2869,7 @@ async function createAndFindTech() {
     </div>
 
     <div
-      v-if="!isAiFlow && !isFailedRepairEntry && !isInterruptionRebookEntry && !(draftPromptVisible && currentBookingDraft && !restoredServerDraft)"
+      v-if="!isAiFlow && !assisted && !isFailedRepairEntry && !isInterruptionRebookEntry && !(draftPromptVisible && currentBookingDraft && !restoredServerDraft)"
       class="animate-slide-up-delay-1"
     >
       <div
@@ -2827,6 +2929,7 @@ async function createAndFindTech() {
     <p v-if="draftWarning" role="status" class="rounded-lg border border-warning-200 bg-warning-50 p-3 text-sm text-warning-900" data-testid="booking-draft-warning">{{ draftWarning }}</p>
     <p v-if="restoredPhotoNotice" role="note" class="text-xs text-ink-600" data-testid="booking-draft-photo-note">Ảnh không được khôi phục từ bản nháp. Hãy tải lại ảnh cần thiết trước khi gửi yêu cầu.</p>
     <p v-if="draftNotice" role="status" class="text-sm text-ink-600" data-testid="booking-draft-notice">{{ draftNotice }}</p>
+    <AssistedBookingIntro v-if="assisted" view="open" :draft="assistedDraft" :notice="assisted.notice.value" :price-changes="assisted.catalogChanges.value" />
     <PhoneVerifyNotice purpose="book" />
 
     <!-- Catalog failed: its own retry; addresses are loaded separately below. -->
@@ -3175,7 +3278,7 @@ async function createAndFindTech() {
           </section>
 
           <section
-            v-if="(!selectedService || pickerOpen) && (!visitGrouping || extraDevices.length < visitDeviceLimit || editingSavedDeviceKey)"
+            v-if="!assisted && (!selectedService || pickerOpen) && (!visitGrouping || extraDevices.length < visitDeviceLimit || editingSavedDeviceKey)"
             ref="finderRef"
             class="space-y-4 rounded-2xl border border-ink-200 bg-white p-5 sm:p-6"
             aria-labelledby="booking-finder-title"
@@ -3303,7 +3406,8 @@ async function createAndFindTech() {
                 <span class="w-8 text-center font-semibold font-num" data-testid="booking-quantity">{{ quantity }}</span>
                 <button type="button" class="flex h-11 w-11 items-center justify-center rounded-xl border border-ink-200 text-ink-700 disabled:opacity-40" :disabled="quantity >= 1000" aria-label="Tăng số lượng" data-testid="booking-quantity-increase" @click="setQuantity(quantity + 1)"><Plus :size="15" aria-hidden="true" /></button>
               </div>
-              <div class="flex items-center gap-1">
+              <p v-if="assisted && !(isFixedPrice && selectedFixedPrice !== null) && quantity > 1" class="text-sm text-ink-700" data-testid="assisted-quantity">Số lượng: <span class="font-num">{{ quantity }}</span></p>
+              <div v-if="!assisted" class="flex items-center gap-1">
                 <button type="button" class="min-h-11 px-2 text-sm font-semibold text-brand-700 hover:underline" data-testid="recap-change" @click="changeService">Đổi</button>
                 <button type="button" class="flex h-11 w-11 items-center justify-center rounded-xl text-ink-500 hover:bg-ink-50 hover:text-ink-800" aria-label="Bỏ chọn dịch vụ" data-testid="recap-clear" @click="clearAndOpenPicker"><X :size="16" aria-hidden="true" /></button>
               </div>
@@ -3420,6 +3524,12 @@ async function createAndFindTech() {
               @update:preview="catalogPricingPreview = $event"
             />
 
+            <section v-if="assisted && selectedServiceId" class="space-y-1.5 rounded-2xl border border-ink-200 bg-white p-5 sm:p-6">
+              <label for="assisted-brand" class="block text-base font-semibold text-ink-900">Hãng máy <span class="text-xs font-normal text-ink-500">Không bắt buộc</span></label>
+              <input id="assisted-brand" v-model="assistedBrand" type="text" :maxlength="ASSISTED_BRAND_MAX" placeholder="Ví dụ: Daikin, LG"
+                class="h-12 w-full rounded-xl border border-ink-300 bg-white px-3.5 text-base text-ink-900 placeholder:text-ink-400 focus:border-brand-600 focus:outline-none sm:text-sm" data-testid="assisted-brand" />
+            </section>
+
             <section v-if="selectedServiceId" id="booking-requirements" class="scroll-mt-24 space-y-3 rounded-2xl border border-ink-200 bg-white p-5 sm:p-6" aria-label="Tình trạng máy">
               <label for="booking-description" class="flex items-baseline justify-between gap-3">
                 <span class="text-base font-semibold text-ink-900">Tình trạng máy <span v-if="descriptionRequired" class="text-danger-600">*</span></span>
@@ -3527,7 +3637,7 @@ async function createAndFindTech() {
                     {{ selectedAddress?.label || 'Địa chỉ' }}
                     <span v-if="selectedAddress?.isDefault" class="text-xs font-normal text-ink-500">· Mặc định</span>
                   </p>
-                  <p class="truncate text-sm text-ink-600">{{ selectedAddress ? addressLine(selectedAddress) : 'Vui lòng chọn địa chỉ' }}</p>
+                  <p class="line-clamp-2 text-sm text-ink-600">{{ selectedAddress ? addressLine(selectedAddress) : 'Vui lòng chọn địa chỉ' }}</p>
                 </div>
                 <button type="button" class="min-h-11 px-1 text-sm font-semibold text-brand-700 hover:underline" data-testid="booking-address-toggle" :aria-expanded="isAddressDropdownOpen" @click="toggleAddressDropdown">
                   {{ isAddressDropdownOpen ? 'Đóng' : addresses.length > 1 ? 'Đổi' : 'Đổi hoặc thêm' }}
@@ -3550,7 +3660,8 @@ async function createAndFindTech() {
                   </div>
                   <CheckCircle2 v-if="selectedAddressId === addr.id" :size="16" class="shrink-0 text-brand-600" />
                 </button>
-                <router-link to="/app/profile" class="flex min-h-11 items-center justify-center gap-1.5 rounded-lg text-sm font-semibold text-brand-700 hover:bg-brand-50">
+                <button v-if="assisted" type="button" class="flex min-h-11 w-full items-center justify-center gap-1.5 rounded-lg text-sm font-semibold text-brand-700 hover:bg-brand-50" data-testid="assisted-address-reload" @click="loadAddresses"><RotateCcw :size="14" /> Tải lại địa chỉ</button>
+                <router-link to="/app/profile" :target="newTab" class="flex min-h-11 items-center justify-center gap-1.5 rounded-lg text-sm font-semibold text-brand-700 hover:bg-brand-50">
                   <Plus :size="14" /> Thêm địa chỉ mới
                 </router-link>
               </div>
@@ -3558,7 +3669,8 @@ async function createAndFindTech() {
             <div v-else class="space-y-3 rounded-xl border border-dashed border-ink-300 bg-ink-50 p-6 text-center">
               <p class="text-sm font-semibold text-ink-800">Bạn chưa có địa chỉ nào</p>
               <p class="text-sm text-ink-500">Thêm địa chỉ nhà để thợ tới sửa.</p>
-              <router-link to="/app/profile" class="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-brand-600 px-4 text-sm font-semibold text-white hover:bg-brand-700">
+              <button v-if="assisted" type="button" class="mr-2 inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-ink-300 bg-white px-4 text-sm font-semibold text-ink-800 hover:bg-ink-50" @click="loadAddresses"><RotateCcw :size="14" /> Tải lại địa chỉ</button>
+              <router-link to="/app/profile" :target="newTab" class="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-brand-600 px-4 text-sm font-semibold text-white hover:bg-brand-700">
                 <Plus :size="14" /> Thêm địa chỉ mới
               </router-link>
             </div>
@@ -3567,26 +3679,7 @@ async function createAndFindTech() {
           <section class="space-y-4 rounded-2xl border border-ink-200 bg-white p-5 sm:p-6" aria-labelledby="booking-time-title">
             <div class="flex flex-wrap items-center justify-between gap-3">
               <h2 id="booking-time-title" class="text-lg font-semibold text-ink-900">Thời gian</h2>
-              <div class="inline-flex rounded-xl bg-ink-100 p-1" role="radiogroup" aria-label="Kiểu đặt lịch">
-                <button
-                  type="button"
-                  role="radio"
-                  :aria-checked="bookingMode === 'scheduled'"
-                  class="h-9 rounded-lg px-3.5 text-sm"
-                  :class="bookingMode === 'scheduled' ? 'bg-white font-semibold text-ink-900 shadow-[var(--shadow-e1)]' : 'font-medium text-ink-600'"
-                  data-testid="mode-scheduled"
-                  @click="bookingMode = 'scheduled'"
-                >Hẹn lịch</button>
-                <button
-                  type="button"
-                  role="radio"
-                  :aria-checked="bookingMode === 'urgent'"
-                  class="h-9 rounded-lg px-3.5 text-sm"
-                  :class="bookingMode === 'urgent' ? 'bg-white font-semibold text-ink-900 shadow-[var(--shadow-e1)]' : 'font-medium text-ink-600'"
-                  data-testid="mode-urgent"
-                  @click="bookingMode = 'urgent'"
-                >Tới ngay</button>
-              </div>
+              <BookingModeSwitch v-model="bookingMode" />
             </div>
             <BookingSessionPicker v-if="bookingMode === 'scheduled'" v-model="selectedSession" :sessions="sessions" compact />
             <p v-else class="text-sm text-ink-600">Thợ gần bạn đang rảnh sẽ tới trong khoảng 2 giờ.</p>
@@ -3614,7 +3707,7 @@ async function createAndFindTech() {
           :address-text="selectedAddress ? addressLine(selectedAddress) : null"
           :price="visitSummaryPrice"
           :devices="visitSummaryDevices"
-          cta-label="Xác nhận đơn"
+          :cta-label="assisted ? 'Xem lại đơn' : 'Xác nhận đơn'"
           cta-testid="step2-next"
           back-label="Quay lại"
           @next="goToNextStepFrom2"
@@ -3881,7 +3974,7 @@ async function createAndFindTech() {
           <div v-if="selectedServiceId && !extraDevices.length" class="flex gap-4 px-5 py-4 sm:px-6">
             <span class="w-24 shrink-0 text-ink-500 sm:w-28">{{ extraDevices.length ? `Máy ${extraDevices.length + 1}` : 'Dịch vụ' }}</span>
             <div class="min-w-0 flex-1">
-              <p class="font-medium text-ink-900">{{ selectedService?.name }}<span v-if="isFixedPrice && quantity > 1" class="text-ink-500"> × {{ quantity }}</span></p>
+              <p class="font-medium text-ink-900">{{ selectedService?.name }}<span v-if="(isFixedPrice || assisted) && quantity > 1" class="text-ink-500"> × {{ quantity }}</span></p>
               <p v-if="deviceSummaryText" class="text-ink-500" data-testid="confirm-v2-scope">{{ deviceSummaryText }}</p>
             </div>
             <button type="button" class="min-h-11 min-w-11 self-start rounded-lg px-2 font-semibold text-brand-700 hover:bg-brand-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600" :data-testid="extraDevices.length ? 'visit-current-device-edit' : undefined" @click="step = 1">{{ extraDevices.length ? `Sửa máy ${extraDevices.length + 1}` : 'Sửa' }}</button>
@@ -3912,7 +4005,33 @@ async function createAndFindTech() {
           </div>
         </section>
 
-        <section v-if="selectedServiceId && extraDevices.length === 0" class="overflow-hidden rounded-2xl border border-ink-200 bg-white text-sm" data-testid="booking-review-price">
+        <section v-if="assisted" class="space-y-2.5 rounded-2xl border border-ink-200 bg-white px-5 py-4 text-sm sm:px-6" aria-live="polite" :aria-busy="assisted.pricing.value" data-testid="assisted-price">
+          <h3 class="font-semibold text-ink-900">Chi phí dự kiến</h3>
+          <p v-if="assisted.pricing.value" class="text-ink-600">Đang tính giá…</p>
+          <div v-else-if="assisted.priceError.value" role="alert" class="flex flex-wrap items-center justify-between gap-3 text-danger-700" data-testid="assisted-price-error">
+            <span>{{ assisted.priceError.value }}</span>
+            <FhButton variant="secondary" size="sm" @click="priceAssistedDraft">Thử lại</FhButton>
+          </div>
+          <template v-else-if="assisted.quote.value">
+            <div v-if="assisted.changedLines.value" role="alert" class="rounded-xl border border-warning-200 bg-warning-50 p-3 text-warning-900" data-testid="assisted-price-changed">
+              <p class="font-medium">Giá đã thay đổi. Chưa đặt lịch; hãy xem giá mới và xác nhận lại.</p>
+              <ul v-if="assisted.changedLines.value.length" class="mt-1 space-y-0.5">
+                <li v-for="line in assisted.changedLines.value" :key="line.name" class="font-num">{{ line.name }}: {{ line.from }} → {{ line.to }}</li>
+              </ul>
+            </div>
+            <ul class="space-y-1" data-testid="assisted-price-lines">
+              <li v-for="line in assisted.quote.value.lines" :key="`${line.serviceId}:${line.variantCode}`" class="flex flex-wrap justify-between gap-x-4">
+                <span class="text-ink-700">{{ customerLineName(line) }}</span><span class="font-semibold text-ink-900 font-num">{{ customerLineValue(line) }}</span>
+              </li>
+            </ul>
+            <p class="text-xs leading-relaxed text-ink-500">Tiền công, chưa gồm linh kiện hoặc phát sinh. Thợ báo giá và bạn duyệt trước khi làm.</p>
+            <ul v-if="assisted.problems.value.length" role="alert" class="space-y-1 text-danger-700" data-testid="assisted-problems">
+              <li v-for="problem in assisted.problems.value" :key="problem">{{ problem }}</li>
+            </ul>
+          </template>
+        </section>
+
+        <section v-else-if="selectedServiceId && extraDevices.length === 0" class="overflow-hidden rounded-2xl border border-ink-200 bg-white text-sm" data-testid="booking-review-price">
           <div class="flex items-center justify-between gap-3 border-b border-ink-100 bg-gradient-to-r from-white via-white to-brand-50/85 px-5 py-3 sm:px-6">
             <h3 class="font-semibold text-ink-900">Chi phí dự kiến</h3>
             <img
@@ -4016,33 +4135,13 @@ async function createAndFindTech() {
           </div>
         </section>
 
-        <section v-if="showInspectionFee" class="space-y-3 rounded-2xl border border-ink-200 bg-white px-5 py-4 text-sm sm:px-6" aria-labelledby="inspection-fee-title" data-testid="inspection-fee-consent">
-          <p v-if="inspectionPolicyLoading" role="status" class="text-ink-600" data-testid="inspection-fee-loading">Đang tải phí kiểm tra…</p>
-          <div v-else-if="inspectionPolicyFailed" role="alert" class="flex flex-wrap items-center justify-between gap-3 text-danger-800" data-testid="inspection-fee-error">
-            <p>Chưa tải được phí kiểm tra. Vui lòng thử lại.</p>
-            <FhButton variant="secondary" size="sm" data-testid="inspection-fee-retry" @click="loadInspectionPolicy">Thử lại</FhButton>
-          </div>
-          <template v-else-if="showInspectionFee && inspectionPolicy">
-            <div class="flex flex-wrap items-baseline justify-between gap-2">
-              <h3 id="inspection-fee-title" class="font-semibold text-ink-900">Phí kiểm tra</h3>
-              <span class="font-semibold text-ink-900 font-num" data-testid="inspection-fee-amount"><FhMoney :amount="inspectionPolicy.amountVnd" /> / lượt</span>
-            </div>
-            <ul class="list-disc space-y-1 pl-5 text-xs leading-relaxed text-ink-600">
-              <li>Phí kiểm tra chỉ áp dụng khi bạn từ chối báo giá sau khi Kỹ thuật viên đã đến kiểm tra, và được thanh toán qua hóa đơn FixHome.</li>
-              <li>Nếu bạn đồng ý sửa, phí nằm trong tiền công.</li>
-              <li>Không áp dụng ưu đãi.</li>
-            </ul>
-            <p v-if="inspectionNotice" role="alert" class="rounded-lg border border-warning-200 bg-warning-50 p-2.5 text-warning-900" data-testid="inspection-fee-notice">{{ inspectionNotice }}</p>
-            <label class="flex min-h-11 cursor-pointer items-start gap-3">
-              <input v-model="inspectionConsentChecked" type="checkbox" :disabled="loading" class="mt-1 h-4 w-4 shrink-0 accent-brand-600 focus-visible:ring-2 focus-visible:ring-brand-600" data-testid="inspection-fee-agree" @change="inspectionNotice = ''" />
-              <span class="text-ink-800">Tôi đã đọc và đồng ý phí kiểm tra</span>
-            </label>
-          </template>
-        </section>
+        <InspectionFeeConsent :state="inspection" :disabled="loading" />
 
         <p v-if="guarantee.contactNotice.value" class="text-xs leading-relaxed text-ink-600" data-testid="booking-contact-note">Kỹ thuật viên được mời có thể gọi hoặc nhắn tin để xác nhận lịch với bạn.</p>
 
         <BookingGuaranteeChoice :state="guarantee" :disabled="loading || submitOutcomeUnknown" />
+
+        <p v-if="assisted?.error.value" role="alert" class="rounded-xl border border-danger-200 bg-danger-50 p-4 text-sm text-danger-800" data-testid="assisted-error">{{ assisted.error.value }}</p>
 
         <div v-if="submitOutcomeUnknown" role="alert" class="flex items-start gap-3 rounded-xl border border-warning-200 bg-warning-50 p-4 text-sm text-warning-900" data-testid="booking-submit-unknown">
           <AlertTriangle :size="18" class="mt-0.5 shrink-0 text-warning-600" />
@@ -4060,11 +4159,12 @@ async function createAndFindTech() {
             size="lg"
             class="w-full px-3 text-sm sm:w-auto sm:px-8 sm:text-base"
             :loading="loading"
-            :disabled="loading || submitOutcomeUnknown || inspectionBlocksSubmit || guarantee.blocksSubmit.value || chatUploads.busy > 0 || chatUploads.failed > 0 || visitDeviceCount > visitDeviceLimit || (selectedServiceId ? !isCatalogV2PreviewReady : extraDevices.length < 2)"
+            :disabled="loading || submitOutcomeUnknown || assistedBlocksConfirm || inspection.blocksSubmit.value || guarantee.blocksSubmit.value || chatUploads.busy > 0 || chatUploads.failed > 0 || visitDeviceCount > visitDeviceLimit || (selectedServiceId ? !isCatalogV2PreviewReady : extraDevices.length < 2)"
             data-testid="booking-submit"
             @click="createAndFindTech"
           >
             <template v-if="chatUploads.busy > 0">Đang gửi ảnh, video cho thợ {{ Math.round(chatUploads.progress * 100) }}%</template>
+            <template v-else-if="assisted">{{ assistedConfirmLabel }}</template>
             <template v-else>{{ visitGrouping && visitDeviceCount >= 2 ? `Tìm kỹ thuật viên · ${visitDeviceCount} thiết bị` : 'Tìm kỹ thuật viên' }}</template>
           </FhButton>
         </div>

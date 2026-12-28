@@ -75,7 +75,7 @@ const tabs = computed(() => [
     </ConsolePageHeader>
     <ConsoleTabs v-model="tab" :tabs="tabs" aria-label="Hỗ trợ" />
     <p v-if="countsUnavailable" class="text-xs text-ink-600" role="status" data-testid="support-counts-unavailable">Chưa tải được số hội thoại chưa đọc hoặc số ca đến lượt. Danh sách bên dưới vẫn dùng được.</p>
-    <p v-else-if="typeof unreadThreads === 'number' || typeof actionableCases === 'number'" class="sr-only">Số cạnh "Hội thoại" là kênh chưa đọc; số cạnh "Hồ sơ" là ca đến lượt bạn xử lý.</p>
+    <p v-else-if="typeof unreadThreads === 'number' || typeof actionableCases === 'number'" class="sr-only">Số cạnh "Hội thoại" là kênh chưa đọc và yêu cầu mới chưa có người nhận; số cạnh "Hồ sơ" là ca đến lượt bạn xử lý.</p>
     <SupportInboxPanel v-if="tab === 'inbox'" />
     <SupportQueuePage v-else embedded />
   </div>

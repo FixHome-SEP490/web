@@ -4,9 +4,14 @@ import OrderWarrantyLinks from '../../components/common/OrderWarrantyLinks.vue';
 import { getServiceArtworkUrl } from '../../utils/service-presentation';
 import TechnicianPrivateNote from '../../components/technician/TechnicianPrivateNote.vue';
 import InspectionFeeCollectCard from '../../components/technician/InspectionFeeCollectCard.vue';
+import CancellationNote from '../../components/common/CancellationNote.vue';
+import TechnicianGuaranteeNote from '../../components/common/TechnicianGuaranteeNote.vue';
 import GuaranteeIndicator from '../../components/technician/GuaranteeIndicator.vue';
 import QuoteDeclinedActions from '../../components/technician/QuoteDeclinedActions.vue';
 import QuoteDisputeNotice from '../../components/common/QuoteDisputeNotice.vue';
+import QuoteReportDialog from '../../components/common/QuoteReportDialog.vue';
+import type { QuoteReportResult } from '../../api/quote-dispute.api';
+import { canSendCostAgain, canTechnicianReportCost, costStatusLabel, isCostUnderReview } from '../../utils/extra-cost-dispute';
 import { invoiceGuaranteeLines, readQuoteDeclined, readTechnicianGuarantee } from '../../utils/guarantee';
 import CustomerHighRiskBadge from '../../components/technician/CustomerHighRiskBadge.vue';
 import { cancelledInspectionInvoice, readVisitInspectionFee } from '../../utils/inspection-fee';
@@ -480,9 +485,10 @@ const completionConfirmOpen = ref(false);
 const canQuoteAdditional = computed(() => statusUpper.value === 'UNDER_REPAIR' && !completionRequested.value && !jobInvoice.value && !visitDeviceFailed.value && !isPaid.value
   && (skipsQuote.value || ['approved', 'accepted'].includes(String(job.value?.quotation?.status ?? '').toLowerCase())));
 const additionalHistorySummary = computed(() => [
-  `${additionalCosts.value.filter(row => row.status === 'PENDING_APPROVAL').length} chờ duyệt`,
+  `${additionalCosts.value.filter(row => row.status === 'PENDING_APPROVAL' && !isCostUnderReview(row)).length} chờ duyệt`,
   `${additionalCosts.value.filter(row => row.status === 'APPROVED').length} đã duyệt`,
   `${additionalCosts.value.filter(row => row.status === 'REJECTED').length} từ chối`,
+  ...(additionalCosts.value.some(isCostUnderReview) ? [`${additionalCosts.value.filter(isCostUnderReview).length} SM đang xem xét`] : []),
 ].join(' · '));
 
 export interface EvidenceRecord {
@@ -721,7 +727,9 @@ const completionBlockers = computed(() => {
   const quotation = job.value?.quotation;
   const quoteStatus = String(quotation?.status ?? '').toLowerCase();
   if (['draft', 'pending', 'sent'].includes(quoteStatus)) blockers.push('Báo giá đang chờ khách quyết định.');
-  if (additionalCosts.value.some(cost => cost.status === 'PENDING_APPROVAL')) blockers.push('Chi phí phát sinh đang chờ khách duyệt.');
+  const waitingCosts = additionalCosts.value.filter(cost => cost.status === 'PENDING_APPROVAL');
+  if (waitingCosts.some(cost => !isCostUnderReview(cost))) blockers.push('Chi phí phát sinh đang chờ khách duyệt.');
+  if (waitingCosts.some(isCostUnderReview)) blockers.push('Chi phí phát sinh đang được Quản lý dịch vụ xem xét.');
   return [...new Set(blockers)];
 });
 const canRequestCompletion = computed(() => statusUpper.value === 'UNDER_REPAIR' && !completionRequested.value && !jobInvoice.value && hasAfterPhoto.value && completionBlockers.value.length === 0 && !actionLoading.value);
@@ -1514,6 +1522,8 @@ watch(
     showAdditionalCostForm.value = false;
     acReviseId.value = null;
     acReviseRecord.value = null;
+    costReport.value = null;
+    costReportOpen.value = false;
     acSubmitting.value = false;
     completionConfirmOpen.value = false;
     repairFailedOpen.value = false;
@@ -1863,6 +1873,19 @@ const AC_STATUS_LABELS: Record<string, string> = {
   EXPIRED: 'Hết hạn chờ duyệt',
   CANCELLED: 'Đã huỷ',
 };
+
+// SM-03: after a refusal the technician may ask the manager to look at that one cost, within 7 days.
+const costReport = ref<AdditionalCostRecord | null>(null);
+const costReportOpen = ref(false);
+function openCostReport(cost: AdditionalCostRecord) {
+  costReport.value = cost;
+  costReportOpen.value = true;
+}
+async function onCostReported(result: QuoteReportResult) {
+  costReportOpen.value = false;
+  notifySuccess(`Đã gửi yêu cầu xem xét chi phí phát sinh.${result.caseCode ? ` Mã yêu cầu: ${result.caseCode}` : ''}`);
+  await liveRefresh(jobIdRef.value, ['additional_cost']);
+}
 
 const technicianReportSent = ref(false);
 const reportTargetOrderId = ref<string | null>(null);
@@ -2338,7 +2361,9 @@ const toggleMore = async () => {
       </div>
       <p class="text-sm text-ink-600">Ngày ghi nhận: <span class="font-num whitespace-nowrap">{{ vnDateString(historicalJob.createdAt) }}</span></p>
       <p v-if="historicalJob.serviceName" class="text-sm text-ink-700">{{ historicalJob.serviceName }}</p>
-      <p v-if="historicalCancelNote(historicalJob)" class="text-sm text-ink-700" data-testid="historical-cancel-note">{{ historicalCancelNote(historicalJob) }}<template v-if="historicalJob.status === 'CANCELLED' && historicalJob.cancelledAt"> · <span class="font-num whitespace-nowrap">{{ vnDateTimeString(historicalJob.cancelledAt) }}</span></template></p>
+      <CancellationNote v-if="historicalJob.cancellation" :cancellation="historicalJob.cancellation" audience="technician" />
+      <p v-else-if="historicalCancelNote(historicalJob)" class="text-sm text-ink-700" data-testid="historical-cancel-note">{{ historicalCancelNote(historicalJob) }}<template v-if="historicalJob.status === 'CANCELLED' && historicalJob.cancelledAt"> · <span class="font-num whitespace-nowrap">{{ vnDateTimeString(historicalJob.cancelledAt) }}</span></template></p>
+      <TechnicianGuaranteeNote v-if="historicalJob.guaranteeOutcome" :outcome="historicalJob.guaranteeOutcome" :cancellation="historicalJob.cancellation" />
       <p v-if="historicalJob.workStopped" class="text-sm text-ink-600">Công việc đã dừng và phân công đã được nhả. Nghĩa vụ tiền cũ được đối soát riêng.</p>
       <p class="text-sm text-ink-600">Bạn không còn phụ trách đơn này nên không xem được thông tin của khách.</p>
       <p v-if="inspectionCollectLoading" role="status" class="text-sm text-ink-600" data-testid="inspection-fee-collect-loading">Đang kiểm tra phí kiểm tra…</p>
@@ -2429,6 +2454,7 @@ const toggleMore = async () => {
           </div>
         </div>
       </div>
+      <section v-if="isCancelled && job.cancellation" class="rounded-2xl border border-ink-200 bg-white p-4 sm:p-5"><CancellationNote :cancellation="job.cancellation" audience="technician" /></section>
       <QuoteDeclinedActions v-if="quoteDeclined" :key="quoteDeclined.quotationId" :declined="quoteDeclined" :items="job.quotation?.items" @changed="loadJob(jobId)" />
       <QuoteDisputeNotice v-if="job.quotation?.dispute" :dispute="job.quotation.dispute" audience="technician" />
       <section
@@ -2527,7 +2553,7 @@ const toggleMore = async () => {
               </ul>
             </div>
             <div v-for="cost in additionalCosts" :key="cost.id" class="rounded-xl bg-ink-50/75 p-3 space-y-1.5" data-testid="cost-lines-additional">
-              <h3 class="font-semibold text-ink-800">Phát sinh<span class="font-normal text-ink-500"> · {{ AC_STATUS_LABELS[cost.status] }}</span></h3>
+              <h3 class="font-semibold text-ink-800">Phát sinh<span class="font-normal text-ink-500"> · {{ costStatusLabel(cost, AC_STATUS_LABELS) }}</span></h3>
               <ul class="divide-y divide-ink-200/60 text-ink-700">
                 <li v-for="item in cost.items" :key="item.id" class="flex justify-between gap-3 py-1.5 first:pt-0 last:pb-0">
                   <span class="min-w-0">{{ costLineLabel(item) }}</span>
@@ -3146,7 +3172,7 @@ const toggleMore = async () => {
               <ul v-if="additionalCosts.length > 0" class="divide-y divide-ink-100">
                 <li v-for="cost in additionalCosts" :key="cost.id" class="py-3 first:pt-0 space-y-1">
                   <div class="flex items-center justify-between gap-3">
-                    <FhStatusPill :status="cost.status" :label="AC_STATUS_LABELS[cost.status]" />
+                    <FhStatusPill :status="cost.status" :label="costStatusLabel(cost, AC_STATUS_LABELS)" />
                     <span class="font-num font-semibold text-ink-900 whitespace-nowrap">
                       <FhMoney :amount="Number(cost.totalLaborDelta) + Number(cost.totalPartsDelta)" />
                     </span>
@@ -3172,17 +3198,40 @@ const toggleMore = async () => {
                       </li>
                     </ul>
                   </div>
-                  <button
-                    v-if="['REJECTED', 'EXPIRED'].includes(cost.status) && canQuoteAdditional"
-                    type="button"
-                    class="h-10 -ml-1 px-1 text-sm font-medium text-brand-700 hover:underline whitespace-nowrap"
-                    @click="openAdditionalCostForm(cost)"
-                  >
-                    Sửa và gửi lại
-                  </button>
+                  <QuoteDisputeNotice v-if="cost.dispute" :dispute="cost.dispute" audience="technician" target="ADDITIONAL_COST" :pending="cost.status === 'PENDING_APPROVAL'" />
+                  <div class="flex flex-wrap gap-x-4">
+                    <button
+                      v-if="canSendCostAgain(cost, additionalCosts) && canQuoteAdditional"
+                      type="button"
+                      class="h-10 -ml-1 px-1 text-sm font-medium text-brand-700 hover:underline whitespace-nowrap"
+                      @click="openAdditionalCostForm(cost)"
+                    >
+                      Sửa và gửi lại
+                    </button>
+                    <button
+                      v-if="canTechnicianReportCost(cost)"
+                      type="button"
+                      class="h-10 -ml-1 px-1 text-sm font-medium text-brand-700 hover:underline whitespace-nowrap"
+                      :data-testid="`cost-report-${cost.id}`"
+                      @click="openCostReport(cost)"
+                    >
+                      Báo SM xem xét
+                    </button>
+                  </div>
                 </li>
               </ul>
               <p v-else-if="!showAdditionalCostForm" class="text-ink-500">Chưa có chi phí phát sinh.</p>
+
+              <QuoteReportDialog
+                v-if="costReport"
+                :open="costReportOpen"
+                target="ADDITIONAL_COST"
+                audience="technician"
+                :quotation-id="costReport.id"
+                :items="costReport.items"
+                @close="costReportOpen = false"
+                @reported="onCostReported"
+              />
 
               <!-- Additional cost form -->
               <ExtraCostProposalForm

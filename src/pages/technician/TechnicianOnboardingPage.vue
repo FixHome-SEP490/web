@@ -1276,8 +1276,9 @@ const handleLogout = async () => {
           </p>
         </div>
 
-        <!-- Wallet Top-Up Notice / Status -->
+        <!-- Wallet Top-Up Notice / Status: nothing to top up for after stopping cooperation (SM-07) -->
         <div
+          v-if="wallet?.cooperationState !== 'EXITED'"
           class="p-5 rounded-2xl border text-left space-y-3"
           :class="wallet?.eligibleForJobs ? 'bg-success-50/80 border-success-200' : 'bg-warning-50/80 border-warning-200'"
         >

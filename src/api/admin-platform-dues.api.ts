@@ -7,10 +7,18 @@ export interface PlatformDueRecord {
   serviceOrderId: string;
   /** The order's code for display; null when the server did not send one. */
   orderCode: string | null;
+  /** The technician who owes the due (PO 26/12/2026); null when the server did not send one. */
+  technicianId: string | null;
+  technicianName: string | null;
   laborTotalSnapshot: number;
   fixHomePartsTotalSnapshot: number;
   commissionRateSnapshot: number;
   commissionAmountSnapshot: number;
+  /**
+   * Parts fee frozen on the invoice, already inside `dueAmount` (PO 26/12/2026); null on an older server,
+   * which never sent it.
+   */
+  partsFeeSnapshot: number | null;
   dueAmount: number;
   status: string;
   settledAt: string | null;
@@ -53,6 +61,10 @@ function optionalString(
   return requiredString(source[key], message);
 }
 
+const optionalText = (value: unknown) => (typeof value === 'string' && value.trim() ? value.trim() : null);
+const optionalAmount = (value: unknown) =>
+  (typeof value === 'number' || (typeof value === 'string' && value.trim() !== '')) && Number.isFinite(Number(value)) ? Number(value) : null;
+
 function finiteNumber(value: unknown, message: string): number {
   const numberValue =
     typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : NaN;
@@ -70,6 +82,8 @@ function normalizeDue(payload: unknown): PlatformDueRecord {
       'Backend returned an invalid platform due response.',
     ),
     orderCode: typeof payload.orderCode === 'string' && payload.orderCode.trim() ? payload.orderCode.trim() : null,
+    technicianId: optionalText(payload.technicianId),
+    technicianName: optionalText(payload.technicianName),
     laborTotalSnapshot: finiteNumber(
       payload.laborTotalSnapshot,
       'Backend returned an invalid platform due response.',
@@ -86,6 +100,7 @@ function normalizeDue(payload: unknown): PlatformDueRecord {
       payload.commissionAmountSnapshot,
       'Backend returned an invalid platform due response.',
     ),
+    partsFeeSnapshot: optionalAmount(payload.partsFeeSnapshot),
     dueAmount: finiteNumber(payload.dueAmount, 'Backend returned an invalid platform due response.'),
     status: requiredString(payload.status, 'Backend returned an invalid platform due response.'),
     settledAt: optionalString(payload, 'settledAt', 'Backend returned an invalid platform due response.') ?? null,

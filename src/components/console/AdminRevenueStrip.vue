@@ -1,17 +1,23 @@
 <script setup lang="ts">
 // Admin dashboard (PO 23/12/2026): the platform's revenue this month, from the same API as the
-// "Doanh thu sàn" page, so the two always show the same numbers. Follows completed and paid orders live.
-import { onMounted, ref } from 'vue';
+// "Doanh thu và lợi nhuận" page, so the two always show the same numbers. Follows completed and paid orders live.
+// PO 26/12/2026: revenue is the total bill of completed orders, profit is the fees (service fee + parts fee)
+// less the vouchers the platform paid; the uncollected fees card opens the page on those orders.
+import { computed, onMounted, ref } from 'vue';
 import { CircleDollarSign, Hourglass, Banknote } from 'lucide-vue-next';
 import ConsoleStatCard from './ConsoleStatCard.vue';
 import { adminRevenueApi, type AdminRevenueSummary } from '../../api/admin-revenue.api';
 import { useLiveReload } from '../../composables/useLiveReload';
 import { periodBounds } from '../../utils/period-presets';
+import { profitSublabel, unpaidFeesSublabel } from '../../utils/revenue-labels';
 
 const summary = ref<AdminRevenueSummary | null>(null);
 const failed = ref(false);
 const money = (value: number) => `${value.toLocaleString('vi-VN')} ₫`;
 let latest = 0;
+
+const profitSub = computed(() => (summary.value ? profitSublabel(summary.value) : ''));
+const unpaidSub = computed(() => (summary.value ? unpaidFeesSublabel(summary.value) : ''));
 
 async function load() {
   const id = ++latest;
@@ -31,35 +37,44 @@ useLiveReload(load, { orderKinds: ['status', 'invoice', 'cash'] });
 </script>
 
 <template>
-  <section v-if="!failed" class="space-y-2" aria-label="Doanh thu sàn tháng này" data-testid="dashboard-revenue">
+  <section v-if="!failed" class="space-y-2" aria-label="Doanh thu và lợi nhuận tháng này" data-testid="dashboard-revenue">
     <div class="flex items-center justify-between">
-      <h2 class="text-sm font-semibold text-ink-900">Doanh thu sàn tháng này</h2>
+      <h2 class="text-sm font-semibold text-ink-900">Doanh thu và lợi nhuận tháng này</h2>
       <router-link to="/console/admin/revenue" class="text-xs font-semibold text-brand-700 hover:underline">Xem chi tiết</router-link>
     </div>
     <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
       <ConsoleStatCard
         :loading="!summary"
-        label="Doanh thu sàn"
+        label="Lợi nhuận (phí)"
         :value="summary ? money(summary.platformFee) : ''"
-        :sublabel="summary ? `Hoa hồng ${money(summary.commission)} · phí linh kiện ${money(summary.partsOpsFee)}` : ''"
+        :sublabel="profitSub"
         :icon="CircleDollarSign"
         tone="success"
+        data-testid="dashboard-revenue-profit"
       />
       <ConsoleStatCard
         :loading="!summary"
-        label="Giá trị đơn hoàn thành"
+        label="Doanh thu hệ thống"
         :value="summary ? money(summary.orderValue) : ''"
         :sublabel="summary ? `${summary.orders.toLocaleString('vi-VN')} đơn` : ''"
         :icon="Banknote"
       />
-      <ConsoleStatCard
-        :loading="!summary"
-        label="Doanh thu chưa thu"
-        :value="summary ? money(summary.unpaidPlatformFee) : ''"
-        :sublabel="summary ? `${(summary.orders - summary.paidOrders).toLocaleString('vi-VN')} đơn chưa thanh toán` : ''"
-        :icon="Hourglass"
-        tone="warning"
-      />
+      <router-link
+        :to="{ path: '/console/admin/revenue', query: { unpaid: '1' } }"
+        class="block rounded-[18px] focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+        aria-label="Xem các đơn chưa thu phí"
+        data-testid="dashboard-revenue-unpaid"
+      >
+        <ConsoleStatCard
+          :loading="!summary"
+          label="Phí chưa thu"
+          :value="summary ? money(summary.unpaidPlatformFee) : ''"
+          :sublabel="unpaidSub"
+          :icon="Hourglass"
+          tone="warning"
+          class="h-full"
+        />
+      </router-link>
     </div>
   </section>
 </template>

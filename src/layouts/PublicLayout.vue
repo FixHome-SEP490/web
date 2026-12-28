@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { Menu, X, ArrowRight, LayoutGrid, CalendarPlus, ShieldCheck, Sparkles } from 'lucide-vue-next';
+import { Menu, X, ArrowRight, LayoutGrid, CalendarPlus, ShieldCheck, Sparkles, LifeBuoy } from 'lucide-vue-next';
 import { useAuthStore } from '../stores/auth';
 import { useNotificationsStore } from '../stores/notifications.store';
 import { FhButton } from '../components';
@@ -10,6 +10,7 @@ import CustomerTopHeader from '../components/account/CustomerTopHeader.vue';
 import NotificationBellDropdown from '../components/notifications/NotificationBellDropdown.vue';
 import RoleChatDock from '../components/chat/RoleChatDock.vue';
 import { roleAreaLink, roleHeaderAction } from '../utils/account-menu';
+import { contactSupportPath } from '../utils/my-support-case';
 
 const route = useRoute();
 const router = useRouter();
@@ -156,6 +157,16 @@ onUnmounted(() => {
             <AccountMenu context="public" @logout="logout" />
           </template>
           <template v-else>
+            <!-- Same form as a signed-in customer: the route guard asks to sign in first, then comes back to it. -->
+            <router-link
+              :to="contactSupportPath('customer')"
+              class="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-xl border border-brand-200 bg-brand-50 px-3 text-sm font-medium text-brand-700 whitespace-nowrap transition-colors hover:bg-brand-100"
+              aria-label="Liên hệ hỗ trợ"
+              data-testid="public-header-support"
+            >
+              <LifeBuoy :size="18" aria-hidden="true" />
+              <span>Hỗ trợ</span>
+            </router-link>
             <div class="public-desktop-login">
               <router-link to="/login" class="public-nav-link">Đăng nhập</router-link>
             </div>

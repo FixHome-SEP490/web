@@ -62,9 +62,9 @@ describe('SM finance trace panel', () => {
     const wrapper = mountPanel();
     await wrapper.get('button').trigger('click');
     await flushPromises();
-    expect(wrapper.text()).toContain('Tiền công snapshot');
+    expect(wrapper.text()).toContain('Tiền công lúc chốt');
     expect(wrapper.text()).toContain('0 ₫');
-    expect(wrapper.text()).toContain('Linh kiện snapshot');
+    expect(wrapper.text()).toContain('Linh kiện lúc chốt');
     expect(wrapper.text()).toContain('Chưa có dữ liệu');
     expect(wrapper.text()).toContain('Sổ voucher chưa khả dụng');
     expect(wrapper.text()).not.toContain('Không có liên kết hoặc bút toán voucher');
@@ -75,6 +75,17 @@ describe('SM finance trace panel', () => {
     await wrapper.get('button').trigger('click');
     await flushPromises();
     expect(wrapper.text()).toContain('Không có liên kết hoặc bút toán voucher đã ghi');
+  });
+
+  it('says there is no guarantee only when the server confirms it', async () => {
+    for (const [extra, shown] of [[{ guarantee: null }, 'none'], [{}, 'unread']] as const) {
+      get.mockResolvedValueOnce(trace(extra));
+      const wrapper = mountPanel();
+      await wrapper.get('button').trigger('click');
+      await flushPromises();
+      expect(['none', 'unread'].filter((one) => wrapper.find(`[data-testid="finance-guarantee-${one}"]`).exists())).toEqual([shown]);
+      wrapper.unmount();
+    }
   });
 
   it('distinguishes an absent invoice and a network error, with a manual retry', async () => {

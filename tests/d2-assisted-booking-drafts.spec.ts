@@ -74,7 +74,9 @@ describe('assistedBookingDraftsApi (D2)', () => {
     const commandId = crypto.randomUUID();
     const result = await assistedBookingDraftsApi.propose({
       caseId: CASE, commandId, expectedQuoteFingerprint: FP1, contextNote: '  Thợ gọi trước 30 phút  ',
-      request: { kind: 'booking', data: { serviceId: SERVICE, addressId: ADDRESS, mode: 'scheduled', date: '2099-12-26', slot: 'morning', description: '  ' } },
+      request: { kind: 'booking', data: { serviceId: SERVICE, addressId: ADDRESS, mode: 'scheduled', date: '2099-12-26', slot: 'morning', description: '  ',
+        // A service manager never agrees for the customer.
+        ...{ inspectionFeeConsent: { policyVersion: 'IF1-50000' } } } },
     });
     expect(apiClientMock.post).toHaveBeenCalledWith('/assisted-booking-drafts', {
       caseId: CASE, commandId, expectedQuoteFingerprint: FP1, contextNote: 'Thợ gọi trước 30 phút',
@@ -93,6 +95,9 @@ describe('assistedBookingDraftsApi (D2)', () => {
     const accepted = await assistedBookingDraftsApi.accept(DRAFT, { operationKey, expectedVersion: 2, quoteFingerprint: FP2 });
     expect(apiClientMock.post).toHaveBeenLastCalledWith(`/assisted-booking-drafts/mine/${DRAFT}/accept`, { operationKey, expectedVersion: 2, quoteFingerprint: FP2 });
     expect(accepted.bookingId).toBe(BOOKING);
+    const inspectionFeeConsent = { policyVersion: 'IF1-50000' };
+    await assistedBookingDraftsApi.accept(DRAFT, { operationKey, expectedVersion: 2, quoteFingerprint: FP2, inspectionFeeConsent, guaranteeConsent: { policyVersion: 'G1' } });
+    expect(apiClientMock.post.mock.lastCall![1]).toEqual({ operationKey, expectedVersion: 2, quoteFingerprint: FP2, guaranteeConsent: { policyVersion: 'G1' } });
     await assistedBookingDraftsApi.decline(DRAFT, { operationKey, expectedVersion: 2, note: '   ' });
     expect(apiClientMock.post).toHaveBeenLastCalledWith(`/assisted-booking-drafts/mine/${DRAFT}/decline`, { operationKey, expectedVersion: 2 });
   });
@@ -186,6 +191,87 @@ describe('AssistedBookingDraftPanel (D2, block A)', () => {
     wrapper.unmount();
   });
 
+  it('sends the device, the notes and the message; another service starts the device over', async () => {
+    smGets([]);
+    const lists = apiClientMock.get.getMockImplementation()!;
+    apiClientMock.get.mockImplementation(async (url: string, config?: unknown) => (url.endsWith('/catalog-v2-pricing') ? envelope({
+      serviceId: SERVICE, serviceCode: 'AC', status: 'INSPECTION_REQUIRED', bindingReady: false, selectedVariant: null, possibleVariants: [],
+      missingAttributes: ['acMounting', 'acHorsepower'], priceRange: null, messageVi: '',
+    }) : lists(url, config)));
+    const wrapper = await mountPanel();
+    await fill(wrapper);
+    expect(wrapper.get('[data-testid="booking-device-details"]').text()).toContain('Máy của khách');
+    await wrapper.get('input[name="booking-ac-mounting"][value="ceiling"]').setValue(true);
+    await flushPromises();
+    await wrapper.get('[data-testid="assisted-draft-brand"]').setValue(' Daikin ');
+    await wrapper.get('[data-testid="assisted-draft-customer-note"]').setValue('Gọi trước khi đến');
+    const unpriced = { ...quote(), lines: [{ ...quote().lines[0], unitPriceVnd: null }] };
+    apiClientMock.post.mockResolvedValue(envelope({ quote: unpriced, availability: okAvailability }));
+    await wrapper.get('[data-testid="assisted-draft-preview"]').trigger('click');
+    await flushPromises();
+    expect(apiClientMock.post.mock.calls.at(-1)![1].request.data).toEqual({
+      serviceId: SERVICE, addressId: ADDRESS, mode: 'scheduled', date: '2099-12-26', slot: 'morning',
+      customerNote: 'Gọi trước khi đến', deviceAttributes: { brand: 'Daikin', acMounting: 'ceiling' },
+    });
+    // Quoted on site: the server would refuse the booking without a description.
+    expect(wrapper.get('[data-testid="assisted-draft-quote"]').text()).toContain('cần có mô tả tình trạng máy');
+    expect(wrapper.get('[data-testid="assisted-draft-send"]').attributes('disabled')).toBeDefined();
+    expect(wrapper.get('[data-testid="assisted-draft-send"]').text()).toBe('Gửi đơn nháp cho khách');
+    await wrapper.get('[data-testid="assisted-draft-description"]').setValue('Máy không mát');
+    await wrapper.get('[data-testid="assisted-draft-preview"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.get('[data-testid="assisted-draft-send"]').attributes('disabled')).toBeUndefined();
+    await wrapper.get('[data-testid="assisted-draft-service"]').setValue(SERVICE);
+    expect((wrapper.get('[data-testid="assisted-draft-brand"]').element as HTMLInputElement).value).toBe('');
+    wrapper.unmount();
+  });
+
+  it('SM-01: "Tới ngay" goes through price, send and revise without a day or a session', async () => {
+    smGets([]);
+    const wrapper = await mountPanel();
+    await wrapper.get('[data-testid="assisted-draft-service"]').setValue(SERVICE);
+    expect(wrapper.get('[data-testid="assisted-draft-preview"]').attributes('disabled')).toBeDefined();
+    await wrapper.get('[data-testid="mode-urgent"]').trigger('click');
+    expect(wrapper.findComponent(BookingSessionPicker).exists()).toBe(false);
+    const priced = envelope({ quote: quote(), availability: okAvailability });
+    apiClientMock.post.mockResolvedValueOnce(priced);
+    await wrapper.get('[data-testid="assisted-draft-preview"]').trigger('click');
+    await flushPromises();
+    const urgent = { kind: 'booking', data: { serviceId: SERVICE, addressId: ADDRESS, mode: 'urgent' } };
+    expect(apiClientMock.post).toHaveBeenLastCalledWith('/assisted-booking-drafts/preview', { caseId: CASE, request: urgent });
+    expect(wrapper.get('[data-testid="assisted-draft-quote"]').text()).toContain('Tới ngay · Vùng đang phục vụ');
+    // Another arrival needs its price read again before it can be sent.
+    await wrapper.get('[data-testid="mode-scheduled"]').trigger('click');
+    expect(wrapper.find('[data-testid="assisted-draft-quote"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="assisted-draft-send"]').attributes('disabled')).toBeDefined();
+    await wrapper.get('[data-testid="mode-urgent"]').trigger('click');
+    apiClientMock.post.mockResolvedValueOnce(priced);
+    await wrapper.get('[data-testid="assisted-draft-preview"]').trigger('click');
+    await flushPromises();
+    apiClientMock.post.mockResolvedValueOnce(receipt('ASSISTED_DRAFT_PROPOSED'));
+    smGets([draftRow({ schedule: { mode: 'urgent', date: null, slot: null }, request: urgent,
+      capabilities: { canRevise: true, canWithdraw: true, canAccept: false, canDecline: false } })]);
+    await wrapper.get('[data-testid="assisted-draft-form"]').trigger('submit');
+    await flushPromises();
+    expect(apiClientMock.post.mock.calls.at(-1)![1].request).toEqual(urgent);
+    expect(wrapper.get('[data-testid="assisted-draft-pending"]').text()).toContain('Tới ngay');
+
+    // Revised into a day and a session.
+    await wrapper.get('[data-testid="assisted-draft-revise"]').trigger('click');
+    expect(wrapper.get('[data-testid="mode-urgent"]').attributes('aria-checked')).toBe('true');
+    await wrapper.get('[data-testid="mode-scheduled"]').trigger('click');
+    wrapper.findComponent(BookingSessionPicker).vm.$emit('update:modelValue', { date: '2099-12-27', slot: 'evening' });
+    await flushPromises();
+    apiClientMock.post.mockResolvedValueOnce(priced);
+    await wrapper.get('[data-testid="assisted-draft-preview"]').trigger('click');
+    await flushPromises();
+    apiClientMock.patch.mockResolvedValueOnce(receipt('ASSISTED_DRAFT_REVISED', { version: 2 }));
+    await wrapper.get('[data-testid="assisted-draft-form"]').trigger('submit');
+    await flushPromises();
+    expect(apiClientMock.patch.mock.calls[0][1]).toMatchObject({ expectedVersion: 1, request: { data: { mode: 'scheduled', date: '2099-12-27', slot: 'evening' } } });
+    wrapper.unmount();
+  });
+
   it('a failed check keeps Gửi locked with the reason; a changed price at send asks for Xem giá again', async () => {
     smGets([]);
     const wrapper = await mountPanel();
@@ -208,7 +294,7 @@ describe('AssistedBookingDraftPanel (D2, block A)', () => {
     wrapper.unmount();
   });
 
-  it('a suspended customer locks sending; history shows the decline note and the invalidation reason; 403 hides the block', async () => {
+  it('a suspended customer locks sending; history shows the decline note and the invalidation reason; 403 says why the block cannot be used', async () => {
     smGets([
       draftRow({ status: 'DECLINED', declineNote: 'Tôi muốn buổi chiều', decidedAt: '2026-12-24T03:00:00.000Z' }),
       draftRow({ id: 'd-2', status: 'INVALIDATED', invalidatedReason: 'CASE_REASSIGNED' }),
@@ -223,7 +309,8 @@ describe('AssistedBookingDraftPanel (D2, block A)', () => {
 
     apiClientMock.get.mockRejectedValue(httpError(403));
     wrapper = await mountPanel();
-    expect(wrapper.find('[data-testid="assisted-draft-panel"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="assisted-draft-forbidden"]').text()).toContain('nhờ Admin cấp quyền');
+    expect(wrapper.find('[data-testid="assisted-draft-form"]').exists()).toBe(false);
     wrapper.unmount();
   });
 });
@@ -232,6 +319,7 @@ let router: Router;
 async function mountCard() {
   router = createRouter({ history: createMemoryHistory(), routes: [
     { path: '/app/messages', component: defineComponent({ render: () => h('div') }) },
+    { path: '/app/bookings/new', component: defineComponent({ render: () => h('div') }) },
     { path: '/app/bookings/:id', component: defineComponent({ render: () => h('div') }) },
   ] });
   await router.push('/app/messages?tab=support');
@@ -247,7 +335,7 @@ function customerGets(detail: Record<string, unknown> | null) {
     throw new Error(`unexpected GET ${url}`);
   });
 }
-/** "Xem và xác nhận" on the card, then the review's own button (teleported to the body). */
+/** "Đặt dịch vụ" on the card, then the review's own button (teleported to the body). */
 async function openReview(wrapper: { get: (s: string) => { trigger: (e: string) => Promise<void> } }) {
   await wrapper.get('[data-testid="assisted-card-accept"]').trigger('click');
   await flushPromises();
@@ -259,6 +347,8 @@ const mine = (over: Record<string, unknown> = {}) => draftRow({
   address: { id: ADDRESS, label: 'Nhà', text: '12 Lê Lợi, Phường Bến Nghé, Quận 1', areaPaused: false },
   proposedByName: 'Nguyễn A', currentQuote: quote(), availability: okAvailability, quoteChanged: false, ...over,
 });
+/** Several devices in one visit: the kind still reviewed on the card; one device opens the booking form. */
+const visit = (over: Record<string, unknown> = {}) => mine({ kind: 'visit_group', request: { kind: 'visit_group', data: { items: [{}, {}, {}] } }, ...over });
 
 describe('AssistedDraftCard (D2, card B)', () => {
   beforeEach(() => {
@@ -268,7 +358,7 @@ describe('AssistedDraftCard (D2, card B)', () => {
   });
 
   it('only the customer chooses the optional guarantee, in the review', async () => {
-    customerGets(mine());
+    customerGets(visit());
     const drafts = apiClientMock.get.getMockImplementation()!;
     const policy = { offered: true, amountVnd: 50000, policyVersion: 'G1', availableBalanceVnd: 90000, shortfallVnd: 0, minTopUpVnd: 0 };
     apiClientMock.get.mockImplementation(async (url: string) => (url === '/booking-guarantee/policy' ? envelope(policy) : drafts(url)));
@@ -278,14 +368,92 @@ describe('AssistedDraftCard (D2, card B)', () => {
     expect(document.querySelector('[data-testid="booking-contact-note"]')).toBeNull();
     document.querySelector<HTMLInputElement>('[data-testid="guarantee-hold"]')!.click();
     await flushPromises();
-    reviewButton('Xác nhận đặt lịch')!.click();
+    reviewButton('Xác nhận đặt dịch vụ')!.click();
     await flushPromises();
     expect(apiClientMock.post.mock.calls[0][1]).toMatchObject({ guaranteeConsent: { policyVersion: 'G1' } });
     wrapper.unmount();
   });
 
+  describe('the inspection fee of a visit', () => {
+    const FEE = { enabled: true, amountVnd: 50000, policyVersion: 'IF1-50000' };
+    const GUARANTEE = { offered: true, amountVnd: 50000, policyVersion: 'G1', availableBalanceVnd: 90000, shortfallVnd: 0, minTopUpVnd: 0 };
+    /** One firm line and two quoted on site. */
+    const mixed = () => {
+      const [line] = quote().lines;
+      const onSite = { ...line, pricingMode: 'inspection_required', unitPriceVnd: null, scope: null };
+      return { ...quote(), lines: [line, { ...onSite, serviceId: PAUSED }, { ...onSite, serviceId: BOOKING }] };
+    };
+    const find = <T extends HTMLElement>(testid: string) => document.querySelector<T>(`[data-testid="${testid}"]`);
+    const accepts = () => apiClientMock.post.mock.calls.map(([, body]) => body);
+    const click = async (element: HTMLElement) => { element.click(); await flushPromises(); };
+    async function review(fee: unknown, row = visit({ quote: mixed(), currentQuote: mixed() })) {
+      customerGets(row);
+      const drafts = apiClientMock.get.getMockImplementation()!;
+      apiClientMock.get.mockImplementation(async (url: string) => {
+        if (url === '/booking-guarantee/policy') return envelope(GUARANTEE);
+        if (url === '/inspection-fee/policy') return envelope(fee);
+        return drafts(url);
+      });
+      const wrapper = await mountCard();
+      await openReview(wrapper);
+      return wrapper;
+    }
+
+    it('policy off, or every price firm: not shown, and the request has no new field', async () => {
+      for (const [fee, row] of [[{ ...FEE, enabled: false }, undefined], [FEE, visit()]] as const) {
+        const wrapper = await review(fee, row);
+        expect(find('inspection-fee-consent')).toBeNull();
+        apiClientMock.post.mockRejectedValueOnce(new Error('timeout'));
+        await click(reviewButton('Xác nhận đặt dịch vụ')!);
+        expect(accepts().at(-1)).toEqual({ operationKey: expect.stringMatching(UUID), expectedVersion: 1, quoteFingerprint: FP1 });
+        wrapper.unmount();
+        document.body.replaceChildren();
+      }
+    });
+
+    it('one consent for all devices, sent once; the guarantee replaces it', async () => {
+      const wrapper = await review(FEE);
+      expect(document.querySelectorAll('[data-testid="inspection-fee-agree"]')).toHaveLength(1);
+      expect(reviewButton('Xác nhận đặt dịch vụ')!.disabled).toBe(true);
+      await click(find('inspection-fee-agree')!);
+      apiClientMock.post.mockRejectedValue(new Error('timeout'));
+      await click(reviewButton('Xác nhận đặt dịch vụ')!);
+      await click(reviewButton('Gửi lại')!);
+      expect(accepts()[0]).toEqual({ operationKey: expect.stringMatching(UUID), expectedVersion: 1, quoteFingerprint: FP1, inspectionFeeConsent: { policyVersion: 'IF1-50000' } });
+      expect(accepts()[1]).toEqual(accepts()[0]);
+      await click(find('guarantee-hold')!);
+      expect(find('inspection-fee-consent')).toBeNull();
+      await click(reviewButton('Gửi lại')!);
+      expect(accepts()[2]).toEqual({ operationKey: expect.stringMatching(UUID), expectedVersion: 1, quoteFingerprint: FP1, guaranteeConsent: { policyVersion: 'G1' } });
+      expect(accepts()[2].operationKey).not.toBe(accepts()[0].operationKey);
+      await click(find('guarantee-none')!);
+      expect(find<HTMLInputElement>('inspection-fee-agree')!.checked).toBe(false);
+      wrapper.unmount();
+    });
+
+    it('new terms keep the review open, unticked, and are agreed under a new command', async () => {
+      const wrapper = await review(FEE);
+      await click(find('inspection-fee-agree')!);
+      const reads = apiClientMock.get.mock.calls.length;
+      apiClientMock.post.mockRejectedValueOnce(httpError(409, 'INSPECTION_FEE_POLICY_CHANGED', { policy: { enabled: true, amountVnd: 60000, policyVersion: 'IF1-60000' } }));
+      await click(reviewButton('Xác nhận đặt dịch vụ')!);
+      expect(find('inspection-fee-notice')!.textContent).toContain('vừa thay đổi');
+      expect(find('inspection-fee-amount')!.textContent).toContain('60.000');
+      expect(find('assisted-review-error')).toBeNull();
+      expect(apiClientMock.get.mock.calls).toHaveLength(reads);
+      expect(reviewButton('Xác nhận đặt dịch vụ')!.disabled).toBe(true);
+      await click(find('inspection-fee-agree')!);
+      apiClientMock.post.mockResolvedValueOnce(receipt('ASSISTED_DRAFT_ACCEPTED', { status: 'ACCEPTED', version: 2, bookingId: BOOKING }));
+      await click(reviewButton('Xác nhận đặt dịch vụ')!);
+      expect(accepts().map((body) => body.inspectionFeeConsent)).toEqual([{ policyVersion: 'IF1-50000' }, { policyVersion: 'IF1-60000' }]);
+      expect(accepts()[1].operationKey).not.toBe(accepts()[0].operationKey);
+      expect(router.currentRoute.value.fullPath).toBe(`/app/bookings/${BOOKING}`);
+      wrapper.unmount();
+    });
+  });
+
   it('says a technician may call only when the server turned that on', async () => {
-    customerGets(mine());
+    customerGets(visit());
     const drafts = apiClientMock.get.getMockImplementation()!;
     apiClientMock.get.mockImplementation(async (url: string) => (url === '/booking-guarantee/policy' ? envelope({ offered: false, invitedContact: true }) : drafts(url)));
     const wrapper = await mountCard();
@@ -295,23 +463,23 @@ describe('AssistedDraftCard (D2, card B)', () => {
   });
 
   it('shows the proposal with the agreed wording and opens the new booking once confirmed', async () => {
-    customerGets(mine());
+    customerGets(visit());
     const wrapper = await mountCard();
     expect(apiClientMock.get).toHaveBeenCalledWith('/assisted-booking-drafts/mine', { params: { caseId: CASE, page: 1, limit: 1 } });
     const card = wrapper.get('[data-testid="assisted-card"]');
-    expect(card.text()).toContain('Đề xuất đặt dịch vụ từ FixHome');
+    expect(card.text()).toContain('Đơn nháp từ FixHome');
     expect(card.text()).toContain('Chờ bạn xác nhận');
     expect(card.text()).toContain('Soạn bởi: Nguyễn A');
     expect(card.text()).not.toContain('Phường Bến Nghé, Quận 1');
     expect(wrapper.get('[data-testid="assisted-card-decline"]').text()).toBe('Từ chối kèm ghi chú');
-    expect(wrapper.get('[data-testid="assisted-card-accept"]').text()).toBe('Xem và xác nhận');
+    expect(wrapper.get('[data-testid="assisted-card-accept"]').text()).toBe('Đặt dịch vụ');
     // The card books nothing: it opens the review, read fresh, as on mobile.
     const readsBefore = apiClientMock.get.mock.calls.length;
     await openReview(wrapper);
     expect(apiClientMock.post).not.toHaveBeenCalled();
     expect(apiClientMock.get.mock.calls.length).toBeGreaterThan(readsBefore);
     apiClientMock.post.mockResolvedValueOnce(receipt('ASSISTED_DRAFT_ACCEPTED', { status: 'ACCEPTED', version: 2, bookingId: BOOKING }));
-    reviewButton('Xác nhận đặt lịch')!.click();
+    reviewButton('Xác nhận đặt dịch vụ')!.click();
     await flushPromises();
     const [url, body] = apiClientMock.post.mock.calls[0];
     expect(url).toBe(`/assisted-booking-drafts/mine/${DRAFT}/accept`);
@@ -322,11 +490,11 @@ describe('AssistedDraftCard (D2, card B)', () => {
   });
 
   it('a changed price shows the new one and must be confirmed again on its fingerprint', async () => {
-    customerGets(mine());
+    customerGets(visit());
     const wrapper = await mountCard();
     apiClientMock.post.mockRejectedValueOnce(httpError(409, 'ASSISTED_DRAFT_QUOTE_CHANGED', { version: 1, quote: quote(FP2, 300000) }));
     await openReview(wrapper);
-    reviewButton('Xác nhận đặt lịch')!.click();
+    reviewButton('Xác nhận đặt dịch vụ')!.click();
     await flushPromises();
     expect(router.currentRoute.value.path).toBe('/app/messages');
     expect(wrapper.get('[data-testid="assisted-card-price-changed"]').exists()).toBe(true);
@@ -335,7 +503,7 @@ describe('AssistedDraftCard (D2, card B)', () => {
     const changed = document.querySelector('[data-testid="assisted-review-changed"]')!.textContent!.replace(/\s+/g, ' ');
     expect(changed).toContain('Giá đã thay đổi. Chưa đặt lịch; hãy xem giá mới và xác nhận lại.');
     expect(changed).toMatch(/Vệ sinh máy lạnh: 1 × 250\.000\s₫ → 1 × 300\.000\s₫/);
-    expect(document.querySelector('[data-testid="assisted-review-error"]')!.textContent).toContain('Xác nhận đặt lịch lần nữa');
+    expect(document.querySelector('[data-testid="assisted-review-error"]')!.textContent).toContain('bấm “Xác nhận với giá mới”');
     apiClientMock.post.mockResolvedValueOnce(receipt('ASSISTED_DRAFT_ACCEPTED', { status: 'ACCEPTED', version: 2, bookingId: BOOKING }));
     reviewButton('Xác nhận với giá mới')!.click();
     await flushPromises();
@@ -344,8 +512,8 @@ describe('AssistedDraftCard (D2, card B)', () => {
     wrapper.unmount();
   });
 
-  it('declines with an optional note; an expired draft turns read only; a paused area locks Xác nhận with the reason', async () => {
-    customerGets(mine());
+  it('declines with an optional note; an expired draft turns read only; a paused area says why and leaves only a change', async () => {
+    customerGets(visit());
     let wrapper = await mountCard();
     await wrapper.get('[data-testid="assisted-card-decline"]').trigger('click');
     await flushPromises();
@@ -365,41 +533,44 @@ describe('AssistedDraftCard (D2, card B)', () => {
     expect(wrapper.find('[data-testid="assisted-card-accept"]').exists()).toBe(false);
     wrapper.unmount();
 
-    customerGets(mine());
+    customerGets(visit());
     wrapper = await mountCard();
     await openReview(wrapper);
     apiClientMock.post.mockRejectedValueOnce(httpError(409, 'SUPPORT_ACTION_UNAVAILABLE'));
-    customerGets(mine({ status: 'EXPIRED', capabilities: { canRevise: false, canWithdraw: false, canAccept: false, canDecline: false } }));
-    reviewButton('Xác nhận đặt lịch')!.click();
+    customerGets(visit({ status: 'EXPIRED', capabilities: { canRevise: false, canWithdraw: false, canAccept: false, canDecline: false } }));
+    reviewButton('Xác nhận đặt dịch vụ')!.click();
     await flushPromises();
     expect(apiClientMock.post).toHaveBeenCalledTimes(2);
     expect(apiClientMock.post.mock.calls[1][0]).toBe(`/assisted-booking-drafts/mine/${DRAFT}/accept`);
-    expect(wrapper.get('[data-testid="assisted-card-error-text"]').text()).toBe('Đề xuất đã hết hạn hoặc không còn hiệu lực. Bạn có thể nhắn FixHome trong yêu cầu hỗ trợ.');
+    expect(wrapper.get('[data-testid="assisted-card-error-text"]').text()).toBe('Đơn nháp đã hết hạn hoặc không còn hiệu lực. Bạn có thể nhắn FixHome trong yêu cầu hỗ trợ.');
     expect(review()).toBeNull();
     expect(wrapper.get('[data-testid="assisted-card-ended"]').text()).toContain('hết hạn');
     expect(wrapper.find('[data-testid="assisted-card-accept"]').exists()).toBe(false);
     wrapper.unmount();
 
+    // One device in a paused area: said on the card, and the form still opens, where another address can be chosen.
     customerGets(mine({ availability: { ...okAvailability, areaPaused: true } }));
     wrapper = await mountCard();
     expect(wrapper.get('[data-testid="assisted-card-blocked"]').text()).toContain('tạm dừng nhận đơn mới');
-    expect(wrapper.get('[data-testid="assisted-card-accept"]').attributes('disabled')).toBeDefined();
+    await openReview(wrapper);
+    expect(router.currentRoute.value.fullPath).toBe(`/app/bookings/new?assistedDraft=${DRAFT}`);
     wrapper.unmount();
   });
 
   it('the review shows the whole proposal in the mobile wording, with the "nothing booked yet" notice', async () => {
-    customerGets(mine({ kind: 'visit_group', request: { kind: 'visit_group', data: { items: [{}, {}, {}] } } }));
+    customerGets(visit());
     const wrapper = await mountCard();
     await openReview(wrapper);
     const dialog = document.querySelector('[role="dialog"]')!.textContent!.replace(/\s+/g, ' ');
-    expect(dialog).toContain('Chưa tạo đơn, chưa thu tiền, chưa giao thợ. Bấm “Xác nhận đặt lịch” để gửi yêu cầu đặt lịch theo nội dung trên.');
-    expect(dialog).toContain('Nội dung đề xuất');
+    expect(dialog).toContain('Chưa tạo đơn cho đến khi bạn xác nhận. Chưa thu tiền, chưa giao thợ. Bấm “Xác nhận đặt dịch vụ” để đặt theo nội dung dưới đây.');
+    expect(dialog).toContain('Nội dung đơn nháp');
     expect(document.querySelector('[data-testid="assisted-review-lines"]')!.textContent!.replace(/\s+/g, ' ')).toMatch(/Vệ sinh máy lạnh · Gói tiêu chuẩn\s*1 × 250\.000\s₫/);
+    // A visit with several devices is confirmed or declined as it is.
     expect(document.querySelector('[data-testid="assisted-review-visit"]')!.textContent).toBe('Đặt nhiều thiết bị (3 thiết bị)');
     // 26/12/2099 is a Saturday.
     expect(document.querySelector('[data-testid="assisted-review-schedule"]')!.textContent).toBe('Lịch: Thứ 7, 26/12/2099 · Buổi sáng (08:00 - 12:00)');
     expect(document.querySelector('[data-testid="assisted-review-address"]')!.textContent).toBe('Địa chỉ: Nhà – 12 Lê Lợi, Phường Bến Nghé, Quận 1');
-    expect(dialog).toContain('Ghi chú của FixHome: Đã hẹn qua điện thoại');
+    expect(dialog).toContain('Lời nhắn của FixHome: Đã hẹn qua điện thoại');
     reviewButton('Quay lại')!.click();
     await flushPromises();
     expect(review()).toBeNull();
@@ -423,7 +594,7 @@ describe('AssistedDraftCard (D2, card B)', () => {
     handlers.onNotificationNew!(notice('ASSISTED_BOOKING_DRAFT_WITHDRAWN', CASE));
     await flushPromises();
     expect(reads()).toBe(2);
-    expect(wrapper.get('[data-testid="assisted-card-ended"]').text()).toContain('FixHome đã rút đề xuất này');
+    expect(wrapper.get('[data-testid="assisted-card-ended"]').text()).toContain('FixHome đã rút đơn nháp này');
     wrapper.unmount();
     subscribe.mockRestore();
   });
@@ -505,23 +676,58 @@ describe('SupportDetailPage with block A (D2)', () => {
     return wrapper;
   };
 
-  it('shows #case-draft only to the owner with booking:draft_assist on an open booking_help case', async () => {
-    const perms = ['support:read_all', 'support:resolve', 'booking:draft_assist'];
+  it('FH-12: account help is on an account case and not on a booking one', async () => {
+    const perms = ['support:read_all', 'support:resolve', 'user:read_all'];
+    const account = await mountPage({ category: 'account_login' }, perms);
+    expect(account.find('[data-testid="account-help-panel"]').exists()).toBe(true);
+    account.unmount();
+    const booking = await mountPage({}, perms);
+    expect(booking.find('[data-testid="account-help-panel"]').exists()).toBe(false);
+    booking.unmount();
+  });
+
+  it('FH-04: the block shows the form to the owner of any open case with a customer, or the exact reason it cannot be used', async () => {
+    const perms = ['support:read_all', 'support:resolve', 'booking:read_all', 'booking:draft_assist'];
     let wrapper = await mountPage({}, perms);
-    expect(wrapper.find('#case-draft').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="assisted-draft-panel"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="assisted-draft-unavailable"]').exists()).toBe(false);
+    // The topic the customer picked names the case, never "Trường hợp khác".
+    expect(wrapper.get('h1').text()).toBe('Đặt dịch vụ');
+    expect(wrapper.text()).not.toContain('Trường hợp khác');
     // The D3 block stays its own thing and is not shown for this case type.
     expect(wrapper.find('#case-refund').exists()).toBe(false);
     wrapper.unmount();
 
-    for (const [over, permissions] of [
-      [{}, ['support:read_all', 'support:resolve']],
-      [{ assignedManagerId: 'sm-b' }, perms],
-      [{ category: 'app_issue' }, perms],
-      [{ scope: 'HISTORICAL_APPEAL', category: null }, perms],
-      [{ status: 'resolved' }, perms],
+    for (const [over, permissions, words] of [
+      [{}, ['support:read_all', 'support:resolve'], 'thiếu quyền: Soạn đơn hộ khách (booking:draft_assist), Xem yêu cầu đặt lịch (booking:read_all). Cần Admin cấp quyền.'],
+      [{ assignedManagerId: 'sm-b' }, perms, 'Quản lý khác đang phụ trách'],
+      [{ assignedManagerId: null, status: 'open' }, perms, 'Bấm "Nhận phụ trách" trước'],
+      [{ status: 'resolved' }, perms, 'Yêu cầu đã đóng'],
     ] as const) {
       wrapper = await mountPage(over, [...permissions]);
+      expect(wrapper.find('[data-testid="assisted-draft-panel"]').exists()).toBe(false);
+      expect(wrapper.get('#case-draft').text()).toContain(words);
+      // The button at the top stays, with the same reason beside it.
+      expect(wrapper.get('[data-testid="draft-assist-open"]').attributes('disabled')).toBeDefined();
+      expect(wrapper.get('[data-testid="draft-assist-reason"]').text()).toContain(words);
+      wrapper.unmount();
+    }
+    // PO 27/12/2026: any topic, with or without an order.
+    for (const over of [{ category: 'app_issue' }, { scope: 'ORDER', category: null }]) {
+      wrapper = await mountPage(over, perms);
+      expect(wrapper.find('[data-testid="assisted-draft-panel"]').exists()).toBe(true);
+      const button = wrapper.get('[data-testid="draft-assist-open"]');
+      expect(button.text()).toBe('Soạn đơn hộ khách');
+      expect(button.attributes('disabled')).toBeUndefined();
+      await button.trigger('click');
+      expect(document.activeElement?.id).toBe('case-draft');
+      wrapper.unmount();
+    }
+    // No customer chat to send it to: nothing to say.
+    for (const over of [{ scope: 'HISTORICAL_APPEAL', category: null }, { scope: 'ORDER', category: null, caseType: 'technician_delay' }, { customerId: null }]) {
+      wrapper = await mountPage(over, perms);
       expect(wrapper.find('#case-draft').exists()).toBe(false);
+      expect(wrapper.find('[data-testid="draft-assist"]').exists()).toBe(false);
       wrapper.unmount();
     }
   });

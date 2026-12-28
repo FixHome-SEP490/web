@@ -9,7 +9,7 @@ vi.mock('../src/api/wallet.api', () => ({ walletApi }));
 vi.mock('../src/api/sm-finance-trace.api', () => ({ smFinanceTraceApi }));
 
 import TechnicianWalletHistoryModal from '../src/components/console/wallets/TechnicianWalletHistoryModal.vue';
-import { lineMovement, movementTotal, orderEarningRows } from '../src/utils/wallet-order-group';
+import { lineMovement, movementTotal, orderEarningRows, orderRefund } from '../src/utils/wallet-order-group';
 
 const ORDER = '11111111-2222-4333-8444-555555555555';
 const line = (id: string, signedAmount: number | null, orderId: string | null = ORDER, over: Record<string, unknown> = {}) => ({
@@ -95,5 +95,30 @@ describe('wallet history grouped by order', () => {
     const all = orderEarningRows({ ...invoice, fixHomePartsTotal: 60_000, shippingFee: 20_000 } as never);
     expect(all.find((r) => r.key === 'net')?.value).toBe(273_500);
     expect(all.map((r) => r.key)).toEqual(['labor', 'parts', 'platformFee', 'fixHomeParts', 'shipping', 'net']);
+  });
+
+  it('an order the SM asked for opens by itself, with the refund on its own line', async () => {
+    walletApi.getWalletTransactions.mockResolvedValue(page([line('a', 50_000)]));
+    const refunds = { customerWalletTransactions: [{ id: 'r1', amount: 30_000 }, { id: 'r2', amount: 20_000 }] };
+    smFinanceTraceApi.get.mockResolvedValue({ invoice, refunds });
+    const w = mountModal([line('a', 50_000)], { pick: { dateFrom: '', dateTo: '', order: 'FH-0012' } });
+    await flushPromises();
+    expect(w.get('[data-testid="tx-order-refund"]').text()).toMatch(/50\.000\s₫\s*\(2 lần/);
+    expect(w.get('[data-testid="tx-order-net"]').text()).toContain('353.500');
+    expect(w.get('[data-testid="tx-order-platformFee"]').text()).toContain('Hoa hồng');
+    expect(smFinanceTraceApi.get).toHaveBeenCalledTimes(1);
+  });
+
+  it('no refund recorded or sent shows no refund line; an unreadable amount is unknown', () => {
+    expect(orderRefund(undefined)).toBeNull();
+    expect(orderRefund({ customerWalletTransactions: [] })).toBeNull();
+    expect(orderRefund({ customerWalletTransactions: [{ id: 'r', amount: null, createdAt: null, warrantyClaimId: null }] })).toEqual({ count: 1, amount: null });
+  });
+
+  it('top-ups, withdrawals and adjustments say they belong to no order; an order line never does', () => {
+    const none = (id: string, source: string) => line(id, 5_000, null, { referenceType: source, link: { ...line(id, 1, null).link, source } });
+    const w = mountModal([none('t', 'TOP_UP'), none('w', 'WITHDRAWAL_REQUEST'), none('x', 'ADMIN_ADJUSTMENT'), line('u', 5_000, null)]);
+    expect(w.findAll('li').map((li) => li.find('[data-testid="tx-no-order"]').exists())).toEqual([true, true, true, false]);
+    expect(w.find('a').exists()).toBe(false);
   });
 });

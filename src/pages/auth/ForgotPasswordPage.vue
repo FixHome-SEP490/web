@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue';
 import { useRouter } from 'vue-router';
+import { withLoginRedirect } from '../../utils/login-redirect';
 import { useAuthStore } from '../../stores/auth';
 import {
   ArrowLeft,
@@ -15,7 +16,7 @@ import {
 } from 'lucide-vue-next';
 import { toast } from 'vue-sonner';
 import TurnstileBox from '../../components/auth/TurnstileBox.vue';
-import { extractApiErrorMessage, validateEmail } from '../../utils/input-validation';
+import { extractApiErrorMessage, otpCooldownSeconds, validateEmail } from '../../utils/input-validation';
 
 const router = useRouter();
 const authStore = useAuthStore();
@@ -131,6 +132,20 @@ const goToStep = (step: 1 | 2 | 3) => {
   focusStepInput(step);
 };
 
+const SENT_TEXT = 'Nếu email tồn tại trong hệ thống, mã OTP đặt lại mật khẩu đã được gửi đến hộp thư của bạn.';
+
+/** Same screen and same words whether a code just went out or an earlier one is still fresh (SM-06). */
+function toCodeStep(message: string | undefined, cooldown: number) {
+  toast.success('Kiểm tra email của bạn', { description: message || SENT_TEXT });
+  currentStep.value = 2;
+  startCooldown(cooldown);
+  startExpireTimer();
+  nextTick(() => {
+    otpDigits.value = ['', '', '', '', '', ''];
+    otpInputRefs.value[0]?.focus();
+  });
+}
+
 // Step 1: Request OTP
 const handleRequestOtp = async () => {
   if (isCooldown.value || authStore.loading) return;
@@ -144,17 +159,13 @@ const handleRequestOtp = async () => {
   isCooldown.value = true;
   try {
     const res = await authStore.forgotPassword(email.value.trim().toLowerCase(), await captchaToken());
-    toast.success('Mã OTP đã được gửi!', {
-      description: res?.message || 'Vui lòng kiểm tra email của bạn để lấy mã xác thực 6 số.',
-    });
-    currentStep.value = 2;
-    startCooldown(60);
-    startExpireTimer();
-    nextTick(() => {
-      otpDigits.value = ['', '', '', '', '', ''];
-      otpInputRefs.value[0]?.focus();
-    });
+    toCodeStep(res?.message, 60);
   } catch (err: unknown) {
+    const wait = otpCooldownSeconds(err);
+    if (wait !== null) {
+      toCodeStep(undefined, wait);
+      return;
+    }
     const msg = extractApiErrorMessage(
       err,
       'Không thể gửi mã đặt lại mật khẩu. Vui lòng kiểm tra lại email.',
@@ -314,7 +325,7 @@ const handleResetPassword = async () => {
     <div class="mb-5">
       <router-link
         v-if="currentStep === 1"
-        to="/login"
+        :to="withLoginRedirect('/login', $route.query.redirect)"
         class="inline-flex items-center gap-1.5 text-[13px] font-bold text-slate-500 hover:text-slate-800 transition-colors group cursor-pointer"
       >
         <ArrowLeft :size="16" class="transition-transform group-hover:-translate-x-0.5 text-slate-400 group-hover:text-slate-700" />
@@ -426,7 +437,7 @@ const handleResetPassword = async () => {
       <!-- Bottom link -->
       <div class="text-center text-[13px] text-slate-500 font-medium pt-4">
         Nhớ mật khẩu?
-        <router-link to="/login" class="text-brand-600 hover:text-brand-700 font-bold ml-1">
+        <router-link :to="withLoginRedirect('/login', $route.query.redirect)" class="text-brand-600 hover:text-brand-700 font-bold ml-1">
           Đăng nhập ngay
         </router-link>
       </div>
@@ -680,7 +691,7 @@ const handleResetPassword = async () => {
 
       <button
         type="button"
-        @click="router.push('/login')"
+        @click="router.push(withLoginRedirect('/login', $route.query.redirect))"
         class="w-full h-10 bg-white hover:bg-slate-50 active:bg-slate-100 text-slate-800 text-sm font-bold border border-slate-300 rounded-xl transition-all flex items-center justify-center gap-2 shadow-sm hover:shadow-md cursor-pointer"
       >
         <span>Chuyển đến trang Đăng nhập</span>
