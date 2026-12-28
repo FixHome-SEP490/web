@@ -632,7 +632,15 @@ onBeforeUnmount(() => {
   display: none;
 }
 
-@media (min-width: 768px) {
+/* The empty left column mirrors the picture, so the title stays on the axis of the search box. */
+@media (min-width: 900px) {
+  .services-hero__inner {
+    display: grid;
+    grid-template-columns: 140px minmax(0, max-content) 140px;
+    column-gap: 12px;
+    width: 100%;
+  }
+  .services-hero__inner > .services-hero__copy { grid-column: 2; width: auto; }
   .services-hero__illustration {
     display: flex;
     align-items: center;
@@ -1169,7 +1177,7 @@ onBeforeUnmount(() => {
   .services-hero h1 { max-width: 100%; font-size: clamp(34px, 5.1vw, 48px); }
   .services-search-stage { width: min(100%, 700px); }
   .category-cloud { padding-top: 0; }
-  .service-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+  .service-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 14px; }
   .service-mark { width: 84px; height: 84px; }
   .service-card__skeleton-art { width: 84px; flex: 0 0 84px; }
 }
@@ -1193,6 +1201,7 @@ onBeforeUnmount(() => {
   .results-count strong { font-size: 16px; }
   .service-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .service-card { min-height: 0; padding: 16px; gap: 14px; }
+  .service-card__actions { flex-wrap: wrap; gap: 4px 12px; }
   .service-mark { width: 76px; height: 76px; }
   .service-card__skeleton-art { width: 76px; flex: 0 0 76px; }
   .service-card__title { min-height: 0; }
