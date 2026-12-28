@@ -10,10 +10,10 @@ export function useInspectionFeeConsent(options: {
   /** A device without a firm price may be charged the fee. */
   needed: () => boolean;
   /**
-   * A FixHome draft: the guarantee is chosen, so no fee applies and nothing is asked or sent.
-   * Given, any change of it or of `needed` asks for the consent again.
+   * The guarantee is chosen: it replaces the fee, so nothing is asked or sent. Any change of it or of `needed`
+   * asks for the consent again; once it is dropped the policy is read again too.
    */
-  waived?: () => boolean;
+  waived: () => boolean;
 }) {
   const policy = ref<InspectionFeePolicy | null>(null);
   const loading = ref(false);
@@ -24,7 +24,7 @@ export function useInspectionFeeConsent(options: {
   const notice = ref('');
   let read = 0;
 
-  const shown = computed(() => !options.waived?.() && showsInspectionConsent(policy.value, options.needed(), serverAsked.value));
+  const shown = computed(() => !options.waived() && showsInspectionConsent(policy.value, options.needed(), serverAsked.value));
   /**
    * Submit waits only for a shown fee that is not agreed yet (or, after the server asked,
    * for the policy to be read again). An unknown or unreadable policy never blocks: the
@@ -85,7 +85,10 @@ export function useInspectionFeeConsent(options: {
     notice.value = '';
   }
 
-  if (options.waived) watch([options.needed, options.waived], () => { checked.value = false; }, { flush: 'sync' });
+  watch([options.needed, options.waived], ([, waived], [, wasWaived]) => {
+    checked.value = false;
+    if (wasWaived && !waived) void load();
+  }, { flush: 'sync' });
 
   return { policy, loading, failed, checked, notice, shown, blocksSubmit, load, agree, handleError, payload, reset };
 }

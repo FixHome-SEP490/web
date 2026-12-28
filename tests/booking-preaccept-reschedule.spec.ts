@@ -84,12 +84,13 @@ describe('Reschedule by session (mock HTTP only)', () => {
     expect(wrapper.text()).toContain('Ghi chú cho thợ: Gọi trước khi tới');
   });
 
+  // FH-P09: the booking's own window, not its session, which the server resolves again and may take as a move.
   it('keeps the booking session on a description-only save and stays out of candidates', async () => {
     await render();
     await wrapper.get('textarea').setValue('Updated description');
     await save()!.trigger('click'); await flushPromises();
     expect(patch).toHaveBeenCalledWith('/bookings/booking-w1/schedule', {
-      mode: 'scheduled', description: 'Updated description', date: '2030-01-02', slot: 'morning',
+      description: 'Updated description', preferredStartAt: originalStart, preferredEndAt: originalEnd,
     });
     expect(push).not.toHaveBeenCalledWith('/app/bookings/booking-w1/candidates');
   });
@@ -100,7 +101,7 @@ describe('Reschedule by session (mock HTTP only)', () => {
     await wrapper.get('textarea').setValue('Evening description');
     await save()!.trigger('click');
     await flushPromises();
-    expect(patch).toHaveBeenCalledWith('/bookings/booking-w1/schedule', { mode: 'scheduled', description: 'Evening description', date: '2030-01-02', slot: 'evening' });
+    expect(patch).toHaveBeenCalledWith('/bookings/booking-w1/schedule', { description: 'Evening description', preferredStartAt: '2030-01-02T11:00:00Z', preferredEndAt: '2030-01-02T16:00:00Z' });
   });
 
   it('routes a server-confirmed pre-Accept SUBMITTED save to this Booking candidates', async () => {
@@ -124,8 +125,8 @@ describe('Reschedule by session (mock HTTP only)', () => {
     });
   });
 
-  it('asks for a session when an older booking has none, without calling the server', async () => {
-    await render(booking({ slot: null, bookingMode: undefined }));
+  it('asks for a session when the booking has no window to keep, without calling the server', async () => {
+    await render(booking({ slot: null, bookingMode: undefined, preferredEndAt: undefined }));
     await save()!.trigger('click'); await flushPromises();
     expect(patch).not.toHaveBeenCalled();
     expect(wrapper.get('[data-testid="booking-save-error"]').text()).toMatch(/buổi/i);

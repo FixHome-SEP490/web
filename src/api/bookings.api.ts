@@ -514,9 +514,13 @@ export const bookingsApi = {
     };
   },
 
-  /** Moves a booking to another session; with a technician already on it, only a session they are free for. */
-  async updateBooking(id: string, dto: { description?: string; date: string; slot: BookingSlot }): Promise<BookingItem> {
-    const res = await apiClient.patch<{ data: BookingItem }>(`/bookings/${id}/schedule`, { mode: 'scheduled', ...dto });
+  /**
+   * Moves a booking to another session; with a technician already on it, only a session they are free for.
+   * To change only the description, send the booking's own window back: a session is resolved again by the server,
+   * and an evening that has begun would then count as a move (invitations cancelled, the one move used up).
+   */
+  async updateBooking(id: string, dto: { description?: string } & ({ date: string; slot: BookingSlot } | { preferredStartAt: string; preferredEndAt: string })): Promise<BookingItem> {
+    const res = await apiClient.patch<{ data: BookingItem }>(`/bookings/${id}/schedule`, 'slot' in dto ? { mode: 'scheduled', ...dto } : dto);
     return normalizeBooking(res.data.data);
   },
 

@@ -1,6 +1,6 @@
 // WEB-H02: Booking detail may navigate only to the exact ServiceOrder ID from GET /bookings/:id.
 // All responses are synthetic. The shared Axios client, auth, and real Backend are never called.
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import type { BookingItem } from '../src/api/bookings.api';
 
@@ -36,6 +36,37 @@ const refresh = '[data-testid="booking-refresh-order-link"]';
 
 beforeEach(() => {
   getBooking.mockReset(); updateBooking.mockReset(); push.mockReset();
+});
+
+describe('FH-P09 correcting only the description', () => {
+  const START = '2030-10-21T11:00:00.000Z';
+  const END = '2030-10-21T16:00:00.000Z';
+  const evening = () => booking({ slot: 'evening', preferredAt: START, preferredEndAt: END });
+  const save = async (wrapper: Awaited<ReturnType<typeof render>>, text: string) => {
+    await wrapper.get('#booking-description').setValue(text);
+    await wrapper.get('[data-testid="booking-save"]').trigger('click');
+    await flushPromises();
+  };
+  afterEach(() => vi.useRealTimers());
+
+  it('sends the booking its own window back, never a session the server would take as a move', async () => {
+    getBooking.mockResolvedValue(evening());
+    updateBooking.mockResolvedValue(evening());
+    const wrapper = await render();
+    await save(wrapper, 'Máy kêu to');
+    expect(updateBooking.mock.calls).toEqual([['booking-real-id', { description: 'Máy kêu to', preferredStartAt: START, preferredEndAt: END }]]);
+    wrapper.unmount();
+  });
+
+  it('once the session has begun nothing is sent: the invitations and the one move stay', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2030-10-21T12:00:00.000Z') });
+    getBooking.mockResolvedValue(evening());
+    const wrapper = await render();
+    await save(wrapper, 'Máy kêu to');
+    expect(updateBooking).not.toHaveBeenCalled();
+    expect(wrapper.get('[data-testid="booking-save-error"]').text()).toContain('Đã đến giờ hẹn nên không sửa mô tả được nữa');
+    wrapper.unmount();
+  });
 });
 
 describe('WEB-H02 exact Booking -> ServiceOrder navigation', () => {

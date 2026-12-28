@@ -634,9 +634,11 @@ const anyInspectionDevice = computed(() => {
 /** A FixHome draft goes by its own price; the last one read counts while it is read again. */
 const assistedNeedsInspection = ref(false);
 if (assisted) watch(assisted.quote, (quote) => { if (quote) assistedNeedsInspection.value = quoteMayNeedInspection(quote); });
-const inspection = useInspectionFeeConsent(assisted
-  ? { needed: () => assistedNeedsInspection.value, waived: () => !!guarantee.payload().guaranteeConsent }
-  : { needed: () => anyInspectionDevice.value });
+/** One rule for the customer's own booking and a FixHome draft: a chosen guarantee replaces the fee, as on the server. */
+const inspection = useInspectionFeeConsent({
+  needed: () => (assisted ? assistedNeedsInspection.value : anyInspectionDevice.value),
+  waived: () => !!guarantee.payload().guaranteeConsent,
+});
 
 /** 422 consent required / 409 policy changed: the current policy is shown again, unticked. */
 function handleInspectionFeeError(error: unknown): boolean {
