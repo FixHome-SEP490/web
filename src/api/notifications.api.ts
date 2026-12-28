@@ -1,4 +1,5 @@
 // src/api/notifications.api.ts
+import { isHistoricalOrder, ordersApi } from './orders.api';
 import { supportCasesApi } from './support-cases.api';
 import { orderSupportPath } from '../utils/support-link';
 import { conversationNotificationPath, isConversationNotification } from '../utils/conversation-notification-target';
@@ -406,20 +407,29 @@ function mySupportTabPath(base: '/app' | '/tech', caseId: string): string {
 }
 
 /**
- * A technician's support notification opens the job at "Hỗ trợ đơn này", or the "Hỗ trợ FixHome" tab for a case
- * about no job. Null when the case cannot be read (404/403: not, or no longer, this technician's): the caller keeps
- * the job list.
+ * A technician's support notification opens the job at "Hỗ trợ đơn này" while they still hold it. A case about no job,
+ * or about a job someone else took over (FH-P06), opens in the "Hỗ trợ FixHome" tab: the case stays theirs to read
+ * (GET /support/cases/mine/:id), the job does not. Null when the case itself cannot be read (404/403): the caller keeps
+ * the list.
  */
 export async function resolveTechnicianSupportPath(item: NotificationItem): Promise<string | null> {
-  if ((item.referenceType || '').toUpperCase() !== 'SUPPORT_CASE' || !item.referenceId) return null;
+  if ((item.referenceType || '').trim().toUpperCase() !== 'SUPPORT_CASE' || !item.referenceId) return null;
   try {
     const found = await supportCasesApi.getMine(item.referenceId);
     if (found.id !== item.referenceId) return null;
-    // N01: a case about no job opens in the "Hỗ trợ FixHome" tab of Messages.
-    if (!found.serviceOrderId) return mySupportTabPath('/tech', found.id);
+    if (!found.serviceOrderId || !(await holdsJob(found.serviceOrderId))) return mySupportTabPath('/tech', found.id);
     return orderSupportPath(`/tech/jobs/${encodeURIComponent(found.serviceOrderId)}`, found.id);
   } catch {
     return null;
+  }
+}
+
+/** The server answers the full order only to the technician holding it; a former one gets a summary or a refusal. */
+async function holdsJob(orderId: string): Promise<boolean> {
+  try {
+    return !isHistoricalOrder(await ordersApi.getTechnicianOrder(orderId));
+  } catch {
+    return false;
   }
 }
 

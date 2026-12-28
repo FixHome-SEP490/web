@@ -7,9 +7,13 @@ import { useAuthStore } from '../src/stores/auth';
 import { useNotificationsStore } from '../src/stores/notifications.store';
 import apiClient from '../src/api/client';
 import { notificationsApi, type NotificationItem } from '../src/api/notifications.api';
+import { ordersApi, type HistoricalOrderItem, type ServiceOrderItem } from '../src/api/orders.api';
 import { supportCasesApi, type MySupportCase } from '../src/api/support-cases.api';
 
 afterEach(() => vi.restoreAllMocks());
+
+/** The technician still holds this job: the exact read answers the full order, not the historical summary. */
+const holdsJob = () => vi.spyOn(ordersApi, 'getTechnicianOrder').mockResolvedValue({ id: 'order-9', status: 'under_repair' } as ServiceOrderItem);
 
 const notification = (overrides: Partial<NotificationItem>): NotificationItem => ({
   id: 'notice-1', userId: 'user-1', type: 'SUPPORT_CASE_URGENT', title: 'Test support notice',
@@ -58,12 +62,14 @@ describe('Notification bell role-safe references', () => {
     ['TECHNICIAN', '/tech/jobs/order-9?supportCaseId=case-1#order-support'], ['CUSTOMER', '/app/orders/order-9?supportCaseId=case-1#order-support'],
   ])('opens "Hỗ trợ đơn này" on the order of the case for %s', async (role, expected) => {
     const read = vi.spyOn(supportCasesApi, 'getMine').mockResolvedValue({ id: 'case-1', serviceOrderId: 'order-9', bookingId: null } as MySupportCase);
+    holdsJob();
     await clickNotice(role, notification({}), expected);
     expect(read).toHaveBeenCalledWith('case-1');
   });
 
   it.each(['TECHNICIAN', 'CUSTOMER'])('sends a %s support chat notice to the case, never to the booking chat', async (role) => {
     vi.spyOn(supportCasesApi, 'getMine').mockResolvedValue({ id: 'case-1', serviceOrderId: 'order-9', bookingId: null } as MySupportCase);
+    holdsJob();
     await clickNotice(role, notification({ type: 'SUPPORT_CHAT_MESSAGE', message: 'Bạn có tin nhắn mới' }),
       role === 'TECHNICIAN' ? '/tech/jobs/order-9?supportCaseId=case-1#order-support' : '/app/orders/order-9?supportCaseId=case-1#order-support');
   });
@@ -222,6 +228,43 @@ describe('FH-P05 notification bell opens the record a notice names', () => {
     const read = vi.spyOn(notificationsApi, 'markAsRead').mockResolvedValue({} as NotificationItem);
     await clickNotice('CUSTOMER', notification({ type: 'WALLET_ADJUSTED', referenceType: 'CUSTOMER_WALLET_TRANSACTION', referenceId: 'ref-1', isRead: false }), '/app/wallet');
     expect(read.mock.calls).toEqual([['notice-1']]);
+  });
+});
+
+// FH-P06: a technician replaced on an order keeps the case written about them (GET /support/cases/mine/:id), not the job.
+describe('FH-P06 support notice of a technician who no longer holds the job', () => {
+  const CASE_TAB = '/tech/messages?tab=support&caseId=case-1';
+  const readCase = (overrides: Partial<MySupportCase> = {}) => vi.spyOn(supportCasesApi, 'getMine')
+    .mockResolvedValue({ id: 'case-1', serviceOrderId: 'order-9', bookingId: null, status: 'in_review', ...overrides } as MySupportCase);
+
+  it.each(['SUPPORT_CASE_RESOLVED', 'SUPPORT_CHAT_MESSAGE', 'TECHNICIAN_RESPONSIBILITY_DECIDED'])('%s opens the case in the support tab, never the job', async type => {
+    readCase();
+    const order = vi.spyOn(ordersApi, 'getTechnicianOrder').mockResolvedValue({ id: 'order-9', historical: true } as HistoricalOrderItem);
+    await clickNotice('TECHNICIAN', notification({ type }), CASE_TAB);
+    expect(order).toHaveBeenCalledWith('order-9');
+  });
+
+  it('a closed case opens the same way', async () => {
+    readCase({ status: 'resolved' });
+    vi.spyOn(ordersApi, 'getTechnicianOrder').mockResolvedValue({ id: 'order-9', historical: true } as HistoricalOrderItem);
+    await clickNotice('TECHNICIAN', notification({ type: 'SUPPORT_CASE_RESOLVED' }), CASE_TAB);
+  });
+
+  it.each([403, 404, 500])('an order that cannot be read (%s) still opens the readable case', async status => {
+    readCase();
+    vi.spyOn(ordersApi, 'getTechnicianOrder').mockRejectedValue({ response: { status } });
+    await clickNotice('TECHNICIAN', notification({}), CASE_TAB);
+  });
+
+  it('an unrelated technician is stopped at the case itself: neither the case nor the order opens', async () => {
+    vi.spyOn(supportCasesApi, 'getMine').mockRejectedValue({ response: { status: 404 } });
+    const order = vi.spyOn(ordersApi, 'getTechnicianOrder');
+    await clickNotice('TECHNICIAN', notification({}), '/tech/jobs');
+    expect(order).not.toHaveBeenCalled();
+  });
+
+  it('a job notice still opens the job', async () => {
+    await clickNotice('TECHNICIAN', notification({ type: 'TECHNICIAN_REPLACED', referenceType: 'SERVICE_ORDER', referenceId: 'order-9' }), '/tech/jobs/order-9');
   });
 });
 
