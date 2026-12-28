@@ -157,6 +157,12 @@ export interface AssistedReceipt {
   replayed: boolean;
 }
 
+/** What the customer, and only the customer, agrees to when confirming a draft. */
+export interface AssistedConsent {
+  guaranteeConsent?: { policyVersion: string };
+  inspectionFeeConsent?: { policyVersion: string };
+}
+
 export class AssistedDraftContractError extends Error {}
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -507,14 +513,18 @@ export const assistedBookingDraftsApi = {
     return readPreview(response.data);
   },
 
-  /** `request` only when the customer changed something: without it the draft is confirmed as FixHome wrote it. */
-  async accept(draftId: string, payload: { operationKey: string; expectedVersion: number; quoteFingerprint: string; request?: AssistedRequest; guaranteeConsent?: { policyVersion: string } }): Promise<AssistedReceipt> {
+  /**
+   * `request` only when the customer changed something: without it the draft is confirmed as FixHome wrote it.
+   * The two consents sit beside it, never inside, and only one is sent: with the guarantee no inspection fee applies.
+   */
+  async accept(draftId: string, payload: { operationKey: string; expectedVersion: number; quoteFingerprint: string; request?: AssistedRequest } & AssistedConsent): Promise<AssistedReceipt> {
     assertUuidV4(payload.operationKey, 'operationKey');
     assertFingerprint(payload.quoteFingerprint);
     const response = await apiClient.post<unknown>(`/assisted-booking-drafts/mine/${encodeURIComponent(assertId(draftId))}/accept`, {
       operationKey: payload.operationKey, expectedVersion: payload.expectedVersion, quoteFingerprint: payload.quoteFingerprint,
       ...(payload.request ? { request: requestBody(payload.request, true) } : {}),
-      ...(payload.guaranteeConsent ? { guaranteeConsent: payload.guaranteeConsent } : {}),
+      ...(payload.guaranteeConsent ? { guaranteeConsent: payload.guaranteeConsent }
+        : payload.inspectionFeeConsent ? { inspectionFeeConsent: payload.inspectionFeeConsent } : {}),
     });
     return normalizeReceipt(response.data);
   },

@@ -20,11 +20,14 @@ import { getHttpStatus } from '../../api/client';
 import {
   assistedBookingDraftsApi,
   assistedDraftFailure,
+  type AssistedConsent,
   type AssistedQuote,
   type MyAssistedDraft,
 } from '../../api/assisted-booking-drafts.api';
 import BookingGuaranteeChoice from '../booking/BookingGuaranteeChoice.vue';
+import InspectionFeeConsent from '../booking/InspectionFeeConsent.vue';
 import { useBookingGuarantee } from '../../composables/useBookingGuarantee';
+import { useInspectionFeeConsent } from '../../composables/useInspectionFeeConsent';
 import { useSupportCommand } from '../../composables/useSupportCommand';
 import { chatSocketService, type NotificationNewEvent } from '../../services/chat-socket.service';
 import { assistedDraftBookingPath } from '../../utils/booking-form-key';
@@ -43,6 +46,7 @@ import {
   draftScheduleLabel,
   fullAddress,
   quoteLineText,
+  quoteMayNeedInspection,
   shortAddress,
 } from '../../utils/assisted-draft';
 
@@ -156,6 +160,12 @@ const pending = computed(() => draft.value?.status === 'PENDING');
 /** The quote to confirm: the newer one from a refused accept, else the one recomputed when read. */
 const shownQuote = computed<AssistedQuote | null>(() => freshQuote.value?.quote ?? (pending.value ? draft.value?.currentQuote ?? null : draft.value?.quote ?? null));
 const version = computed(() => freshQuote.value?.version ?? draft.value?.version ?? 0);
+/** One consent for the whole visit, given by the customer in the review; another draft or version asks again. */
+const inspection = useInspectionFeeConsent({
+  needed: () => quoteMayNeedInspection(shownQuote.value),
+  waived: () => !!guarantee.payload().guaranteeConsent,
+});
+watch([() => draft.value?.id, version], () => inspection.reset());
 const problems = computed(() => {
   const availability = draft.value?.availability;
   return pending.value && availability ? availabilityProblems(availability, 'customer') : [];
@@ -213,6 +223,11 @@ async function send<T>(key: string, fingerprint: string, action: (operationKey: 
     retryKey.value = null;
     return result.value;
   }
+  // Refused only for the inspection fee: nothing was booked, the draft still waits and the terms ask again.
+  if (raw && inspection.handleError(raw)) {
+    retryKey.value = null;
+    return null;
+  }
   // Refused only because of the guarantee: nothing was booked, the notice is on the choice itself.
   if (raw && guarantee.handleError(raw)) return null;
   const failure = raw ? assistedDraftFailure(raw) : { kind: 'invalid' as const };
@@ -262,6 +277,8 @@ async function openReview(draftId?: string) {
     reviewOpen.value = true;
     guarantee.reset();
     void guarantee.load();
+    inspection.reset();
+    void inspection.load();
     return;
   }
   if (draft.value?.status === 'ACCEPTED') actionNotice.value = 'Đơn này đã được đặt.';
@@ -277,7 +294,7 @@ const reviewConfirmText = computed(() => {
   if (changedLines.value) return 'Xác nhận với giá mới';
   return retryKey.value === `accept:${draft.value?.id}` ? 'Gửi lại' : 'Xác nhận đặt dịch vụ';
 });
-const reviewConfirmDisabled = computed(() => !canAccept.value || reviewLoading.value || guarantee.blocksSubmit.value);
+const reviewConfirmDisabled = computed(() => !canAccept.value || reviewLoading.value || inspection.blocksSubmit.value || guarantee.blocksSubmit.value);
 
 // The buttons are at the end of a long box: the notice of a changed price
 // starts at its top, so the box goes back there instead of staying where the button was.
@@ -290,11 +307,11 @@ watch(changedLines, () => {
 async function accept() {
   const row = draft.value;
   const quote = shownQuote.value;
-  if (!row || !quote || !canAccept.value || reviewLoading.value || guarantee.blocksSubmit.value) return;
-  const consent = guarantee.payload();
+  if (!row || !quote || !canAccept.value || reviewLoading.value || inspection.blocksSubmit.value || guarantee.blocksSubmit.value) return;
+  const consent: AssistedConsent = { ...inspection.payload(), ...guarantee.payload() };
   const expectedVersion = version.value;
   // The same content sent again keeps its operationKey, so one confirmation never books twice; any change takes a new one.
-  const fingerprint = `accept:${row.id}:${expectedVersion}:${quote.fingerprint}:${consent.guaranteeConsent?.policyVersion ?? ''}`;
+  const fingerprint = `accept:${row.id}:${expectedVersion}:${quote.fingerprint}:${consent.guaranteeConsent?.policyVersion ?? ''}:${consent.inspectionFeeConsent?.policyVersion ?? ''}`;
   const receipt = await send(`accept:${row.id}`, fingerprint,
     (operationKey) => assistedBookingDraftsApi.accept(row.id, { operationKey, expectedVersion, quoteFingerprint: quote.fingerprint, ...consent }));
   if (!receipt) {
@@ -454,6 +471,7 @@ defineExpose({ openReview, openDecline, load });
         <p v-if="fullAddress(draft.address)" class="[overflow-wrap:anywhere]" data-testid="assisted-review-address">Địa chỉ: {{ fullAddress(draft.address) }}</p>
         <p v-if="draft.contextNote" class="[overflow-wrap:anywhere]">Lời nhắn của FixHome: {{ draft.contextNote }}</p>
         <p v-if="draft.expiresAt" class="text-xs text-ink-600">Hết hạn lúc <time class="font-num" :datetime="draft.expiresAt">{{ formatDateTimeVN(draft.expiresAt) }}</time></p>
+        <InspectionFeeConsent :state="inspection" :disabled="busy" />
         <p v-if="guarantee.contactNotice.value" class="text-xs leading-relaxed text-ink-600" data-testid="booking-contact-note">Kỹ thuật viên được mời có thể gọi hoặc nhắn tin để xác nhận lịch với bạn.</p>
         <BookingGuaranteeChoice :state="guarantee" :disabled="busy" />
       </template>

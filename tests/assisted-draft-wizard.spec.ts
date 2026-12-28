@@ -60,6 +60,14 @@ const mine = (over: Record<string, unknown> = {}, data: Record<string, unknown> 
   currentQuote: quote(), availability: okAvailability, quoteChanged: false, ...over,
 });
 const booked = () => mine({ status: 'ACCEPTED', version: 2, bookingId: BOOKING, capabilities: {} });
+const FEE_OFF = { enabled: false, amountVnd: 0, policyVersion: 'IF1-0' };
+const FEE_ON = { enabled: true, amountVnd: 50000, policyVersion: 'IF1-50000' };
+const FEE_NEW = { enabled: true, amountVnd: 60000, policyVersion: 'IF1-60000' };
+/** A price quoted on site. */
+const onSite = (fingerprint = FP1) => {
+  const row = quote(fingerprint, null);
+  return { ...row, lines: [{ ...row.lines[0], pricingMode: 'inspection_required' }] };
+};
 const acceptReceipt = () => envelope({
   receipt: { kind: 'ASSISTED_DRAFT_ACCEPTED', draftId: DRAFT, caseId: CASE, status: 'ACCEPTED', version: 2, bookingId: BOOKING, visitGroupId: null, at: FUTURE },
 }, { replayed: false });
@@ -70,6 +78,8 @@ let router: Router;
 /** What POST answers, by the end of its address; an address nobody expects fails the test through `unexpected`. */
 let answers: { preview: unknown[]; accept: unknown[] };
 let unexpected: string[];
+/** GET /inspection-fee/policy; an error object is thrown. */
+let feePolicy: unknown;
 
 const posts = (suffix: string) => apiClientMock.post.mock.calls.filter(([url]) => String(url).endsWith(suffix)).map(([, body]) => body);
 
@@ -85,6 +95,7 @@ beforeEach(() => {
   unexpected = [];
   answers = { preview: [], accept: [] };
   current = mine();
+  feePolicy = FEE_OFF;
   vi.spyOn(chatSocketService, 'subscribe').mockImplementation((next) => { handlers.push(next); return () => undefined; });
   globalThis.URL.createObjectURL = vi.fn(() => 'blob:photo');
   globalThis.URL.revokeObjectURL = vi.fn();
@@ -95,6 +106,10 @@ beforeEach(() => {
       { id: OFFICE, label: 'Cơ quan', line1: '5 Hai Bà Trưng', district: 'Quận 3', province: 'TP HCM', isDefault: false },
     ]);
     if (url === '/booking-guarantee/policy') return envelope({ offered: true, amountVnd: 50000, policyVersion: 'G1', availableBalanceVnd: 90000, shortfallVnd: 0, minTopUpVnd: 0 });
+    if (url === '/inspection-fee/policy') {
+      if ((feePolicy as { response?: unknown }).response) throw feePolicy;
+      return envelope(feePolicy);
+    }
     if (!url.endsWith('/catalog-v2-pricing')) unexpected.push(`GET ${url}`);
     throw httpError(404);
   });
@@ -335,6 +350,123 @@ describe('the booking form opened on a FixHome draft (SM-02)', () => {
     expect(wrapper.find('[data-testid="assisted-booking-intro"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="assisted-brand"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="recap-change"]').exists()).toBe(true);
+    wrapper.unmount();
+  });
+});
+
+// 28/12/2026: a prepared draft asks for the inspection fee as the customer's own booking does.
+describe('the inspection fee of a FixHome draft', () => {
+  const block = (wrapper: VueWrapper) => wrapper.find('[data-testid="inspection-fee-consent"]');
+  const agree = (wrapper: VueWrapper) => wrapper.get<HTMLInputElement>('[data-testid="inspection-fee-agree"]');
+  const send = async (wrapper: VueWrapper) => { await submit(wrapper).trigger('click'); await flushPromises(); };
+  const openReview = async (price: unknown = onSite()) => {
+    answers.preview = [envelope({ quote: price, availability: okAvailability })];
+    const wrapper = await open();
+    await toReview(wrapper);
+    return wrapper;
+  };
+  const plainBody = { operationKey: expect.any(String), expectedVersion: 1, quoteFingerprint: FP1 };
+
+  it('policy off, or a firm price: nothing is shown and nothing new is sent', async () => {
+    for (const [policy, price] of [[FEE_OFF, onSite()], [FEE_ON, quote()]] as const) {
+      feePolicy = policy;
+      const wrapper = await openReview(price);
+      expect(block(wrapper).exists()).toBe(false);
+      await send(wrapper);
+      expect(posts('/accept').at(-1)).toEqual(plainBody);
+      wrapper.unmount();
+    }
+    expect(unexpected).toEqual([]);
+  });
+
+  it('on and quoted on site: agreeing comes first and is sent beside the request, never in it', async () => {
+    feePolicy = FEE_ON;
+    answers.preview = [envelope({ quote: onSite(), availability: okAvailability })];
+    const wrapper = await open();
+    await wrapper.get('[data-testid="booking-description"]').setValue('Máy kêu to');
+    await toReview(wrapper);
+    expect(wrapper.get('[data-testid="inspection-fee-amount"]').text()).toContain('50.000');
+    expect(agree(wrapper).element.checked).toBe(false);
+    expect(submit(wrapper).attributes('disabled')).toBeDefined();
+    await agree(wrapper).setValue(true);
+    await send(wrapper);
+    expect(posts('/accept')).toEqual([{ ...plainBody, inspectionFeeConsent: { policyVersion: 'IF1-50000' },
+      request: { kind: 'booking', data: { ...request, description: 'Máy kêu to' } } }]);
+    wrapper.unmount();
+  });
+
+  it('the guarantee replaces the fee: only its consent is sent, and leaving it asks for the fee again', async () => {
+    feePolicy = FEE_ON;
+    const wrapper = await openReview();
+    await agree(wrapper).setValue(true);
+    await wrapper.get('[data-testid="guarantee-hold"]').setValue(true);
+    expect(block(wrapper).exists()).toBe(false);
+    await wrapper.get('[data-testid="guarantee-none"]').setValue(true);
+    expect(agree(wrapper).element.checked).toBe(false);
+    expect(submit(wrapper).attributes('disabled')).toBeDefined();
+    await wrapper.get('[data-testid="guarantee-hold"]').setValue(true);
+    await send(wrapper);
+    expect(posts('/accept')).toEqual([{ ...plainBody, guaranteeConsent: { policyVersion: 'G1' } }]);
+    wrapper.unmount();
+  });
+
+  it('new terms (409): shown, unticked, the edits stay, and agreeing again is a new command; the same one sent again is not', async () => {
+    feePolicy = FEE_ON;
+    answers.preview = [envelope({ quote: onSite(), availability: okAvailability })];
+    const wrapper = await open();
+    await wrapper.get('[data-testid="booking-description"]').setValue('Máy kêu to');
+    await toReview(wrapper);
+    await agree(wrapper).setValue(true);
+    const reads = apiClientMock.get.mock.calls.filter(([url]) => url === MINE).length;
+    answers.accept = [new Error('timeout'), httpError(409, 'INSPECTION_FEE_POLICY_CHANGED', { policy: FEE_NEW }), acceptReceipt()];
+    await send(wrapper);
+    expect(submit(wrapper).text()).toBe('Gửi lại');
+    await send(wrapper);
+    expect(wrapper.get('[data-testid="inspection-fee-notice"]').text()).toContain('vừa thay đổi');
+    expect(wrapper.get('[data-testid="inspection-fee-amount"]').text()).toContain('60.000');
+    expect(agree(wrapper).element.checked).toBe(false);
+    expect(submit(wrapper).attributes('disabled')).toBeDefined();
+    expect(wrapper.find('[data-testid="assisted-error"]').exists()).toBe(false);
+    // Not a draft conflict: the draft is not read again and the form stays where it was.
+    expect(apiClientMock.get.mock.calls.filter(([url]) => url === MINE)).toHaveLength(reads);
+    await agree(wrapper).setValue(true);
+    await send(wrapper);
+    const sent = posts('/accept');
+    expect(sent.map((body) => body.inspectionFeeConsent.policyVersion)).toEqual(['IF1-50000', 'IF1-50000', 'IF1-60000']);
+    expect(sent.map((body) => body.request.data.description)).toEqual(['Máy kêu to', 'Máy kêu to', 'Máy kêu to']);
+    expect(sent[1].operationKey).toBe(sent[0].operationKey);
+    expect(sent[2].operationKey).not.toBe(sent[0].operationKey);
+    expect(router.currentRoute.value.fullPath).toBe(`/app/bookings/${BOOKING}`);
+    wrapper.unmount();
+  });
+
+  it('a policy that could not be read never passes silently: the server asks (422) and the terms appear', async () => {
+    feePolicy = httpError(500);
+    const wrapper = await openReview();
+    expect(block(wrapper).exists()).toBe(false);
+    answers.accept = [httpError(422, 'INSPECTION_FEE_CONSENT_REQUIRED', { policy: FEE_ON })];
+    await send(wrapper);
+    expect(posts('/accept')[0]).toEqual(plainBody);
+    expect(router.currentRoute.value.path).toBe('/app/bookings/new');
+    expect(submit(wrapper).attributes('disabled')).toBeDefined();
+    await agree(wrapper).setValue(true);
+    await send(wrapper);
+    expect(posts('/accept')[1]).toEqual({ ...plainBody, inspectionFeeConsent: { policyVersion: 'IF1-50000' } });
+    expect(posts('/accept')[1].operationKey).not.toBe(posts('/accept')[0].operationKey);
+    wrapper.unmount();
+  });
+
+  it('another version of the draft asks again', async () => {
+    feePolicy = FEE_ON;
+    const wrapper = await openReview();
+    await agree(wrapper).setValue(true);
+    current = mine({ version: 2 });
+    answers.preview = [envelope({ quote: onSite(), availability: okAvailability })];
+    handlers.forEach((one) => one.onSupportChatDraft?.({ caseId: CASE, channel: 'customer', draft: {} }));
+    await flushPromises();
+    await toReview(wrapper);
+    expect(agree(wrapper).element.checked).toBe(false);
+    expect(submit(wrapper).attributes('disabled')).toBeDefined();
     wrapper.unmount();
   });
 });

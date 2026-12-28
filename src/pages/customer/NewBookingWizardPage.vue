@@ -2,6 +2,7 @@
 import { tidyAddressText } from '../../utils/address-text';
 import { useAssistedDraftBooking } from '../../composables/useAssistedDraftBooking';
 import { useBookingGuarantee } from '../../composables/useBookingGuarantee';
+import { useInspectionFeeConsent } from '../../composables/useInspectionFeeConsent';
 import { toast } from 'vue-sonner';
 // src/pages/customer/NewBookingWizardPage.vue
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
@@ -32,6 +33,7 @@ import AssistedBookingIntro from '../../components/booking/AssistedBookingIntro.
 import BookingDeviceDetails from '../../components/booking/BookingDeviceDetails.vue';
 import BookingModeSwitch from '../../components/booking/BookingModeSwitch.vue';
 import BookingGuaranteeChoice from '../../components/booking/BookingGuaranteeChoice.vue';
+import InspectionFeeConsent from '../../components/booking/InspectionFeeConsent.vue';
 import BookingStepDock from '../../components/booking/BookingStepDock.vue';
 import BookingSummary, { type SummaryDevice } from '../../components/booking/BookingSummary.vue';
 import BookingNoticeBanner from '../../components/booking/BookingNoticeBanner.vue';
@@ -75,11 +77,10 @@ import { SLOT_SHORT, isSessionUpcoming, sessionDayLabel, upcomingSessions, type 
 import { toUserFacingMessage, userFacingError } from '../../utils/user-facing-error';
 import { serviceAreaPausedMessage } from '../../utils/service-area-paused';
 import { formatCurrencyVND } from '../../utils/formatters';
-import { inspectionFeeApi } from '../../api/inspection-fee.api';
-import { deviceMayNeedInspection, inspectionConsentPayload, inspectionFeeError, showsInspectionConsent, type InspectionFeePolicy } from '../../utils/inspection-fee';
+import { deviceMayNeedInspection } from '../../utils/inspection-fee';
 import { getServiceArtworkUrl } from '../../utils/service-presentation';
 import { ASSISTED_BRAND_MAX, type AssistedBookingData, type AssistedRequest } from '../../api/assisted-booking-drafts.api';
-import { customerDraftBookingPath, customerLineName, customerLineValue } from '../../utils/assisted-draft';
+import { customerDraftBookingPath, customerLineName, customerLineValue, quoteMayNeedInspection } from '../../utils/assisted-draft';
 import { assistedDraftBookingPath, assistedDraftIdOf } from '../../utils/booking-form-key';
 
 const route = useRoute();
@@ -614,15 +615,14 @@ const visitSummaryPrice = computed<SummaryPrice>(() => visitSummaryDevices.value
   ? summarizeVisitDevicePrices(visitSummaryDevices.value.map((device) => device.price))
   : summaryPrice.value);
 
+// ── Optional guarantee: read at the confirm step only; not offered shows nothing, not readable says so with a retry ──
+const guarantee = useBookingGuarantee({
+  returnPath: () => (isAiFlow ? '/app' : assisted ? router.resolve(assistedDraftBookingPath(assistedDraftId)).fullPath : '/app/bookings/new?resumeDraft=1'),
+  // A saved draft the customer has not looked at yet is never overwritten.
+  beforeTopUp: () => (draftPromptVisible.value ? undefined : saveDraftQuietly()),
+});
+
 // ── Inspection fee (Phí kiểm tra): shown and agreed once per request; the server decides and freezes it ──
-const inspectionPolicy = ref<InspectionFeePolicy | null>(null);
-const inspectionPolicyLoading = ref(false);
-const inspectionPolicyFailed = ref(false);
-const inspectionConsentChecked = ref(false);
-/** The server refused the request for a missing or outdated consent: the block stays shown. */
-const inspectionServerAsked = ref(false);
-const inspectionNotice = ref('');
-let inspectionPolicyRead = 0;
 /** A device without a firm price (no confirmed variant, not fixed-price) may be charged the fee. */
 const anyInspectionDevice = computed(() => {
   const current = selectedServiceId.value && !editingSavedDeviceKey.value
@@ -631,62 +631,20 @@ const anyInspectionDevice = computed(() => {
     deviceMayNeedInspection(findServiceById(device.input.serviceId)?.pricingMode, device.input.selectedVariantCode));
   return [...current, ...saved].some(Boolean);
 });
-const showInspectionFee = computed(() => showsInspectionConsent(inspectionPolicy.value, anyInspectionDevice.value, inspectionServerAsked.value));
-/**
- * Submit waits only for a shown fee that is not agreed yet (or, after the server asked,
- * for the policy to be read again). An unknown or unreadable policy never blocks: the
- * request goes without consent and the server answers 422/409 when a fee applies.
- */
-const inspectionBlocksSubmit = computed(() =>
-  showInspectionFee.value && (!inspectionPolicy.value || !inspectionConsentChecked.value));
+/** A FixHome draft goes by its own price; the last one read counts while it is read again. */
+const assistedNeedsInspection = ref(false);
+if (assisted) watch(assisted.quote, (quote) => { if (quote) assistedNeedsInspection.value = quoteMayNeedInspection(quote); });
+const inspection = useInspectionFeeConsent(assisted
+  ? { needed: () => assistedNeedsInspection.value, waived: () => !!guarantee.payload().guaranteeConsent }
+  : { needed: () => anyInspectionDevice.value });
 
-async function loadInspectionPolicy() {
-  const read = ++inspectionPolicyRead;
-  inspectionPolicyLoading.value = true;
-  inspectionPolicyFailed.value = false;
-  try {
-    const next = await inspectionFeeApi.policy();
-    if (read !== inspectionPolicyRead) return;
-    const previous = inspectionPolicy.value;
-    if (previous && (previous.policyVersion !== next.policyVersion || previous.enabled !== next.enabled)) inspectionConsentChecked.value = false;
-    inspectionPolicy.value = next;
-  } catch {
-    if (read === inspectionPolicyRead) inspectionPolicyFailed.value = true;
-  } finally {
-    if (read === inspectionPolicyRead) inspectionPolicyLoading.value = false;
-  }
-}
-
-/** 422 consent required / 409 policy changed: show the current policy again, unticked. */
+/** 422 consent required / 409 policy changed: the current policy is shown again, unticked. */
 function handleInspectionFeeError(error: unknown): boolean {
-  const fee = inspectionFeeError(error);
-  if (!fee || fee.code === 'INSPECTION_FEE_ACK_REQUIRED') return false;
-  inspectionServerAsked.value = true;
-  inspectionConsentChecked.value = false;
-  inspectionNotice.value = fee.code === 'INSPECTION_FEE_POLICY_CHANGED'
-    ? 'Phí kiểm tra vừa thay đổi, vui lòng xem lại và xác nhận.'
-    : 'Vui lòng đọc và đồng ý phí kiểm tra trước khi gửi yêu cầu.';
+  if (!inspection.handleError(error)) return false;
   submitOutcomeUnknown.value = false;
-  if (fee.policy) {
-    ++inspectionPolicyRead;
-    inspectionPolicy.value = fee.policy;
-    inspectionPolicyFailed.value = false;
-    inspectionPolicyLoading.value = false;
-  } else {
-    // An older read (e.g. "off") must not hide the block the server just asked for.
-    inspectionPolicy.value = null;
-    void loadInspectionPolicy();
-  }
-  toast.warning(inspectionNotice.value);
+  toast.warning(inspection.notice.value);
   return true;
 }
-
-// ── Optional guarantee: read at the confirm step only; not offered shows nothing, not readable says so with a retry ──
-const guarantee = useBookingGuarantee({
-  returnPath: () => (isAiFlow ? '/app' : assisted ? router.resolve(assistedDraftBookingPath(assistedDraftId)).fullPath : '/app/bookings/new?resumeDraft=1'),
-  // A saved draft the customer has not looked at yet is never overwritten.
-  beforeTopUp: () => (draftPromptVisible.value ? undefined : saveDraftQuietly()),
-});
 
 /** The server refused the guarantee: nothing was booked, the form stays and the customer decides again. */
 function handleGuaranteeError(error: unknown): boolean {
@@ -1950,9 +1908,8 @@ onMounted(() => {
 
 // The policy is read when the customer reaches the final review, so the amount shown is current.
 watch(step, (current) => {
-  // A booking FixHome prepared never carries the inspection fee: only its price is read again.
   if (current === 4 && assisted) void priceAssistedDraft();
-  else if (current === 4 && !isFailedRepairEntry.value && !isInterruptionRebookEntry.value && !inspectionPolicyLoading.value) void loadInspectionPolicy();
+  if (current === 4 && !isFailedRepairEntry.value && !isInterruptionRebookEntry.value && !inspection.loading.value) void inspection.load();
   if (current === 4 && !isFailedRepairEntry.value && !isInterruptionRebookEntry.value) void guarantee.load();
 }, { immediate: true });
 
@@ -2488,7 +2445,7 @@ async function submitVisit(current: VisitDeviceInput[]) {
       idempotencyKey: visitKey,
       // The conversation that suggested the visit; the first device keeps its summary for the technician.
       ...(aiVisitSession && aiVisitDevices.value.length ? { aiSessionId: aiVisitSession } : {}),
-      ...inspectionConsentPayload(inspectionPolicy.value, showInspectionFee.value, inspectionConsentChecked.value),
+      ...inspection.payload(),
       ...guarantee.payload(),
       items,
     };
@@ -2582,6 +2539,7 @@ async function renewExpiredPhotosBeforeSend(): Promise<boolean> {
 
 // ── A draft FixHome prepared: the same steps, one final confirmation that accepts it ──
 async function fillFromAssistedDraft({ booking }: { booking: AssistedBookingData }) {
+  inspection.reset();
   const { brand, ...facts } = booking.deviceAttributes ?? {};
   resetCatalogV2Pricing();
   selectedServiceId.value = booking.serviceId;
@@ -2662,7 +2620,7 @@ async function confirmAssistedDraft() {
       step.value = 2;
       return;
     }
-    const result = await assisted.confirm(request, guarantee.payload());
+    const result = await assisted.confirm(request, { ...inspection.payload(), ...guarantee.payload() });
     if (isPageDisposed.value) return;
     if (result.kind === 'booked') {
       // Back never returns to a draft that was used.
@@ -2670,6 +2628,7 @@ async function confirmAssistedDraft() {
       return;
     }
     if (result.kind === 'busy') return;
+    if (handleInspectionFeeError(result.error)) return;
     const quota = isPendingVisitLimitError(result.error);
     const paused = serviceAreaPausedMessage(result.error);
     if (quota.isLimit) {
@@ -2689,12 +2648,12 @@ async function confirmAssistedDraft() {
 
 async function createAndFindTech() {
   if (guarantee.blocksSubmit.value) return;
-  if (assisted) {
-    await confirmAssistedDraft();
+  if (inspection.blocksSubmit.value) {
+    toast.warning(inspection.failed.value ? 'Chưa tải được phí kiểm tra. Bấm Thử lại rồi gửi yêu cầu.' : 'Vui lòng đọc và đồng ý phí kiểm tra trước khi gửi yêu cầu.');
     return;
   }
-  if (inspectionBlocksSubmit.value) {
-    toast.warning(inspectionPolicyFailed.value ? 'Chưa tải được phí kiểm tra. Bấm Thử lại rồi gửi yêu cầu.' : 'Vui lòng đọc và đồng ý phí kiểm tra trước khi gửi yêu cầu.');
+  if (assisted) {
+    await confirmAssistedDraft();
     return;
   }
   if (editingSavedDeviceKey.value) {
@@ -2786,7 +2745,7 @@ async function createAndFindTech() {
       // ever travel; the booking transaction re-validates both.
       ...(Object.keys(deviceAttributes.value).length > 0 ? { deviceAttributes: { ...deviceAttributes.value } } : {}),
       ...(selectedVariantCode.value ? { selectedVariantCode: selectedVariantCode.value } : {}),
-      ...inspectionConsentPayload(inspectionPolicy.value, showInspectionFee.value, inspectionConsentChecked.value),
+      ...inspection.payload(),
       ...guarantee.payload(),
     };
     if (await submitThroughSavedDraft({ kind: 'booking', data: request })) return;
@@ -4176,29 +4135,7 @@ async function createAndFindTech() {
           </div>
         </section>
 
-        <section v-if="showInspectionFee" class="space-y-3 rounded-2xl border border-ink-200 bg-white px-5 py-4 text-sm sm:px-6" aria-labelledby="inspection-fee-title" data-testid="inspection-fee-consent">
-          <p v-if="inspectionPolicyLoading" role="status" class="text-ink-600" data-testid="inspection-fee-loading">Đang tải phí kiểm tra…</p>
-          <div v-else-if="inspectionPolicyFailed" role="alert" class="flex flex-wrap items-center justify-between gap-3 text-danger-800" data-testid="inspection-fee-error">
-            <p>Chưa tải được phí kiểm tra. Vui lòng thử lại.</p>
-            <FhButton variant="secondary" size="sm" data-testid="inspection-fee-retry" @click="loadInspectionPolicy">Thử lại</FhButton>
-          </div>
-          <template v-else-if="showInspectionFee && inspectionPolicy">
-            <div class="flex flex-wrap items-baseline justify-between gap-2">
-              <h3 id="inspection-fee-title" class="font-semibold text-ink-900">Phí kiểm tra</h3>
-              <span class="font-semibold text-ink-900 font-num" data-testid="inspection-fee-amount"><FhMoney :amount="inspectionPolicy.amountVnd" /> / lượt</span>
-            </div>
-            <ul class="list-disc space-y-1 pl-5 text-xs leading-relaxed text-ink-600">
-              <li>Phí kiểm tra chỉ áp dụng khi bạn từ chối báo giá sau khi Kỹ thuật viên đã đến kiểm tra, và được thanh toán qua hóa đơn FixHome.</li>
-              <li>Nếu bạn đồng ý sửa, phí nằm trong tiền công.</li>
-              <li>Không áp dụng ưu đãi.</li>
-            </ul>
-            <p v-if="inspectionNotice" role="alert" class="rounded-lg border border-warning-200 bg-warning-50 p-2.5 text-warning-900" data-testid="inspection-fee-notice">{{ inspectionNotice }}</p>
-            <label class="flex min-h-11 cursor-pointer items-start gap-3">
-              <input v-model="inspectionConsentChecked" type="checkbox" :disabled="loading" class="mt-1 h-4 w-4 shrink-0 accent-brand-600 focus-visible:ring-2 focus-visible:ring-brand-600" data-testid="inspection-fee-agree" @change="inspectionNotice = ''" />
-              <span class="text-ink-800">Tôi đã đọc và đồng ý phí kiểm tra</span>
-            </label>
-          </template>
-        </section>
+        <InspectionFeeConsent :state="inspection" :disabled="loading" />
 
         <p v-if="guarantee.contactNotice.value" class="text-xs leading-relaxed text-ink-600" data-testid="booking-contact-note">Kỹ thuật viên được mời có thể gọi hoặc nhắn tin để xác nhận lịch với bạn.</p>
 
@@ -4222,7 +4159,7 @@ async function createAndFindTech() {
             size="lg"
             class="w-full px-3 text-sm sm:w-auto sm:px-8 sm:text-base"
             :loading="loading"
-            :disabled="loading || submitOutcomeUnknown || assistedBlocksConfirm || inspectionBlocksSubmit || guarantee.blocksSubmit.value || chatUploads.busy > 0 || chatUploads.failed > 0 || visitDeviceCount > visitDeviceLimit || (selectedServiceId ? !isCatalogV2PreviewReady : extraDevices.length < 2)"
+            :disabled="loading || submitOutcomeUnknown || assistedBlocksConfirm || inspection.blocksSubmit.value || guarantee.blocksSubmit.value || chatUploads.busy > 0 || chatUploads.failed > 0 || visitDeviceCount > visitDeviceLimit || (selectedServiceId ? !isCatalogV2PreviewReady : extraDevices.length < 2)"
             data-testid="booking-submit"
             @click="createAndFindTech"
           >

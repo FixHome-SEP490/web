@@ -2,6 +2,7 @@
 import type { AssistedAvailability, AssistedDraft, AssistedDraftStatus, AssistedQuote, AssistedQuoteLine } from '../api/assisted-booking-drafts.api';
 import { SLOT_LABELS, type BookingMode, type BookingSlot } from './booking-session';
 import { formatCurrencyVND } from './formatters';
+import { deviceMayNeedInspection } from './inspection-fee';
 
 export const SLOT_NAMES: Record<BookingSlot, string> = { morning: 'Sáng', afternoon: 'Chiều', evening: 'Tối' };
 export const SLOT_HOURS: Record<BookingSlot, string> = { morning: '08:00–12:00', afternoon: '13:00–18:00', evening: '18:00–23:00' };
@@ -86,6 +87,11 @@ export function availabilityProblems(availability: AssistedAvailability, audienc
 /** A job quoted on site needs a few words about the device: the server refuses to book it without them. */
 export function needsDescription(quote: AssistedQuote | null, description: string | undefined): boolean {
   return !!quote && quote.lines.some((line) => line.unitPriceVnd === null) && !description?.trim();
+}
+
+/** At least one line of the server's price is quoted on site, so the inspection fee may apply. */
+export function quoteMayNeedInspection(quote: AssistedQuote | null): boolean {
+  return !!quote && quote.lines.some((line) => deviceMayNeedInspection(line.pricingMode, line.variantCode));
 }
 
 /** The booking or visit a confirmed draft created, on the customer's pages. */

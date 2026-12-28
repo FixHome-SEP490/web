@@ -74,7 +74,9 @@ describe('assistedBookingDraftsApi (D2)', () => {
     const commandId = crypto.randomUUID();
     const result = await assistedBookingDraftsApi.propose({
       caseId: CASE, commandId, expectedQuoteFingerprint: FP1, contextNote: '  Thợ gọi trước 30 phút  ',
-      request: { kind: 'booking', data: { serviceId: SERVICE, addressId: ADDRESS, mode: 'scheduled', date: '2099-12-26', slot: 'morning', description: '  ' } },
+      request: { kind: 'booking', data: { serviceId: SERVICE, addressId: ADDRESS, mode: 'scheduled', date: '2099-12-26', slot: 'morning', description: '  ',
+        // A service manager never agrees for the customer.
+        ...{ inspectionFeeConsent: { policyVersion: 'IF1-50000' } } } },
     });
     expect(apiClientMock.post).toHaveBeenCalledWith('/assisted-booking-drafts', {
       caseId: CASE, commandId, expectedQuoteFingerprint: FP1, contextNote: 'Thợ gọi trước 30 phút',
@@ -93,6 +95,9 @@ describe('assistedBookingDraftsApi (D2)', () => {
     const accepted = await assistedBookingDraftsApi.accept(DRAFT, { operationKey, expectedVersion: 2, quoteFingerprint: FP2 });
     expect(apiClientMock.post).toHaveBeenLastCalledWith(`/assisted-booking-drafts/mine/${DRAFT}/accept`, { operationKey, expectedVersion: 2, quoteFingerprint: FP2 });
     expect(accepted.bookingId).toBe(BOOKING);
+    const inspectionFeeConsent = { policyVersion: 'IF1-50000' };
+    await assistedBookingDraftsApi.accept(DRAFT, { operationKey, expectedVersion: 2, quoteFingerprint: FP2, inspectionFeeConsent, guaranteeConsent: { policyVersion: 'G1' } });
+    expect(apiClientMock.post.mock.lastCall![1]).toEqual({ operationKey, expectedVersion: 2, quoteFingerprint: FP2, guaranteeConsent: { policyVersion: 'G1' } });
     await assistedBookingDraftsApi.decline(DRAFT, { operationKey, expectedVersion: 2, note: '   ' });
     expect(apiClientMock.post).toHaveBeenLastCalledWith(`/assisted-booking-drafts/mine/${DRAFT}/decline`, { operationKey, expectedVersion: 2 });
   });
@@ -367,6 +372,84 @@ describe('AssistedDraftCard (D2, card B)', () => {
     await flushPromises();
     expect(apiClientMock.post.mock.calls[0][1]).toMatchObject({ guaranteeConsent: { policyVersion: 'G1' } });
     wrapper.unmount();
+  });
+
+  describe('the inspection fee of a visit', () => {
+    const FEE = { enabled: true, amountVnd: 50000, policyVersion: 'IF1-50000' };
+    const GUARANTEE = { offered: true, amountVnd: 50000, policyVersion: 'G1', availableBalanceVnd: 90000, shortfallVnd: 0, minTopUpVnd: 0 };
+    /** One firm line and two quoted on site. */
+    const mixed = () => {
+      const [line] = quote().lines;
+      const onSite = { ...line, pricingMode: 'inspection_required', unitPriceVnd: null, scope: null };
+      return { ...quote(), lines: [line, { ...onSite, serviceId: PAUSED }, { ...onSite, serviceId: BOOKING }] };
+    };
+    const find = <T extends HTMLElement>(testid: string) => document.querySelector<T>(`[data-testid="${testid}"]`);
+    const accepts = () => apiClientMock.post.mock.calls.map(([, body]) => body);
+    const click = async (element: HTMLElement) => { element.click(); await flushPromises(); };
+    async function review(fee: unknown, row = visit({ quote: mixed(), currentQuote: mixed() })) {
+      customerGets(row);
+      const drafts = apiClientMock.get.getMockImplementation()!;
+      apiClientMock.get.mockImplementation(async (url: string) => {
+        if (url === '/booking-guarantee/policy') return envelope(GUARANTEE);
+        if (url === '/inspection-fee/policy') return envelope(fee);
+        return drafts(url);
+      });
+      const wrapper = await mountCard();
+      await openReview(wrapper);
+      return wrapper;
+    }
+
+    it('policy off, or every price firm: not shown, and the request has no new field', async () => {
+      for (const [fee, row] of [[{ ...FEE, enabled: false }, undefined], [FEE, visit()]] as const) {
+        const wrapper = await review(fee, row);
+        expect(find('inspection-fee-consent')).toBeNull();
+        apiClientMock.post.mockRejectedValueOnce(new Error('timeout'));
+        await click(reviewButton('Xác nhận đặt dịch vụ')!);
+        expect(accepts().at(-1)).toEqual({ operationKey: expect.stringMatching(UUID), expectedVersion: 1, quoteFingerprint: FP1 });
+        wrapper.unmount();
+        document.body.replaceChildren();
+      }
+    });
+
+    it('one consent for all devices, sent once; the guarantee replaces it', async () => {
+      const wrapper = await review(FEE);
+      expect(document.querySelectorAll('[data-testid="inspection-fee-agree"]')).toHaveLength(1);
+      expect(reviewButton('Xác nhận đặt dịch vụ')!.disabled).toBe(true);
+      await click(find('inspection-fee-agree')!);
+      apiClientMock.post.mockRejectedValue(new Error('timeout'));
+      await click(reviewButton('Xác nhận đặt dịch vụ')!);
+      await click(reviewButton('Gửi lại')!);
+      expect(accepts()[0]).toEqual({ operationKey: expect.stringMatching(UUID), expectedVersion: 1, quoteFingerprint: FP1, inspectionFeeConsent: { policyVersion: 'IF1-50000' } });
+      expect(accepts()[1]).toEqual(accepts()[0]);
+      await click(find('guarantee-hold')!);
+      expect(find('inspection-fee-consent')).toBeNull();
+      await click(reviewButton('Gửi lại')!);
+      expect(accepts()[2]).toEqual({ operationKey: expect.stringMatching(UUID), expectedVersion: 1, quoteFingerprint: FP1, guaranteeConsent: { policyVersion: 'G1' } });
+      expect(accepts()[2].operationKey).not.toBe(accepts()[0].operationKey);
+      await click(find('guarantee-none')!);
+      expect(find<HTMLInputElement>('inspection-fee-agree')!.checked).toBe(false);
+      wrapper.unmount();
+    });
+
+    it('new terms keep the review open, unticked, and are agreed under a new command', async () => {
+      const wrapper = await review(FEE);
+      await click(find('inspection-fee-agree')!);
+      const reads = apiClientMock.get.mock.calls.length;
+      apiClientMock.post.mockRejectedValueOnce(httpError(409, 'INSPECTION_FEE_POLICY_CHANGED', { policy: { enabled: true, amountVnd: 60000, policyVersion: 'IF1-60000' } }));
+      await click(reviewButton('Xác nhận đặt dịch vụ')!);
+      expect(find('inspection-fee-notice')!.textContent).toContain('vừa thay đổi');
+      expect(find('inspection-fee-amount')!.textContent).toContain('60.000');
+      expect(find('assisted-review-error')).toBeNull();
+      expect(apiClientMock.get.mock.calls).toHaveLength(reads);
+      expect(reviewButton('Xác nhận đặt dịch vụ')!.disabled).toBe(true);
+      await click(find('inspection-fee-agree')!);
+      apiClientMock.post.mockResolvedValueOnce(receipt('ASSISTED_DRAFT_ACCEPTED', { status: 'ACCEPTED', version: 2, bookingId: BOOKING }));
+      await click(reviewButton('Xác nhận đặt dịch vụ')!);
+      expect(accepts().map((body) => body.inspectionFeeConsent)).toEqual([{ policyVersion: 'IF1-50000' }, { policyVersion: 'IF1-60000' }]);
+      expect(accepts()[1].operationKey).not.toBe(accepts()[0].operationKey);
+      expect(router.currentRoute.value.fullPath).toBe(`/app/bookings/${BOOKING}`);
+      wrapper.unmount();
+    });
   });
 
   it('says a technician may call only when the server turned that on', async () => {

@@ -6,6 +6,7 @@ import {
   sameAssistedRequest,
   type AssistedAvailability,
   type AssistedBookingData,
+  type AssistedConsent,
   type AssistedQuote,
   type AssistedReceipt,
   type AssistedRequest,
@@ -13,6 +14,7 @@ import {
 } from '../api/assisted-booking-drafts.api';
 import { chatSocketService } from '../services/chat-socket.service';
 import { availabilityProblems, changedQuoteLines } from '../utils/assisted-draft';
+import { inspectionFeeError } from '../utils/inspection-fee';
 import { userFacingError } from '../utils/user-facing-error';
 import { useSupportCommand } from './useSupportCommand';
 
@@ -21,7 +23,7 @@ export type AssistedBookingView = 'loading' | 'open' | 'ended' | 'several' | 'mi
 
 export type AssistedConfirmResult =
   | { kind: 'booked'; receipt: AssistedReceipt }
-  /** Nothing was booked and the form stays; `error` lets the form handle what is its own (quota, area, guarantee). */
+  /** Nothing was booked and the form stays; `error` lets the form handle what is its own (quota, area, guarantee, inspection fee). */
   | { kind: 'refused'; error: unknown }
   | { kind: 'busy' };
 
@@ -127,7 +129,7 @@ export function useAssistedDraftBooking(draftId: string, options: {
     }
   }
 
-  async function confirm(request: AssistedRequest, consent: { guaranteeConsent?: { policyVersion: string } }): Promise<AssistedConfirmResult> {
+  async function confirm(request: AssistedRequest, consent: AssistedConsent): Promise<AssistedConfirmResult> {
     const row = draft.value;
     const seen = quote.value;
     if (!row?.booking || !seen || command.busy.value) return { kind: 'busy' };
@@ -135,7 +137,8 @@ export function useAssistedDraftBooking(draftId: string, options: {
     // Unchanged, the draft is confirmed as FixHome wrote it.
     const edited = sameAssistedRequest(request, { kind: 'booking', data: row.booking }) ? null : request;
     const expectedVersion = row.version;
-    const content = JSON.stringify([row.id, expectedVersion, seen.fingerprint, consent.guaranteeConsent?.policyVersion ?? null, edited]);
+    const content = JSON.stringify([row.id, expectedVersion, seen.fingerprint, consent.guaranteeConsent?.policyVersion ?? null,
+      consent.inspectionFeeConsent?.policyVersion ?? null, edited]);
     let raw: unknown = null;
     const result = await command.run(content, async (operationKey) => {
       try {
@@ -150,6 +153,8 @@ export function useAssistedDraftBooking(draftId: string, options: {
     if (result.ok) return { kind: 'booked', receipt: result.value };
     if (result.failure === 'busy') return { kind: 'busy' };
     retry.value = false;
+    // The draft is still pending and nothing about it changed: the form shows the terms and asks again.
+    if (inspectionFeeError(raw)) return { kind: 'refused', error: raw };
     const failure = raw ? assistedDraftFailure(raw) : { kind: 'command_reused' as const };
     switch (failure.kind) {
       case 'quote_changed':
