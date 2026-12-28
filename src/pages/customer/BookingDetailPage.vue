@@ -19,7 +19,7 @@ import { ordersApi } from '../../api/orders.api';
 import { onBookingChange, whileOffline } from '../../services/live-updates';
 import { userFacingError } from '../../utils/user-facing-error';
 import { getServiceArtworkUrl } from '../../utils/service-presentation';
-import { vnDateTimeString, vnDayKey } from '../../utils/vn-time';
+import { vnDateTimeString } from '../../utils/vn-time';
 import { SLOT_SHORT, sessionDayLabel, sessionLabel, type BookingSlot, type SessionOption } from '../../utils/booking-session';
 
 const route = useRoute();
@@ -376,12 +376,9 @@ const chooseTechnicians = () => {
   router.push(`/app/bookings/${bookingId}/candidates`);
 };
 
-/** The session to save: the one picked, else the booking's own when only the description changed. */
-const sessionForSave = (item: BookingItem): { date: string; slot: BookingSlot } => {
-  if (selectedSession.value) return selectedSession.value;
-  if (item.slot === 'morning' || item.slot === 'afternoon' || item.slot === 'evening') return { date: vnDayKey(item.preferredAt), slot: item.slot };
-  throw new Error('Vui lòng chọn ngày và buổi (sáng, chiều hoặc tối).');
-};
+/** Only the description changed: the booking's own window goes back as it is, so nothing is moved. Null when it has none. */
+const ownWindow = (item: BookingItem): { preferredStartAt: string; preferredEndAt: string } | null =>
+  (item.preferredAt && item.preferredEndAt ? { preferredStartAt: item.preferredAt, preferredEndAt: item.preferredEndAt } : null);
 
 // Rare and destructive actions sit in the "⋯" menu (PO 10/10/2026).
 const moreOpen = ref(false);
@@ -452,20 +449,25 @@ const handleSave = async () => {
   if (!booking.value || !canReschedule.value || loading.value || checkingOrderLink.value || saving.value || cancelling.value || showCancelModal.value || showExtensionModal.value || extending.value) return;
   saveError.value = '';
   scheduleNotice.value = '';
-  saving.value = true;
   const preAccept = editable.value;
+  const chosen = selectedSession.value;
+  const kept = chosen ? null : ownWindow(booking.value);
+  if (!chosen && (!kept || Date.parse(kept.preferredStartAt) <= Date.now())) {
+    saveError.value = kept ? 'Đã đến giờ hẹn nên không sửa mô tả được nữa. Bạn vẫn có thể nói thêm với kỹ thuật viên khi họ nhận đơn.' : 'Vui lòng chọn ngày và buổi (sáng, chiều hoặc tối).';
+    return;
+  }
+  saving.value = true;
   try {
-    const chosen = sessionForSave(booking.value);
     const updated = await bookingsApi.updateBooking(bookingId, {
       ...(preAccept ? { description: description.value } : {}),
-      ...chosen,
+      ...(chosen ?? kept!),
     });
     if (preAccept && updated.id === bookingId && updated.status === 'SUBMITTED' && needsShortlist(updated)) {
       // The Backend cancelled the old round; the customer must explicitly choose a new shortlist.
       router.push(`/app/bookings/${bookingId}/candidates`);
     } else if (preAccept) {
       router.push('/app/orders');
-    } else {
+    } else if (chosen) {
       // The technician keeps the order; only the session moved.
       await loadBooking();
       scheduleNotice.value = `Đã đổi lịch sang ${sessionDayLabel(chosen.date)}, ${SLOT_SHORT[chosen.slot]}. Kỹ thuật viên đã được báo.`;
