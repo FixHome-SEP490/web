@@ -6,7 +6,7 @@ import NotificationBellDropdown from '../src/components/notifications/Notificati
 import { useAuthStore } from '../src/stores/auth';
 import { useNotificationsStore } from '../src/stores/notifications.store';
 import apiClient from '../src/api/client';
-import type { NotificationItem } from '../src/api/notifications.api';
+import { notificationsApi, type NotificationItem } from '../src/api/notifications.api';
 import { supportCasesApi, type MySupportCase } from '../src/api/support-cases.api';
 
 afterEach(() => vi.restoreAllMocks());
@@ -99,8 +99,8 @@ describe('Notification bell role-safe references', () => {
     ['TECHNICIAN', 'INVITATION_CREATED', 'BOOKING', 'booking-1', '/tech/invitations'],
     ['TECHNICIAN', 'ORDER_COMPLETED', 'SERVICE_ORDER', 'order-1', '/tech/jobs/order-1'],
     ['TECHNICIAN', 'VISIT_CASH_DECLARED', 'VISIT_GROUP', 'visit-1', '/tech/jobs'],
-    ['TECHNICIAN', 'CHAT_MESSAGE', 'CONVERSATION', 'conversation-1', '/tech/messages'],
-    ['CUSTOMER', 'CHAT_MESSAGE', 'CONVERSATION', 'conversation-1', '/app/messages'],
+    ['TECHNICIAN', 'CHAT_MESSAGE', 'CONVERSATION', 'conversation-1', '/tech/messages?id=conversation-1'],
+    ['CUSTOMER', 'CHAT_MESSAGE', 'CONVERSATION', 'conversation-1', '/app/messages?id=conversation-1'],
     ['CUSTOMER', 'BOOKING_CREATED', 'BOOKING', 'booking-1', '/app/bookings/booking-1'],
     ['CUSTOMER', 'ORDER_COMPLETED', 'SERVICE_ORDER', 'order-1', '/app/orders/order-1'],
     ['CUSTOMER', 'VISIT_CASH_DECLARED', 'VISIT_GROUP', 'visit-1', '/app/visits/visit-1'],
@@ -177,6 +177,51 @@ describe('Notification bell role-safe references', () => {
 
   it('opens the skill review when a technician sends a refused skill back', async () => {
     await clickNotice('SERVICE_MANAGER', notification({ type: 'SKILL_VERIFICATION_RESUBMITTED', referenceType: 'technician_skill_verification', referenceId: 'rq-1' }), '/console/admin/skill-verifications');
+  });
+});
+
+// FH-P05: reference types the backend really writes (customer-verifications, admin-customer-wallets, the two payout
+// services, messaging.gateway, reviews, profile-review, finance). None of these ids is an order.
+describe('FH-P05 notification bell opens the record a notice names', () => {
+  it.each([
+    ['CUSTOMER', 'CUSTOMER_KYC_APPROVED', 'customer_verification', '/app/kyc'],
+    ['CUSTOMER', 'CUSTOMER_KYC_REJECTED', 'customer_verification', '/app/kyc'],
+    ['CUSTOMER', 'WALLET_ADJUSTED', 'CUSTOMER_WALLET_TRANSACTION', '/app/wallet'],
+    ['CUSTOMER', 'WALLET_WITHDRAWAL_PAID', 'CUSTOMER_WITHDRAWAL', '/app/wallet?action=withdraw'],
+    ['CUSTOMER', 'WALLET_WITHDRAWAL_FAILED', 'CUSTOMER_WITHDRAWAL', '/app/wallet?action=withdraw'],
+    ['CUSTOMER', 'CALL_MISSED', 'conversation', '/app/messages?id=ref-1'],
+    ['CUSTOMER', 'CASH_INTENT_RECEIVED', 'SOLO', '/app/orders/ref-1'],
+    ['CUSTOMER', 'CASH_INTENT_RECEIVED', 'VISIT_GROUP', '/app/visits/ref-1'],
+    ['CUSTOMER', 'ORDER_COMPLETED', 'SERVICE_ORDER', '/app/orders/ref-1'],
+    ['TECHNICIAN', 'WALLET_ADJUSTED', 'WALLET_TRANSACTION', '/tech/wallet'],
+    ['TECHNICIAN', 'WALLET_BELOW_MINIMUM', 'WALLET_TRANSACTION', '/tech/wallet'],
+    ['TECHNICIAN', 'WALLET_TOPUP_REQUIRED', 'wallet', '/tech/wallet'],
+    ['TECHNICIAN', 'WALLET_WITHDRAWAL_PAID', 'WITHDRAWAL_REQUEST', '/tech/wallet'],
+    ['TECHNICIAN', 'WALLET_WITHDRAWAL_FAILED', 'WITHDRAWAL_REQUEST', '/tech/wallet'],
+    ['TECHNICIAN', 'KYC_REJECTED', 'technician_verification', '/tech/onboarding'],
+    ['TECHNICIAN', 'REVIEW', 'review', '/tech/profile?tab=reviews'],
+    ['TECHNICIAN', 'CALL_MISSED', 'conversation', '/tech/messages?id=ref-1'],
+    ['TECHNICIAN', 'CASH_INTENT_CREATED', 'SOLO', '/tech/jobs/ref-1'],
+    ['TECHNICIAN', 'CASH_INTENT_CREATED', 'VISIT_GROUP', '/tech/jobs'],
+  ])('%s %s (%s) opens %s', async (role, type, referenceType, expected) => {
+    await clickNotice(role, notification({ type, referenceType, referenceId: 'ref-1' }), expected);
+  });
+
+  it.each([
+    ['CUSTOMER', '/app/notifications'], ['TECHNICIAN', '/tech/jobs'], ['SERVICE_MANAGER', '/console/orders'], ['ADMIN', '/console/orders'],
+  ])('an unknown reference type for %s falls back to the list and never becomes an order id', async (role, expected) => {
+    await clickNotice(role, notification({ type: 'SOMETHING_NEW', referenceType: 'part_request', referenceId: 'ref-1' }), expected);
+    await clickNotice(role, notification({ type: 'SOMETHING_NEW', referenceType: null, referenceId: 'ref-1' }), expected);
+  });
+
+  it('keeps a malformed conversation id out of the address', async () => {
+    await clickNotice('CUSTOMER', notification({ type: 'CALL_MISSED', referenceType: 'conversation', referenceId: 'a&tab=support' }), '/app/messages');
+  });
+
+  it('marks an unread notice read once before opening it', async () => {
+    const read = vi.spyOn(notificationsApi, 'markAsRead').mockResolvedValue({} as NotificationItem);
+    await clickNotice('CUSTOMER', notification({ type: 'WALLET_ADJUSTED', referenceType: 'CUSTOMER_WALLET_TRANSACTION', referenceId: 'ref-1', isRead: false }), '/app/wallet');
+    expect(read.mock.calls).toEqual([['notice-1']]);
   });
 });
 
