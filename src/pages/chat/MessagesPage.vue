@@ -23,6 +23,7 @@ import {
 } from 'lucide-vue-next';
 import { isSameVnDay, vnDateString, vnTimeString } from '../../utils/vn-time';
 import { useFillViewport } from '../../composables/useFillViewport';
+import { useSupportChatChanges } from '../../composables/useSupportChatChanges';
 import { contactSupportPath } from '../../utils/my-support-case';
 
 const route = useRoute();
@@ -147,7 +148,8 @@ const pageTabs: { key: PageTab; label: string }[] = [
 const pageTabRefs = ref<Partial<Record<PageTab, HTMLElement | null>>>({});
 
 // N01: my support cases with a message from FixHome I have not read (GET mine/threads, meta.unreadThreads). Shown only
-// when the server gave a number; a failed read shows nothing rather than a guess. Read again when the open case changes.
+// when the server gave a number; a failed read shows nothing rather than a guess. Read again when the open case changes
+// and, while the page stays open, when a support message arrives or is read.
 const supportUnread = ref<number | null>(null);
 let supportUnreadRun = 0;
 async function loadSupportUnread() {
@@ -160,6 +162,7 @@ async function loadSupportUnread() {
   }
 }
 watch(() => [pageTab.value, route.query.caseId], () => void loadSupportUnread(), { immediate: true });
+useSupportChatChanges(() => void loadSupportUnread());
 function pageTabName(key: PageTab): string | undefined {
   return key === 'support' && supportUnread.value ? `Hỗ trợ FixHome, ${supportUnread.value} yêu cầu có tin chưa đọc` : undefined;
 }

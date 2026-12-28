@@ -21,7 +21,9 @@ const notification = (overrides: Partial<NotificationItem>): NotificationItem =>
   isRead: true, createdAt: '2026-10-29T01:00:00Z', ...overrides,
 });
 
-async function clickNotice(role: string | null, item: NotificationItem, expected: string) {
+const clickNotice = (role: string | null, item: NotificationItem, expected: string) => clickInBell(role, item, item.title!, expected);
+
+async function clickInBell(role: string | null, item: NotificationItem, label: string, expected: string) {
   const pinia = createPinia();
   setActivePinia(pinia);
   vi.spyOn(useAuthStore(), 'userRole', 'get').mockReturnValue(role);
@@ -38,7 +40,7 @@ async function clickNotice(role: string | null, item: NotificationItem, expected
   try {
     await wrapper.get('#fixhome-global-bell-btn').trigger('click');
     await flushPromises();
-    await wrapper.findAll('#fixhome-notifications-panel button').find(button => button.text().includes(item.title!))!.trigger('click');
+    await wrapper.findAll('#fixhome-notifications-panel button').find(button => button.text().includes(label))!.trigger('click');
     await flushPromises();
     expect(router.currentRoute.value.fullPath).toBe(expected);
   } finally { wrapper.unmount(); }
@@ -75,7 +77,7 @@ describe('Notification bell role-safe references', () => {
   });
 
   it.each([
-    ['TECHNICIAN', '/tech/jobs'], ['CUSTOMER', '/app/notifications'],
+    ['TECHNICIAN', '/tech/notifications'], ['CUSTOMER', '/app/notifications'],
   ])('keeps the safe list for %s when the case can no longer be read', async (role, expected) => {
     vi.spyOn(supportCasesApi, 'getMine').mockRejectedValue({ response: { status: 403 } });
     await clickNotice(role, notification({}), expected);
@@ -92,7 +94,7 @@ describe('Notification bell role-safe references', () => {
 
   it.each([
     ['SERVICE_MANAGER', '/console/support'], ['ADMIN', '/console/support'],
-    ['TECHNICIAN', '/tech/jobs'], ['CUSTOMER', '/app/notifications'],
+    ['TECHNICIAN', '/tech/notifications'], ['CUSTOMER', '/app/notifications'],
   ])('uses a safe fallback for a case without ID for %s', async (role, expected) => {
     await clickNotice(role, notification({ referenceId: null }), expected);
   });
@@ -214,7 +216,7 @@ describe('FH-P05 notification bell opens the record a notice names', () => {
   });
 
   it.each([
-    ['CUSTOMER', '/app/notifications'], ['TECHNICIAN', '/tech/jobs'], ['SERVICE_MANAGER', '/console/orders'], ['ADMIN', '/console/orders'],
+    ['CUSTOMER', '/app/notifications'], ['TECHNICIAN', '/tech/notifications'], ['SERVICE_MANAGER', '/console/orders'], ['ADMIN', '/console/orders'],
   ])('an unknown reference type for %s falls back to the list and never becomes an order id', async (role, expected) => {
     await clickNotice(role, notification({ type: 'SOMETHING_NEW', referenceType: 'part_request', referenceId: 'ref-1' }), expected);
     await clickNotice(role, notification({ type: 'SOMETHING_NEW', referenceType: null, referenceId: 'ref-1' }), expected);
@@ -228,6 +230,16 @@ describe('FH-P05 notification bell opens the record a notice names', () => {
     const read = vi.spyOn(notificationsApi, 'markAsRead').mockResolvedValue({} as NotificationItem);
     await clickNotice('CUSTOMER', notification({ type: 'WALLET_ADJUSTED', referenceType: 'CUSTOMER_WALLET_TRANSACTION', referenceId: 'ref-1', isRead: false }), '/app/wallet');
     expect(read.mock.calls).toEqual([['notice-1']]);
+  });
+});
+
+// 28/12: the bell holds the newest 25; the button below it opens every notice, for a technician as for a customer.
+describe('the button under the bell list', () => {
+  it.each([
+    ['TECHNICIAN', 'Xem tất cả thông báo', '/tech/notifications'], ['CUSTOMER', 'Xem tất cả thông báo', '/app/notifications'],
+    ['SERVICE_MANAGER', 'Xem đơn sửa chữa', '/console/orders'], ['ADMIN', 'Xem đơn sửa chữa', '/console/orders'],
+  ])('%s: "%s" opens %s', async (role, label, expected) => {
+    await clickInBell(role, notification({}), label, expected);
   });
 });
 
@@ -259,7 +271,7 @@ describe('FH-P06 support notice of a technician who no longer holds the job', ()
   it('an unrelated technician is stopped at the case itself: neither the case nor the order opens', async () => {
     vi.spyOn(supportCasesApi, 'getMine').mockRejectedValue({ response: { status: 404 } });
     const order = vi.spyOn(ordersApi, 'getTechnicianOrder');
-    await clickNotice('TECHNICIAN', notification({}), '/tech/jobs');
+    await clickNotice('TECHNICIAN', notification({}), '/tech/notifications');
     expect(order).not.toHaveBeenCalled();
   });
 

@@ -253,6 +253,13 @@ const routes: RouteRecordRaw[] = [
         meta: { title: 'Tin nhắn' },
       },
       {
+        // Every notice of the technician, by page (the bell shows the newest 25).
+        path: 'notifications',
+        name: 'tech-notifications',
+        component: () => import('../pages/customer/CustomerNotificationsPage.vue'),
+        meta: { title: 'Thông báo' },
+      },
+      {
         path: 'invitations',
         name: 'tech-invitations',
         component: () => import('../pages/technician/TechnicianInvitationsPage.vue'),
