@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { DEFAULT_MAP_CENTER } from '../../utils/default-map-center';
 import { computed, ref } from 'vue';
 import {
   BadgeCheck,
@@ -34,7 +35,7 @@ const mapCenter = computed(() => {
   if (props.order.destination) {
     return { lat: props.order.destination.lat, lng: props.order.destination.lng };
   }
-  return { lat: 21.0285, lng: 105.8542 };
+  return { ...DEFAULT_MAP_CENTER };
 });
 
 /** No map key or the map could not load: the ETA text above still stands on its own. */

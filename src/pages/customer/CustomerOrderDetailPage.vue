@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { DEFAULT_MAP_CENTER } from '../../utils/default-map-center';
 import { readSupportCaseIdQuery, useOrderSupportAnchor } from '../../composables/useOrderSupportAnchor';
 import { useAuthStore } from '../../stores/auth';
 import OrderPartsCommitments from '../../components/customer/OrderPartsCommitments.vue';
@@ -2444,7 +2445,7 @@ const parsedReview = computed(() => {
             </span>
           </div>
           <MapTilerMap
-            :center="order?.technicianLocation ? { lat: order.technicianLocation.lat, lng: order.technicianLocation.lng } : (order?.destination || { lat: 21.0285, lng: 105.8542 })"
+            :center="order?.technicianLocation ? { lat: order.technicianLocation.lat, lng: order.technicianLocation.lng } : (order?.destination || { ...DEFAULT_MAP_CENTER })"
             :markers="trackingMarkers"
             height-class="h-72"
           />

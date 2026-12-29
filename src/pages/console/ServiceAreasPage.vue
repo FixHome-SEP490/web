@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { PRIMARY_PROVINCE_CODE } from '../../utils/default-map-center';
 import { foldForSearch } from '../../utils/formatters';
 import { ref, onMounted, computed, watch } from 'vue';
 import { Plus, RotateCcw, X } from 'lucide-vue-next';
@@ -25,8 +26,8 @@ interface ProvinceOption {
 }
 
 const DEFAULT_PROVINCES: ProvinceOption[] = [
-  { code: '01', name: 'Thành phố Hà Nội' },
   { code: '79', name: 'Thành phố Hồ Chí Minh' },
+  { code: '01', name: 'Thành phố Hà Nội' },
   { code: '48', name: 'Thành phố Đà Nẵng' },
 ];
 
@@ -60,8 +61,8 @@ const { onDialogKeydown: onAreaKeydown } = useDialogFocus(
 );
 const isEditing = ref(false);
 const areaForm = ref<Partial<ServiceArea>>({
-  provinceCode: '01',
-  provinceName: 'Thành phố Hà Nội',
+  provinceCode: PRIMARY_PROVINCE_CODE,
+  provinceName: 'Thành phố Hồ Chí Minh',
   districtCode: '',
   districtName: '',
   isActive: true,
@@ -155,7 +156,8 @@ const filteredAreas = computed(() => {
       !searchQuery.value ||
       [area.districtName, area.districtCode, area.provinceName].some((text) => foldForSearch(text).includes(foldForSearch(searchQuery.value.trim())));
     return matchProvince && matchSearch;
-  });
+  // Ho Chi Minh City first: it is where FixHome mainly serves.
+  }).sort((a, b) => Number(b.provinceCode === PRIMARY_PROVINCE_CODE) - Number(a.provinceCode === PRIMARY_PROVINCE_CODE));
 });
 
 // The endpoint returns every area (a short admin list), so it is paged here.
@@ -170,8 +172,8 @@ const openAddArea = () => {
   isEditing.value = false;
   formError.value = '';
   areaForm.value = {
-    provinceCode: '01',
-    provinceName: provinceOptions.value.find((prov) => prov.code === '01')?.name ?? 'Thành phố Hà Nội',
+    provinceCode: PRIMARY_PROVINCE_CODE,
+    provinceName: provinceOptions.value.find((prov) => prov.code === PRIMARY_PROVINCE_CODE)?.name ?? 'Thành phố Hồ Chí Minh',
     districtCode: '',
     districtName: '',
     isActive: true,
@@ -212,7 +214,7 @@ const saveArea = async () => {
     } else {
       await serviceAreasApi.createServiceArea({
         provinceCode: areaForm.value.provinceCode!,
-        provinceName: areaForm.value.provinceName || 'Thành phố Hà Nội',
+        provinceName: areaForm.value.provinceName || 'Thành phố Hồ Chí Minh',
         districtCode: areaForm.value.districtCode!,
         districtName: areaForm.value.districtName!,
         isActive: areaForm.value.isActive ?? true,

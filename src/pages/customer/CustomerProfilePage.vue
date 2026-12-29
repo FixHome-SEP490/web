@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { DEFAULT_MAP_CENTER } from '../../utils/default-map-center';
 import SupportContactCard from '../../components/support/SupportContactCard.vue';
 import { tidyAddressText } from '../../utils/address-text';
 import { addressFieldError, addressLocationError, normalizeAddressText } from '../../utils/address-input';
@@ -107,7 +108,7 @@ const showDeleteConfirm = ref(false);
 const addressToDelete = ref<string | null>(null);
 const addressLat = ref<number | ''>('');
 const addressLng = ref<number | ''>('');
-const mapCenter = ref({ lat: 21.0285, lng: 105.8542 }); // Hanoi, used until an address is picked
+const mapCenter = ref({ ...DEFAULT_MAP_CENTER }); // used until an address is picked
 const mapRef = ref<InstanceType<typeof MapTilerMap> | null>(null);
 const addressMarkers = ref<MapMarker[]>([]);
 const addressSuggestions = ref<PlaceSuggestion[]>([]);
@@ -163,7 +164,7 @@ const resetAddressForm = () => {
   clearAddressFieldErrors();
   originalAddress.value = null;
   editingAddressId.value = null;
-  mapCenter.value = { lat: 21.0285, lng: 105.8542 };
+  mapCenter.value = { ...DEFAULT_MAP_CENTER };
 };
 const openAddAddress = () => {
   if (savingAddress.value) return;

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { DEFAULT_MAP_CENTER } from '../../utils/default-map-center';
 import { ref, computed, nextTick, onMounted, onBeforeUnmount } from 'vue';
 import { useSmoothScroll } from '../../composables/useSmoothScroll';
 import { Search } from 'lucide-vue-next';
@@ -203,7 +204,7 @@ const handleTrack = async () => {
         <div v-if="showMap" class="space-y-2">
           <h4 class="text-[11px] font-bold text-slate-400 uppercase tracking-widest">Vị trí kỹ thuật viên</h4>
           <MapTilerMap
-            :center="foundOrder.technicianLocation ? { lat: foundOrder.technicianLocation.lat, lng: foundOrder.technicianLocation.lng } : (foundOrder.destination || { lat: 21.0285, lng: 105.8542 })"
+            :center="foundOrder.technicianLocation ? { lat: foundOrder.technicianLocation.lat, lng: foundOrder.technicianLocation.lng } : (foundOrder.destination || { ...DEFAULT_MAP_CENTER })"
             :markers="trackingMarkers"
             height-class="h-72"
           />
