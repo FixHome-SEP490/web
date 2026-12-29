@@ -28,6 +28,8 @@ export interface GuaranteeView {
   /** SM and Admin only. */
   technicianShareVnd: number | null;
   platformShareVnd: number | null;
+  /** Bug 470 (PO 30/12/2026), SM and Admin, while held: what keeping it would pay, from the share agreed at booking. */
+  retainSplit?: { technicianShareBps: number; technicianShareVnd: number; platformShareVnd: number } | null;
   settledAt: string | null;
   reasonText: string | null;
   supportCaseId: string | null;
@@ -115,6 +117,16 @@ export function readGuaranteePolicy(value: unknown): GuaranteePolicy | null {
   };
 }
 
+/** Only a split that adds up to the guarantee is shown; anything else reads as unknown (null). */
+function readRetainSplit(value: unknown, amountVnd: number | null): GuaranteeView['retainSplit'] {
+  if (!isRecord(value) || amountVnd === null) return null;
+  const technicianShareVnd = wholeVnd(value.technicianShareVnd), platformShareVnd = wholeVnd(value.platformShareVnd);
+  const technicianShareBps = Number(value.technicianShareBps);
+  if (technicianShareVnd === null || platformShareVnd === null || technicianShareVnd + platformShareVnd !== amountVnd) return null;
+  if (!Number.isInteger(technicianShareBps) || technicianShareBps < 0 || technicianShareBps > 10000) return null;
+  return { technicianShareBps, technicianShareVnd, platformShareVnd };
+}
+
 /** `undefined`: the server did not send the field. `null`: no guarantee on this booking. */
 export function readGuarantee(value: unknown): GuaranteeView | null | undefined {
   if (value === undefined) return undefined;
@@ -131,6 +143,7 @@ export function readGuarantee(value: unknown): GuaranteeView | null | undefined 
     retainedVnd: wholeVnd(value.retainedVnd) ?? 0,
     technicianShareVnd: wholeVnd(value.technicianShareVnd),
     platformShareVnd: wholeVnd(value.platformShareVnd),
+    retainSplit: readRetainSplit(value.retainSplit, amountVnd),
     settledAt: text(value.settledAt),
     reasonText: text(value.reasonText),
     supportCaseId: text(value.supportCaseId),

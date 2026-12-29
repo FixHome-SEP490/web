@@ -53,6 +53,8 @@ const route = useRoute() as ReturnType<typeof useRoute> | undefined;
 const router = useRouter() as ReturnType<typeof useRouter> | undefined;
 const isOn = (value: unknown) => value === '1' || value === 'true';
 const unpaidOnly = ref(isOn(route?.query?.unpaid));
+/** Bug 473 (PO 30/12/2026): the profit card opens where the profit comes from, the parts fee among it. */
+const profitOpen = ref(isOn(route?.query?.profit));
 const columns = computed<ConsoleColumn[]>(() =>
   unpaidOnly.value
     ? baseColumns.map((c) => (UNPAID_ALWAYS_SHOWN.has(c.key) ? { ...c, hideBelow: undefined } : c))
@@ -237,12 +239,18 @@ async function exportFile() {
       <div class="animate-slide-up-delay-1 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4" data-testid="revenue-summary">
         <ConsoleStatCard
           featured
+          interactive
+          :active="profitOpen"
           :loading="loading && !rows.length"
           label="Lợi nhuận (phí)"
           :value="money(summary.platformFee)"
           :sublabel="`Phí dịch vụ ${money(summary.commission)} · phí linh kiện ${money(summary.partsOpsFee)}`"
           :icon="CircleDollarSign"
           tone="success"
+          :aria-label="profitOpen ? 'Ẩn chi tiết lợi nhuận' : 'Xem chi tiết lợi nhuận'"
+          aria-controls="revenue-profit-detail"
+          data-testid="revenue-profit-card"
+          @click="profitOpen = !profitOpen"
         />
         <ConsoleStatCard
           :loading="loading && !rows.length"
@@ -274,6 +282,36 @@ async function exportFile() {
           @click="setUnpaid(!unpaidOnly)"
         />
       </div>
+
+      <dl
+        v-if="profitOpen"
+        id="revenue-profit-detail"
+        class="divide-y divide-ink-100 rounded-[var(--radius-md)] border border-ink-200 bg-white px-4 text-sm text-ink-700 shadow-(--shadow-e1)"
+        data-testid="revenue-profit-detail"
+      >
+        <div class="flex items-baseline justify-between gap-4 py-2.5">
+          <dt>Phí dịch vụ (trên tiền công)</dt>
+          <dd class="font-num text-ink-900" data-testid="revenue-profit-commission">{{ money(summary.commission) }}</dd>
+        </div>
+        <div class="flex items-baseline justify-between gap-4 py-2.5">
+          <dt>Phí linh kiện (trên tiền linh kiện thợ mua)</dt>
+          <dd class="font-num text-ink-900" data-testid="revenue-profit-parts">{{ money(summary.partsOpsFee) }}</dd>
+        </div>
+        <div class="flex items-baseline justify-between gap-4 py-2.5 font-semibold text-ink-900">
+          <dt>Lợi nhuận (phí)</dt>
+          <dd class="font-num">{{ money(summary.platformFee) }}</dd>
+        </div>
+        <template v-if="typeof summary.platformProfit === 'number'">
+          <div class="flex items-baseline justify-between gap-4 py-2.5">
+            <dt>Voucher hệ thống chịu</dt>
+            <dd class="font-num text-ink-900">−{{ money(summary.voucherSubsidy ?? 0) }}</dd>
+          </div>
+          <div class="flex items-baseline justify-between gap-4 py-2.5 font-semibold text-ink-900">
+            <dt>Lợi nhuận sau voucher</dt>
+            <dd class="font-num">{{ money(summary.platformProfit) }}</dd>
+          </div>
+        </template>
+      </dl>
 
       <!-- PO 26/12/2026: the platform pays vouchers, so profit after them = fees - voucher subsidy. -->
       <p

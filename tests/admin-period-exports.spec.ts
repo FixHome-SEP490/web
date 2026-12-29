@@ -36,7 +36,9 @@ describe('Admin dashboard revenue strip', () => {
     expect(text).not.toContain('sau voucher');
     expect(w.findAllComponents(RouterLinkStub)[0].props('to')).toBe('/console/admin/revenue');
     // PO 26/12/2026: the uncollected fees card opens the revenue page on those orders.
-    expect(w.findAllComponents(RouterLinkStub)[1].props('to')).toEqual({ path: '/console/admin/revenue', query: { unpaid: '1' } });
+    expect(w.findAllComponents(RouterLinkStub)[2].props('to')).toEqual({ path: '/console/admin/revenue', query: { unpaid: '1' } });
+    // Bug 473 (PO 30/12/2026): the profit card opens the page with where the profit comes from.
+    expect(w.findAllComponents(RouterLinkStub)[1].props('to')).toEqual({ path: '/console/admin/revenue', query: { profit: '1' } });
   });
 
   it('shows profit after vouchers and the uncollected fees per fee when the server sends them (PO 26/12/2026)', async () => {

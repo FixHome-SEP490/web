@@ -85,6 +85,9 @@ const {
   },
 });
 const summary = computed(() => result.value?.summary ?? null);
+/** Bug 469 (PO 30/12/2026): inspection fees and kept-guarantee shares; nothing on an older server. */
+const inspection = computed(() => summary.value?.inspectionFees ?? { count: 0, gross: 0, serviceFee: 0, net: 0 });
+const compensation = computed(() => summary.value?.guaranteeCompensation ?? { count: 0, amount: 0 });
 
 // PO 14/12/2026: distance driven to customers in the same period. "Tất cả" has no dates for the
 // server to total, and a failure just hides the line.
@@ -336,6 +339,22 @@ onUnmounted(() => {
           <Navigation :size="14" class="shrink-0" aria-hidden="true" />
           Đã di chuyển {{ formatDistance(travel.distanceMeters) }} · {{ travel.trips }} chuyến
         </p>
+
+        <!-- Bug 469 (PO 30/12/2026): money outside a completed order, on its own lines; not in the totals above. -->
+        <div
+          v-if="inspection.count > 0 || compensation.count > 0"
+          class="border-t border-ink-100 divide-y divide-ink-100"
+          data-testid="earnings-other"
+        >
+          <p v-if="inspection.count > 0" class="px-5 py-3 flex items-baseline justify-between gap-3 text-sm" data-testid="earnings-inspection">
+            <span class="text-ink-700">Phí kiểm tra đơn đã huỷ · {{ inspection.count }} đơn<span class="text-ink-500 font-num"> (đã trừ phí dịch vụ {{ vnd(inspection.serviceFee) }})</span></span>
+            <FhMoney :amount="inspection.net" />
+          </p>
+          <p v-if="compensation.count > 0" class="px-5 py-3 flex items-baseline justify-between gap-3 text-sm" data-testid="earnings-guarantee">
+            <span class="text-ink-700">Tiền đền từ khoản đảm bảo · {{ compensation.count }} lần</span>
+            <FhMoney :amount="compensation.amount" />
+          </p>
+        </div>
 
         <!-- Platform fees and withdrawals live in the wallet: one way there -->
         <button

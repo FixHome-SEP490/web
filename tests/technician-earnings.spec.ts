@@ -204,3 +204,36 @@ describe('Technician earnings page', () => {
     expect(wrapper.find('[data-testid="earnings-totals"]').exists()).toBe(false);
   });
 });
+
+describe('Bug 469 (PO 30/12/2026): money outside a completed order', () => {
+  beforeEach(() => {
+    getMyWallet.mockResolvedValue({ balance: 0 });
+  });
+
+  it('shows the inspection fees and the kept-guarantee shares as their own lines, apart from the totals', async () => {
+    getMyEarnings.mockResolvedValue(summary({
+      inspectionFees: { count: 1, gross: 50000, serviceFee: 5000, net: 45000 },
+      guaranteeCompensation: { count: 2, amount: 90000 },
+    }));
+    const w = mount(TechnicianEarningsPage);
+    await flushPromises();
+    const inspection = w.get('[data-testid="earnings-inspection"]').text().replace(/\s+/g, ' ');
+    expect(inspection).toContain('Phí kiểm tra đơn đã huỷ · 1 đơn');
+    expect(inspection).toContain('đã trừ phí dịch vụ 5.000 ₫');
+    expect(inspection).toContain('45.000');
+    const guarantee = w.get('[data-testid="earnings-guarantee"]').text().replace(/\s+/g, ' ');
+    expect(guarantee).toContain('Tiền đền từ khoản đảm bảo · 2 lần');
+    expect(guarantee).toContain('90.000');
+    // The completed-order totals stay what they were.
+    expect(w.get('[data-testid="earnings-net"]').text()).toContain('333.000');
+    w.unmount();
+  });
+
+  it('shows nothing extra when there is none, or on an older server', async () => {
+    getMyEarnings.mockResolvedValue(summary());
+    const w = mount(TechnicianEarningsPage);
+    await flushPromises();
+    expect(w.find('[data-testid="earnings-other"]').exists()).toBe(false);
+    w.unmount();
+  });
+});
