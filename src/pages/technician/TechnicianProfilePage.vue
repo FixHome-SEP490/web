@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { DEFAULT_MAP_CENTER } from '../../utils/default-map-center';
 import SupportContactCard from '../../components/support/SupportContactCard.vue';
 import TechnicianDeclarationDialog from '../../components/technician/TechnicianDeclarationDialog.vue';
 import { DECLARATION_VERSION, experienceError, experienceLevel } from '../../utils/technician-declaration';
@@ -494,7 +495,7 @@ const locationProvince = ref('');
 const locationLat = ref<number | ''>('');
 const locationLng = ref<number | ''>('');
 const locationRadiusKm = ref(10);
-const mapCenter = ref({ lat: 21.0285, lng: 105.8542 });
+const mapCenter = ref({ ...DEFAULT_MAP_CENTER });
 const mapRef = ref<InstanceType<typeof MapTilerMap> | null>(null);
 const locationMarkers = ref<MapMarker[]>([]);
 const locationSuggestions = ref<PlaceSuggestion[]>([]);
@@ -599,7 +600,7 @@ const syncLocationStateFromAddress = () => {
   mapCenter.value =
     addr?.lat != null && addr?.lng != null
       ? { lat: Number(addr.lat), lng: Number(addr.lng) }
-      : { lat: 21.0285, lng: 105.8542 };
+      : { ...DEFAULT_MAP_CENTER };
 };
 
 const handleSaveLocation = async () => {
