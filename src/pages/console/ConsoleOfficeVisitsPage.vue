@@ -156,15 +156,20 @@ const loadOffices = async () => {
   }
 };
 
+// Only the newest read may change the page; an older answer or failure belongs to an office or day no longer on screen.
+let latestRead = 0;
+let shownScope = '';
 const load = async () => {
+  const read = ++latestRead;
+  const asked = { officeId: officeFilter.value || undefined, date: dateFilter.value || undefined };
+  const scope = JSON.stringify(asked);
   loading.value = true;
   loadError.value = '';
   try {
-    const data = await adminOfficeVisitsApi.listVisits({
-      officeId: officeFilter.value || undefined,
-      date: dateFilter.value || undefined,
-    });
+    const data = await adminOfficeVisitsApi.listVisits(asked);
+    if (read !== latestRead) return;
     allVisits.value = Array.isArray(data) ? data : [];
+    shownScope = scope;
     mergeOfficesFromVisits(allVisits.value);
 
     // Keep drawer in sync if currently open
@@ -173,9 +178,14 @@ const load = async () => {
       selected.value = updated ?? null;
     }
   } catch (reason) {
+    if (read !== latestRead) return;
+    if (scope !== shownScope) {
+      allVisits.value = [];
+      selected.value = null;
+    }
     loadError.value = userFacingError(reason, CONSOLE_LOAD_ERROR);
   } finally {
-    loading.value = false;
+    if (read === latestRead) loading.value = false;
   }
 };
 
@@ -296,7 +306,8 @@ const confirmAction = async () => {
           : 'Chưa cho phép đặt lại được.';
     error.value = userFacingError(reason, fallback);
   } finally {
-    busyId.value = '';
+    // Another visit may have been confirmed meanwhile: its buttons stay locked until it is done.
+    if (busyId.value === row.id) busyId.value = '';
   }
 };
 
