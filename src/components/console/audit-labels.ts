@@ -178,6 +178,7 @@ export const auditActionLabels: Record<string, string> = {
   WARRANTY_CLAIM_REJECTED: 'Từ chối yêu cầu bảo hành',
   WARRANTY_CARRIED_DECLINE_REVIEWED: 'Xem xét lý do của kỹ thuật viên trước',
   WARRANTY_DECLINE_CARRIED: 'Giữ lý do chờ xét khi giao lại bảo hành',
+  WARRANTY_DECLINE_REVIEW_REMINDED: 'Nhắc xét lý do của kỹ thuật viên trước',
   WARRANTY_DECLINE_REVIEWED: 'Xem xét từ chối bảo hành',
   WARRANTY_PAYOUT_WITHHELD: 'Chưa chi công bảo hành (đã chi cho kỹ thuật viên trước)',
   WARRANTY_EVIDENCE_DELETE: 'Xoá ảnh bảo hành',
