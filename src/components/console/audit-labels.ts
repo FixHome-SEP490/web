@@ -103,6 +103,7 @@ export const auditActionLabels: Record<string, string> = {
   HANDOVER_UPDATE_EXPIRED: 'Hết hạn cập nhật bàn giao',
   HANDOVER_UPDATE_REQUESTED: 'Yêu cầu cập nhật bàn giao',
   INVOICE_NO_CHARGE_CONFIRMED: 'Xác nhận hoá đơn không thu tiền',
+  INVOICE_PARTS_RATE_RECORDED: 'Ghi nhận hoá đơn có phí linh kiện 0%',
   INVOICE_REISSUED: 'Lập lại hoá đơn',
   KYC_STAFF_SUPPLEMENT_ADDED: 'Nhân viên bổ sung hồ sơ thợ',
   MANAGER_RESOLVE_INTERRUPTION: 'Quản lý xử lý gián đoạn',

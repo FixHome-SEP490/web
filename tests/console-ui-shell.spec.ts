@@ -203,6 +203,7 @@ describe('Codes in words', () => {
     expect(auditActionLabel('SOMETHING_NEW')).toBe('Thao tác khác');
     expect(auditActionLabel('PART_RECORD_UPDATED')).toBe('Cập nhật ghi nhận linh kiện');
     expect(auditActionLabel('ORDER_CANCEL')).toBe('Huỷ đơn');
+    expect(auditActionLabel('INVOICE_PARTS_RATE_RECORDED')).toBe('Ghi nhận hoá đơn có phí linh kiện 0%');
     expect(auditActionLabel('NOTIFICATION_BROADCAST')).toBe('Gửi thông báo toàn hệ thống');
     expect(auditResourceLabel('NOTIFICATION')).toBe('Thông báo');
     expect(auditResourceLabel('visit_group')).toBe('Đặt nhiều máy');
