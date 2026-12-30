@@ -37,7 +37,7 @@ import { addDaysToKey, parseDayKey, vnDateString, vnDayKey, vnTimeString } from 
 import { pageItems, pageRangeLabel } from '../../utils/pagination';
 import { categoryIcon } from '../../components/booking/service-icons';
 import { getServiceArtworkUrl } from '../../utils/service-presentation';
-import { readAllPages } from '../../utils/csv-export';
+import { downloadCsv, readAllPages, type CsvCell } from '../../utils/csv-export';
 import { userFacingError } from '../../utils/user-facing-error';
 import { toast } from 'vue-sonner';
 
@@ -855,7 +855,7 @@ async function exportToCsv() {
   const currentDateFieldLabel = dateFieldFilter.value === 'scheduledAt' ? 'Theo lịch hẹn' : 'Theo ngày tạo';
   const currentTimeLabel = dateRangeLabel.value;
 
-  const reportMetadata = [
+  const reportMetadata: CsvCell[][] = [
     ['HỆ THỐNG QUẢN LÝ DỊCH VỤ SỬA CHỮA FIXHOME - BÁO CÁO DANH SÁCH ĐƠN SỬA CHỮA THEO BỘ LỌC'],
     [
       `Thời gian xuất: ${exportTimeStr}`,
@@ -891,64 +891,31 @@ async function exportToCsv() {
     'Ghi chú nghiệp vụ',
   ];
 
-  const rows = exportItems.map((o, index) => {
+  const rows = exportItems.map((o, index): CsvCell[] => {
     const tech = formatTechInfo(o.technician);
     const { orderStatus, paymentStatus, note } = getDetailedStatus(o);
-    const phone = o.customerPhone ? `="${formatPhone(o.customerPhone)}"` : '""';
     return [
       index + 1,
-      `="${o.code}"`,
-      `"${vnDateString(o.createdAt)}"`,
-      `"${(o.serviceName || '').replace(/"/g, '""')}"`,
-      `"${(o.addressSummary || '').replace(/"/g, '""')}"`,
-      `"${(o.customerName || '').replace(/"/g, '""')}"`,
-      phone,
-      `"${(tech?.name || 'Chưa phân công').replace(/"/g, '""')}"`,
-      `"${tech?.code || '—'}"`,
+      o.code,
+      vnDateString(o.createdAt),
+      o.serviceName || '',
+      o.addressSummary || '',
+      o.customerName || '',
+      formatPhone(o.customerPhone),
+      tech?.name || 'Chưa phân công',
+      tech?.code || '—',
       o.laborTotal ?? 0,
       o.partsTotal ?? 0,
       o.grandTotal ?? 0,
-      `"${orderStatus}"`,
-      `"${paymentStatus}"`,
-      `"${note}"`,
+      orderStatus,
+      paymentStatus,
+      note,
     ];
   });
 
-  const summaryRow = [
-    '"TỔNG CỘNG"',
-    '""',
-    '""',
-    '""',
-    '""',
-    '""',
-    '""',
-    '""',
-    '""',
-    totalLabor,
-    totalParts,
-    totalAmount,
-    `"Tổng ${exportItems.length} đơn"`,
-    '""',
-    '""',
-  ];
+  const summaryRow: CsvCell[] = ['TỔNG CỘNG', '', '', '', '', '', '', '', '', totalLabor, totalParts, totalAmount, `Tổng ${exportItems.length} đơn`, '', ''];
 
-  const allLines = [
-    ...reportMetadata.map((line) => line.map((cell) => `"${cell}"`).join(',')),
-    headers.map((h) => `"${h}"`).join(','),
-    ...rows.map((r) => r.join(',')),
-    summaryRow.join(','),
-  ];
-
-  const csvContent = '\uFEFF' + allLines.join('\r\n');
-  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.setAttribute('href', url);
-  link.setAttribute('download', `FixHome-DonSuaChua-${vnDayKey(now)}.csv`);
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  downloadCsv(`FixHome-DonSuaChua-${vnDayKey(now)}.csv`, [...reportMetadata, headers, ...rows, summaryRow]);
 }
 </script>
 

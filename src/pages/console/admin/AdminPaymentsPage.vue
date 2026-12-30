@@ -34,6 +34,7 @@ import {
   type PaymentPurpose,
   type PaymentStatus,
 } from '../../../api/admin-payments.api';
+import { downloadCsv } from '../../../utils/csv-export';
 import { userFacingError } from '../../../utils/user-facing-error';
 import { vnDateTimeString } from '../../../utils/vn-time';
 import PaymentStatusDonut from '../../../components/console/payments/PaymentStatusDonut.vue';
@@ -214,7 +215,6 @@ async function handleExportFile() {
     exporting.value = false;
   }
 
-  // Create CSV client-side with UTF-8 BOM
   const headers = [
     'Mã giao dịch / Đơn',
     'Loại giao dịch',
@@ -229,33 +229,22 @@ async function handleExportFile() {
     'Thời gian xác nhận',
   ];
 
-  const csvRows = [
-    headers.join(','),
-    ...all.map((r) => {
-      const code = r.orderCode ?? `FD-${r.id.slice(0, 8).toUpperCase()}`;
-      const purposeStr = PURPOSE[r.purpose] ?? 'Khác';
-      const payer = `"${r.payerName.replace(/"/g, '""')}"`;
-      const email = `"${r.payerEmail}"`;
-      const roleStr = ROLE[r.payerRole] ?? r.payerRole;
-      const prov = PROVIDER[r.provider ?? 'none'] ?? r.provider ?? '';
-      const amt = r.amount;
-      const st = STATUS[r.status] ?? r.status;
-      const refCode = r.providerReference ? `"${r.providerReference}"` : '';
-      const reqAt = `"${vnDateTimeString(r.requestedAt)}"`;
-      const verAt = r.verifiedAt ? `"${vnDateTimeString(r.verifiedAt)}"` : '';
-      return [code, `"${purposeStr}"`, payer, email, `"${roleStr}"`, `"${prov}"`, amt, `"${st}"`, refCode, reqAt, verAt].join(',');
-    }),
-  ];
-
-  const blob = new Blob(['\uFEFF' + csvRows.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.setAttribute('href', url);
-  link.setAttribute('download', `fixhome-payments-${new Date().toISOString().slice(0, 10)}.csv`);
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  downloadCsv(`fixhome-payments-${new Date().toISOString().slice(0, 10)}.csv`, [
+    headers,
+    ...all.map((r) => [
+      r.orderCode ?? `FD-${r.id.slice(0, 8).toUpperCase()}`,
+      PURPOSE[r.purpose] ?? 'Khác',
+      r.payerName,
+      r.payerEmail,
+      ROLE[r.payerRole] ?? r.payerRole,
+      PROVIDER[r.provider ?? 'none'] ?? r.provider ?? '',
+      r.amount,
+      STATUS[r.status] ?? r.status,
+      r.providerReference ?? '',
+      vnDateTimeString(r.requestedAt),
+      r.verifiedAt ? vnDateTimeString(r.verifiedAt) : '',
+    ]),
+  ]);
 
   toast.success(all.length < matched
     ? `Đã xuất ${all.length.toLocaleString('vi-VN')} trên ${matched.toLocaleString('vi-VN')} giao dịch. Thu hẹp bộ lọc để xuất phần còn lại.`

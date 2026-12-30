@@ -1,15 +1,17 @@
 // CSV files the admin opens in Excel (PO 23/12/2026): UTF-8 with BOM so Vietnamese shows, CRLF lines,
-// every text quoted, and a text that starts like a formula (= + - @, tab, CR) prefixed with ' so Excel
-// never runs it: names and notes are typed by users.
+// every text quoted. Names and notes are typed by users, so a text Excel could read as a formula gets a leading '
+// (also behind spaces or invisible characters). A code or phone made of digits gets it too: Excel would drop its
+// leading zeros. Pass money and counts as numbers, never as text.
 export type CsvCell = string | number | boolean | null | undefined;
 
-const FORMULA_START = /^[=+\-@\t\r]/;
+const FORMULA_START = /^(?:[\t\r\n]|[\s\p{C}]*[=+\-@＝＋－＠])/u;
+const READ_AS_NUMBER = /^\d+(?:E\d+)?$/i;
 
 export function csvCell(value: CsvCell): string {
   if (value === null || value === undefined) return '';
   if (typeof value === 'number') return Number.isFinite(value) ? String(value) : '';
   if (typeof value === 'boolean') return value ? '"Có"' : '"Không"';
-  const text = FORMULA_START.test(value) ? `'${value}` : value;
+  const text = FORMULA_START.test(value) || READ_AS_NUMBER.test(value) ? `'${value}` : value;
   return `"${text.replace(/"/g, '""')}"`;
 }
 
