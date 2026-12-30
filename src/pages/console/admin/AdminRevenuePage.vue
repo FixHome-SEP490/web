@@ -155,16 +155,23 @@ async function exportFile() {
     return;
   }
   exporting.value = true;
+  // Read once: every page, the totals, the words and the file name stay on this period if the page moves on meanwhile.
+  const asked = { from: from.value, to: to.value, unpaid: unpaidOnly.value };
+  let s: AdminRevenueSummary = { ...EMPTY_REVENUE_SUMMARY };
   try {
     const { rows: all, total: matched } = await readAllPages(async (p) => {
-      const result = await adminRevenueApi.report({ from: from.value, to: to.value, page: p, pageSize: 500, ...(unpaidOnly.value ? { unpaid: true } : {}) });
+      const result = await adminRevenueApi.report({ from: asked.from, to: asked.to, page: p, pageSize: 500, ...(asked.unpaid ? { unpaid: true } : {}) });
+      if (p === 1) s = result.summary;
       return { rows: result.rows, total: result.total, totalPages: result.totalPages };
     });
-    const s = summary.value;
-    downloadCsv(`fixhome-doanh-thu-${from.value}_${to.value}.csv`, [
+    if (!all.length) {
+      toast.error('Không có đơn hoàn thành trong kỳ để xuất file.');
+      return;
+    }
+    downloadCsv(`fixhome-doanh-thu-${asked.from}_${asked.to}.csv`, [
       [
-        'FixHome - Doanh thu và lợi nhuận theo kỳ', `Kỳ: ${shownPeriod.value}`, `Xuất lúc: ${vnDateTimeString(new Date())}`,
-        ...(unpaidOnly.value ? ['Chỉ đơn chưa thu phí'] : []),
+        'FixHome - Doanh thu và lợi nhuận theo kỳ', `Kỳ: ${periodLabel(asked.from, asked.to)}`, `Xuất lúc: ${vnDateTimeString(new Date())}`,
+        ...(asked.unpaid ? ['Chỉ đơn chưa thu phí'] : []),
       ],
       [],
       ['Mã đơn', 'Hoàn thành lúc', 'Dịch vụ', 'Khách hàng', 'Kỹ thuật viên', 'Doanh thu hệ thống (VNĐ)', 'Tiền công (VNĐ)', 'Linh kiện (VNĐ)', 'Phí dịch vụ (VNĐ)', 'Phí linh kiện (VNĐ)', 'Phí - lợi nhuận (VNĐ)', 'Voucher hệ thống chịu (VNĐ)', 'Lợi nhuận sau voucher (VNĐ)', 'Thợ thực nhận (VNĐ)', 'Thanh toán'],
@@ -175,7 +182,7 @@ async function exportFile() {
         r.orderValue, r.laborTotal, r.partsTotal, r.commission, r.partsOpsFee, r.platformFee, r.voucherSubsidy ?? '', r.platformProfit ?? '', r.technicianNet, r.paid ? 'Đã thanh toán' : 'Chưa thanh toán',
       ]),
       // The unpaid file totals its own rows; the period cards count every completed order.
-      unpaidOnly.value
+      asked.unpaid
         ? [`Tổng ${all.length} đơn chưa thu phí`, '', '', '', '', ...(['orderValue', 'laborTotal', 'partsTotal', 'commission', 'partsOpsFee', 'platformFee'] as const).map((k) => sumOf(all, (r) => r[k])), sumOf(all, (r) => r.voucherSubsidy ?? 0), sumOf(all, (r) => r.platformProfit ?? 0), sumOf(all, (r) => r.technicianNet), '']
         : ['Tổng kỳ', '', '', '', `${s.orders} đơn`, s.orderValue, s.laborTotal, s.partsTotal, s.commission, s.partsOpsFee, s.platformFee, s.voucherSubsidy ?? '', s.platformProfit ?? '', s.technicianNet, `${s.paidOrders} đã thanh toán`],
     ]);

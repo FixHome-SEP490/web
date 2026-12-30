@@ -258,14 +258,15 @@ async function exportWithdrawals() {
     return;
   }
   wdExporting.value = true;
+  const asked = { ...wdPeriod.value };
   try {
     const status = wdStatusFilter.value === 'ALL' ? undefined : wdStatusFilter.value;
     const { rows, total } = await readAllPages(async (p) => {
-      const res = await walletApi.listWithdrawals({ page: p, limit: 100, status, ...wdPeriod.value });
+      const res = await walletApi.listWithdrawals({ page: p, limit: 100, status, ...asked });
       return { rows: res.data, total: res.meta.total, totalPages: res.meta.totalPages || Math.ceil(res.meta.total / 100) };
     }, 50);
-    const shown = wdPeriod.value.from || wdPeriod.value.to ? periodLabel(wdPeriod.value.from ?? '…', wdPeriod.value.to ?? '…') : 'Mọi thời gian';
-    downloadCsv(`fixhome-rut-tien-tho-${wdPeriod.value.from ?? 'all'}_${wdPeriod.value.to ?? 'all'}.csv`, [
+    const shown = asked.from || asked.to ? periodLabel(asked.from ?? '…', asked.to ?? '…') : 'Mọi thời gian';
+    downloadCsv(`fixhome-rut-tien-tho-${asked.from ?? 'all'}_${asked.to ?? 'all'}.csv`, [
       ['FixHome - Yêu cầu rút tiền của kỹ thuật viên', `Kỳ: ${shown}`],
       [],
       // D4: a service manager only gets masked phone numbers, so their file has no phone column.
