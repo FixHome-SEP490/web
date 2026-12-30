@@ -80,7 +80,8 @@ export interface StaffWarrantyClaim extends WarrantyClaimView {
     serviceName: string;
     addressSummary: string;
     customerName: string;
-    customerPhone: string;
+    /** Missing when the server no longer shares it with this reader (claim closed or handed to someone else). */
+    customerPhone?: string | null;
     /** Part lines of the original invoice: the technician picks the faulty ones for a part fault. */
     partLines?: { id: string; name: string; quantity: number; partSource: string | null }[];
     /** Every warranty line of the order; the technician ticks the faulty ones, a manager can change them. */
