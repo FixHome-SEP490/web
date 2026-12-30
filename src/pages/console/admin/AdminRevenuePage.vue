@@ -35,7 +35,7 @@ const money = (value: number) => `${value.toLocaleString('vi-VN')} ₫`;
 
 const baseColumns: ConsoleColumn[] = [
   { key: 'order', label: 'Đơn' },
-  { key: 'completedAt', label: 'Hoàn thành', hideBelow: 'lg' },
+  { key: 'completedAt', label: 'Hoàn thành', hideBelow: '2xl' },
   { key: 'technician', label: 'Kỹ thuật viên', hideBelow: 'xl' },
   { key: 'orderValue', label: 'Giá trị đơn', align: 'right' },
   // 30/12/2026: at 1366-1440 the two fees and the voucher only fit from 2xl; the profit card breaks them down.
@@ -58,7 +58,8 @@ const unpaidOnly = ref(isOn(route?.query?.unpaid));
 const profitOpen = ref(isOn(route?.query?.profit));
 const columns = computed<ConsoleColumn[]>(() =>
   unpaidOnly.value
-    ? baseColumns.map((c) => (UNPAID_ALWAYS_SHOWN.has(c.key) ? { ...c, hideBelow: undefined } : c))
+    // The unpaid view trades the technician's net for the two fees below 2xl, so it still fits 1366 (30/12/2026).
+    ? baseColumns.map((c) => (UNPAID_ALWAYS_SHOWN.has(c.key) ? { ...c, hideBelow: undefined } : c.key === 'technicianNet' ? { ...c, hideBelow: '2xl' as const } : c))
     : baseColumns,
 );
 
@@ -366,7 +367,7 @@ async function exportFile() {
           <template #cell-completedAt="{ row }">
             <span class="whitespace-nowrap font-num text-ink-600">{{ row.completedAt ? vnDateTimeString(row.completedAt) : '—' }}</span>
           </template>
-          <template #cell-technician="{ row }"><span class="block max-w-40 truncate" :title="row.technicianName || ''">{{ row.technicianName || '—' }}</span></template>
+          <template #cell-technician="{ row }"><span class="block max-w-32 truncate 2xl:max-w-40" :title="row.technicianName || ''">{{ row.technicianName || '—' }}</span></template>
           <template #cell-orderValue="{ row }"><FhMoney :amount="row.orderValue" /></template>
           <template #cell-commission="{ row }"><FhMoney :amount="row.commission" /></template>
           <template #cell-partsOpsFee="{ row }"><FhMoney :amount="row.partsOpsFee" /></template>
