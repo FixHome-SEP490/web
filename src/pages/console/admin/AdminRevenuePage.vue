@@ -117,17 +117,28 @@ function choose(value: PeriodPreset | 'CUSTOM') {
   to.value = bounds.to;
 }
 
-/** Turns the "fees not collected" filter on or off, and keeps it in the address so back and refresh keep it. */
+/** Keeps the filter and the open detail in the address, so back and refresh keep them. */
+function syncAddress() {
+  const query = { ...(route?.query ?? {}) };
+  delete query.unpaid;
+  delete query.profit;
+  if (unpaidOnly.value) query.unpaid = '1';
+  if (profitOpen.value) query.profit = '1';
+  void router?.replace({ query });
+}
+/** Turns the "fees not collected" filter on or off. */
 function setUnpaid(on: boolean) {
   if (unpaidOnly.value === on) return;
   unpaidOnly.value = on;
-  const query = { ...(route?.query ?? {}) };
-  if (on) query.unpaid = '1';
-  else delete query.unpaid;
-  void router?.replace({ query });
+  syncAddress();
+}
+function toggleProfit() {
+  profitOpen.value = !profitOpen.value;
+  syncAddress();
 }
 // The menu link or browser back changes the address without this page reloading.
 watch(() => route?.query?.unpaid, (value) => { unpaidOnly.value = isOn(value); });
+watch(() => route?.query?.profit, (value) => { profitOpen.value = isOn(value); });
 
 watch([from, to, unpaidOnly], () => {
   if (page.value !== 1) page.value = 1;
@@ -259,7 +270,7 @@ async function exportFile() {
           :aria-label="profitOpen ? 'Ẩn chi tiết lợi nhuận' : 'Xem chi tiết lợi nhuận'"
           aria-controls="revenue-profit-detail"
           data-testid="revenue-profit-card"
-          @click="profitOpen = !profitOpen"
+          @click="toggleProfit"
         />
         <ConsoleStatCard
           :loading="loading && !rows.length"
