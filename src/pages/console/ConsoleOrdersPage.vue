@@ -740,6 +740,15 @@ function onArtworkError(id: string) {
 
 // Action dropdown menu state
 const activeMenuId = ref<string | null>(null);
+// A click anywhere on a row opens the order, like the warranty list; links, buttons and the menu keep their own action.
+const rowRouter = getCurrentInstance()?.appContext.config.globalProperties.$router;
+function openRow(event: MouseEvent, id: string) {
+  const target = event.target as HTMLElement | null;
+  if (target?.closest('a, button, input, select, [role=menu]')) return;
+  if (window.getSelection()?.toString()) return;
+  void rowRouter?.push(`/console/orders/${id}`);
+}
+
 function toggleMenu(id: string) {
   activeMenuId.value = activeMenuId.value === id ? null : id;
 }
@@ -1272,7 +1281,9 @@ async function exportToCsv() {
               v-for="row in orders"
               v-else
               :key="row.id"
-              class="align-middle transition-colors duration-150 hover:bg-slate-50/70"
+              class="cursor-pointer align-middle transition-colors duration-150 hover:bg-slate-50/70"
+              data-testid="console-order-row"
+              @click="openRow($event, row.id)"
             >
               <!-- 1. Mã đơn -->
               <td class="whitespace-nowrap px-3.5 py-3.5 first:pl-5">
@@ -1309,7 +1320,7 @@ async function exportToCsv() {
                       aria-hidden="true"
                     />
                   </div>
-                  <div class="min-w-0 max-w-[170px] lg:max-w-[200px] xl:max-w-[240px]">
+                  <div class="min-w-0 max-w-[150px] lg:max-w-[170px] xl:max-w-[190px]">
                     <div class="truncate text-sm font-medium text-ink-900" :title="row.serviceName">
                       {{ row.serviceName }}
                     </div>
@@ -1349,7 +1360,7 @@ async function exportToCsv() {
                     />
                     <User v-else :size="15" class="text-slate-500" aria-hidden="true" />
                   </div>
-                  <div class="min-w-0 max-w-[130px] lg:max-w-[150px]">
+                  <div class="min-w-0 max-w-[120px] lg:max-w-[130px]">
                     <div class="truncate text-sm font-medium text-ink-900" :title="formatTechInfo(row.technician)?.name">
                       {{ formatTechInfo(row.technician)?.name }}
                     </div>

@@ -207,8 +207,9 @@ describe('Service Manager console order timeline', () => {
 
 
   it.each([
-    [undefined, 'Chưa có thông tin xác minh', false],
-    ['unrecognized', 'Chưa có thông tin xác minh', false],
+    // Unknown state: no chip at all rather than a vague "no information" one (SM UX 30/12).
+    [undefined, null, false],
+    ['unrecognized', null, false],
     ['PENDING', 'Chờ xác minh', false],
     ['REJECTED', 'Chưa xác minh', false],
     ['APPROVED', 'Đã xác minh', true],
@@ -220,9 +221,13 @@ describe('Service Manager console order timeline', () => {
     });
     const wrapper = mountPage();
     await flushPromises();
-    const badge = wrapper.get('[data-testid="technician-verification"]');
-    expect(badge.text()).toBe(label);
-    expect(badge.find('svg').exists()).toBe(verified);
+    if (label === null) {
+      expect(wrapper.find('[data-testid="technician-verification"]').exists()).toBe(false);
+    } else {
+      const badge = wrapper.get('[data-testid="technician-verification"]');
+      expect(badge.text()).toBe(label);
+      expect(badge.find('svg').exists()).toBe(verified);
+    }
     expect(wrapper.text()).not.toMatch(/Máy lạnh không làm lạnh|theo phạm vi Booking|Khách mong muốn kỹ thuật viên/u);
     expect(wrapper.text()).toContain('Chưa có ghi chú');
     wrapper.unmount();

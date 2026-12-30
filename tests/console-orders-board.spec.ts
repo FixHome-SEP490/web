@@ -696,5 +696,20 @@ describe('R5-51 Console Orders Server Board Filtering', () => {
       expect(csvText).toContain('Dịch vụ: Sửa máy giặt');
       expect(csvText).toContain('13/12/2026');
     });
+
+    it("opens the order when the SM clicks anywhere on the row, but not from the row menu", async () => {
+      signInStaff();
+      vi.spyOn(dashboardApi, "getOperational").mockResolvedValue({ ordersByStatus: [], activeOrders: 0, matchingBookings: 0, pendingCancellations: 0 });
+      vi.spyOn(catalogApi, "getServices").mockResolvedValue({ data: [], meta: { page: 1, limit: 100, total: 0, totalPages: 1 } });
+      vi.spyOn(ordersApi, "getConsoleOrdersBoardPage").mockResolvedValue({ items: [makeOrder("row-1", { code: "FH-ROW-1" })], total: 1, page: 1, pageSize: 20 });
+      const { wrapper, router } = await mountWithRouter();
+      const row = wrapper.get("[data-testid=console-order-row]");
+      await row.get("button[aria-label=\"Thao tác khác\"]").trigger("click");
+      await flushPromises();
+      expect(router.currentRoute.value.path).toBe("/console/orders");
+      await row.findAll("td")[4].trigger("click");
+      await flushPromises();
+      expect(router.currentRoute.value.path).toBe("/console/orders/row-1");
+    });
   });
 });

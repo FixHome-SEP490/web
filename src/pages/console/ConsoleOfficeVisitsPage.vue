@@ -38,6 +38,7 @@ import {
 } from '../../api/admin-office-visits.api';
 import { useCanDecideReview } from '../../composables/useCanDecideReview';
 import { useDialogFocus } from '../../composables/useDialogFocus';
+import { useAuthStore } from '../../stores/auth';
 
 const canDecide = useCanDecideReview();
 
@@ -143,6 +144,8 @@ const mergeOfficesFromVisits = (visitRows: OfficeVisitRow[]) => {
 };
 
 const loadOffices = async () => {
+  // The office list is an admin route: a Service Manager gets the offices from the visits instead of a 403 on every load.
+  if (!useAuthStore().hasRole('ADMIN')) return;
   try {
     const list = await adminOfficeVisitsApi.listOffices();
     if (Array.isArray(list)) {

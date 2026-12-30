@@ -66,7 +66,7 @@ export function extractConsoleOrderDetails(
       ? 'Chờ xác minh'
       : techStatus === 'REJECTED'
       ? 'Chưa xác minh'
-      : isVerified ? 'Đã xác minh' : 'Chưa có thông tin xác minh';
+      : isVerified ? 'Đã xác minh' : '';
 
   const tWithRating = tech as { averageRating?: number | null } | null;
   const score =
