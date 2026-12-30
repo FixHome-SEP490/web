@@ -1302,7 +1302,7 @@ async function exportToCsv() {
               <td class="px-3 py-3.5">
                 <div class="flex items-center gap-2.5">
                   <div
-                    class="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-blue-100/80 bg-blue-50/50 p-1"
+                    class="hidden h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-blue-100/80 bg-blue-50/50 p-1 2xl:flex"
                   >
                     <img
                       v-if="!artworkErrors[row.id]"
@@ -1320,7 +1320,7 @@ async function exportToCsv() {
                       aria-hidden="true"
                     />
                   </div>
-                  <div class="min-w-0 max-w-[150px] lg:max-w-[160px] xl:max-w-[180px]">
+                  <div class="min-w-0 max-w-[130px] xl:max-w-[140px] 2xl:max-w-[180px]">
                     <div class="truncate text-sm font-medium text-ink-900" :title="row.serviceName">
                       {{ row.serviceName }}
                     </div>
@@ -1337,7 +1337,7 @@ async function exportToCsv() {
                   <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-blue-100 text-xs font-bold text-blue-700">
                     {{ getCustomerInitial(row.customerName) }}
                   </div>
-                  <div class="min-w-0 max-w-[110px] lg:max-w-[130px]">
+                  <div class="min-w-0 max-w-[110px] 2xl:max-w-[130px]">
                     <div class="truncate text-sm font-medium text-ink-900" :title="row.customerName">
                       {{ row.customerName }}
                     </div>
@@ -1360,7 +1360,7 @@ async function exportToCsv() {
                     />
                     <User v-else :size="15" class="text-slate-500" aria-hidden="true" />
                   </div>
-                  <div class="min-w-0 max-w-[120px] lg:max-w-[130px]">
+                  <div class="min-w-0 max-w-[110px] 2xl:max-w-[130px]">
                     <div class="truncate text-sm font-medium text-ink-900" :title="formatTechInfo(row.technician)?.name">
                       {{ formatTechInfo(row.technician)?.name }}
                     </div>

@@ -429,11 +429,14 @@ const attention = computed<AttentionRow[]>(() => {
         { label: 'Đang xem xét', count: support.inReview, to: '/console/support?status=in_review' },
       ] : undefined,
     },
-    {
+    // 30/12/2026: only a manager reviews cancellations (Boost), so only a manager gets the row, and it opens that tab.
+    ...(isServiceManager.value ? [{
       key: 'cancellations',
-      label: 'Huỷ đơn chờ xem xét',
+      testId: 'ops-cancellations',
+      label: 'Huỷ đơn chờ xét Boost',
       count: ops.value.pendingCancellations,
-    },
+      drillDown: { label: 'Mở danh sách chờ xét', to: '/console/cancellations?view=boost' },
+    }] : []),
     {
       key: 'no-departure',
       testId: 'ops-no-departure',
