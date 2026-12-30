@@ -50,6 +50,7 @@ import {
   managerClaimDisplayMeta,
   claimOutcomeLabels,
   declineReasonLabels,
+  carriedDecline,
   declineReviewCopy,
   inspectionResultLabels,
   coverageStanding,
@@ -122,11 +123,14 @@ const reviewCopy = computed(() => {
   return declineReviewCopy({ ...(c ?? { status: '' }), declineReasonCode: c?.declineReasonCode ?? detail.value?.declined?.reasonCode ?? null });
 });
 
+/** A reason judged beside the claim's own next step: its technician was replaced, or the claim has closed. */
+const carried = computed(() => (claim.value ? carriedDecline(claim.value) : null));
+
 /** The one thing a manager is most likely to do next with this claim. */
 const primary = computed<{ mode: WarrantyDecisionMode; label: string } | null>(() => {
   const current = claim.value;
   if (!current || !canDecide.value || closed.value) return null;
-  if (current.declineReview === 'pending') return { mode: 'review', label: reviewCopy.value.button };
+  if (current.declineReview === 'pending' && !carried.value) return { mode: 'review', label: reviewCopy.value.button };
   if ((current.technicianLocked || current.unfixableReportedAt) && canAssign.value) return { mode: 'assign', label: 'Giao lại kỹ thuật viên khác' };
   if (current.status === 'inspected') return { mode: 'approve', label: 'Duyệt kết luận' };
   if (['in_progress', 'awaiting_customer', 'disputed'].includes(current.status) && !closeBlocked.value) return { mode: 'close', label: 'Đóng yêu cầu' };
@@ -227,7 +231,7 @@ const nextStep = computed<{ title: string; text: string; tone: 'warning' | 'info
   if (c.customerSlotRequired) {
     return { title: 'Chờ khách chọn buổi hẹn mới', text: 'Khách cần chọn lại buổi hẹn bảo hành theo lịch của kỹ thuật viên phụ trách.', tone: 'info', since: '' };
   }
-  if (c.declineReview === 'pending') {
+  if (c.declineReview === 'pending' && !carried.value) {
     return {
       title: reviewCopy.value.banner,
       text: 'Xét lý do để quyết định có tính vào uy tín của kỹ thuật viên hay không.',
@@ -494,7 +498,8 @@ function openModal(mode: WarrantyDecisionMode) {
 }
 
 async function onDone() {
-  const wasReview = modalMode.value === 'review';
+  // A carried reason is not about the technician holding the claim now, so its verdict leads to no handover.
+  const wasReview = modalMode.value === 'review' && !carried.value;
   modalMode.value = null;
   notice.value = 'Đã ghi nhận quyết định của bạn.';
   await load();
@@ -650,6 +655,19 @@ onUnmounted(() => { loadGeneration++; activeController?.abort(); });
           <span v-if="waited(nextStep.since)" class="shrink-0 font-num text-xs font-medium opacity-80">
             {{ waited(nextStep.since) }}
           </span>
+        </section>
+
+        <section
+          v-if="carried && detail.declined"
+          class="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warning-200 bg-warning-50 px-3.5 py-2.5 text-warning-800"
+          aria-label="Lý do đang chờ xét"
+          data-testid="warranty-former-decline"
+        >
+          <div class="min-w-0 text-[13px] leading-5 [overflow-wrap:anywhere]">
+            <span class="font-semibold">Chờ xét lý do của {{ carried.name }}<template v-if="carried.former"> (kỹ thuật viên trước)</template></span>
+            <span class="ml-1.5">· {{ [reasonLabel(detail.declined.reasonCode), detail.declined.note].filter(Boolean).join(': ') }}</span>
+          </div>
+          <FhButton v-if="canDecide" variant="secondary" size="sm" @click="openModal('review')">Xét lý do của {{ carried.name }}</FhButton>
         </section>
 
         <ol class="scrollbar-none mt-4 flex overflow-x-auto pb-0.5" aria-label="Tiến trình yêu cầu">

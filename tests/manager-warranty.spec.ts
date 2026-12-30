@@ -868,6 +868,26 @@ describe('ConsoleWarrantyPage', () => {
       expect(rows[3]).toContain('Đóng yêu cầu');
     });
 
+    it('A-NEW-03: a pending reason on a claim handed over opens the claim page, where it is clear whose it is, closed or not', async () => {
+      asRole('service_manager');
+      const router = await makeRouter('/console/warranty');
+      apiClientMock.get.mockResolvedValue(countsResponse([
+        claim({ id: 'h1', status: 'accepted', handoverCount: 1, declineReview: 'pending', declineReasonCode: 'busy', needsAction: true, needsActionReason: 'declined' }),
+        claim({ id: 'h2', status: 'resolved', handoverCount: 1, declineReview: 'pending', declineReasonCode: 'busy', needsAction: false, needsActionReason: null }),
+        claim({ id: 'h3', status: 'resolved', handoverCount: 0, declineReview: 'pending', declineReasonCode: 'busy', needsAction: false, needsActionReason: null }),
+      ], { all: 3, needs_action: 1, following: 0, closed: 2 }));
+      const push = vi.spyOn(router, 'push').mockResolvedValue(undefined);
+      const wrapper = mount(ConsoleWarrantyPage, { global: { plugins: [router], stubs: routerStub } });
+      await flushPromises();
+      const review = (index: number) => wrapper.findAll('tbody tr')[index]!.findAll('button').find((b) => b.text() === 'Xét thợ từ chối');
+      await review(0)!.trigger('click');
+      await review(1)!.trigger('click');
+      expect(push.mock.calls.map(([to]) => to)).toEqual(['/console/warranty/h1', '/console/warranty/h2']);
+      expect(review(2)).toBeUndefined();
+      expect(wrapper.findComponent({ name: 'WarrantyDecisionModal' }).props('mode')).toBeNull();
+      wrapper.unmount();
+    });
+
     it('offers the main "Đóng yêu cầu" on a claim waiting for the customer only when the server says it waits for the manager', async () => {
       asRole('service_manager');
       apiClientMock.get.mockResolvedValue(countsResponse([

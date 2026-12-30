@@ -558,7 +558,8 @@ export const warrantyManagerApi = {
   close: (claimId: string, payload: { outcome: 'resolved' | 'rejected' | 'unfixed'; note?: string; refundAmount?: number }, scope?: StaffKycRequestScope) =>
     managerPost(claimId, 'close', payload, scope),
 
-  reviewDecline: (claimId: string, payload: { valid: boolean; note: string }, scope?: StaffKycRequestScope) =>
+  /** `technicianId` names whose reason is judged: a claim handed over can hold the one of an earlier technician. */
+  reviewDecline: (claimId: string, payload: { valid: boolean; note: string; technicianId?: string }, scope?: StaffKycRequestScope) =>
     managerPost(claimId, 'review-decline', payload, scope),
 
   /** Technicians a claim can be handed to (verified, taking jobs, offering the service, wallet above the minimum). */

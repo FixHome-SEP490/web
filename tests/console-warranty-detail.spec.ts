@@ -458,3 +458,71 @@ describe('service manager warranty claim page', () => {
     });
   });
 });
+
+describe('A-NEW-03 (30/12/2026): the reason of a technician the claim was handed away from', () => {
+  const declined = { by: { id: 'tech-9', fullName: 'Thợ Chín' }, at: '2026-11-01T01:00:00.000Z', reasonCode: 'busy', note: 'Tuần này kẹt lịch' };
+  const carried = (overrides: Record<string, unknown> = {}) => claim(
+    { status: 'inspected', declineReview: 'pending', declineReasonCode: 'busy', declineNote: 'Tuần này kẹt lịch', handoverCount: 1, needsActionReason: 'inspected', ...overrides }, { declined },
+  );
+  const LABEL = 'Xét lý do của Thợ Chín';
+  const judge = async (wrapper: ReturnType<typeof mount>, label: string, valid = true) => {
+    await button(wrapper, label)!.trigger('click');
+    const modal = wrapper.findComponent({ name: 'WarrantyDecisionModal' });
+    const text = modal.text();
+    await modal.findAll('input[name="warranty-review"]')[valid ? 0 : 1]!.setValue(true);
+    await modal.get('#warranty-review-note').setValue('Đã gọi xác nhận với thợ.');
+    await modal.findAll('button').find((b) => b.text() === 'Xác nhận')!.trigger('click');
+    await flushPromises();
+    return text;
+  };
+
+  it.each(['resolved', 'rejected'])('can still be judged on a %s claim, for that person', async (status) => {
+    const wrapper = await mountPage(carried({ status, needsActionReason: null }));
+    const block = wrapper.get('[data-testid="warranty-former-decline"]').text();
+    expect(block).toContain('Thợ Chín');
+    expect(block).toContain('kỹ thuật viên trước');
+    expect(block).toContain('Tuần này kẹt lịch');
+    apiClientMock.post.mockResolvedValueOnce({ data: { data: claim({ status }) } });
+    apiClientMock.get.mockResolvedValueOnce({ data: { data: claim({ status, handoverCount: 1 }) } });
+    const modal = await judge(wrapper, LABEL);
+    expect(modal).toContain('Lý do của Thợ Chín (kỹ thuật viên trước)');
+    expect(modal).not.toContain('khách chọn lại buổi hẹn với kỹ thuật viên này');
+    expect(apiClientMock.post).toHaveBeenCalledWith('/service-manager/warranty-claims/claim-1/review-decline',
+      { valid: true, note: 'Đã gọi xác nhận với thợ.', technicianId: 'tech-9' }, expect.anything());
+    expect(wrapper.find('[data-testid="warranty-former-decline"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it('stands beside what the open claim itself waits for, and judging it does not offer a handover', async () => {
+    const wrapper = await mountPage(carried());
+    expect(button(wrapper, 'Duyệt kết luận')).toBeTruthy();
+    expect(wrapper.get('[data-testid="warranty-next-step"]').text()).toContain('cần duyệt kết luận');
+    apiClientMock.post.mockResolvedValueOnce({ data: { data: claim() } });
+    apiClientMock.get.mockResolvedValueOnce({ data: { data: claim({ status: 'accepted', declineReview: 'invalid', handoverCount: 1 }) } });
+    await judge(wrapper, LABEL, false);
+    expect(apiClientMock.post.mock.calls[0][1]).toMatchObject({ valid: false, technicianId: 'tech-9' });
+    expect(wrapper.findComponent({ name: 'WarrantyDecisionModal' }).props('mode')).toBeNull();
+    wrapper.unmount();
+  });
+
+  it('sends the current technician too when the reason is theirs', async () => {
+    const wrapper = await mountPage(claim({ status: 'accepted', technician: { id: 'tech-9', fullName: 'Thợ Chín' }, declineReview: 'pending', declineReasonCode: 'busy' }, { declined }));
+    expect(wrapper.find('[data-testid="warranty-former-decline"]').exists()).toBe(false);
+    apiClientMock.post.mockResolvedValueOnce({ data: { data: claim() } });
+    apiClientMock.get.mockResolvedValueOnce({ data: { data: claim() } });
+    const modal = await judge(wrapper, 'Xét thợ từ chối');
+    expect(modal).toContain('khách chọn lại buổi hẹn với kỹ thuật viên này');
+    expect(apiClientMock.post.mock.calls[0][1]).toMatchObject({ technicianId: 'tech-9' });
+    wrapper.unmount();
+  });
+
+  it('offers nothing on a closed claim never handed over, nor to someone who only reads', async () => {
+    const closed = await mountPage(claim({ status: 'resolved', technician: { id: 'tech-9', fullName: 'Thợ Chín' }, declineReview: 'pending', declineReasonCode: 'busy', handoverCount: 0 }, { declined }));
+    expect(closed.text()).not.toContain('Xét ');
+    closed.unmount();
+    const reader = await mountPage(carried({ status: 'resolved' }), 'service_manager', ['support:read_all']);
+    expect(reader.get('[data-testid="warranty-former-decline"]').text()).toContain('Thợ Chín');
+    expect(button(reader, LABEL)).toBeUndefined();
+    reader.unmount();
+  });
+});

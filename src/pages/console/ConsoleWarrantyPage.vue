@@ -392,6 +392,8 @@ const meta = (claim: StaffWarrantyClaim) => managerClaimDisplayMeta(claim);
 /** What the wait is for and since when it started ("Chờ xét thợ không đến · 3 giờ"); see managerWaitLabel. */
 const waitedLabel = (claim: StaffWarrantyClaim) => managerWaitLabel(claim);
 const closed = (claim: StaffWarrantyClaim) => ['resolved', 'rejected'].includes(claim.status);
+/** After a handover the reason may be an earlier technician's: the claim page says whose, and is the place to judge it. */
+const handedOver = (claim: StaffWarrantyClaim) => (claim.handoverCount ?? 0) > 0;
 /** The review button says what is judged: a refusal, a missed response or a no-show. */
 function reviewButtonLabel(claim: StaffWarrantyClaim): string {
   return declineReviewCopy(claim).button;
@@ -869,13 +871,13 @@ useLiveOrderRefresh(['warranty'], () => { if (tab.value === 'queue') void loadQu
                   <td class="px-2 py-2.5 pr-3 sm:pr-4 text-right whitespace-nowrap" @click.stop>
                     <div class="flex items-center justify-end gap-1">
                       <!-- Decision buttons for Service Manager -->
-                      <template v-if="canDecide && !closed(row)">
+                      <template v-if="canDecide && (!closed(row) || (row.declineReview === 'pending' && handedOver(row)))">
                         <FhButton
                           v-if="row.declineReview === 'pending'"
                           variant="primary"
                           size="sm"
                           class="!px-2 !py-1 text-xs shrink-0"
-                          @click="openModal(row, 'review')"
+                          @click="handedOver(row) ? $router.push(`/console/warranty/${row.id}`) : openModal(row, 'review')"
                         >
                           <span>{{ reviewButtonLabel(row) }}</span>
                         </FhButton>

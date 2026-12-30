@@ -351,6 +351,24 @@ export const visitStatusLabels: Record<string, string> = {
 };
 
 /** A decline or missed response a manager judges before it costs the technician reputation. */
+/**
+ * A reason still to be judged that no longer decides who holds the claim (A-NEW-03): the technician who gave it was replaced, or
+ * the claim closed after a handover. The verdict only concerns that person and the money advanced, so it stands beside the
+ * claim's own next step. Null when the pending reason, if any, is the one of the technician holding an open claim.
+ */
+export function carriedDecline(claim: {
+  status: string;
+  technician?: { id: string } | null;
+  declineReview?: string | null;
+  handoverCount?: number | null;
+  detail?: { declined?: { by: { id: string; fullName: string } | null } | null } | null;
+}): { name: string; former: boolean } | null {
+  const by = claim.detail?.declined?.by ?? null;
+  if (claim.declineReview !== 'pending' || !by || !(claim.handoverCount ?? 0)) return null;
+  const former = by.id !== claim.technician?.id;
+  return former || CLOSED_STATUSES.includes(claim.status as WarrantyClaimStatus) ? { name: by.fullName, former } : null;
+}
+
 export type DeclineReview = 'pending' | 'valid' | 'invalid';
 
 export const declineReviewLabels: Record<DeclineReview, string> = {

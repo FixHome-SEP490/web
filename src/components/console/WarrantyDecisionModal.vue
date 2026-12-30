@@ -14,6 +14,7 @@ import {
   notCoveredReasonLabels,
   type InspectionResult,
   declineReasonLabels,
+  carriedDecline,
   declineReviewCopy,
   type DeclineReason,
   type NotCoveredReason,
@@ -30,7 +31,11 @@ const emit = defineEmits<{ (e: 'close'): void; (e: 'done', claim: StaffWarrantyC
 let evidenceController: AbortController | null = null;
 let mutationController: AbortController | null = null;
 let modalGeneration = 0;
-const effectiveScopeKey = computed(() => `${open.value ? props.claim?.id ?? '' : ''}:${props.mode ?? ''}:${props.readScope?.sessionKey ?? ''}:${props.readScope?.accessToken ?? ''}:${props.readScope?.active === true}`);
+/** Whose reason a review judges; the queue row does not say, only the claim's page does. */
+const declinedBy = computed(() => (props.claim as { detail?: { declined?: { by: { id: string; fullName: string } | null } | null } } | null)?.detail?.declined?.by ?? null);
+const carried = computed(() => (props.claim ? carriedDecline(props.claim) : null));
+// The person is part of the scope: a note written about one technician is never sent for another.
+const effectiveScopeKey = computed(() => `${props.mode === 'review' ? declinedBy.value?.id ?? '' : ''}:${open.value ? props.claim?.id ?? '' : ''}:${props.mode ?? ''}:${props.readScope?.sessionKey ?? ''}:${props.readScope?.accessToken ?? ''}:${props.readScope?.active === true}`);
 
 const MIN_NOTE = 10;
 
@@ -280,7 +285,11 @@ async function run(claim: StaffWarrantyClaim, mode: WarrantyDecisionMode, scope:
     return warrantyManagerApi.assign(claim.id, { technicianId: technicianId.value }, scope);
   }
   if (mode === 'review') {
-    return warrantyManagerApi.reviewDecline(claim.id, { valid: reviewValid.value, note: reviewNote.value.trim() }, scope);
+    return warrantyManagerApi.reviewDecline(claim.id, {
+      valid: reviewValid.value,
+      note: reviewNote.value.trim(),
+      ...(declinedBy.value ? { technicianId: declinedBy.value.id } : {}),
+    }, scope);
   }
   if (mode === 'reject') {
     return warrantyManagerApi.reject(claim.id, { reasonCode: reasonCode.value, customerNote: customerNote.value.trim() }, scope);
@@ -528,6 +537,10 @@ async function submit() {
           </template>
 
           <template v-else-if="mode === 'review'">
+            <p v-if="carried" class="rounded-lg bg-ink-50 px-3 py-2 text-xs text-ink-700">
+              <span class="font-semibold">Lý do của {{ carried.name }}<template v-if="carried.former"> (kỹ thuật viên trước)</template></span>.
+              Kết quả chỉ áp dụng cho {{ carried.name }}, yêu cầu bảo hành giữ nguyên.
+            </p>
             <p v-if="claim.declineReasonCode && !['no_response', 'no_show'].includes(claim.declineReasonCode)" class="text-xs text-ink-700">
               Kỹ thuật viên báo không đến được: <span class="font-semibold">{{ declineReasonLabels[claim.declineReasonCode as DeclineReason] ?? claim.declineReasonCode }}</span><template v-if="claim.declineNote"> · {{ claim.declineNote }}</template>
             </p>
@@ -540,10 +553,10 @@ async function submit() {
             </p>
             <fieldset class="space-y-1.5">
               <label class="flex items-center gap-2 p-2.5 rounded-[var(--radius-sm)] border text-xs transition-colors duration-150 cursor-pointer" :class="reviewValid ? 'border-brand-600 bg-brand-50/70' : 'border-ink-200 bg-white hover:bg-ink-50'">
-                <input v-model="reviewValid" type="radio" name="warranty-review" :value="true" class="accent-brand-600" /> Hợp lệ, không trừ điểm; khách chọn lại buổi hẹn với kỹ thuật viên này
+                <input v-model="reviewValid" type="radio" name="warranty-review" :value="true" class="accent-brand-600" /> {{ carried ? 'Hợp lệ, không trừ điểm; hoàn lại tiền công đã trừ khi giao lại (nếu có)' : 'Hợp lệ, không trừ điểm; khách chọn lại buổi hẹn với kỹ thuật viên này' }}
               </label>
               <label class="flex items-center gap-2 p-2.5 rounded-[var(--radius-sm)] border text-xs transition-colors duration-150 cursor-pointer" :class="!reviewValid ? 'border-brand-600 bg-brand-50/70' : 'border-ink-200 bg-white hover:bg-ink-50'">
-                <input v-model="reviewValid" type="radio" name="warranty-review" :value="false" class="accent-brand-600" /> Không chính đáng, trừ điểm uy tín và tạm ngưng nhận đơn mới theo cấu hình (bảo hành vẫn nhận bình thường); sau đó có thể giao lại
+                <input v-model="reviewValid" type="radio" name="warranty-review" :value="false" class="accent-brand-600" /> Không chính đáng, trừ điểm uy tín và tạm ngưng nhận đơn mới theo cấu hình (bảo hành vẫn nhận bình thường){{ carried ? '' : '; sau đó có thể giao lại' }}
               </label>
             </fieldset>
             <div class="space-y-1.5">
