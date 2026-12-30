@@ -699,16 +699,17 @@ useLiveOrderRefresh(['warranty'], () => { if (tab.value === 'queue') void loadQu
         <ConsoleLoadError v-if="error" :message="error" class="p-6" @retry="loadQueue()" />
         <template v-else>
           <div class="overflow-x-auto overscroll-x-contain">
-            <table class="w-full min-w-[720px] md:min-w-full table-fixed text-left text-sm">
+            <!-- The action column holds the widest review button and the menu; a narrower screen scrolls the table instead of overlapping it. -->
+            <table class="w-full min-w-[1040px] table-fixed text-left text-sm">
               <thead>
                 <tr class="border-b border-ink-100 bg-slate-50/70 text-xs font-semibold text-ink-600">
-                  <th scope="col" class="w-[19%] min-w-[150px] px-2.5 py-3 pl-3 sm:pl-4">Mã đơn</th>
-                  <th scope="col" class="w-[16%] min-w-[120px] px-2 py-3">Hạng mục</th>
-                  <th scope="col" class="w-[17%] min-w-[130px] px-2 py-3">Trạng thái</th>
-                  <th scope="col" class="w-[15%] min-w-[110px] px-2 py-3">Kỹ thuật viên</th>
-                  <th scope="col" class="w-[13%] min-w-[100px] px-2 py-3">Khách hàng</th>
-                  <th scope="col" class="w-[13%] min-w-[95px] px-2 py-3">Thời gian</th>
-                  <th scope="col" class="w-[7%] min-w-[60px] px-2 py-3 pr-3 sm:pr-4 text-right">Thao tác</th>
+                  <th scope="col" class="w-[19%] px-2.5 py-3 pl-3 sm:pl-4">Mã đơn</th>
+                  <th scope="col" class="w-[12.8%] px-2 py-3">Hạng mục</th>
+                  <th scope="col" class="w-[16.4%] px-2 py-3">Trạng thái</th>
+                  <th scope="col" class="w-[12.4%] px-2 py-3">Kỹ thuật viên</th>
+                  <th scope="col" class="w-[10.8%] px-2 py-3">Khách hàng</th>
+                  <th scope="col" class="w-[10.5%] px-2 py-3">Thời gian</th>
+                  <th scope="col" class="w-[18.1%] px-2 py-3 pr-3 sm:pr-4 text-right">Thao tác</th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-ink-100">
@@ -855,7 +856,7 @@ useLiveOrderRefresh(['warranty'], () => { if (tab.value === 'queue') void loadQu
 
                   <!-- 6. Thời gian -->
                   <td class="px-2 py-2.5">
-                    <div class="flex items-center gap-1 text-xs font-num text-ink-600 whitespace-nowrap" :title="formatDateTimeVN(row.submittedAt)">
+                    <div class="flex items-center gap-1 text-xs font-num text-ink-600" :title="formatDateTimeVN(row.submittedAt)">
                       <Clock :size="12" class="text-ink-400 shrink-0 hidden sm:inline" />
                       <span>{{ formatDateTimeVN(row.submittedAt) }}</span>
                     </div>

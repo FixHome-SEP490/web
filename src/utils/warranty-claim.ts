@@ -195,6 +195,12 @@ export function declineReviewKind(claim: ManagerClaimLike): DeclineReviewKind {
   return 'declined';
 }
 
+/** What the system recorded when the technician did not refuse: no answer in time, or no arrival confirmed in time. */
+export const systemFlagLabels: Record<string, string> = {
+  no_response: 'Kỹ thuật viên không phản hồi yêu cầu đúng hạn',
+  no_show: 'Kỹ thuật viên đã nhận nhưng chưa xác nhận đã đến đúng hạn',
+};
+
 /** The words every screen uses for one pending decline review: the button, the modal title and the banner. */
 export function declineReviewCopy(claim: ManagerClaimLike): { kind: DeclineReviewKind; button: string; title: string; banner: string } {
   const kind = declineReviewKind(claim);
@@ -350,25 +356,23 @@ export const visitStatusLabels: Record<string, string> = {
   scheduled: 'Đã hẹn', checked_in: 'Đã có mặt', inspected: 'Đã gửi kết luận', completed: 'Đã sửa xong', cancelled: 'Đã huỷ',
 };
 
-/** A decline or missed response a manager judges before it costs the technician reputation. */
 /**
- * A reason still to be judged that no longer decides who holds the claim (A-NEW-03): the technician who gave it was replaced, or
- * the claim closed after a handover. The verdict only concerns that person and the money advanced, so it stands beside the
- * claim's own next step. Null when the pending reason, if any, is the one of the technician holding an open claim.
+ * A reason still to be judged of a technician who no longer holds the claim (A-NEW-03). The verdict only concerns that person and
+ * the money advanced, so it stands beside the claim's own next step and is allowed after the claim closed. Null for the current
+ * technician's own reason: while the claim is open it is the next step itself, once closed the server refuses to judge it.
  */
 export function carriedDecline(claim: {
-  status: string;
   technician?: { id: string } | null;
   declineReview?: string | null;
   handoverCount?: number | null;
   detail?: { declined?: { by: { id: string; fullName: string } | null } | null } | null;
-}): { name: string; former: boolean } | null {
+}): { name: string } | null {
   const by = claim.detail?.declined?.by ?? null;
   if (claim.declineReview !== 'pending' || !by || !(claim.handoverCount ?? 0)) return null;
-  const former = by.id !== claim.technician?.id;
-  return former || CLOSED_STATUSES.includes(claim.status as WarrantyClaimStatus) ? { name: by.fullName, former } : null;
+  return by.id !== claim.technician?.id ? { name: by.fullName } : null;
 }
 
+/** A decline or missed response a manager judges before it costs the technician reputation. */
 export type DeclineReview = 'pending' | 'valid' | 'invalid';
 
 export const declineReviewLabels: Record<DeclineReview, string> = {

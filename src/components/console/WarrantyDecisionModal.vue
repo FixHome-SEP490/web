@@ -15,6 +15,7 @@ import {
   type InspectionResult,
   declineReasonLabels,
   carriedDecline,
+  systemFlagLabels,
   declineReviewCopy,
   type DeclineReason,
   type NotCoveredReason,
@@ -538,7 +539,7 @@ async function submit() {
 
           <template v-else-if="mode === 'review'">
             <p v-if="carried" class="rounded-lg bg-ink-50 px-3 py-2 text-xs text-ink-700">
-              <span class="font-semibold">Lý do của {{ carried.name }}<template v-if="carried.former"> (kỹ thuật viên trước)</template></span>.
+              <span class="font-semibold">Lý do của {{ carried.name }} (kỹ thuật viên trước)</span>.
               Kết quả chỉ áp dụng cho {{ carried.name }}, yêu cầu bảo hành giữ nguyên.
             </p>
             <p v-if="claim.declineReasonCode && !['no_response', 'no_show'].includes(claim.declineReasonCode)" class="text-xs text-ink-700">
@@ -546,7 +547,7 @@ async function submit() {
             </p>
             <WarrantyPhotoStrip :urls="claim.declineEvidenceRefs" label="Bằng chứng của kỹ thuật viên" />
             <p v-if="reviewCopy?.kind !== 'declined'" class="text-xs text-ink-700">
-              {{ reviewCopy?.kind === 'no_show' ? 'Kỹ thuật viên đã nhận nhưng chưa xác nhận đã đến đúng hạn.' : 'Kỹ thuật viên không phản hồi yêu cầu đúng hạn.' }}
+              {{ systemFlagLabels[reviewCopy?.kind ?? 'no_response'] }}.
             </p>
             <p v-else-if="!claim.declineReasonCode" class="text-xs text-ink-700">
               Kỹ thuật viên từ chối yêu cầu.

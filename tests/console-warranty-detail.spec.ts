@@ -516,6 +516,33 @@ describe('A-NEW-03 (30/12/2026): the reason of a technician the claim was handed
     wrapper.unmount();
   });
 
+  it.each(['no_response', 'no_show', 'busy'])('offers no review of the current technician\'s own %s on a closed claim, even after a handover', async (reasonCode) => {
+    const wrapper = await mountPage(claim(
+      { status: 'resolved', technician: { id: 'tech-9', fullName: 'Thợ Chín' }, declineReview: 'pending', declineReasonCode: reasonCode, handoverCount: 1, needsActionReason: null },
+      { declined: { ...declined, reasonCode, note: null } },
+    ));
+    expect(wrapper.find('[data-testid="warranty-former-decline"]').exists()).toBe(false);
+    expect(wrapper.text()).not.toContain('Xét ');
+    expect(wrapper.get('[data-testid="warranty-next-step"]').text()).not.toContain('cần xét');
+    wrapper.unmount();
+  });
+
+  it.each([
+    ['no_response', 'Kỹ thuật viên không phản hồi yêu cầu đúng hạn'],
+    ['no_show', 'Kỹ thuật viên đã nhận nhưng chưa xác nhận đã đến đúng hạn'],
+  ])('says %s in the words of the review dialog, never "Khác" or a refusal', async (reasonCode, words) => {
+    const wrapper = await mountPage(claim(
+      { status: 'inspected', declineReview: 'pending', declineReasonCode: reasonCode, declineNote: null, handoverCount: 1, needsActionReason: 'inspected' },
+      { declined: { ...declined, reasonCode, note: null } },
+    ));
+    expect(wrapper.get('[data-testid="warranty-former-decline"]').text()).toContain(words);
+    expect(wrapper.text()).not.toMatch(/Khác(?!h)/);
+    expect(wrapper.text()).not.toContain('không nhận yêu cầu');
+    await button(wrapper, LABEL)!.trigger('click');
+    expect(wrapper.findComponent({ name: 'WarrantyDecisionModal' }).text()).toContain(words);
+    wrapper.unmount();
+  });
+
   it('offers nothing on a closed claim never handed over, nor to someone who only reads', async () => {
     const closed = await mountPage(claim({ status: 'resolved', technician: { id: 'tech-9', fullName: 'Thợ Chín' }, declineReview: 'pending', declineReasonCode: 'busy', handoverCount: 0 }, { declined }));
     expect(closed.text()).not.toContain('Xét ');
