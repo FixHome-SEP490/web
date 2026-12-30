@@ -100,6 +100,8 @@ const canSend = computed(() => {
 
 /** PO 18/10/2026: the order is done, so the chat is closed until a warranty claim reopens it. */
 const closedByCompletion = computed(() => conversation.value?.closedReason === 'order_completed');
+/** PO 30/12/2026: a cancelled order closes chat and calls the same way. */
+const closedByCancel = computed(() => conversation.value?.closedReason === 'order_cancelled');
 const viewerIsCustomer = computed(() => authStore.hasRole('customer'));
 
 // Photos and short videos in the chat (PO 18/10/2026).
@@ -428,6 +430,14 @@ function handleHeaderClick() {
           </RouterLink>
         </div>
         <div
+          v-else-if="!canSend && conversation && closedByCancel"
+          class="px-3 py-2 bg-warning-50 border-b border-warning-200 text-warning-800 text-xs flex items-center gap-2 flex-shrink-0"
+          data-testid="chat-closed-cancelled"
+        >
+          <Lock :size="14" class="flex-shrink-0 text-warning-600" />
+          <span>Đơn đã huỷ nên cuộc trò chuyện và cuộc gọi đã khoá. Bạn vẫn xem lại được tin nhắn cũ.</span>
+        </div>
+        <div
           v-else-if="!canSend && conversation"
           class="px-3 py-2 bg-warning-50 border-b border-warning-200 text-warning-800 text-xs flex items-center gap-2 flex-shrink-0"
         >
@@ -551,7 +561,7 @@ function handleHeaderClick() {
             v-else
             class="py-2 text-center text-xs text-ink-500 bg-ink-50 rounded-xl"
           >
-            {{ closedByCompletion ? 'Cuộc trò chuyện đã khoá vì đơn đã hoàn tất' : 'Khung trò chuyện đã đóng' }}
+            {{ closedByCompletion ? 'Cuộc trò chuyện đã khoá vì đơn đã hoàn tất' : closedByCancel ? 'Cuộc trò chuyện đã khoá vì đơn đã huỷ' : 'Khung trò chuyện đã đóng' }}
           </div>
         </footer>
       </div>

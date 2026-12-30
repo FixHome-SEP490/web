@@ -194,7 +194,7 @@ const handleTrack = async () => {
             <span class="text-[11px] font-bold uppercase tracking-widest text-slate-400 mb-2 block">{{ foundOrder.code }}</span>
             <h3 class="text-xl font-bold text-slate-900 mb-2">{{ foundOrder.serviceName }}</h3>
             <p v-if="foundOrder.technician" class="text-sm font-medium text-slate-500">
-              Thợ phụ trách: {{ foundOrder.technician.fullName }} ({{ foundOrder.technician.phoneNumber }})
+              Thợ phụ trách: {{ foundOrder.technician.fullName }}<template v-if="foundOrder.technician.phoneNumber"> ({{ foundOrder.technician.phoneNumber }})</template>
             </p>
           </div>
           <FhStatusPill :status="foundOrder.status" />
