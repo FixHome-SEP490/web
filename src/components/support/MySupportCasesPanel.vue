@@ -16,6 +16,7 @@ import FhStatusPill from '../FhStatusPill.vue';
 import MySupportCaseDetail from './MySupportCaseDetail.vue';
 import MySupportGeneralForm from './MySupportGeneralForm.vue';
 import { supportCasesApi, type MySupportCase, type ScopedCaseResult, type SupportCaseStatus, type SupportGeneralCategory } from '../../api/support-cases.api';
+import { useSupportChatChanges } from '../../composables/useSupportChatChanges';
 import { isSameVnDay, vnDateString, vnTimeString } from '../../utils/vn-time';
 import {
   MY_SUPPORT_FILTERS,
@@ -51,14 +52,18 @@ const loaded = ref(false);
 const failure = ref<MySupportLoadFailure | null>(null);
 const listEl = useTemplateRef<HTMLElement>('list-el');
 let generation = 0;
+let changedMeanwhile = false;
 /** The row the person opened, to give focus back to it from the one-column detail. */
 let lastOpened: string | null = null;
 
-async function load() {
+/** `quiet`: read again behind the list already on screen (a support message arrived); a failed one keeps that list. */
+async function load(quiet = false) {
   const run = ++generation;
   const { page, status } = query.value;
-  loading.value = true;
-  failure.value = null;
+  if (!quiet) {
+    loading.value = true;
+    failure.value = null;
+  }
   try {
     const result = status
       ? await supportCasesApi.listMine({ page, limit: MY_SUPPORT_PAGE_SIZE, status })
@@ -70,12 +75,19 @@ async function load() {
     total.value = result.meta.total;
     totalPages.value = result.meta.totalPages;
     loaded.value = true;
+    failure.value = null;
   } catch (error) {
-    if (run !== generation) return;
+    if (run !== generation || quiet) return;
     rows.value = [];
     failure.value = mySupportLoadFailure(error);
   } finally {
-    if (run === generation) loading.value = false;
+    if (run === generation) {
+      loading.value = false;
+      if (changedMeanwhile) {
+        changedMeanwhile = false;
+        void load(true);
+      }
+    }
   }
 }
 
@@ -83,6 +95,11 @@ watch(() => [query.value.page, query.value.status] as const, () => void load(), 
 // Back from a case (or to another one): its unread count and place in "Tất cả" may have changed, so read the page again.
 watch(() => query.value.caseId, (next, previous) => {
   if (next !== previous && !query.value.status && loaded.value) void load();
+});
+// The page's own read, if still running, ends first; it may have started before the message, so one quiet read follows.
+useSupportChatChanges(() => {
+  if (loading.value) changedMeanwhile = true;
+  else void load(true);
 });
 
 type Change = Partial<{ caseId: string | null; page: number; status: SupportCaseStatus | null; new: 1 | null; category: SupportGeneralCategory | null }>;

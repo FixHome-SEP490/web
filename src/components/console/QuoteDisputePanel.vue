@@ -64,9 +64,12 @@ function effect(value: QuoteDecision): string {
   const g = view.value;
   const amount = g?.amountVnd ? formatCurrencyVND(g.amountVnd) : '';
   const released = live.value ? `Trả đủ ${amount} đảm bảo về ví khách.` : 'Không có khoản đảm bảo cần trả.';
-  const retained = g?.technicianShareVnd != null && g.platformShareVnd != null && g.technicianShareVnd + g.platformShareVnd === g.amountVnd
-    ? `Giữ lại ${amount}: ${formatCurrencyVND(g.technicianShareVnd)} cho kỹ thuật viên, ${formatCurrencyVND(g.platformShareVnd)} cho FixHome.`
-    : `Giữ lại ${amount}: 90% cho kỹ thuật viên, 10% cho FixHome.`;
+  // Bug 470 (PO 30/12/2026): the split agreed at booking, from the server; never a fixed 90/10.
+  const split = g?.retainSplit ?? (g?.technicianShareVnd != null && g.platformShareVnd != null && g.technicianShareVnd + g.platformShareVnd === g.amountVnd && g.technicianShareVnd + g.platformShareVnd > 0
+    ? { technicianShareVnd: g.technicianShareVnd, platformShareVnd: g.platformShareVnd } : null);
+  const retained = split
+    ? `Giữ lại ${amount}: ${formatCurrencyVND(split.technicianShareVnd)} cho kỹ thuật viên, ${formatCurrencyVND(split.platformShareVnd)} cho FixHome.`
+    : `Giữ lại ${amount}: chia cho kỹ thuật viên và FixHome theo tỷ lệ đã chốt lúc đặt lịch.`;
   // HELD on a closed order: one refused device of a visit still going on. Its guarantee moves only when the visit ends.
   if (props.dispute?.orderClosed && g?.status === 'HELD' && (value === 'REASONABLE' || value === 'UNREASONABLE')) {
     return `Chỉ ghi nhận kết luận. Khoản đảm bảo ${amount} vẫn được giữ đến khi cả lượt xong: có máy được sửa thì trừ vào hóa đơn của lượt, không có máy nào được sửa thì xử lý theo kết luận.`;

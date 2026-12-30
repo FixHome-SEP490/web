@@ -26,6 +26,19 @@ export interface EarningsPayout {
   status: string;
 }
 
+/** Bug 469: an inspection fee of a cancelled order, or the technician's share of a kept booking guarantee. */
+export interface OtherEarning {
+  kind: 'INSPECTION_FEE' | 'GUARANTEE_COMPENSATION';
+  referenceId: string;
+  orderCode: string | null;
+  date: string | null;
+  customer: string | null;
+  serviceName: string | null;
+  gross: number;
+  platformFee: number;
+  net: number;
+}
+
 /** `GET /technicians/me/earnings`: totals for the whole range, payouts for the requested page. */
 export interface EarningsSummary {
   from: string | null;
@@ -50,6 +63,10 @@ export interface EarningsSummary {
   reliability: number | null;
   commissionRatePercent: number | null;
   payouts: EarningsPayout[];
+  /** Bug 469 (PO 30/12/2026), zero on an older server: money earned outside a completed order, its own lines. */
+  inspectionFees: { count: number; gross: number; serviceFee: number; net: number };
+  guaranteeCompensation: { count: number; amount: number };
+  otherEarnings: OtherEarning[];
   page: number;
   pageSize: number;
   total: number;
@@ -89,6 +106,23 @@ function normalizePayout(row: Record<string, unknown>): EarningsPayout {
   };
 }
 
+function normalizeOther(row: Record<string, unknown>): OtherEarning | null {
+  if (row.kind !== 'INSPECTION_FEE' && row.kind !== 'GUARANTEE_COMPENSATION') return null;
+  return {
+    kind: row.kind,
+    referenceId: String(row.referenceId ?? ''),
+    orderCode: text(row.orderCode),
+    date: text(row.date),
+    customer: text(row.customer),
+    serviceName: text(row.serviceName),
+    gross: money(row.gross),
+    platformFee: money(row.platformFee),
+    net: money(row.net),
+  };
+}
+
+const record = (value: unknown): Record<string, unknown> => (value && typeof value === 'object' ? value as Record<string, unknown> : {});
+
 export const technicianEarningsApi = {
   async getMyEarnings(query: EarningsQuery): Promise<EarningsSummary> {
     const params: Record<string, string | number> = { page: query.page, pageSize: query.pageSize };
@@ -118,6 +152,16 @@ export const technicianEarningsApi = {
       reliability: orNull(data.reliability),
       commissionRatePercent: orNull(data.commissionRatePercent),
       payouts,
+      inspectionFees: {
+        count: money(record(data.inspectionFees).count),
+        gross: money(record(data.inspectionFees).gross),
+        serviceFee: money(record(data.inspectionFees).serviceFee),
+        net: money(record(data.inspectionFees).net),
+      },
+      guaranteeCompensation: { count: money(record(data.guaranteeCompensation).count), amount: money(record(data.guaranteeCompensation).amount) },
+      otherEarnings: Array.isArray(data.otherEarnings)
+        ? (data.otherEarnings as unknown[]).map((row) => normalizeOther(record(row))).filter((row): row is OtherEarning => row !== null)
+        : [],
       page: money(data.page) || query.page,
       pageSize: money(data.pageSize) || query.pageSize,
       // The payouts list is the completed orders of the range.

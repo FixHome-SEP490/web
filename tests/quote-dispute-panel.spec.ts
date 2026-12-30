@@ -92,6 +92,19 @@ describe('SM · quotation dispute', () => {
     expect(text).not.toContain('90%');
   });
 
+  it('bug 470: a held guarantee shows the split agreed at booking from the server, never a fixed 90/10', () => {
+    const held = { id: 'g2', status: 'HELD', amountVnd: 50000, technicianShareVnd: 0, platformShareVnd: 0, retainSplit: { technicianShareBps: 8000, technicianShareVnd: 40000, platformShareVnd: 10000 } };
+    const text = flat(panel(null, { review: readGuaranteeReview({ guarantee: held, allowedDecisions: ['RELEASE', 'RETAIN'] }) }).text());
+    expect(text).toContain('Giữ lại 50.000 ₫: 40.000 ₫ cho kỹ thuật viên, 10.000 ₫ cho FixHome.');
+    // An older server without the split: no invented percentage.
+    const old = flat(panel(null, { review: readGuaranteeReview({ guarantee: { ...held, retainSplit: undefined }, allowedDecisions: ['RELEASE', 'RETAIN'] }) }).text());
+    expect(old).toContain('Giữ lại 50.000 ₫: chia cho kỹ thuật viên và FixHome theo tỷ lệ đã chốt lúc đặt lịch.');
+    expect(old).not.toContain('90%');
+    // A split that does not add up to the guarantee is not shown.
+    const broken = flat(panel(null, { review: readGuaranteeReview({ guarantee: { ...held, retainSplit: { technicianShareBps: 9000, technicianShareVnd: 45000, platformShareVnd: 1 } }, allowedDecisions: ['RETAIN'] }) }).text());
+    expect(broken).not.toContain('45.000 ₫ cho kỹ thuật viên');
+  });
+
   it('shows a late cancellation through the same panel', () => {
     const w = panel(null, { review: readGuaranteeReview({ guarantee: pending, allowedDecisions: ['RELEASE', 'RETAIN'] }) });
     expect(w.find(id('quote-decision-RELEASE')).exists()).toBe(true);

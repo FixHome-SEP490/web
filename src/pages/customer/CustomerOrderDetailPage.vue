@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { DEFAULT_MAP_CENTER } from '../../utils/default-map-center';
 import { readSupportCaseIdQuery, useOrderSupportAnchor } from '../../composables/useOrderSupportAnchor';
 import { useAuthStore } from '../../stores/auth';
 import OrderPartsCommitments from '../../components/customer/OrderPartsCommitments.vue';
@@ -1027,7 +1028,8 @@ async function refreshCashIntent(serviceOrderId = order.value?.id ?? orderId) {
 async function createCashIntent() {
   if (voucherCollectionBlocked.value) return;
   if (voucherReconciliationRequired.value || heldVoucherDue.value === 0) return;
-  if (oldFinanceReview.value || !cashFirstEnabled.value || !order.value || actionLoading.value || walletPaying.value
+  // The server takes no cash request for the inspection fee, whatever was chosen before cash-first was turned on.
+  if (inspectionInvoice.value || oldFinanceReview.value || !cashFirstEnabled.value || !order.value || actionLoading.value || walletPaying.value
     || currentCashIntent.value?.status === 'pending' || currentCashIntent.value?.status === 'received') return;
   const held = reservationForAction();
   if (activeFundedVoucher.value && !held) return;
@@ -2443,7 +2445,7 @@ const parsedReview = computed(() => {
             </span>
           </div>
           <MapTilerMap
-            :center="order?.technicianLocation ? { lat: order.technicianLocation.lat, lng: order.technicianLocation.lng } : (order?.destination || { lat: 21.0285, lng: 105.8542 })"
+            :center="order?.technicianLocation ? { lat: order.technicianLocation.lat, lng: order.technicianLocation.lng } : (order?.destination || { ...DEFAULT_MAP_CENTER })"
             :markers="trackingMarkers"
             height-class="h-72"
           />

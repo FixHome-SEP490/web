@@ -50,7 +50,7 @@ describe('admin config groups', () => {
       'config-group-REPUTATION', 'config-group-OFFICE', 'config-group-AI',
     ]);
     expect(w.get('[data-testid="config-group-MONEY"]').text()).toContain('Chi phí và thanh toán');
-    expect(w.get('[data-testid="config-group-MONEY"]').text()).toContain('Hoa hồng sàn thu trên tiền công');
+    expect(w.get('[data-testid="config-group-MONEY"]').text()).toContain('Phí dịch vụ (trên tiền công)');
     // A warranty penalty is about reputation points, not the warranty timings.
     expect(w.get('[data-testid="config-group-REPUTATION"]').text()).toContain('Số điểm uy tín bị trừ khi thợ từ chối bảo hành');
     expect(w.get('[data-testid="config-group-WARRANTY"]').text()).not.toContain('Số điểm uy tín');

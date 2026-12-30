@@ -43,15 +43,24 @@ useLiveReload(load, { orderKinds: ['status', 'invoice', 'cash'] });
       <router-link to="/console/admin/revenue" class="text-xs font-semibold text-brand-700 hover:underline">Xem chi tiết</router-link>
     </div>
     <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
-      <ConsoleStatCard
-        :loading="!summary"
-        label="Lợi nhuận (phí)"
-        :value="summary ? money(summary.platformFee) : ''"
-        :sublabel="profitSub"
-        :icon="CircleDollarSign"
-        tone="success"
-        data-testid="dashboard-revenue-profit"
-      />
+      <!-- Bug 473 (PO 30/12/2026): opens the revenue page with where the profit comes from. -->
+      <router-link
+        :to="{ path: '/console/admin/revenue', query: { profit: '1' } }"
+        class="block rounded-[18px] focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+        aria-label="Xem chi tiết lợi nhuận"
+        data-testid="dashboard-revenue-profit-link"
+      >
+        <ConsoleStatCard
+          :loading="!summary"
+          label="Lợi nhuận (phí)"
+          :value="summary ? money(summary.platformFee) : ''"
+          :sublabel="profitSub"
+          :icon="CircleDollarSign"
+          tone="success"
+          class="h-full"
+          data-testid="dashboard-revenue-profit"
+        />
+      </router-link>
       <ConsoleStatCard
         :loading="!summary"
         label="Doanh thu hệ thống"

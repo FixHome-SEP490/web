@@ -151,6 +151,26 @@ describe('Admin revenue: profit, vouchers and uncollected fees (PO 26/12/2026)',
     expect(csv).not.toContain('Chỉ đơn chưa thu phí');
   });
 
+  it('bug 473: the profit card opens where the profit comes from, the parts fee on its own line', async () => {
+    report.mockResolvedValue({ ...result([]), summary: { ...full, commission: 70000, partsOpsFee: 4500, platformFee: 74500, platformProfit: 54500 } });
+    const w = await mountPage();
+    expect(w.find('[data-testid="revenue-profit-detail"]').exists()).toBe(false);
+    await w.get('[data-testid="revenue-profit-card"]').trigger('click');
+    const lines = w.get('[data-testid="revenue-profit-detail"]').findAll('div').map((d) => d.findAll('dt, dd').map((c) => c.text()));
+    expect(lines).toEqual([
+      ['Phí dịch vụ (trên tiền công)', '70.000 ₫'],
+      ['Phí linh kiện (trên tiền linh kiện thợ mua)', '4.500 ₫'],
+      ['Lợi nhuận (phí)', '74.500 ₫'],
+      ['Voucher hệ thống chịu', '−20.000 ₫'],
+      ['Lợi nhuận sau voucher', '54.500 ₫'],
+    ]);
+    await w.get('[data-testid="revenue-profit-card"]').trigger('click');
+    expect(w.find('[data-testid="revenue-profit-detail"]').exists()).toBe(false);
+    // The dashboard card opens the page with the detail already shown.
+    routeState.query = { profit: '1' };
+    expect((await mountPage()).find('[data-testid="revenue-profit-detail"]').exists()).toBe(true);
+  });
+
   it('splits the uncollected fees per fee and opens the orders whose fees are not collected', async () => {
     const w = await mountPage();
     const card = w.get('[data-testid="revenue-unpaid-card"]');

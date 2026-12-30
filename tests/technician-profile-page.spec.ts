@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineComponent, h } from 'vue';
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
+import { createMemoryHistory, createRouter } from 'vue-router';
 
 /**
  * Technician profile after the layout clean-up (PO 10/10/2026): the header
@@ -161,6 +162,17 @@ describe('Hồ sơ kỹ thuật viên: bố cục gọn', () => {
     expect(wrapper.get('#profile-tab-reviews').attributes('tabindex')).toBe('0');
     expect(wrapper.get('#profile-tab-info').attributes('tabindex')).toBe('-1');
     wrapper.unmount();
+  });
+
+  it('FH-P05: ?tab=reviews opens the reviews directly, and a tab nobody knows opens the first one', async () => {
+    for (const [query, opened] of [['reviews', 'reviews'], ['nothing', 'info']]) {
+      const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:pathMatch(.*)*', component: { template: '<div />' } }] });
+      await router.push(`/tech/profile?tab=${query}`);
+      const wrapper = mount(TechnicianProfilePage, { global: { stubs, plugins: [router] } });
+      await flushPromises();
+      expect(wrapper.get(`#profile-tab-${opened}`).attributes('aria-selected')).toBe('true');
+      wrapper.unmount();
+    }
   });
 
   it('keeps the dirty indicator after a rejected save and clears it only after success', async () => {

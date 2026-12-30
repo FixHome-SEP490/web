@@ -1,6 +1,8 @@
 // src/api/notifications.api.ts
+import { isHistoricalOrder, ordersApi } from './orders.api';
 import { supportCasesApi } from './support-cases.api';
 import { orderSupportPath } from '../utils/support-link';
+import { conversationNotificationPath, isConversationNotification } from '../utils/conversation-notification-target';
 import { warrantyClaimNotificationPath } from '../utils/warranty-notification-target';
 import apiClient from './client';
 import { readPage } from './paging';
@@ -323,24 +325,35 @@ export function getNotificationCategory(item: NotificationItem): NotificationCat
 
 /**
  * Where a customer lands from a notification, or null when it points nowhere.
- * A booking nobody accepted opens the technician list, so the customer can
- * pick others; visit groups open the parent visit, other bookings open the
- * booking, and the remaining references keep their existing order fallback.
+ * The reference type decides what the id names: only an order reference opens an order, and a type not listed here
+ * opens nothing (FH-P05). A booking nobody accepted opens the technician list, so the customer can pick others.
  */
 export function customerNotificationPath(item: NotificationItem): string | null {
   const claimPath = warrantyClaimNotificationPath(item, 'CUSTOMER');
   if (claimPath) return claimPath;
-  if (!item.referenceId) return null;
-  const type = (item.type || '').toUpperCase();
-  const refType = (item.referenceType || '').toUpperCase();
-  if (type === 'BOOKING_MATCHING_EXHAUSTED') return `/app/bookings/${item.referenceId}/candidates`;
-  // The technician could not make it (PO 20/10/2026): straight to choosing another one.
-  if (type === 'TECHNICIAN_RELEASED') return `/app/bookings/${item.referenceId}/candidates?released=1`;
-  if (refType === 'VISIT_GROUP') return `/app/visits/${encodeURIComponent(item.referenceId)}`;
-  if (refType.includes('BOOKING')) return `/app/bookings/${item.referenceId}`;
+  const refType = (item.referenceType || '').trim().toUpperCase();
   // A support case id is not an order id; only its owner-scoped read can name the order.
   if (refType === 'SUPPORT_CASE') return null;
-  return `/app/orders/${item.referenceId}`;
+  // These ids name a check, a ledger entry or a withdrawal: the page reads the person's own records itself.
+  if (refType === 'CUSTOMER_VERIFICATION') return '/app/kyc';
+  if (refType === 'CUSTOMER_WALLET_TRANSACTION') return '/app/wallet';
+  if (refType === 'CUSTOMER_WITHDRAWAL') return '/app/wallet?action=withdraw';
+  if (isConversationNotification(item)) return conversationNotificationPath(item, '/app');
+  if (!item.referenceId) return null;
+  const type = (item.type || '').toUpperCase();
+  const id = encodeURIComponent(item.referenceId);
+  switch (refType) {
+    case 'BOOKING':
+      if (type === 'BOOKING_MATCHING_EXHAUSTED') return `/app/bookings/${id}/candidates`;
+      // The technician could not make it (PO 20/10/2026): straight to choosing another one.
+      if (type === 'TECHNICIAN_RELEASED') return `/app/bookings/${id}/candidates?released=1`;
+      return `/app/bookings/${id}`;
+    case 'VISIT_GROUP': return `/app/visits/${id}`;
+    // A cash notice of a single order carries the order id as a SOLO reference.
+    case 'SERVICE_ORDER':
+    case 'SOLO': return `/app/orders/${id}`;
+    default: return null;
+  }
 }
 
 /** Resolves notification targets that need their server-owned parent reference. */
@@ -394,20 +407,29 @@ function mySupportTabPath(base: '/app' | '/tech', caseId: string): string {
 }
 
 /**
- * A technician's support notification opens the job at "Hỗ trợ đơn này", or the "Hỗ trợ FixHome" tab for a case
- * about no job. Null when the case cannot be read (404/403: not, or no longer, this technician's): the caller keeps
- * the job list.
+ * A technician's support notification opens the job at "Hỗ trợ đơn này" while they still hold it. A case about no job,
+ * or about a job someone else took over (FH-P06), opens in the "Hỗ trợ FixHome" tab: the case stays theirs to read
+ * (GET /support/cases/mine/:id), the job does not. Null when the case itself cannot be read (404/403): the caller keeps
+ * the list.
  */
 export async function resolveTechnicianSupportPath(item: NotificationItem): Promise<string | null> {
-  if ((item.referenceType || '').toUpperCase() !== 'SUPPORT_CASE' || !item.referenceId) return null;
+  if ((item.referenceType || '').trim().toUpperCase() !== 'SUPPORT_CASE' || !item.referenceId) return null;
   try {
     const found = await supportCasesApi.getMine(item.referenceId);
     if (found.id !== item.referenceId) return null;
-    // N01: a case about no job opens in the "Hỗ trợ FixHome" tab of Messages.
-    if (!found.serviceOrderId) return mySupportTabPath('/tech', found.id);
+    if (!found.serviceOrderId || !(await holdsJob(found.serviceOrderId))) return mySupportTabPath('/tech', found.id);
     return orderSupportPath(`/tech/jobs/${encodeURIComponent(found.serviceOrderId)}`, found.id);
   } catch {
     return null;
+  }
+}
+
+/** The server answers the full order only to the technician holding it; a former one gets a summary or a refusal. */
+async function holdsJob(orderId: string): Promise<boolean> {
+  try {
+    return !isHistoricalOrder(await ordersApi.getTechnicianOrder(orderId));
+  } catch {
+    return false;
   }
 }
 
