@@ -34,6 +34,7 @@ import { queryKeys } from '../../lib/query-keys';
 import { SEARCH_MAX_LENGTH, useQueryChoice, useQueryPage, useQuerySearch, useQueryState } from '../../composables/useQueryState';
 import { useAuthStore } from '../../stores/auth';
 import { addDaysToKey, parseDayKey, vnDateString, vnDayKey, vnTimeString } from '../../utils/vn-time';
+import { roleLabel } from '../../utils/account-menu';
 import { pageItems, pageRangeLabel } from '../../utils/pagination';
 import { categoryIcon } from '../../components/booking/service-icons';
 import { getServiceArtworkUrl } from '../../utils/service-presentation';
@@ -817,18 +818,35 @@ function getDetailedStatus(row: ServiceOrderItem): { orderStatus: string; paymen
 const exporting = ref(false);
 const EXPORT_PAGE_SIZE = 100;
 const EXPORT_MAX_PAGES = 50;
+/** What the export is about, read once when it starts: filters, words and person stay the same if the page changes meanwhile. */
+function exportScope() {
+  const role = roleLabel(auth?.userRole);
+  const name = auth?.user?.fullName?.trim();
+  const days = [dateFrom.value, dateTo.value].filter(Boolean).map(formatDayKeyDisplay).join(' – ');
+  const preset = activeDatePreset.value;
+  return {
+    at: new Date(),
+    filter: boardFilter(),
+    actor: name ? `${name} (${role})` : role,
+    status: statusOptions.find((opt) => opt.value === statusFilter.value)?.label || 'Tất cả trạng thái',
+    service: selectedServiceLabel.value,
+    search: search.value.trim() || 'Không có',
+    dateField: dateFieldFilter.value === 'scheduledAt' ? 'Theo lịch hẹn' : 'Theo ngày tạo',
+    period: preset === 'ALL' ? 'Tất cả thời gian' : preset === 'CUSTOM' ? dateRangeLabel.value : `${dateRangeLabel.value} (${days})`,
+  };
+}
 async function exportToCsv() {
   // V4b W2: the phone lookup shows its own results; this page's list is not what is on screen, so never export it.
   if (searchMode.value !== 'text' || exporting.value) return;
   if (effectiveDeniedState.value !== 'none' || isDateRangeReversed.value || loadError.value) return;
   if (!orders.value.length) return;
   exporting.value = true;
+  const asked = exportScope();
   let exportItems: ServiceOrderItem[];
   let matched = 0;
   try {
-    const filter = boardFilter();
     const all = await readAllPages(async (p) => {
-      const result = await readInBoardSession((scope) => ordersApi.getConsoleOrdersBoardPage(p, EXPORT_PAGE_SIZE, filter, scope));
+      const result = await readInBoardSession((scope) => ordersApi.getConsoleOrdersBoardPage(p, EXPORT_PAGE_SIZE, asked.filter, scope));
       return { rows: result.items, total: result.total, totalPages: Math.ceil(result.total / EXPORT_PAGE_SIZE) };
     }, EXPORT_MAX_PAGES);
     exportItems = all.rows;
@@ -841,34 +859,28 @@ async function exportToCsv() {
   }
   if (!exportItems.length) return;
 
-  const now = new Date();
-  const exportTimeStr = `${vnDateString(now)} ${vnTimeString(now)}`;
+  const exportTimeStr = `${vnDateString(asked.at)} ${vnTimeString(asked.at)}`;
 
   // Totals of the exported orders
   const totalAmount = exportItems.reduce((sum, o) => sum + (o.grandTotal || 0), 0);
   const totalLabor = exportItems.reduce((sum, o) => sum + (o.laborTotal || 0), 0);
   const totalParts = exportItems.reduce((sum, o) => sum + (o.partsTotal || 0), 0);
 
-  // Status & filter summary text
-  const currentStatusLabel = statusOptions.find((opt) => opt.value === statusFilter.value)?.label || 'Tất cả trạng thái';
-  const currentServiceLabel = selectedServiceLabel.value;
-  const currentDateFieldLabel = dateFieldFilter.value === 'scheduledAt' ? 'Theo lịch hẹn' : 'Theo ngày tạo';
-  const currentTimeLabel = dateRangeLabel.value;
-
   const reportMetadata: CsvCell[][] = [
     ['HỆ THỐNG QUẢN LÝ DỊCH VỤ SỬA CHỮA FIXHOME - BÁO CÁO DANH SÁCH ĐƠN SỬA CHỮA THEO BỘ LỌC'],
     [
       `Thời gian xuất: ${exportTimeStr}`,
-      `Người xuất: Quản trị viên FixHome`,
+      `Người xuất: ${asked.actor}`,
       exportItems.length < matched
         ? `Đã xuất ${exportItems.length} / ${matched} đơn phù hợp (tối đa ${EXPORT_PAGE_SIZE * EXPORT_MAX_PAGES} đơn, thu hẹp bộ lọc để xuất phần còn lại)`
         : `Số đơn: ${matched} đơn phù hợp`,
     ],
     [
-      `Bộ lọc: Trạng thái: ${currentStatusLabel}`,
-      `Dịch vụ: ${currentServiceLabel}`,
-      `Mốc thời gian: ${currentDateFieldLabel}`,
-      `Khoảng thời gian: ${currentTimeLabel}`,
+      `Bộ lọc: Trạng thái: ${asked.status}`,
+      `Dịch vụ: ${asked.service}`,
+      `Tìm kiếm: ${asked.search}`,
+      `Mốc thời gian: ${asked.dateField}`,
+      `Khoảng thời gian: ${asked.period}`,
     ],
     [], // Blank separator row
   ];
@@ -915,7 +927,7 @@ async function exportToCsv() {
 
   const summaryRow: CsvCell[] = ['TỔNG CỘNG', '', '', '', '', '', '', '', '', totalLabor, totalParts, totalAmount, `Tổng ${exportItems.length} đơn`, '', ''];
 
-  downloadCsv(`FixHome-DonSuaChua-${vnDayKey(now)}.csv`, [...reportMetadata, headers, ...rows, summaryRow]);
+  downloadCsv(`FixHome-DonSuaChua-${vnDayKey(asked.at)}.csv`, [...reportMetadata, headers, ...rows, summaryRow]);
 }
 </script>
 
