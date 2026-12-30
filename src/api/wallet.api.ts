@@ -212,6 +212,7 @@ export interface WalletListItem {
   id: string;
   technicianId: string;
   balance: number;
+  minimumBalance?: number;
   updatedAt: string;
   eligibleForJobs: boolean;
   technician: {
