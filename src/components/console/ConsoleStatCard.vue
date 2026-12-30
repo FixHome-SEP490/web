@@ -187,7 +187,7 @@ const displayValue = computed(() => {
     <!-- Top row: Label + Circular icon badge -->
     <div class="relative z-10 flex items-start justify-between gap-3">
       <span
-        class="min-w-0 truncate max-sm:whitespace-normal pt-0.5 text-sm font-medium leading-snug transition-colors duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+        class="min-w-0 line-clamp-2 break-words pt-0.5 text-sm font-medium leading-snug transition-colors duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
         :class="isHero ? 'text-white/95' : 'text-ink-700'"
       >
         {{ label }}

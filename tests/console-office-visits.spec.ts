@@ -273,3 +273,27 @@ describe('ConsoleOfficeVisitsPage', () => {
     expect(markAttended).toHaveBeenCalledWith('v-4', 'Đã đối chiếu CCCD và bằng cấp');
   });
 });
+
+describe("ConsoleOfficeVisitsPage office list", () => {
+  it("does not call the admin-only office list for a Service Manager, and still fills offices from the visits", async () => {
+    setActivePinia(createPinia());
+    useAuthStore().setAuth("token", { id: "sm1", fullName: "Quản lý", email: "sm@example.test", role: "service_manager", status: "ACTIVE" } as never);
+    vi.clearAllMocks();
+    listVisits.mockResolvedValue(mockVisits);
+    const wrapper = mount(ConsoleOfficeVisitsPage, { global: { stubs: { teleport: true } } });
+    await flushPromises();
+    expect(listOffices).not.toHaveBeenCalled();
+    expect(wrapper.findAll("option").length).toBeGreaterThan(1);
+  });
+
+  it("loads the office list for an admin", async () => {
+    setActivePinia(createPinia());
+    useAuthStore().setAuth("token", { id: "ad1", fullName: "Quản trị", email: "ad@example.test", role: "admin", status: "ACTIVE" } as never);
+    vi.clearAllMocks();
+    listOffices.mockResolvedValue(mockOffices);
+    listVisits.mockResolvedValue(mockVisits);
+    mount(ConsoleOfficeVisitsPage, { global: { stubs: { teleport: true } } });
+    await flushPromises();
+    expect(listOffices).toHaveBeenCalledTimes(1);
+  });
+});

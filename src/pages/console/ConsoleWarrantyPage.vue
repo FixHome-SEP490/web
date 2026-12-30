@@ -700,13 +700,13 @@ useLiveOrderRefresh(['warranty'], () => { if (tab.value === 'queue') void loadQu
             <table class="w-full min-w-[720px] md:min-w-full table-fixed text-left text-sm">
               <thead>
                 <tr class="border-b border-ink-100 bg-slate-50/70 text-xs font-semibold text-ink-600">
-                  <th scope="col" class="w-[15%] min-w-[115px] px-2.5 py-3 pl-3 sm:pl-4">Mã đơn</th>
-                  <th scope="col" class="w-[18%] min-w-[125px] px-2 py-3">Hạng mục</th>
-                  <th scope="col" class="w-[18%] min-w-[130px] px-2 py-3">Trạng thái</th>
+                  <th scope="col" class="w-[19%] min-w-[150px] px-2.5 py-3 pl-3 sm:pl-4">Mã đơn</th>
+                  <th scope="col" class="w-[16%] min-w-[120px] px-2 py-3">Hạng mục</th>
+                  <th scope="col" class="w-[17%] min-w-[130px] px-2 py-3">Trạng thái</th>
                   <th scope="col" class="w-[15%] min-w-[110px] px-2 py-3">Kỹ thuật viên</th>
                   <th scope="col" class="w-[13%] min-w-[100px] px-2 py-3">Khách hàng</th>
-                  <th scope="col" class="w-[12%] min-w-[95px] px-2 py-3">Thời gian</th>
-                  <th scope="col" class="w-[9%] min-w-[65px] px-2 py-3 pr-3 sm:pr-4 text-right">Thao tác</th>
+                  <th scope="col" class="w-[13%] min-w-[95px] px-2 py-3">Thời gian</th>
+                  <th scope="col" class="w-[7%] min-w-[60px] px-2 py-3 pr-3 sm:pr-4 text-right">Thao tác</th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-ink-100">
@@ -761,7 +761,7 @@ useLiveOrderRefresh(['warranty'], () => { if (tab.value === 'queue') void loadQu
                   <td class="px-2.5 py-2.5 pl-3 sm:pl-4" @click.stop>
                     <router-link
                       :to="`/console/warranty/${row.id}`"
-                      class="font-num text-xs sm:text-[13px] font-semibold text-brand-600 hover:text-brand-700 hover:underline block truncate"
+                      class="font-num text-xs sm:text-[13px] font-semibold text-brand-600 hover:text-brand-700 hover:underline block break-all"
                       :title="'#' + (row.order.code || row.id)"
                     >
                       #{{ row.order.code || row.id.slice(0, 8) }}

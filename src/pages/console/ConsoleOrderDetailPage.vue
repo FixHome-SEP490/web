@@ -1024,7 +1024,9 @@ function scrollToAudit() {
                   <span class="rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-brand-700">
                     Kỹ thuật viên
                   </span>
+                  <!-- The order read does not always carry the verification state: no chip rather than a vague "no information". -->
                   <span
+                    v-if="details.technicianVerificationText"
                     data-testid="technician-verification"
                     class="rounded-full border px-2 py-0.5 text-[11px] font-medium flex items-center gap-1"
                     :class="details.technicianVerified ? 'bg-emerald-50 border-emerald-200 text-emerald-700' : 'bg-ink-50 border-ink-200 text-ink-600'"
@@ -1367,6 +1369,7 @@ function scrollToAudit() {
                     />
                     <FhStatusPill v-else status="PENDING_APPROVAL" label="Yêu cầu chụp lại" />
                   </template>
+                  <span v-else-if="evidenceOf('checkin_face').length" class="text-sm font-medium text-ink-600" data-testid="checkin-face-unscored">Đã chụp, chưa có kết quả đối chiếu</span>
                   <span v-else class="text-sm font-medium text-ink-400">Chưa có</span>
                 </dd>
               </div>
