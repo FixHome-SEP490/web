@@ -55,6 +55,16 @@ describe('Admin payments', () => {
     await w.get('[data-testid="payments-filters"]').trigger('submit');
     await flushPromises();
     expect(list).toHaveBeenLastCalledWith({ search: 'FH-1', status: 'verified', purpose: 'wallet_top_up', provider: 'vnpay', from: '2026-10-09', to: '2026-10-10', page: 1, pageSize: 20 });
+    // 30/12/2026: filtered cards no longer claim to be all-time.
+    expect(w.get('[data-testid="payments-summary-scope"]').text()).toBe('Theo bộ lọc đang chọn');
+  });
+
+  it('says all-time only without filters and never shows the wallet ledger key (30/12/2026)', async () => {
+    list.mockResolvedValue(result([{ ...row, providerReference: 'WALLET_TX:0b417ad7-266b-4c1e-9f00-000000000000' }, failed]));
+    const w = await mountPage();
+    expect(w.get('[data-testid="payments-summary-scope"]').text()).toBe('Hệ thống toàn thời gian');
+    expect(w.text()).not.toContain('WALLET_TX');
+    expect(w.text()).toContain('1234');
   });
 
   it('charts the server series for the last 7 days, never a made-up curve, and has no dead create button', async () => {

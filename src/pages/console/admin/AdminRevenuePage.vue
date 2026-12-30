@@ -38,10 +38,11 @@ const baseColumns: ConsoleColumn[] = [
   { key: 'completedAt', label: 'Hoàn thành', hideBelow: 'lg' },
   { key: 'technician', label: 'Kỹ thuật viên', hideBelow: 'xl' },
   { key: 'orderValue', label: 'Giá trị đơn', align: 'right' },
-  { key: 'commission', label: 'Phí dịch vụ', align: 'right', hideBelow: 'xl' },
-  { key: 'partsOpsFee', label: 'Phí linh kiện', align: 'right', hideBelow: 'xl' },
+  // 30/12/2026: at 1366-1440 the two fees and the voucher only fit from 2xl; the profit card breaks them down.
+  { key: 'commission', label: 'Phí dịch vụ', align: 'right', hideBelow: '2xl' },
+  { key: 'partsOpsFee', label: 'Phí linh kiện', align: 'right', hideBelow: '2xl' },
   { key: 'platformFee', label: 'Phí (lợi nhuận)', align: 'right' },
-  { key: 'voucher', label: 'Voucher', align: 'right', hideBelow: 'xl' },
+  { key: 'voucher', label: 'Voucher', align: 'right', hideBelow: '2xl' },
   { key: 'technicianNet', label: 'Thợ thực nhận', align: 'right', hideBelow: 'lg' },
   { key: 'paid', label: 'Thanh toán' },
 ];
@@ -365,7 +366,7 @@ async function exportFile() {
           <template #cell-completedAt="{ row }">
             <span class="whitespace-nowrap font-num text-ink-600">{{ row.completedAt ? vnDateTimeString(row.completedAt) : '—' }}</span>
           </template>
-          <template #cell-technician="{ row }">{{ row.technicianName || '—' }}</template>
+          <template #cell-technician="{ row }"><span class="block max-w-40 truncate" :title="row.technicianName || ''">{{ row.technicianName || '—' }}</span></template>
           <template #cell-orderValue="{ row }"><FhMoney :amount="row.orderValue" /></template>
           <template #cell-commission="{ row }"><FhMoney :amount="row.commission" /></template>
           <template #cell-partsOpsFee="{ row }"><FhMoney :amount="row.partsOpsFee" /></template>

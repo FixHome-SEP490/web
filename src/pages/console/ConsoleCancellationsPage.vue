@@ -28,7 +28,8 @@ const columns: ConsoleColumn[] = [
   { key: 'orderCode', label: 'Mã đơn' },
   { key: 'actor', label: 'Người huỷ' },
   { key: 'technician', label: 'Thợ lúc huỷ' },
-  { key: 'state', label: 'Lúc huỷ', hideBelow: 'xl' },
+  // 30/12/2026: from 2xl only, so the points column stays in view at 1366-1440.
+  { key: 'state', label: 'Lúc huỷ', hideBelow: '2xl' },
   { key: 'reason', label: 'Lý do', hideBelow: 'lg' },
   { key: 'remedy', label: 'Điểm uy tín' },
   { key: 'actions', label: '', align: 'right' },
@@ -159,17 +160,18 @@ async function handleGrantBoost(row: CancellationRow) {
         </template>
 
         <template #cell-actor="{ row }">
-          <div class="whitespace-nowrap text-ink-900">{{ row.actorName }}</div>
+          <div class="max-w-44 truncate text-ink-900" :title="row.actorName">{{ row.actorName }}</div>
           <div class="whitespace-nowrap text-xs text-ink-500">{{ roleLabel(row.actor) }}</div>
         </template>
 
         <template #cell-technician="{ row }">
           <div data-testid="cancellation-technician">
             <div
-              class="whitespace-nowrap"
+              class="max-w-44 truncate"
+              :title="row.technician.title"
               :class="row.technician.tone === 'warning' ? 'font-medium text-warning-700' : row.technician.tone === 'muted' ? 'text-ink-500' : 'text-ink-900'"
             >{{ row.technician.title }}</div>
-            <div v-if="row.technician.detail" class="whitespace-nowrap font-num text-xs text-ink-500">{{ row.technician.detail }}</div>
+            <div v-if="row.technician.detail" class="max-w-44 truncate font-num text-xs text-ink-500">{{ row.technician.detail }}</div>
           </div>
         </template>
 

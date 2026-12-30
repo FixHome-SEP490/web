@@ -142,6 +142,21 @@ describe('Manager overview: operational attention', () => {
     expect(wrapper.get('[data-testid="ops-replacements"]').text()).toContain('1');
   });
 
+  it('gives only a manager the cancellation review row, opening the Boost tab (30/12/2026)', async () => {
+    asRole('service_manager');
+    getOperational.mockResolvedValue(ops({ pendingCancellations: 3 }));
+    const sm = await mountPage();
+    expect(sm.get('[data-testid="ops-cancellations"]').text()).toContain('3');
+    expect(sm.findAllComponents(RouterLinkStub).map((link) => link.props('to'))).toContain('/console/cancellations?view=boost');
+
+    setActivePinia(createPinia());
+    asRole('admin');
+    getOperational.mockResolvedValue(ops({ pendingCancellations: 3 }));
+    const admin = await mountPage();
+    expect(admin.find('[data-testid="ops-cancellations"]').exists()).toBe(false);
+    expect(admin.findAllComponents(RouterLinkStub).map((link) => link.props('to'))).not.toContain('/console/cancellations?view=boost');
+  });
+
   it('hides metrics after a forbidden dashboard read and allows retry', async () => {
     getOperational.mockRejectedValueOnce(Object.assign(new Error('forbidden'), { response: { status: 403 } }));
     const wrapper = await mountPage();

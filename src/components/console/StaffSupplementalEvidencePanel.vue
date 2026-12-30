@@ -728,7 +728,8 @@ onBeforeUnmount(() => {
       >
         <Loader2 v-if="isLoading" :size="16" class="animate-spin" aria-hidden="true" />
         <RefreshCw v-else :size="16" aria-hidden="true" />
-        <span>Thử lại</span>
+        <!-- 30/12/2026: "Thử lại" only after a failed read; otherwise it is a plain reload. -->
+        <span>{{ listError ? 'Thử lại' : 'Tải lại' }}</span>
       </button>
     </header>
 

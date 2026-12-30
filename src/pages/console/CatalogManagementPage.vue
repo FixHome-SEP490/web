@@ -53,6 +53,14 @@ const services = ref<ServiceItem[]>([]);
 
 // Filter & Search
 const searchQuery = ref('');
+/** 30/12/2026: what the price column says. A fixed price is one number; a priced range is a range; neither means the price comes after inspection. */
+function priceCell(row: { pricingMode?: string | null; fixedPrice?: number | null; minPrice?: number | null; maxPrice?: number | null; basePrice?: number | null }): { kind: 'fixed' | 'range' | 'inspection'; amount?: number; min?: number; max?: number } {
+  if (String(row.pricingMode ?? '').toLowerCase() === 'fixed_price' && Number(row.fixedPrice) > 0) return { kind: 'fixed', amount: Number(row.fixedPrice) };
+  const min = Number(row.minPrice ?? row.basePrice ?? 0);
+  const max = Number(row.maxPrice ?? row.basePrice ?? 0);
+  if (min > 0 || max > 0) return { kind: 'range', min, max: Math.max(min, max) };
+  return { kind: 'inspection' };
+}
 const selectedCategoryFilter = ref('ALL');
 
 // Modals
@@ -411,7 +419,7 @@ const handleConfirm = async () => {
         :columns="categoryColumns"
         :rows="categoryPage.items"
         :loading="loading"
-        empty-text="Chưa có danh mục."
+        :empty-text="searchQuery.trim() ? 'Không tìm thấy danh mục phù hợp.' : 'Chưa có danh mục.'"
       >
         <template #cell-sortOrder="{ row }">
           <span class="font-num text-ink-500">{{ row.sortOrder }}</span>
@@ -441,7 +449,7 @@ const handleConfirm = async () => {
         :columns="serviceColumns"
         :rows="services"
         :loading="loading || servicesLoading"
-        empty-text="Chưa có dịch vụ."
+        :empty-text="searchQuery.trim() ? 'Không tìm thấy dịch vụ phù hợp.' : 'Chưa có dịch vụ.'"
       >
         <template #cell-name="{ row }">
           <div class="font-medium text-ink-900">{{ row.name }}</div>
@@ -451,11 +459,13 @@ const handleConfirm = async () => {
           <span class="whitespace-nowrap text-ink-700">{{ row.category?.name || categories.find((c) => c.id === row.categoryId)?.name || '—' }}</span>
         </template>
         <template #cell-priceRange="{ row }">
-          <span class="whitespace-nowrap">
-            <FhMoney :amount="row.minPrice ?? row.basePrice ?? 0" />
+          <span v-if="priceCell(row).kind === 'fixed'" class="whitespace-nowrap"><FhMoney :amount="priceCell(row).amount ?? 0" /></span>
+          <span v-else-if="priceCell(row).kind === 'range'" class="whitespace-nowrap">
+            <FhMoney :amount="priceCell(row).min ?? 0" />
             <span class="text-ink-400"> – </span>
-            <FhMoney :amount="row.maxPrice ?? row.basePrice ?? 0" />
+            <FhMoney :amount="priceCell(row).max ?? 0" />
           </span>
+          <span v-else class="whitespace-nowrap text-ink-500" data-testid="catalog-price-inspection">Báo giá sau khảo sát</span>
         </template>
         <template #cell-duration="{ row }">
           <span class="whitespace-nowrap font-num text-ink-600">~{{ row.estimatedMinutes }}&nbsp;phút</span>

@@ -541,8 +541,8 @@ onMounted(async () => {
 
         <!-- Cell: Trụ sở -->
         <template #cell-office="{ row }">
-          <div class="min-w-0 max-w-sm">
-            <div class="font-medium text-ink-900 text-sm truncate">
+          <div class="min-w-0 max-w-56 2xl:max-w-sm">
+            <div class="font-medium text-ink-900 text-sm truncate" :title="row.officeName">
               {{ row.officeName }}
             </div>
             <div class="text-xs text-ink-500 truncate" :title="row.officeAddress">
@@ -561,7 +561,7 @@ onMounted(async () => {
         <!-- Cell: Trạng thái -->
         <template #cell-status="{ row }">
           <span
-            class="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium"
+            class="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-medium"
             :class="[
               STATUS_CONFIG[row.status]?.pillBg ?? 'bg-slate-100',
               STATUS_CONFIG[row.status]?.pillText ?? 'text-slate-600',

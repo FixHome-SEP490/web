@@ -114,7 +114,8 @@ const isRejected = (status: unknown) => String(status ?? '').toUpperCase() === '
 const recordCode = computed(() => {
   const v = props.verification;
   if (!v) return '—';
-  return v.technician?.fullName || v.id || '—';
+  // 30/12/2026: a code, not the name (the name is already the drawer title).
+  return v.id ? `HS-${String(v.id).slice(0, 8).toUpperCase()}` : '—';
 });
 </script>
 

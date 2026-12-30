@@ -94,6 +94,10 @@ const total = ref(0);
 const page = ref(1);
 const totalPages = ref(0);
 const loading = ref(true);
+/** 30/12/2026: the cards count what the filters let through, so they only say "toàn thời gian" when nothing is filtered. */
+const hasFilters = ref(false);
+/** Wallet payments carry an internal ledger key (WALLET_TX:<uuid>), not a reference anyone can look up. */
+const shownReference = (value?: string | null) => (value && !value.startsWith('WALLET_TX:') ? value : '');
 const error = ref('');
 
 // Modals
@@ -145,6 +149,7 @@ async function load(next = 1, options: { quiet?: boolean } = {}) {
       pageSize: 20,
     });
     rows.value = result.data;
+    hasFilters.value = !!(search.value.trim() || status.value || purpose.value || provider.value || from.value || to.value);
     summary.value = result.meta.summary;
     trend.value = result.meta.trend;
     total.value = result.meta.total;
@@ -320,7 +325,7 @@ useLiveReload(() => load(page.value, { quiet: true }), { orderKinds: ['order', '
           <span class="sr-only">
             <span>{{ total }}</span> lần thanh toán, tổng <FhMoney :amount="summary.verifiedAmount" />
           </span>
-          <span>Hệ thống toàn thời gian</span>
+          <span data-testid="payments-summary-scope">{{ hasFilters ? 'Theo bộ lọc đang chọn' : 'Hệ thống toàn thời gian' }}</span>
         </template>
       </ConsoleStatCard>
 
@@ -541,11 +546,11 @@ useLiveReload(() => load(page.value, { quiet: true }), { orderKinds: ['order', '
                     <router-link
                       v-if="r.orderId"
                       :to="`/console/orders/${r.orderId}`"
-                      class="font-num text-xs font-semibold text-brand-600 hover:text-brand-700 hover:underline"
+                      class="whitespace-nowrap font-num text-xs font-semibold text-brand-600 hover:text-brand-700 hover:underline"
                     >
                       {{ r.orderCode ?? `FD-${r.id.slice(0, 8).toUpperCase()}` }}
                     </router-link>
-                    <span v-else class="font-num text-xs font-semibold text-brand-600">
+                    <span v-else class="whitespace-nowrap font-num text-xs font-semibold text-brand-600">
                       {{ r.orderCode ?? `FD-${r.id.slice(0, 8).toUpperCase()}` }}
                     </span>
 
@@ -590,8 +595,8 @@ useLiveReload(() => load(page.value, { quiet: true }), { orderKinds: ['order', '
                     <Building2 v-else :size="14" class="text-ink-400" />
                     <span class="font-medium">{{ PROVIDER[r.provider ?? 'none'] ?? 'Khác' }}</span>
                   </div>
-                  <div v-if="r.providerReference" class="mt-0.5 text-[11px] text-ink-400">
-                    Mã tham chiếu <span class="font-num text-ink-600">{{ r.providerReference }}</span>
+                  <div v-if="shownReference(r.providerReference)" class="mt-0.5 max-w-[180px] truncate text-[11px] text-ink-400" :title="shownReference(r.providerReference)">
+                    Mã tham chiếu <span class="font-num text-ink-600">{{ shownReference(r.providerReference) }}</span>
                   </div>
                 </td>
 
@@ -606,28 +611,28 @@ useLiveReload(() => load(page.value, { quiet: true }), { orderKinds: ['order', '
                 <td class="px-4 py-3.5 align-middle">
                   <span
                     v-if="r.status === 'verified'"
-                    class="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-700"
+                    class="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-700"
                   >
                     <span class="h-1.5 w-1.5 rounded-full bg-emerald-500" />
                     Đã xác nhận
                   </span>
                   <span
                     v-else-if="r.status === 'pending'"
-                    class="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-700"
+                    class="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-700"
                   >
                     <span class="h-1.5 w-1.5 rounded-full bg-amber-500" />
                     Đang chờ
                   </span>
                   <span
                     v-else-if="r.status === 'failed'"
-                    class="inline-flex items-center gap-1.5 rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-xs font-medium text-rose-700"
+                    class="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-xs font-medium text-rose-700"
                   >
                     <span class="h-1.5 w-1.5 rounded-full bg-rose-500" />
                     Thất bại
                   </span>
                   <span
                     v-else
-                    class="inline-flex items-center gap-1.5 rounded-full border border-ink-200 bg-ink-100 px-2.5 py-0.5 text-xs font-medium text-ink-700"
+                    class="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-ink-200 bg-ink-100 px-2.5 py-0.5 text-xs font-medium text-ink-700"
                   >
                     <span class="h-1.5 w-1.5 rounded-full bg-ink-400" />
                     {{ STATUS[r.status] ?? 'Chưa rõ' }}

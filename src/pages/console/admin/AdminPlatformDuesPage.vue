@@ -200,7 +200,7 @@ const formatDate = (value: string | null) => {
           <router-link :to="`/console/orders/${row.serviceOrderId}`" class="whitespace-nowrap font-num font-medium text-brand-700 hover:underline">{{ row.orderCode || 'Xem đơn' }}</router-link>
         </template>
         <template #cell-technician="{ row }">
-          <span class="block max-w-48 truncate" :class="row.technicianName ? '' : 'text-ink-500'">{{ technicianLabel(row) }}</span>
+          <span class="block max-w-36 truncate 2xl:max-w-48" :title="technicianLabel(row)" :class="row.technicianName ? '' : 'text-ink-500'">{{ technicianLabel(row) }}</span>
         </template>
         <template #cell-labor="{ row }"><FhMoney :amount="row.laborTotalSnapshot" /></template>
         <template #cell-commission="{ row }">
