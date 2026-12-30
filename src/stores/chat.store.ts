@@ -65,6 +65,90 @@ export const useChatStore = defineStore('chat', () => {
     return typingMap.value[activeConversationId.value]?.isTyping ?? false;
   });
 
+  // A read can answer after the socket already brought something newer. Every read takes a number when it starts and
+  // every live change takes one too, so an older answer never undoes a newer message, edit, deletion or closing.
+  let clock = 0;
+  const messagesReadAt = new Map<string, number>();
+  const conversationReadAt = new Map<string, number>();
+  /** The last live change of a thread's preview or unread count. */
+  const conversationTouchedAt = new Map<string, number>();
+  let listReadAt = 0;
+  let latestMessagesRead = 0;
+  /** Edits and deletions that arrive while a thread is being read: its answer may still hold the old version. */
+  const runningReads = new Map<string, number>();
+  const changesDuringRead = new Map<string, Map<string, ChatMessage>>();
+
+  const timeOf = (value: string | null | undefined) => (value ? new Date(value).getTime() : 0);
+  const byTime = (a: ChatMessage, b: ChatMessage) => timeOf(a.createdAt) - timeOf(b.createdAt);
+  const sameMessage = (a: ChatMessage, b: ChatMessage) =>
+    a.id === b.id || (!!a.clientMessageId && a.clientMessageId === b.clientMessageId);
+  const isSending = (m: ChatMessage) => m.id === m.clientMessageId;
+  /** False once another account signed in while the read was running. */
+  const sameViewer = (viewerId: string | undefined) => !viewerId || viewerId === authStore.user?.id;
+
+  /** The newer version of one message; the file picked on this device stays shown with it. */
+  function newerMessage(current: ChatMessage, incoming: ChatMessage): ChatMessage {
+    const keepCurrent = !isSending(current) && (current.isDeleted !== incoming.isDeleted
+      ? current.isDeleted
+      : timeOf(current.editedAt) > timeOf(incoming.editedAt));
+    if (keepCurrent) return current;
+    return current.localPreviewUrl && !incoming.isDeleted ? { ...incoming, localPreviewUrl: current.localPreviewUrl } : incoming;
+  }
+
+  function beginRead(conversationId: string) {
+    runningReads.set(conversationId, (runningReads.get(conversationId) ?? 0) + 1);
+  }
+
+  function endRead(conversationId: string) {
+    const left = (runningReads.get(conversationId) ?? 1) - 1;
+    if (left > 0) {
+      runningReads.set(conversationId, left);
+      return;
+    }
+    runningReads.delete(conversationId);
+    changesDuringRead.delete(conversationId);
+  }
+
+  function applyMessageChange(msg: ChatMessage) {
+    if (runningReads.has(msg.conversationId)) {
+      const changes = changesDuringRead.get(msg.conversationId) ?? new Map<string, ChatMessage>();
+      const known = changes.get(msg.id);
+      changes.set(msg.id, known ? newerMessage(known, msg) : msg);
+      changesDuringRead.set(msg.conversationId, changes);
+    }
+    const list = messages.value[msg.conversationId];
+    if (list) messages.value[msg.conversationId] = list.map((m) => (m.id === msg.id ? newerMessage(m, msg) : m));
+  }
+
+  /** Puts a page read from the server together with what is already here; `keep` says which local messages it lacks stay. */
+  function mergePage(conversationId: string, page: ChatMessage[], keep: (m: ChatMessage) => boolean) {
+    const local = messages.value[conversationId] || [];
+    const changes = changesDuringRead.get(conversationId);
+    const read = page.map((m) => {
+      const change = changes?.get(m.id);
+      const latest = change ? newerMessage(m, change) : m;
+      const mine = local.find((l) => sameMessage(l, m));
+      return mine ? newerMessage(mine, latest) : latest;
+    });
+    const others = local.filter((l) => !page.some((m) => sameMessage(l, m)) && keep(l));
+    // Chronological: oldest at top, newest at bottom.
+    messages.value[conversationId] = [...read, ...others].sort(byTime);
+  }
+
+  function touchConversation(conversationId: string) {
+    conversationTouchedAt.set(conversationId, ++clock);
+  }
+
+  /** A thread as read from the server, unless a later read or a live change already says otherwise. */
+  function newerConversation(read: ConversationItem, startedAt: number): ConversationItem {
+    const local = conversations.value.find((c) => c.id === read.id);
+    if (local && (conversationReadAt.get(read.id) ?? 0) > startedAt) return local;
+    conversationReadAt.set(read.id, startedAt);
+    const touchedSince = (conversationTouchedAt.get(read.id) ?? 0) > startedAt;
+    if (!local || !touchedSince || timeOf(read.lastMessageAt) > timeOf(local.lastMessageAt)) return read;
+    return { ...read, lastMessageAt: local.lastMessageAt, lastMessagePreview: local.lastMessagePreview, unreadCount: local.unreadCount };
+  }
+
   // Actions
   function initSocket() {
     if (isInitialized.value) return;
@@ -110,25 +194,16 @@ export const useChatStore = defineStore('chat', () => {
 
   function handleIncomingMessage(msg: ChatMessage) {
     const list = messages.value[msg.conversationId] || [];
-    const exists = list.some(
-      (m) => m.id === msg.id || (m.clientMessageId && m.clientMessageId === msg.clientMessageId),
-    );
-
-    if (exists) {
-      messages.value[msg.conversationId] = list.map((m) =>
-        m.id === msg.id || (m.clientMessageId && m.clientMessageId === msg.clientMessageId)
-          ? msg
-          : m,
-      );
+    if (list.some((m) => sameMessage(m, msg))) {
+      messages.value[msg.conversationId] = list.map((m) => (sameMessage(m, msg) ? newerMessage(m, msg) : m));
     } else {
-      messages.value[msg.conversationId] = [...list, msg].sort(
-        (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime(),
-      );
+      messages.value[msg.conversationId] = [...list, msg].sort(byTime);
     }
 
     // Update conversation metadata
     const conv = conversations.value.find((c) => c.id === msg.conversationId);
     if (conv) {
+      touchConversation(conv.id);
       conv.lastMessageAt = msg.createdAt;
       conv.lastMessagePreview = msg.isDeleted ? 'Tin nhắn đã được gỡ' : msg.content;
 
@@ -155,30 +230,30 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   function handleUpdatedMessage(msg: ChatMessage) {
-    const list = messages.value[msg.conversationId];
-    if (list) {
-      messages.value[msg.conversationId] = list.map((m) => (m.id === msg.id ? msg : m));
-    }
+    applyMessageChange(msg);
     const conv = conversations.value.find((c) => c.id === msg.conversationId);
     if (conv && conv.lastMessageAt === msg.createdAt) {
+      touchConversation(conv.id);
       conv.lastMessagePreview = msg.content;
     }
   }
 
   function handleDeletedMessage(msg: ChatMessage) {
-    const list = messages.value[msg.conversationId];
-    if (list) {
-      messages.value[msg.conversationId] = list.map((m) => (m.id === msg.id ? msg : m));
-    }
+    applyMessageChange(msg);
     const conv = conversations.value.find((c) => c.id === msg.conversationId);
     if (conv && conv.lastMessageAt === msg.createdAt) {
+      touchConversation(conv.id);
       conv.lastMessagePreview = 'Tin nhắn đã được gỡ';
     }
   }
 
   async function handleConversationUpdated(conversationId: string) {
+    const startedAt = ++clock;
+    const viewerId = authStore.user?.id;
     try {
-      const updated = await messagingApi.getConversation(conversationId);
+      const read = await messagingApi.getConversation(conversationId);
+      if (!sameViewer(viewerId)) return;
+      const updated = newerConversation(read, startedAt);
       const index = conversations.value.findIndex((c) => c.id === conversationId);
       if (index >= 0) {
         conversations.value[index] = updated;
@@ -209,13 +284,25 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   // The socket set-up and the layout both ask when a page opens: one request serves them.
-  const readConversations = coalesce(() => messagingApi.listConversations());
+  const readConversations = coalesce(async () => {
+    const startedAt = ++clock;
+    const viewerId = authStore.user?.id;
+    return { data: await messagingApi.listConversations(), startedAt, viewerId };
+  });
   async function fetchConversations() {
     if (!authStore.isAuthenticated) return;
     try {
       loadingConversations.value = true;
-      const data = await readConversations();
-      conversations.value = data;
+      const { data, startedAt, viewerId } = await readConversations();
+      if (!sameViewer(viewerId) || startedAt < listReadAt) return;
+      listReadAt = startedAt;
+      const readTimes = new Map(data.map((c) => [c.id, c.lastMessageAt]));
+      const added = conversations.value.filter((c) => !readTimes.has(c.id) && (conversationReadAt.get(c.id) ?? 0) > startedAt);
+      const merged = [...added, ...data.map((c) => newerConversation(c, startedAt))];
+      // The server's order, with the threads that moved while it was being read in front.
+      const moved = merged.filter((c) => c.lastMessageAt !== readTimes.get(c.id));
+      moved.sort((a, b) => timeOf(b.lastMessageAt) - timeOf(a.lastMessageAt));
+      conversations.value = [...moved, ...merged.filter((c) => !moved.includes(c))];
     } catch (err) {
       console.error('Failed to load conversations:', err);
     } finally {
@@ -235,6 +322,8 @@ export const useChatStore = defineStore('chat', () => {
     // BUG DETECTOR 156: while another conversation was open this one's room was
     // left, so messages sent meanwhile never arrived. Reload it on every switch.
     await loadMessages(conversationId, switching);
+    // Left before it loaded: nothing of it was seen, so it stays unread.
+    if (activeConversationId.value !== conversationId) return;
     await markAsRead(conversationId);
   }
 
@@ -243,18 +332,24 @@ export const useChatStore = defineStore('chat', () => {
       return;
     }
 
+    const startedAt = ++clock;
+    const viewerId = authStore.user?.id;
+    latestMessagesRead = startedAt;
+    beginRead(conversationId);
     try {
       loadingMessages.value = true;
       const page = await messagingApi.listMessages(conversationId, { limit: 30 });
-      // Ensure messages are strictly chronological (oldest at top, newest at bottom)
-      messages.value[conversationId] = [...page.data].sort(
-        (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime(),
-      );
+      if (!sameViewer(viewerId) || (messagesReadAt.get(conversationId) ?? 0) > startedAt) return;
+      messagesReadAt.set(conversationId, startedAt);
+      // Messages older than this page come back with "load older"; newer or still sending ones stay.
+      const oldest = Math.min(...page.data.map((m) => timeOf(m.createdAt)));
+      mergePage(conversationId, page.data, (m) => isSending(m) || !page.data.length || timeOf(m.createdAt) >= oldest);
       nextBeforeMap.value[conversationId] = page.nextBefore;
     } catch (err) {
       console.error('Failed to load messages:', err);
     } finally {
-      loadingMessages.value = false;
+      endRead(conversationId);
+      if (latestMessagesRead === startedAt) loadingMessages.value = false;
     }
   }
 
@@ -262,18 +357,19 @@ export const useChatStore = defineStore('chat', () => {
     const before = nextBeforeMap.value[conversationId];
     if (!before || loadingMore.value) return;
 
+    const viewerId = authStore.user?.id;
+    beginRead(conversationId);
     try {
       loadingMore.value = true;
       const page = await messagingApi.listMessages(conversationId, { limit: 30, before });
-      const existing = messages.value[conversationId] || [];
-      const combined = [...page.data, ...existing];
-      messages.value[conversationId] = combined.sort(
-        (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime(),
-      );
+      // The thread was read again meanwhile and starts elsewhere now: this page no longer joins it.
+      if (!sameViewer(viewerId) || nextBeforeMap.value[conversationId] !== before) return;
+      mergePage(conversationId, page.data, () => true);
       nextBeforeMap.value[conversationId] = page.nextBefore;
     } catch (err) {
       console.error('Failed to load older messages:', err);
     } finally {
+      endRead(conversationId);
       loadingMore.value = false;
     }
   }
@@ -307,11 +403,12 @@ export const useChatStore = defineStore('chat', () => {
       const persisted = await messagingApi.sendMessage(convId, trimmed, clientMessageId);
       // Replace optimistic message with persisted one
       messages.value[convId] = (messages.value[convId] || []).map((m) =>
-        m.clientMessageId === clientMessageId ? persisted : m,
+        m.clientMessageId === clientMessageId ? newerMessage(m, persisted) : m,
       );
       // Update preview in list
       const conv = conversations.value.find((c) => c.id === convId);
       if (conv) {
+        touchConversation(convId);
         conv.lastMessageAt = persisted.createdAt;
         conv.lastMessagePreview = persisted.content;
       }
@@ -402,13 +499,13 @@ export const useChatStore = defineStore('chat', () => {
         },
       );
       outgoing.delete(clientMessageId);
-      const localPreviewUrl = (messages.value[convId] || []).find((m) => m.clientMessageId === clientMessageId)?.localPreviewUrl;
       // Keep showing the local file until this bubble unmounts; the stored copy loads on the next visit.
       messages.value[convId] = (messages.value[convId] || []).map((m) =>
-        m.clientMessageId === clientMessageId ? { ...persisted, localPreviewUrl } : m,
+        m.clientMessageId === clientMessageId ? newerMessage(m, persisted) : m,
       );
       const conv = conversations.value.find((c) => c.id === convId);
       if (conv) {
+        touchConversation(convId);
         conv.lastMessageAt = persisted.createdAt;
         conv.lastMessagePreview = persisted.content || (kind === 'video' ? 'Đã gửi một video' : 'Đã gửi một ảnh');
       }
@@ -456,6 +553,7 @@ export const useChatStore = defineStore('chat', () => {
   async function markAsRead(conversationId: string) {
     const conv = conversations.value.find((c) => c.id === conversationId);
     if (conv && conv.unreadCount > 0) {
+      touchConversation(conversationId);
       conv.unreadCount = 0;
     }
     try {
