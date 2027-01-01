@@ -101,7 +101,10 @@ const loading = ref(true);
 const loadError = ref('');
 const error = ref('');
 const successMessage = ref('');
-const busyId = ref('');
+// TH-05 (01/01/2027): technicians with an action in progress. Each action locks and frees only its own technician, whose
+// visits and "book again" change together, so the others can still be confirmed meanwhile.
+const busyTechnicians = ref(new Set<string>());
+const isBusy = (row: OfficeVisitRow) => busyTechnicians.value.has(row.technicianId);
 const selected = ref<OfficeVisitRow | null>(null);
 const visitDrawerDialog = ref<HTMLElement | null>(null);
 const actionDialog = ref<HTMLElement | null>(null);
@@ -250,6 +253,7 @@ const rowHighlightClass = (row: OfficeVisitRow) => {
 
 // Actions with modal confirmation
 const promptAttended = (row: OfficeVisitRow) => {
+  if (isBusy(row)) return;
   actionModal.value = {
     open: true,
     type: 'attended',
@@ -259,6 +263,7 @@ const promptAttended = (row: OfficeVisitRow) => {
 };
 
 const promptMissed = (row: OfficeVisitRow) => {
+  if (isBusy(row)) return;
   actionModal.value = {
     open: true,
     type: 'missed',
@@ -268,6 +273,7 @@ const promptMissed = (row: OfficeVisitRow) => {
 };
 
 const promptReset = (row: OfficeVisitRow) => {
+  if (isBusy(row)) return;
   actionModal.value = {
     open: true,
     type: 'reset',
@@ -277,11 +283,13 @@ const promptReset = (row: OfficeVisitRow) => {
 };
 
 const confirmAction = async () => {
-  const { type, row, note } = actionModal.value;
-  if (!row) return;
+  const { open, type, row, note } = actionModal.value;
+  // The closing dialog can still be clicked while it fades out.
+  if (!open || !row) return;
 
   actionModal.value.open = false;
-  busyId.value = row.id;
+  if (isBusy(row)) return;
+  busyTechnicians.value.add(row.technicianId);
   error.value = '';
   successMessage.value = '';
 
@@ -304,10 +312,10 @@ const confirmAction = async () => {
         : type === 'missed'
           ? 'Chưa ghi nhận vắng mặt được.'
           : 'Chưa cho phép đặt lại được.';
-    error.value = userFacingError(reason, fallback);
+    // Another technician's action may have succeeded meanwhile: say whose failed.
+    error.value = `${row.technicianName}: ${userFacingError(reason, fallback)}`;
   } finally {
-    // Another visit may have been confirmed meanwhile: its buttons stay locked until it is done.
-    if (busyId.value === row.id) busyId.value = '';
+    busyTechnicians.value.delete(row.technicianId);
   }
 };
 
@@ -606,17 +614,17 @@ onMounted(async () => {
               </ConsoleMenuItem>
 
               <template v-if="canDecide && row.status === 'scheduled'">
-                <ConsoleMenuItem @click="promptAttended(row)">
+                <ConsoleMenuItem :disabled="isBusy(row)" @click="promptAttended(row)">
                   <Check :size="15" class="text-emerald-600" aria-hidden="true" />
                   <span>Đã có mặt</span>
                 </ConsoleMenuItem>
-                <ConsoleMenuItem danger @click="promptMissed(row)">
+                <ConsoleMenuItem danger :disabled="isBusy(row)" @click="promptMissed(row)">
                   <UserX :size="15" aria-hidden="true" />
                   <span>Ghi nhận vắng</span>
                 </ConsoleMenuItem>
               </template>
 
-              <ConsoleMenuItem v-else-if="canDecide && row.status === 'missed'" @click="promptReset(row)">
+              <ConsoleMenuItem v-else-if="canDecide && row.status === 'missed'" :disabled="isBusy(row)" @click="promptReset(row)">
                 <RotateCcw :size="15" class="text-blue-600" aria-hidden="true" />
                 <span>Cho phép đặt lại</span>
               </ConsoleMenuItem>
@@ -786,7 +794,7 @@ onMounted(async () => {
                 <button
                   type="button"
                   class="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-brand-600 font-medium text-white shadow-xs transition-colors hover:bg-brand-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 cursor-pointer disabled:opacity-50"
-                  :disabled="busyId === selected.id"
+                  :disabled="isBusy(selected)"
                   @click="promptReset(selected)"
                 >
                   <RotateCcw :size="16" aria-hidden="true" />
@@ -816,7 +824,7 @@ onMounted(async () => {
                 <button
                   type="button"
                   class="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-brand-600 font-medium text-white shadow-xs transition-colors hover:bg-brand-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 cursor-pointer disabled:opacity-50"
-                  :disabled="busyId === selected.id"
+                  :disabled="isBusy(selected)"
                   @click="promptAttended(selected)"
                 >
                   <Check :size="16" aria-hidden="true" />
@@ -826,7 +834,7 @@ onMounted(async () => {
                 <button
                   type="button"
                   class="flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-amber-200 bg-amber-50 font-medium text-amber-800 transition-colors hover:bg-amber-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 cursor-pointer disabled:opacity-50"
-                  :disabled="busyId === selected.id"
+                  :disabled="isBusy(selected)"
                   @click="promptMissed(selected)"
                 >
                   <UserX :size="16" aria-hidden="true" />
