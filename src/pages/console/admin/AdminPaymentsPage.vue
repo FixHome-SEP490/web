@@ -128,39 +128,64 @@ const failedPercent = computed(() => {
   return Number(((summary.value.failed / total.value) * 100).toFixed(1));
 });
 
-async function load(next = 1, options: { quiet?: boolean } = {}) {
-  if (from.value && to.value && from.value > to.value) {
-    error.value = 'Ngày bắt đầu phải trước ngày kết thúc.';
-    return;
-  }
+const DATE_ORDER_ERROR = 'Ngày bắt đầu phải trước ngày kết thúc.';
+const typedFilters = () => ({
+  search: search.value.trim() || undefined,
+  status: status.value,
+  purpose: purpose.value,
+  provider: provider.value || undefined,
+  from: from.value || undefined,
+  to: to.value || undefined,
+});
+
+// TH-04 (01/01/2027): what was asked last, fixed when it was asked; the next page and live re-reads ask it again,
+// never the filters still being typed. An answer counts only for it, and only if no newer read was shown already.
+let asked = { ...typedFilters(), page: 1, pageSize: 20 };
+let latestRead = 0;
+let shownRead = 0;
+
+async function read(options: { quiet?: boolean } = {}) {
+  const query = asked;
+  const mine = ++latestRead;
+  const stale = () => query !== asked || mine < shownRead;
   // A live re-read keeps the rows on screen and stays silent if it fails.
   if (!options.quiet) {
     loading.value = true;
     error.value = '';
   }
   try {
-    const result = await adminPaymentsApi.list({
-      search: search.value.trim() || undefined,
-      status: status.value,
-      purpose: purpose.value,
-      provider: provider.value || undefined,
-      from: from.value || undefined,
-      to: to.value || undefined,
-      page: next,
-      pageSize: 20,
-    });
+    const result = await adminPaymentsApi.list(query);
+    if (stale()) return;
+    shownRead = mine;
     rows.value = result.data;
-    hasFilters.value = !!(search.value.trim() || status.value || purpose.value || provider.value || from.value || to.value);
+    hasFilters.value = !!(query.search || query.status || query.purpose || query.provider || query.from || query.to);
     summary.value = result.meta.summary;
     trend.value = result.meta.trend;
     total.value = result.meta.total;
     page.value = result.meta.page;
     totalPages.value = result.meta.totalPages;
+    // The refused dates are still in the form, so their message stays.
+    if (error.value !== DATE_ORDER_ERROR) error.value = '';
+    loading.value = false;
   } catch (err) {
-    if (!options.quiet) error.value = userFacingError(err, CONSOLE_LOAD_ERROR);
-  } finally {
-    if (!options.quiet) loading.value = false;
+    if (options.quiet || stale()) return;
+    error.value = userFacingError(err, CONSOLE_LOAD_ERROR);
+    loading.value = false;
   }
+}
+
+function applyFilters() {
+  if (from.value && to.value && from.value > to.value) {
+    error.value = DATE_ORDER_ERROR;
+    return;
+  }
+  asked = { ...typedFilters(), page: 1, pageSize: 20 };
+  void read();
+}
+
+function goToPage(next: number) {
+  asked = { ...asked, page: next };
+  void read();
 }
 
 function reset() {
@@ -170,7 +195,7 @@ function reset() {
   provider.value = '';
   from.value = '';
   to.value = '';
-  void load(1);
+  applyFilters();
 }
 
 function openDetail(item: AdminPaymentRow) {
@@ -251,10 +276,10 @@ async function handleExportFile() {
     : `Đã xuất ${all.length.toLocaleString('vi-VN')} giao dịch (CSV).`);
 }
 
-onMounted(() => load(1));
+onMounted(applyFilters);
 // A paid order, a cash settlement, a wallet top-up or a VNPay attempt that is pending, failed or
 // cancelled (PO 23/12/2026) shows up here without reloading the page.
-useLiveReload(() => load(page.value, { quiet: true }), { orderKinds: ['order', 'invoice', 'cash'], wallets: true, payments: true });
+useLiveReload(() => read({ quiet: true }), { orderKinds: ['order', 'invoice', 'cash'], wallets: true, payments: true });
 </script>
 
 <template>
@@ -379,7 +404,7 @@ useLiveReload(() => load(page.value, { quiet: true }), { orderKinds: ['order', '
     <form
       class="animate-slide-up-delay-2 flex flex-wrap items-center gap-2.5 rounded-2xl border border-ink-100 bg-white p-3.5 shadow-[0_2px_10px_rgba(0,0,0,0.02)] sm:p-4"
       data-testid="payments-filters"
-      @submit.prevent="load(1)"
+      @submit.prevent="applyFilters"
     >
       <!-- Search Input -->
       <div class="relative w-full min-w-0 sm:w-64 lg:w-72">
@@ -677,7 +702,7 @@ useLiveReload(() => load(page.value, { quiet: true }), { orderKinds: ['order', '
             :total="total"
             :page-size="20"
             :disabled="loading"
-            @update:page="load"
+            @update:page="goToPage"
           />
         </div>
       </div>
