@@ -63,9 +63,10 @@ export interface ConversationItem {
   canSend: boolean;
   /**
    * `order_completed`: the order is done, so the chat is closed; a warranty claim
-   * opens it again while the claim is in progress (PO 18/10/2026). Older servers send nothing.
+   * opens it again while the claim is in progress (PO 18/10/2026). `order_cancelled`: the order
+   * was cancelled, so chat and calls are closed (PO 30/12/2026). Older servers send nothing.
    */
-  closedReason?: 'order_completed' | null;
+  closedReason?: 'order_completed' | 'order_cancelled' | null;
 }
 
 /** A photo or short video sent in the chat (PO 18/10/2026); the bytes come from getAttachment. */

@@ -80,7 +80,8 @@ export interface StaffWarrantyClaim extends WarrantyClaimView {
     serviceName: string;
     addressSummary: string;
     customerName: string;
-    customerPhone: string;
+    /** Missing when the server no longer shares it with this reader (claim closed or handed to someone else). */
+    customerPhone?: string | null;
     /** Part lines of the original invoice: the technician picks the faulty ones for a part fault. */
     partLines?: { id: string; name: string; quantity: number; partSource: string | null }[];
     /** Every warranty line of the order; the technician ticks the faulty ones, a manager can change them. */
@@ -557,7 +558,8 @@ export const warrantyManagerApi = {
   close: (claimId: string, payload: { outcome: 'resolved' | 'rejected' | 'unfixed'; note?: string; refundAmount?: number }, scope?: StaffKycRequestScope) =>
     managerPost(claimId, 'close', payload, scope),
 
-  reviewDecline: (claimId: string, payload: { valid: boolean; note: string }, scope?: StaffKycRequestScope) =>
+  /** `technicianId` names whose reason is judged: a claim handed over can hold the one of an earlier technician. */
+  reviewDecline: (claimId: string, payload: { valid: boolean; note: string; technicianId?: string }, scope?: StaffKycRequestScope) =>
     managerPost(claimId, 'review-decline', payload, scope),
 
   /** Technicians a claim can be handed to (verified, taking jobs, offering the service, wallet above the minimum). */

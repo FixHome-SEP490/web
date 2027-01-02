@@ -833,7 +833,7 @@ function trapFocus(event: KeyboardEvent) {
 
     <div
       class="grid h-[calc(100dvh-10rem)] min-h-[26rem] grid-cols-1 gap-3 lg:h-[calc(100dvh-16.5rem)] lg:min-h-[32rem] lg:grid-cols-[19rem_minmax(0,1fr)]"
-      :class="[detailOpen && docked ? 'lg:grid-cols-[19rem_minmax(0,1fr)_22rem]' : '', selectedKey ? 'max-lg:h-[max(100dvh-10rem,47rem)]' : '']"
+      :class="[detailOpen && docked ? 'lg:grid-cols-[19rem_minmax(0,1fr)_22rem] 2xl:grid-cols-[23rem_minmax(0,1fr)_22rem]' : 'xl:grid-cols-[23rem_minmax(0,1fr)]', selectedKey ? 'max-lg:h-[max(100dvh-10rem,47rem)]' : '']"
     >
       <!-- List with its own filters: hidden on narrow screens while a thread is open -->
       <section

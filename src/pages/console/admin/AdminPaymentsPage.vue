@@ -34,6 +34,7 @@ import {
   type PaymentPurpose,
   type PaymentStatus,
 } from '../../../api/admin-payments.api';
+import { downloadCsv } from '../../../utils/csv-export';
 import { userFacingError } from '../../../utils/user-facing-error';
 import { vnDateTimeString } from '../../../utils/vn-time';
 import PaymentStatusDonut from '../../../components/console/payments/PaymentStatusDonut.vue';
@@ -94,6 +95,10 @@ const total = ref(0);
 const page = ref(1);
 const totalPages = ref(0);
 const loading = ref(true);
+/** 30/12/2026: the cards count what the filters let through, so they only say "toàn thời gian" when nothing is filtered. */
+const hasFilters = ref(false);
+/** Wallet payments carry an internal ledger key (WALLET_TX:<uuid>), not a reference anyone can look up. */
+const shownReference = (value?: string | null) => (value && !value.startsWith('WALLET_TX:') ? value : '');
 const error = ref('');
 
 // Modals
@@ -123,38 +128,64 @@ const failedPercent = computed(() => {
   return Number(((summary.value.failed / total.value) * 100).toFixed(1));
 });
 
-async function load(next = 1, options: { quiet?: boolean } = {}) {
-  if (from.value && to.value && from.value > to.value) {
-    error.value = 'Ngày bắt đầu phải trước ngày kết thúc.';
-    return;
-  }
+const DATE_ORDER_ERROR = 'Ngày bắt đầu phải trước ngày kết thúc.';
+const typedFilters = () => ({
+  search: search.value.trim() || undefined,
+  status: status.value,
+  purpose: purpose.value,
+  provider: provider.value || undefined,
+  from: from.value || undefined,
+  to: to.value || undefined,
+});
+
+// TH-04 (01/01/2027): what was asked last, fixed when it was asked; the next page and live re-reads ask it again,
+// never the filters still being typed. An answer counts only for it, and only if no newer read was shown already.
+let asked = { ...typedFilters(), page: 1, pageSize: 20 };
+let latestRead = 0;
+let shownRead = 0;
+
+async function read(options: { quiet?: boolean } = {}) {
+  const query = asked;
+  const mine = ++latestRead;
+  const stale = () => query !== asked || mine < shownRead;
   // A live re-read keeps the rows on screen and stays silent if it fails.
   if (!options.quiet) {
     loading.value = true;
     error.value = '';
   }
   try {
-    const result = await adminPaymentsApi.list({
-      search: search.value.trim() || undefined,
-      status: status.value,
-      purpose: purpose.value,
-      provider: provider.value || undefined,
-      from: from.value || undefined,
-      to: to.value || undefined,
-      page: next,
-      pageSize: 20,
-    });
+    const result = await adminPaymentsApi.list(query);
+    if (stale()) return;
+    shownRead = mine;
     rows.value = result.data;
+    hasFilters.value = !!(query.search || query.status || query.purpose || query.provider || query.from || query.to);
     summary.value = result.meta.summary;
     trend.value = result.meta.trend;
     total.value = result.meta.total;
     page.value = result.meta.page;
     totalPages.value = result.meta.totalPages;
+    // The refused dates are still in the form, so their message stays.
+    if (error.value !== DATE_ORDER_ERROR) error.value = '';
+    loading.value = false;
   } catch (err) {
-    if (!options.quiet) error.value = userFacingError(err, CONSOLE_LOAD_ERROR);
-  } finally {
-    if (!options.quiet) loading.value = false;
+    if (options.quiet || stale()) return;
+    error.value = userFacingError(err, CONSOLE_LOAD_ERROR);
+    loading.value = false;
   }
+}
+
+function applyFilters() {
+  if (from.value && to.value && from.value > to.value) {
+    error.value = DATE_ORDER_ERROR;
+    return;
+  }
+  asked = { ...typedFilters(), page: 1, pageSize: 20 };
+  void read();
+}
+
+function goToPage(next: number) {
+  asked = { ...asked, page: next };
+  void read();
 }
 
 function reset() {
@@ -164,7 +195,7 @@ function reset() {
   provider.value = '';
   from.value = '';
   to.value = '';
-  void load(1);
+  applyFilters();
 }
 
 function openDetail(item: AdminPaymentRow) {
@@ -209,7 +240,6 @@ async function handleExportFile() {
     exporting.value = false;
   }
 
-  // Create CSV client-side with UTF-8 BOM
   const headers = [
     'Mã giao dịch / Đơn',
     'Loại giao dịch',
@@ -224,43 +254,32 @@ async function handleExportFile() {
     'Thời gian xác nhận',
   ];
 
-  const csvRows = [
-    headers.join(','),
-    ...all.map((r) => {
-      const code = r.orderCode ?? `FD-${r.id.slice(0, 8).toUpperCase()}`;
-      const purposeStr = PURPOSE[r.purpose] ?? 'Khác';
-      const payer = `"${r.payerName.replace(/"/g, '""')}"`;
-      const email = `"${r.payerEmail}"`;
-      const roleStr = ROLE[r.payerRole] ?? r.payerRole;
-      const prov = PROVIDER[r.provider ?? 'none'] ?? r.provider ?? '';
-      const amt = r.amount;
-      const st = STATUS[r.status] ?? r.status;
-      const refCode = r.providerReference ? `"${r.providerReference}"` : '';
-      const reqAt = `"${vnDateTimeString(r.requestedAt)}"`;
-      const verAt = r.verifiedAt ? `"${vnDateTimeString(r.verifiedAt)}"` : '';
-      return [code, `"${purposeStr}"`, payer, email, `"${roleStr}"`, `"${prov}"`, amt, `"${st}"`, refCode, reqAt, verAt].join(',');
-    }),
-  ];
-
-  const blob = new Blob(['\uFEFF' + csvRows.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.setAttribute('href', url);
-  link.setAttribute('download', `fixhome-payments-${new Date().toISOString().slice(0, 10)}.csv`);
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  downloadCsv(`fixhome-payments-${new Date().toISOString().slice(0, 10)}.csv`, [
+    headers,
+    ...all.map((r) => [
+      r.orderCode ?? `FD-${r.id.slice(0, 8).toUpperCase()}`,
+      PURPOSE[r.purpose] ?? 'Khác',
+      r.payerName,
+      r.payerEmail,
+      ROLE[r.payerRole] ?? r.payerRole,
+      PROVIDER[r.provider ?? 'none'] ?? r.provider ?? '',
+      r.amount,
+      STATUS[r.status] ?? r.status,
+      r.providerReference ?? '',
+      vnDateTimeString(r.requestedAt),
+      r.verifiedAt ? vnDateTimeString(r.verifiedAt) : '',
+    ]),
+  ]);
 
   toast.success(all.length < matched
     ? `Đã xuất ${all.length.toLocaleString('vi-VN')} trên ${matched.toLocaleString('vi-VN')} giao dịch. Thu hẹp bộ lọc để xuất phần còn lại.`
     : `Đã xuất ${all.length.toLocaleString('vi-VN')} giao dịch (CSV).`);
 }
 
-onMounted(() => load(1));
+onMounted(applyFilters);
 // A paid order, a cash settlement, a wallet top-up or a VNPay attempt that is pending, failed or
 // cancelled (PO 23/12/2026) shows up here without reloading the page.
-useLiveReload(() => load(page.value, { quiet: true }), { orderKinds: ['order', 'invoice', 'cash'], wallets: true, payments: true });
+useLiveReload(() => read({ quiet: true }), { orderKinds: ['order', 'invoice', 'cash'], wallets: true, payments: true });
 </script>
 
 <template>
@@ -320,7 +339,7 @@ useLiveReload(() => load(page.value, { quiet: true }), { orderKinds: ['order', '
           <span class="sr-only">
             <span>{{ total }}</span> lần thanh toán, tổng <FhMoney :amount="summary.verifiedAmount" />
           </span>
-          <span>Hệ thống toàn thời gian</span>
+          <span data-testid="payments-summary-scope">{{ hasFilters ? 'Theo bộ lọc đang chọn' : 'Hệ thống toàn thời gian' }}</span>
         </template>
       </ConsoleStatCard>
 
@@ -385,7 +404,7 @@ useLiveReload(() => load(page.value, { quiet: true }), { orderKinds: ['order', '
     <form
       class="animate-slide-up-delay-2 flex flex-wrap items-center gap-2.5 rounded-2xl border border-ink-100 bg-white p-3.5 shadow-[0_2px_10px_rgba(0,0,0,0.02)] sm:p-4"
       data-testid="payments-filters"
-      @submit.prevent="load(1)"
+      @submit.prevent="applyFilters"
     >
       <!-- Search Input -->
       <div class="relative w-full min-w-0 sm:w-64 lg:w-72">
@@ -541,11 +560,11 @@ useLiveReload(() => load(page.value, { quiet: true }), { orderKinds: ['order', '
                     <router-link
                       v-if="r.orderId"
                       :to="`/console/orders/${r.orderId}`"
-                      class="font-num text-xs font-semibold text-brand-600 hover:text-brand-700 hover:underline"
+                      class="whitespace-nowrap font-num text-xs font-semibold text-brand-600 hover:text-brand-700 hover:underline"
                     >
                       {{ r.orderCode ?? `FD-${r.id.slice(0, 8).toUpperCase()}` }}
                     </router-link>
-                    <span v-else class="font-num text-xs font-semibold text-brand-600">
+                    <span v-else class="whitespace-nowrap font-num text-xs font-semibold text-brand-600">
                       {{ r.orderCode ?? `FD-${r.id.slice(0, 8).toUpperCase()}` }}
                     </span>
 
@@ -590,8 +609,8 @@ useLiveReload(() => load(page.value, { quiet: true }), { orderKinds: ['order', '
                     <Building2 v-else :size="14" class="text-ink-400" />
                     <span class="font-medium">{{ PROVIDER[r.provider ?? 'none'] ?? 'Khác' }}</span>
                   </div>
-                  <div v-if="r.providerReference" class="mt-0.5 text-[11px] text-ink-400">
-                    Mã tham chiếu <span class="font-num text-ink-600">{{ r.providerReference }}</span>
+                  <div v-if="shownReference(r.providerReference)" class="mt-0.5 max-w-[180px] truncate text-[11px] text-ink-400" :title="shownReference(r.providerReference)">
+                    Mã tham chiếu <span class="font-num text-ink-600">{{ shownReference(r.providerReference) }}</span>
                   </div>
                 </td>
 
@@ -606,28 +625,28 @@ useLiveReload(() => load(page.value, { quiet: true }), { orderKinds: ['order', '
                 <td class="px-4 py-3.5 align-middle">
                   <span
                     v-if="r.status === 'verified'"
-                    class="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-700"
+                    class="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-700"
                   >
                     <span class="h-1.5 w-1.5 rounded-full bg-emerald-500" />
                     Đã xác nhận
                   </span>
                   <span
                     v-else-if="r.status === 'pending'"
-                    class="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-700"
+                    class="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-700"
                   >
                     <span class="h-1.5 w-1.5 rounded-full bg-amber-500" />
                     Đang chờ
                   </span>
                   <span
                     v-else-if="r.status === 'failed'"
-                    class="inline-flex items-center gap-1.5 rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-xs font-medium text-rose-700"
+                    class="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-xs font-medium text-rose-700"
                   >
                     <span class="h-1.5 w-1.5 rounded-full bg-rose-500" />
                     Thất bại
                   </span>
                   <span
                     v-else
-                    class="inline-flex items-center gap-1.5 rounded-full border border-ink-200 bg-ink-100 px-2.5 py-0.5 text-xs font-medium text-ink-700"
+                    class="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-ink-200 bg-ink-100 px-2.5 py-0.5 text-xs font-medium text-ink-700"
                   >
                     <span class="h-1.5 w-1.5 rounded-full bg-ink-400" />
                     {{ STATUS[r.status] ?? 'Chưa rõ' }}
@@ -683,7 +702,7 @@ useLiveReload(() => load(page.value, { quiet: true }), { orderKinds: ['order', '
             :total="total"
             :page-size="20"
             :disabled="loading"
-            @update:page="load"
+            @update:page="goToPage"
           />
         </div>
       </div>

@@ -307,6 +307,16 @@ describe('chat closed after the order is completed', () => {
     expect(wrapper.find('[data-testid="chat-claim-warranty"]').exists()).toBe(false);
   });
 
+  it('says a cancelled order closed the chat and calls, with no warranty button (PO 30/12/2026)', () => {
+    for (const role of ['customer', 'technician'] as const) {
+      const { wrapper } = mountThread({ canSend: false, closedReason: 'order_cancelled' }, role);
+      expect(wrapper.get('[data-testid="chat-closed-cancelled"]').text()).toContain('Đơn đã huỷ');
+      expect(wrapper.find('[data-testid="chat-closed-completed"]').exists()).toBe(false);
+      expect(wrapper.find('[data-testid="chat-claim-warranty"]').exists()).toBe(false);
+      expect(wrapper.text()).toContain('Cuộc trò chuyện đã khoá vì đơn đã huỷ');
+    }
+  });
+
   it('keeps the old read-only line for a thread that lost the matching round', () => {
     const { wrapper } = mountThread({ canSend: false, status: 'read_only', closedReason: null });
     expect(wrapper.find('[data-testid="chat-closed-completed"]').exists()).toBe(false);

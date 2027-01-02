@@ -264,16 +264,11 @@ export function formatVoucherDateTime(value: string | null | undefined): string 
   if (!value) return 'Chưa thiết lập';
   const date = new Date(value);
   if (!Number.isFinite(date.getTime())) return 'Chưa xác định';
-  const day = String(date.getDate()).padStart(2, '0');
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const year = date.getFullYear();
-  let hours = date.getHours();
-  const minutes = String(date.getMinutes()).padStart(2, '0');
-  const period = hours >= 12 ? 'CH' : 'SA';
-  hours = hours % 12;
-  if (hours === 0) hours = 12;
-  const formattedHours = String(hours).padStart(2, '0');
-  return `${day}/${month}/${year} ${formattedHours}:${minutes} ${period}`;
+  // 30/12/2026: Vietnam time on the 24-hour clock like the rest of the app, whatever the browser's zone ("09/12/2026 13:48").
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).formatToParts(date).map((part) => [part.type, part.value]));
+  return `${parts.day}/${parts.month}/${parts.year} ${parts.hour}:${parts.minute}`;
 }
 
 export function voucherDiscountLabel(offer: VoucherOffer): string {

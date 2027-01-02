@@ -1085,6 +1085,15 @@ describe('TechnicianWarrantyPage', () => {
     expect(reach('closed')).toEqual({ call: true, message: true });
   });
 
+  it('offers no call or message on a claim the server sends without a phone number (P1-03, 30/12/2026)', async () => {
+    const wrapper = await mountPage([claim({ id: 'closed', status: 'resolved', order: { ...claim().order, customerPhone: null } })]);
+    const row = wrapper.get('[data-testid="warranty-claim-closed"]');
+    expect(row.text()).toContain('Khách A');
+    expect(row.find('a[href^="tel:"]').exists()).toBe(false);
+    expect(row.text()).not.toContain('Nhắn tin');
+    expect(row.text()).not.toContain('null');
+  });
+
   it('reads the booking from the order when the server does not send it with the claim', async () => {
     ordersMock.getOrder.mockResolvedValueOnce({ id: 'order-1', bookingId: 'booking-from-order' });
     chatMock.openConversationForBooking.mockClear();

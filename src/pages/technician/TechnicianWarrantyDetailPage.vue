@@ -224,8 +224,16 @@ async function loadEvidences() {
     /* keep existing gallery if transient read fails */
   }
 }
+// Reads may answer out of order: an older one must not bring back what a newer one no longer holds.
+let latestClaimRead = 0;
 async function reloadClaim() {
-  claim.value = await warrantyClaimsApi.get(claimId.value);
+  const read = ++latestClaimRead;
+  const fresh = await warrantyClaimsApi.get(claimId.value).catch((reason: unknown) => {
+    if (read === latestClaimRead) throw reason;
+    return null;
+  });
+  if (!fresh || read !== latestClaimRead) return;
+  claim.value = fresh;
   await loadEvidences();
 }
 const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2';
@@ -434,8 +442,13 @@ async function reloadQuietly() {
   if (busy.value || loading.value || modalMode.value) return;
   try {
     await reloadClaim();
-  } catch {
-    /* the next event, reconnect or poll reads again */
+  } catch (reason) {
+    // No longer theirs to read: the page must not keep the customer's details on screen.
+    if ([403, 404].includes(getHttpStatus(reason) ?? 0)) {
+      claim.value = null;
+      gone.value = true;
+    }
+    /* anything else: the next event, reconnect or poll reads again */
   }
 }
 let stopLive: () => void = () => {};
@@ -844,7 +857,7 @@ onBeforeUnmount(() => {
             <p v-else-if="claim.unavailableReview" class="rounded-xl bg-warning-50 border border-warning-200 px-3.5 py-2.5 text-xs text-warning-800" data-testid="warranty-unavailable-pending">Đã gửi lý do không đến được. Đang chờ quản lý dịch vụ xem xét.</p>
             <p v-else-if="claim.unfixableReportedAt && ['inspected', 'in_progress'].includes(claim.status)" class="rounded-xl bg-warning-50 border border-warning-200 px-3.5 py-2.5 text-xs text-warning-800" data-testid="warranty-unfixable-pending">Đã báo không khắc phục được. Quản lý dịch vụ đang xem xét.</p>
 
-            <div class="pt-3 border-t border-ink-100 space-y-2.5">
+            <div v-if="claim.order.customerPhone" class="pt-3 border-t border-ink-100 space-y-2.5">
               <h2 class="text-sm font-semibold text-ink-900">Liên hệ khách hàng</h2>
               <WarrantyContactActions :claim="claim" />
             </div>

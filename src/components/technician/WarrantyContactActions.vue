@@ -9,8 +9,8 @@ const props = defineProps<{ claim: StaffWarrantyClaim }>();
 const chatStore = useChatStore();
 const opening = ref(false);
 
-// The customer can be reached only once the technician has taken the claim.
-const accepted = computed(() => props.claim.status !== 'submitted');
+// The customer can be reached only once the technician has taken the claim, and only while the server shares the number.
+const reachable = computed(() => props.claim.status !== 'submitted' && !!props.claim.order.customerPhone);
 
 const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2';
 // Same height as the action buttons next to them, so the row stays on one line.
@@ -34,11 +34,11 @@ async function openChat() {
 </script>
 
 <template>
-  <div v-if="accepted" class="flex flex-wrap items-center gap-2">
+  <div v-if="reachable" class="flex flex-wrap items-center gap-2">
     <button type="button" :class="action" :disabled="opening" aria-label="Nhắn tin" @click.stop="openChat">
       <MessageSquare :size="16" class="text-ink-500" aria-hidden="true" /><span class="hidden sm:inline">Nhắn tin</span>
     </button>
-    <a v-if="claim.order.customerPhone" :href="`tel:${claim.order.customerPhone}`" :class="action" aria-label="Gọi điện" @click.stop>
+    <a :href="`tel:${claim.order.customerPhone}`" :class="action" aria-label="Gọi điện" @click.stop>
       <Phone :size="16" class="text-ink-500" aria-hidden="true" /><span class="hidden sm:inline">Gọi điện</span>
     </a>
   </div>

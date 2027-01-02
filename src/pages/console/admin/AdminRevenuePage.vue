@@ -35,13 +35,14 @@ const money = (value: number) => `${value.toLocaleString('vi-VN')} ₫`;
 
 const baseColumns: ConsoleColumn[] = [
   { key: 'order', label: 'Đơn' },
-  { key: 'completedAt', label: 'Hoàn thành', hideBelow: 'lg' },
+  { key: 'completedAt', label: 'Hoàn thành', hideBelow: '2xl' },
   { key: 'technician', label: 'Kỹ thuật viên', hideBelow: 'xl' },
   { key: 'orderValue', label: 'Giá trị đơn', align: 'right' },
-  { key: 'commission', label: 'Phí dịch vụ', align: 'right', hideBelow: 'xl' },
-  { key: 'partsOpsFee', label: 'Phí linh kiện', align: 'right', hideBelow: 'xl' },
+  // 30/12/2026: at 1366-1440 the two fees and the voucher only fit from 2xl; the profit card breaks them down.
+  { key: 'commission', label: 'Phí dịch vụ', align: 'right', hideBelow: '2xl' },
+  { key: 'partsOpsFee', label: 'Phí linh kiện', align: 'right', hideBelow: '2xl' },
   { key: 'platformFee', label: 'Phí (lợi nhuận)', align: 'right' },
-  { key: 'voucher', label: 'Voucher', align: 'right', hideBelow: 'xl' },
+  { key: 'voucher', label: 'Voucher', align: 'right', hideBelow: '2xl' },
   { key: 'technicianNet', label: 'Thợ thực nhận', align: 'right', hideBelow: 'lg' },
   { key: 'paid', label: 'Thanh toán' },
 ];
@@ -57,7 +58,8 @@ const unpaidOnly = ref(isOn(route?.query?.unpaid));
 const profitOpen = ref(isOn(route?.query?.profit));
 const columns = computed<ConsoleColumn[]>(() =>
   unpaidOnly.value
-    ? baseColumns.map((c) => (UNPAID_ALWAYS_SHOWN.has(c.key) ? { ...c, hideBelow: undefined } : c))
+    // The unpaid view trades the technician's net for the two fees below 2xl, so it still fits 1366 (30/12/2026).
+    ? baseColumns.map((c) => (UNPAID_ALWAYS_SHOWN.has(c.key) ? { ...c, hideBelow: undefined } : c.key === 'technicianNet' ? { ...c, hideBelow: '2xl' as const } : c))
     : baseColumns,
 );
 
@@ -115,17 +117,28 @@ function choose(value: PeriodPreset | 'CUSTOM') {
   to.value = bounds.to;
 }
 
-/** Turns the "fees not collected" filter on or off, and keeps it in the address so back and refresh keep it. */
+/** Keeps the filter and the open detail in the address, so back and refresh keep them. */
+function syncAddress() {
+  const query = { ...(route?.query ?? {}) };
+  delete query.unpaid;
+  delete query.profit;
+  if (unpaidOnly.value) query.unpaid = '1';
+  if (profitOpen.value) query.profit = '1';
+  void router?.replace({ query });
+}
+/** Turns the "fees not collected" filter on or off. */
 function setUnpaid(on: boolean) {
   if (unpaidOnly.value === on) return;
   unpaidOnly.value = on;
-  const query = { ...(route?.query ?? {}) };
-  if (on) query.unpaid = '1';
-  else delete query.unpaid;
-  void router?.replace({ query });
+  syncAddress();
+}
+function toggleProfit() {
+  profitOpen.value = !profitOpen.value;
+  syncAddress();
 }
 // The menu link or browser back changes the address without this page reloading.
 watch(() => route?.query?.unpaid, (value) => { unpaidOnly.value = isOn(value); });
+watch(() => route?.query?.profit, (value) => { profitOpen.value = isOn(value); });
 
 watch([from, to, unpaidOnly], () => {
   if (page.value !== 1) page.value = 1;
@@ -153,16 +166,23 @@ async function exportFile() {
     return;
   }
   exporting.value = true;
+  // Read once: every page, the totals, the words and the file name stay on this period if the page moves on meanwhile.
+  const asked = { from: from.value, to: to.value, unpaid: unpaidOnly.value };
+  let s: AdminRevenueSummary = { ...EMPTY_REVENUE_SUMMARY };
   try {
     const { rows: all, total: matched } = await readAllPages(async (p) => {
-      const result = await adminRevenueApi.report({ from: from.value, to: to.value, page: p, pageSize: 500, ...(unpaidOnly.value ? { unpaid: true } : {}) });
+      const result = await adminRevenueApi.report({ from: asked.from, to: asked.to, page: p, pageSize: 500, ...(asked.unpaid ? { unpaid: true } : {}) });
+      if (p === 1) s = result.summary;
       return { rows: result.rows, total: result.total, totalPages: result.totalPages };
     });
-    const s = summary.value;
-    downloadCsv(`fixhome-doanh-thu-${from.value}_${to.value}.csv`, [
+    if (!all.length) {
+      toast.error('Không có đơn hoàn thành trong kỳ để xuất file.');
+      return;
+    }
+    downloadCsv(`fixhome-doanh-thu-${asked.from}_${asked.to}.csv`, [
       [
-        'FixHome - Doanh thu và lợi nhuận theo kỳ', `Kỳ: ${shownPeriod.value}`, `Xuất lúc: ${vnDateTimeString(new Date())}`,
-        ...(unpaidOnly.value ? ['Chỉ đơn chưa thu phí'] : []),
+        'FixHome - Doanh thu và lợi nhuận theo kỳ', `Kỳ: ${periodLabel(asked.from, asked.to)}`, `Xuất lúc: ${vnDateTimeString(new Date())}`,
+        ...(asked.unpaid ? ['Chỉ đơn chưa thu phí'] : []),
       ],
       [],
       ['Mã đơn', 'Hoàn thành lúc', 'Dịch vụ', 'Khách hàng', 'Kỹ thuật viên', 'Doanh thu hệ thống (VNĐ)', 'Tiền công (VNĐ)', 'Linh kiện (VNĐ)', 'Phí dịch vụ (VNĐ)', 'Phí linh kiện (VNĐ)', 'Phí - lợi nhuận (VNĐ)', 'Voucher hệ thống chịu (VNĐ)', 'Lợi nhuận sau voucher (VNĐ)', 'Thợ thực nhận (VNĐ)', 'Thanh toán'],
@@ -173,7 +193,7 @@ async function exportFile() {
         r.orderValue, r.laborTotal, r.partsTotal, r.commission, r.partsOpsFee, r.platformFee, r.voucherSubsidy ?? '', r.platformProfit ?? '', r.technicianNet, r.paid ? 'Đã thanh toán' : 'Chưa thanh toán',
       ]),
       // The unpaid file totals its own rows; the period cards count every completed order.
-      unpaidOnly.value
+      asked.unpaid
         ? [`Tổng ${all.length} đơn chưa thu phí`, '', '', '', '', ...(['orderValue', 'laborTotal', 'partsTotal', 'commission', 'partsOpsFee', 'platformFee'] as const).map((k) => sumOf(all, (r) => r[k])), sumOf(all, (r) => r.voucherSubsidy ?? 0), sumOf(all, (r) => r.platformProfit ?? 0), sumOf(all, (r) => r.technicianNet), '']
         : ['Tổng kỳ', '', '', '', `${s.orders} đơn`, s.orderValue, s.laborTotal, s.partsTotal, s.commission, s.partsOpsFee, s.platformFee, s.voucherSubsidy ?? '', s.platformProfit ?? '', s.technicianNet, `${s.paidOrders} đã thanh toán`],
     ]);
@@ -250,7 +270,7 @@ async function exportFile() {
           :aria-label="profitOpen ? 'Ẩn chi tiết lợi nhuận' : 'Xem chi tiết lợi nhuận'"
           aria-controls="revenue-profit-detail"
           data-testid="revenue-profit-card"
-          @click="profitOpen = !profitOpen"
+          @click="toggleProfit"
         />
         <ConsoleStatCard
           :loading="loading && !rows.length"
@@ -365,7 +385,7 @@ async function exportFile() {
           <template #cell-completedAt="{ row }">
             <span class="whitespace-nowrap font-num text-ink-600">{{ row.completedAt ? vnDateTimeString(row.completedAt) : '—' }}</span>
           </template>
-          <template #cell-technician="{ row }">{{ row.technicianName || '—' }}</template>
+          <template #cell-technician="{ row }"><span class="block max-w-32 truncate 2xl:max-w-40" :title="row.technicianName || ''">{{ row.technicianName || '—' }}</span></template>
           <template #cell-orderValue="{ row }"><FhMoney :amount="row.orderValue" /></template>
           <template #cell-commission="{ row }"><FhMoney :amount="row.commission" /></template>
           <template #cell-partsOpsFee="{ row }"><FhMoney :amount="row.partsOpsFee" /></template>

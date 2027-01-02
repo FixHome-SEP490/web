@@ -34,10 +34,11 @@ import { queryKeys } from '../../lib/query-keys';
 import { SEARCH_MAX_LENGTH, useQueryChoice, useQueryPage, useQuerySearch, useQueryState } from '../../composables/useQueryState';
 import { useAuthStore } from '../../stores/auth';
 import { addDaysToKey, parseDayKey, vnDateString, vnDayKey, vnTimeString } from '../../utils/vn-time';
+import { roleLabel } from '../../utils/account-menu';
 import { pageItems, pageRangeLabel } from '../../utils/pagination';
 import { categoryIcon } from '../../components/booking/service-icons';
 import { getServiceArtworkUrl } from '../../utils/service-presentation';
-import { readAllPages } from '../../utils/csv-export';
+import { downloadCsv, readAllPages, type CsvCell } from '../../utils/csv-export';
 import { userFacingError } from '../../utils/user-facing-error';
 import { toast } from 'vue-sonner';
 
@@ -740,6 +741,15 @@ function onArtworkError(id: string) {
 
 // Action dropdown menu state
 const activeMenuId = ref<string | null>(null);
+// A click anywhere on a row opens the order, like the warranty list; links, buttons and the menu keep their own action.
+const rowRouter = getCurrentInstance()?.appContext.config.globalProperties.$router;
+function openRow(event: MouseEvent, id: string) {
+  const target = event.target as HTMLElement | null;
+  if (target?.closest('a, button, input, select, [role=menu]')) return;
+  if (window.getSelection()?.toString()) return;
+  void rowRouter?.push(`/console/orders/${id}`);
+}
+
 function toggleMenu(id: string) {
   activeMenuId.value = activeMenuId.value === id ? null : id;
 }
@@ -808,18 +818,35 @@ function getDetailedStatus(row: ServiceOrderItem): { orderStatus: string; paymen
 const exporting = ref(false);
 const EXPORT_PAGE_SIZE = 100;
 const EXPORT_MAX_PAGES = 50;
+/** What the export is about, read once when it starts: filters, words and person stay the same if the page changes meanwhile. */
+function exportScope() {
+  const role = roleLabel(auth?.userRole);
+  const name = auth?.user?.fullName?.trim();
+  const days = [dateFrom.value, dateTo.value].filter(Boolean).map(formatDayKeyDisplay).join(' – ');
+  const preset = activeDatePreset.value;
+  return {
+    at: new Date(),
+    filter: boardFilter(),
+    actor: name ? `${name} (${role})` : role,
+    status: statusOptions.find((opt) => opt.value === statusFilter.value)?.label || 'Tất cả trạng thái',
+    service: selectedServiceLabel.value,
+    search: search.value.trim() || 'Không có',
+    dateField: dateFieldFilter.value === 'scheduledAt' ? 'Theo lịch hẹn' : 'Theo ngày tạo',
+    period: preset === 'ALL' ? 'Tất cả thời gian' : preset === 'CUSTOM' ? dateRangeLabel.value : `${dateRangeLabel.value} (${days})`,
+  };
+}
 async function exportToCsv() {
   // V4b W2: the phone lookup shows its own results; this page's list is not what is on screen, so never export it.
   if (searchMode.value !== 'text' || exporting.value) return;
   if (effectiveDeniedState.value !== 'none' || isDateRangeReversed.value || loadError.value) return;
   if (!orders.value.length) return;
   exporting.value = true;
+  const asked = exportScope();
   let exportItems: ServiceOrderItem[];
   let matched = 0;
   try {
-    const filter = boardFilter();
     const all = await readAllPages(async (p) => {
-      const result = await readInBoardSession((scope) => ordersApi.getConsoleOrdersBoardPage(p, EXPORT_PAGE_SIZE, filter, scope));
+      const result = await readInBoardSession((scope) => ordersApi.getConsoleOrdersBoardPage(p, EXPORT_PAGE_SIZE, asked.filter, scope));
       return { rows: result.items, total: result.total, totalPages: Math.ceil(result.total / EXPORT_PAGE_SIZE) };
     }, EXPORT_MAX_PAGES);
     exportItems = all.rows;
@@ -832,34 +859,28 @@ async function exportToCsv() {
   }
   if (!exportItems.length) return;
 
-  const now = new Date();
-  const exportTimeStr = `${vnDateString(now)} ${vnTimeString(now)}`;
+  const exportTimeStr = `${vnDateString(asked.at)} ${vnTimeString(asked.at)}`;
 
   // Totals of the exported orders
   const totalAmount = exportItems.reduce((sum, o) => sum + (o.grandTotal || 0), 0);
   const totalLabor = exportItems.reduce((sum, o) => sum + (o.laborTotal || 0), 0);
   const totalParts = exportItems.reduce((sum, o) => sum + (o.partsTotal || 0), 0);
 
-  // Status & filter summary text
-  const currentStatusLabel = statusOptions.find((opt) => opt.value === statusFilter.value)?.label || 'Tất cả trạng thái';
-  const currentServiceLabel = selectedServiceLabel.value;
-  const currentDateFieldLabel = dateFieldFilter.value === 'scheduledAt' ? 'Theo lịch hẹn' : 'Theo ngày tạo';
-  const currentTimeLabel = dateRangeLabel.value;
-
-  const reportMetadata = [
+  const reportMetadata: CsvCell[][] = [
     ['HỆ THỐNG QUẢN LÝ DỊCH VỤ SỬA CHỮA FIXHOME - BÁO CÁO DANH SÁCH ĐƠN SỬA CHỮA THEO BỘ LỌC'],
     [
       `Thời gian xuất: ${exportTimeStr}`,
-      `Người xuất: Quản trị viên FixHome`,
+      `Người xuất: ${asked.actor}`,
       exportItems.length < matched
         ? `Đã xuất ${exportItems.length} / ${matched} đơn phù hợp (tối đa ${EXPORT_PAGE_SIZE * EXPORT_MAX_PAGES} đơn, thu hẹp bộ lọc để xuất phần còn lại)`
         : `Số đơn: ${matched} đơn phù hợp`,
     ],
     [
-      `Bộ lọc: Trạng thái: ${currentStatusLabel}`,
-      `Dịch vụ: ${currentServiceLabel}`,
-      `Mốc thời gian: ${currentDateFieldLabel}`,
-      `Khoảng thời gian: ${currentTimeLabel}`,
+      `Bộ lọc: Trạng thái: ${asked.status}`,
+      `Dịch vụ: ${asked.service}`,
+      `Tìm kiếm: ${asked.search}`,
+      `Mốc thời gian: ${asked.dateField}`,
+      `Khoảng thời gian: ${asked.period}`,
     ],
     [], // Blank separator row
   ];
@@ -882,64 +903,31 @@ async function exportToCsv() {
     'Ghi chú nghiệp vụ',
   ];
 
-  const rows = exportItems.map((o, index) => {
+  const rows = exportItems.map((o, index): CsvCell[] => {
     const tech = formatTechInfo(o.technician);
     const { orderStatus, paymentStatus, note } = getDetailedStatus(o);
-    const phone = o.customerPhone ? `="${formatPhone(o.customerPhone)}"` : '""';
     return [
       index + 1,
-      `="${o.code}"`,
-      `"${vnDateString(o.createdAt)}"`,
-      `"${(o.serviceName || '').replace(/"/g, '""')}"`,
-      `"${(o.addressSummary || '').replace(/"/g, '""')}"`,
-      `"${(o.customerName || '').replace(/"/g, '""')}"`,
-      phone,
-      `"${(tech?.name || 'Chưa phân công').replace(/"/g, '""')}"`,
-      `"${tech?.code || '—'}"`,
+      o.code,
+      vnDateString(o.createdAt),
+      o.serviceName || '',
+      o.addressSummary || '',
+      o.customerName || '',
+      formatPhone(o.customerPhone),
+      tech?.name || 'Chưa phân công',
+      tech?.code || '—',
       o.laborTotal ?? 0,
       o.partsTotal ?? 0,
       o.grandTotal ?? 0,
-      `"${orderStatus}"`,
-      `"${paymentStatus}"`,
-      `"${note}"`,
+      orderStatus,
+      paymentStatus,
+      note,
     ];
   });
 
-  const summaryRow = [
-    '"TỔNG CỘNG"',
-    '""',
-    '""',
-    '""',
-    '""',
-    '""',
-    '""',
-    '""',
-    '""',
-    totalLabor,
-    totalParts,
-    totalAmount,
-    `"Tổng ${exportItems.length} đơn"`,
-    '""',
-    '""',
-  ];
+  const summaryRow: CsvCell[] = ['TỔNG CỘNG', '', '', '', '', '', '', '', '', totalLabor, totalParts, totalAmount, `Tổng ${exportItems.length} đơn`, '', ''];
 
-  const allLines = [
-    ...reportMetadata.map((line) => line.map((cell) => `"${cell}"`).join(',')),
-    headers.map((h) => `"${h}"`).join(','),
-    ...rows.map((r) => r.join(',')),
-    summaryRow.join(','),
-  ];
-
-  const csvContent = '\uFEFF' + allLines.join('\r\n');
-  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.setAttribute('href', url);
-  link.setAttribute('download', `FixHome-DonSuaChua-${vnDayKey(now)}.csv`);
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  downloadCsv(`FixHome-DonSuaChua-${vnDayKey(asked.at)}.csv`, [...reportMetadata, headers, ...rows, summaryRow]);
 }
 </script>
 
@@ -1222,25 +1210,25 @@ async function exportToCsv() {
         <table class="w-full text-left text-sm">
           <thead>
             <tr class="border-b border-ink-100/90 bg-slate-50/70">
-              <th scope="col" class="whitespace-nowrap px-3.5 py-3 text-xs font-semibold text-ink-500 first:pl-5">
+              <th scope="col" class="whitespace-nowrap px-3 py-3 text-xs font-semibold text-ink-500 first:pl-5">
                 Mã đơn
               </th>
-              <th scope="col" class="whitespace-nowrap px-3.5 py-3 text-xs font-semibold text-ink-500">
+              <th scope="col" class="whitespace-nowrap px-3 py-3 text-xs font-semibold text-ink-500">
                 Dịch vụ
               </th>
-              <th scope="col" class="whitespace-nowrap px-3.5 py-3 text-xs font-semibold text-ink-500">
+              <th scope="col" class="whitespace-nowrap px-3 py-3 text-xs font-semibold text-ink-500">
                 Khách hàng
               </th>
-              <th scope="col" class="whitespace-nowrap px-3.5 py-3 text-xs font-semibold text-ink-500">
+              <th scope="col" class="whitespace-nowrap px-3 py-3 text-xs font-semibold text-ink-500">
                 Kỹ thuật viên
               </th>
-              <th scope="col" class="whitespace-nowrap px-3.5 py-3 text-xs font-semibold text-ink-500">
+              <th scope="col" class="whitespace-nowrap px-3 py-3 text-xs font-semibold text-ink-500">
                 Tổng tiền
               </th>
-              <th scope="col" class="whitespace-nowrap px-3.5 py-3 text-xs font-semibold text-ink-500">
+              <th scope="col" class="whitespace-nowrap px-3 py-3 text-xs font-semibold text-ink-500">
                 Trạng thái
               </th>
-              <th scope="col" class="whitespace-nowrap px-3.5 py-3 text-right text-xs font-semibold text-ink-500 last:pr-5">
+              <th scope="col" class="whitespace-nowrap px-3 py-3 text-right text-xs font-semibold text-ink-500 last:pr-5">
                 Thao tác
               </th>
             </tr>
@@ -1272,10 +1260,12 @@ async function exportToCsv() {
               v-for="row in orders"
               v-else
               :key="row.id"
-              class="align-middle transition-colors duration-150 hover:bg-slate-50/70"
+              class="cursor-pointer align-middle transition-colors duration-150 hover:bg-slate-50/70"
+              data-testid="console-order-row"
+              @click="openRow($event, row.id)"
             >
               <!-- 1. Mã đơn -->
-              <td class="whitespace-nowrap px-3.5 py-3.5 first:pl-5">
+              <td class="whitespace-nowrap px-3 py-3.5 first:pl-5">
                 <router-link
                   :to="`/console/orders/${row.id}`"
                   class="block font-num text-sm font-semibold text-brand-600 transition-colors hover:underline"
@@ -1288,10 +1278,10 @@ async function exportToCsv() {
               </td>
 
               <!-- 2. Dịch vụ (Đồng bộ icon/artwork sửa thiết bị chuẩn của khách hàng) -->
-              <td class="px-3.5 py-3.5">
+              <td class="px-3 py-3.5">
                 <div class="flex items-center gap-2.5">
                   <div
-                    class="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-blue-100/80 bg-blue-50/50 p-1"
+                    class="hidden h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-blue-100/80 bg-blue-50/50 p-1 2xl:flex"
                   >
                     <img
                       v-if="!artworkErrors[row.id]"
@@ -1309,7 +1299,7 @@ async function exportToCsv() {
                       aria-hidden="true"
                     />
                   </div>
-                  <div class="min-w-0 max-w-[170px] lg:max-w-[200px] xl:max-w-[240px]">
+                  <div class="min-w-0 max-w-[130px] xl:max-w-[140px] 2xl:max-w-[180px]">
                     <div class="truncate text-sm font-medium text-ink-900" :title="row.serviceName">
                       {{ row.serviceName }}
                     </div>
@@ -1321,12 +1311,12 @@ async function exportToCsv() {
               </td>
 
               <!-- 3. Khách hàng -->
-              <td class="whitespace-nowrap px-3.5 py-3.5">
+              <td class="whitespace-nowrap px-3 py-3.5">
                 <div class="flex items-center gap-2.5">
                   <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-blue-100 text-xs font-bold text-blue-700">
                     {{ getCustomerInitial(row.customerName) }}
                   </div>
-                  <div class="min-w-0 max-w-[110px] lg:max-w-[130px]">
+                  <div class="min-w-0 max-w-[110px] 2xl:max-w-[130px]">
                     <div class="truncate text-sm font-medium text-ink-900" :title="row.customerName">
                       {{ row.customerName }}
                     </div>
@@ -1338,7 +1328,7 @@ async function exportToCsv() {
               </td>
 
               <!-- 4. Kỹ thuật viên -->
-              <td class="whitespace-nowrap px-3.5 py-3.5">
+              <td class="whitespace-nowrap px-3 py-3.5">
                 <div v-if="row.technician" class="flex items-center gap-2.5">
                   <div class="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-slate-100 text-xs font-medium text-slate-700">
                     <img
@@ -1349,7 +1339,7 @@ async function exportToCsv() {
                     />
                     <User v-else :size="15" class="text-slate-500" aria-hidden="true" />
                   </div>
-                  <div class="min-w-0 max-w-[130px] lg:max-w-[150px]">
+                  <div class="min-w-0 max-w-[110px] 2xl:max-w-[130px]">
                     <div class="truncate text-sm font-medium text-ink-900" :title="formatTechInfo(row.technician)?.name">
                       {{ formatTechInfo(row.technician)?.name }}
                     </div>
@@ -1364,12 +1354,12 @@ async function exportToCsv() {
               </td>
 
               <!-- 5. Tổng tiền -->
-              <td class="whitespace-nowrap px-3.5 py-3.5 font-num text-sm font-semibold text-ink-900">
+              <td class="whitespace-nowrap px-3 py-3.5 font-num text-sm font-semibold text-ink-900">
                 {{ formatCurrencyClean(row.grandTotal) }}
               </td>
 
               <!-- 6. Trạng thái -->
-              <td class="whitespace-nowrap px-3.5 py-3.5">
+              <td class="whitespace-nowrap px-3 py-3.5">
                 <span
                   v-if="row.workStopped === true && row.operationalDisposition === 'STOPPED'"
                   class="inline-flex items-center gap-1.5 rounded-full border border-amber-200/60 bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800"
@@ -1416,17 +1406,9 @@ async function exportToCsv() {
               </td>
 
               <!-- 7. Thao tác -->
-              <td class="whitespace-nowrap px-3.5 py-3.5 text-right last:pr-5">
+              <td class="whitespace-nowrap px-3 py-3.5 text-right last:pr-5">
                 <div class="flex items-center justify-end gap-1">
-                  <!-- View detail action -->
-                  <router-link
-                    :to="`/console/orders/${row.id}`"
-                    class="inline-flex h-8 w-8 items-center justify-center rounded-lg text-ink-500 transition-colors hover:bg-slate-100 hover:text-ink-900"
-                    title="Xem chi tiết"
-                    aria-label="Xem chi tiết"
-                  >
-                    <Eye :size="16" aria-hidden="true" />
-                  </router-link>
+                  <!-- The row and the code open the order; the menu keeps "Xem chi tiết đơn", so no separate eye button (the table now fits 1440px). -->
 
                   <!-- More menu action -->
                   <div class="relative">
@@ -1447,7 +1429,7 @@ async function exportToCsv() {
                     >
                       <router-link
                         :to="`/console/orders/${row.id}`"
-                        class="flex w-full items-center gap-2 px-3.5 py-2 text-xs font-medium text-ink-700 transition-colors hover:bg-ink-50 hover:text-ink-900"
+                        class="flex w-full items-center gap-2 px-3 py-2 text-xs font-medium text-ink-700 transition-colors hover:bg-ink-50 hover:text-ink-900"
                         @click="activeMenuId = null"
                       >
                         <Eye :size="14" class="text-ink-400" aria-hidden="true" />
@@ -1455,7 +1437,7 @@ async function exportToCsv() {
                       </router-link>
                       <router-link
                         :to="{ path: '/console/support', query: { serviceOrderId: row.id } }"
-                        class="flex w-full items-center gap-2 px-3.5 py-2 text-xs font-medium text-ink-700 transition-colors hover:bg-ink-50 hover:text-ink-900"
+                        class="flex w-full items-center gap-2 px-3 py-2 text-xs font-medium text-ink-700 transition-colors hover:bg-ink-50 hover:text-ink-900"
                         @click="activeMenuId = null"
                       >
                         <LifeBuoy :size="14" class="text-ink-400" aria-hidden="true" />

@@ -108,20 +108,22 @@ async function exportCsv() {
   if (!props.canExport || exporting.value) return;
   exporting.value = true;
   exportError.value = '';
-  const asked = days.value;
+  const asked = {
+    days: days.value,
+    flaggedOnly: flaggedOnly.value,
+    provinceCode: provinceCode.value || undefined,
+    search: search.value.trim() || undefined,
+  };
   try {
     const all = await readAllPages(async (n) => {
       const result = await quoteRefusalsApi.list({
-        days: asked,
+        ...asked,
         page: n,
         limit: 100,
-        flaggedOnly: flaggedOnly.value,
-        provinceCode: provinceCode.value || undefined,
-        search: search.value.trim() || undefined,
       });
       return { rows: result.rows, total: result.total, totalPages: Math.max(1, Math.ceil(result.total / 100)) };
     });
-    downloadCsv(`bao-gia-bi-tu-choi-${asked}-ngay-${vnDayKey()}.csv`, [QUOTE_REFUSAL_CSV_HEADER, ...all.rows.map(quoteRefusalCsvRow)]);
+    downloadCsv(`bao-gia-bi-tu-choi-${asked.days}-ngay-${vnDayKey()}.csv`, [QUOTE_REFUSAL_CSV_HEADER, ...all.rows.map(quoteRefusalCsvRow)]);
   } catch {
     exportError.value = 'Chưa xuất được tệp. Bạn thử lại sau ít phút.';
   } finally {

@@ -392,6 +392,8 @@ const meta = (claim: StaffWarrantyClaim) => managerClaimDisplayMeta(claim);
 /** What the wait is for and since when it started ("Chờ xét thợ không đến · 3 giờ"); see managerWaitLabel. */
 const waitedLabel = (claim: StaffWarrantyClaim) => managerWaitLabel(claim);
 const closed = (claim: StaffWarrantyClaim) => ['resolved', 'rejected'].includes(claim.status);
+/** After a handover the reason may be an earlier technician's: the claim page says whose, and is the place to judge it. */
+const handedOver = (claim: StaffWarrantyClaim) => (claim.handoverCount ?? 0) > 0;
 /** The review button says what is judged: a refusal, a missed response or a no-show. */
 function reviewButtonLabel(claim: StaffWarrantyClaim): string {
   return declineReviewCopy(claim).button;
@@ -697,16 +699,17 @@ useLiveOrderRefresh(['warranty'], () => { if (tab.value === 'queue') void loadQu
         <ConsoleLoadError v-if="error" :message="error" class="p-6" @retry="loadQueue()" />
         <template v-else>
           <div class="overflow-x-auto overscroll-x-contain">
-            <table class="w-full min-w-[720px] md:min-w-full table-fixed text-left text-sm">
+            <!-- The action column holds the widest review button and the menu; a narrower screen scrolls the table instead of overlapping it. -->
+            <table class="w-full min-w-[1040px] table-fixed text-left text-sm">
               <thead>
                 <tr class="border-b border-ink-100 bg-slate-50/70 text-xs font-semibold text-ink-600">
-                  <th scope="col" class="w-[15%] min-w-[115px] px-2.5 py-3 pl-3 sm:pl-4">Mã đơn</th>
-                  <th scope="col" class="w-[18%] min-w-[125px] px-2 py-3">Hạng mục</th>
-                  <th scope="col" class="w-[18%] min-w-[130px] px-2 py-3">Trạng thái</th>
-                  <th scope="col" class="w-[15%] min-w-[110px] px-2 py-3">Kỹ thuật viên</th>
-                  <th scope="col" class="w-[13%] min-w-[100px] px-2 py-3">Khách hàng</th>
-                  <th scope="col" class="w-[12%] min-w-[95px] px-2 py-3">Thời gian</th>
-                  <th scope="col" class="w-[9%] min-w-[65px] px-2 py-3 pr-3 sm:pr-4 text-right">Thao tác</th>
+                  <th scope="col" class="w-[19%] px-2.5 py-3 pl-3 sm:pl-4">Mã đơn</th>
+                  <th scope="col" class="w-[12.8%] px-2 py-3">Hạng mục</th>
+                  <th scope="col" class="w-[16.4%] px-2 py-3">Trạng thái</th>
+                  <th scope="col" class="w-[12.4%] px-2 py-3">Kỹ thuật viên</th>
+                  <th scope="col" class="w-[10.8%] px-2 py-3">Khách hàng</th>
+                  <th scope="col" class="w-[10.5%] px-2 py-3">Thời gian</th>
+                  <th scope="col" class="w-[18.1%] px-2 py-3 pr-3 sm:pr-4 text-right">Thao tác</th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-ink-100">
@@ -761,7 +764,7 @@ useLiveOrderRefresh(['warranty'], () => { if (tab.value === 'queue') void loadQu
                   <td class="px-2.5 py-2.5 pl-3 sm:pl-4" @click.stop>
                     <router-link
                       :to="`/console/warranty/${row.id}`"
-                      class="font-num text-xs sm:text-[13px] font-semibold text-brand-600 hover:text-brand-700 hover:underline block truncate"
+                      class="font-num text-xs sm:text-[13px] font-semibold text-brand-600 hover:text-brand-700 hover:underline block break-all"
                       :title="'#' + (row.order.code || row.id)"
                     >
                       #{{ row.order.code || row.id.slice(0, 8) }}
@@ -853,7 +856,7 @@ useLiveOrderRefresh(['warranty'], () => { if (tab.value === 'queue') void loadQu
 
                   <!-- 6. Thời gian -->
                   <td class="px-2 py-2.5">
-                    <div class="flex items-center gap-1 text-xs font-num text-ink-600 whitespace-nowrap" :title="formatDateTimeVN(row.submittedAt)">
+                    <div class="flex items-center gap-1 text-xs font-num text-ink-600" :title="formatDateTimeVN(row.submittedAt)">
                       <Clock :size="12" class="text-ink-400 shrink-0 hidden sm:inline" />
                       <span>{{ formatDateTimeVN(row.submittedAt) }}</span>
                     </div>
@@ -869,13 +872,13 @@ useLiveOrderRefresh(['warranty'], () => { if (tab.value === 'queue') void loadQu
                   <td class="px-2 py-2.5 pr-3 sm:pr-4 text-right whitespace-nowrap" @click.stop>
                     <div class="flex items-center justify-end gap-1">
                       <!-- Decision buttons for Service Manager -->
-                      <template v-if="canDecide && !closed(row)">
+                      <template v-if="canDecide && (!closed(row) || (row.declineReview === 'pending' && handedOver(row)))">
                         <FhButton
                           v-if="row.declineReview === 'pending'"
                           variant="primary"
                           size="sm"
                           class="!px-2 !py-1 text-xs shrink-0"
-                          @click="openModal(row, 'review')"
+                          @click="handedOver(row) ? $router.push(`/console/warranty/${row.id}`) : openModal(row, 'review')"
                         >
                           <span>{{ reviewButtonLabel(row) }}</span>
                         </FhButton>

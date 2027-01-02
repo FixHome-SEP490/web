@@ -364,3 +364,70 @@ describe('live updates on the technician warranty page', () => {
     expect(button(wrapper, 'Gửi kết luận kiểm tra')).toBeTruthy();
   });
 });
+
+describe('a claim the server sends without a phone number (P1-03, 30/12/2026)', () => {
+  const withoutPhone = (value: unknown, overrides: Partial<StaffWarrantyClaim> = {}) => {
+    const base = claim(overrides);
+    return { ...base, order: { ...base.order, customerPhone: value as null } };
+  };
+  const expectNoContact = (wrapper: ReturnType<typeof mount>) => {
+    expect(wrapper.find('a[href^="tel:"]').exists()).toBe(false);
+    expect(wrapper.find('button[aria-label="Nhắn tin"]').exists()).toBe(false);
+    expect(wrapper.text()).not.toContain('Liên hệ khách hàng');
+    expect(wrapper.text()).not.toContain('0911222333');
+    expect(wrapper.text()).not.toMatch(/null|undefined/);
+  };
+  beforeEach(() => { apiClientMock.get.mockReset(); });
+
+  it.each([[null], [undefined], ['']])('phone %j: the history stays readable, with no call, message or empty contact heading', async (phone) => {
+    const wrapper = await mountPage(withoutPhone(phone, { status: 'resolved', resolutionNotes: 'Đã thay gioăng.' }));
+    expectNoContact(wrapper);
+    for (const expected of ['#SO-1', 'Khách A', '12 Lê Lợi, Quận 1', 'Vòi nước lại rò rỉ sau ba ngày', 'Đã thay gioăng.']) expect(wrapper.text()).toContain(expected);
+    wrapper.unmount();
+  });
+
+  it('drops the number and both actions when the claim is read again without it', async () => {
+    const wrapper = await mountPage(claim({ status: 'in_progress' }));
+    expect(wrapper.find('a[href="tel:0911222333"]').exists()).toBe(true);
+    expect(wrapper.find('button[aria-label="Nhắn tin"]').exists()).toBe(true);
+    apiClientMock.get.mockResolvedValue({ data: { data: withoutPhone(null, { status: 'resolved' }) } });
+    liveMock.onOrder!();
+    await flushPromises();
+    expectNoContact(wrapper);
+    expect(wrapper.text()).toContain('Khách A');
+    wrapper.unmount();
+  });
+
+  it.each([[403], [404]])('shows nothing of the customer when a quiet read answers %i', async (status) => {
+    const wrapper = await mountPage(claim({ status: 'in_progress' }));
+    apiClientMock.get.mockRejectedValue({ response: { status } });
+    liveMock.onOrder!();
+    await flushPromises();
+    expect(wrapper.find('[data-testid="warranty-claim-gone"]').exists()).toBe(true);
+    expect(wrapper.text()).not.toContain('0911222333');
+    wrapper.unmount();
+  });
+
+  it('keeps the claim on screen when a quiet read only failed to connect', async () => {
+    const wrapper = await mountPage(claim({ status: 'in_progress' }));
+    apiClientMock.get.mockRejectedValue(new Error('offline'));
+    liveMock.onOrder!();
+    await flushPromises();
+    expect(wrapper.find('[data-testid="warranty-claim-detail"]').exists()).toBe(true);
+    wrapper.unmount();
+  });
+
+  it('a slow older read does not bring the number back', async () => {
+    const wrapper = await mountPage(claim({ status: 'in_progress' }));
+    let answerOld!: (value: unknown) => void;
+    apiClientMock.get.mockReturnValueOnce(new Promise((resolve) => { answerOld = resolve; }));
+    liveMock.onOrder!();
+    apiClientMock.get.mockResolvedValue({ data: { data: withoutPhone(null, { status: 'resolved' }) } });
+    liveMock.onOrder!();
+    await flushPromises();
+    answerOld({ data: { data: claim({ status: 'in_progress' }) } });
+    await flushPromises();
+    expectNoContact(wrapper);
+    wrapper.unmount();
+  });
+});

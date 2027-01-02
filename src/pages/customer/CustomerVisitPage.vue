@@ -477,7 +477,9 @@ const selectedOrderId = computed(() => deviceOf(selectedVisitItem.value?.booking
 const selectedDetails = computed(() => selectedOrderId.value ? orderDetails.value[selectedOrderId.value] : null);
 const sharedTechnician = computed(() => {
   const orders = Object.values(orderDetails.value).map(bundle => bundle.order);
-  const technician = orders.find(order => order.technician?.id)?.technician;
+  // PO 30/12/2026: an ended device carries no phone; a device still being worked on keeps the call open.
+  const technician = orders.find(order => order.technician?.id && order.technician.phoneNumber)?.technician
+    ?? orders.find(order => order.technician?.id)?.technician;
   if (!technician || childOrderStatusUnavailable.value || childOrderStatusLoading.value
     || orders.some(order => order.technician?.id && order.technician.id !== technician.id)) return null;
   return technician;

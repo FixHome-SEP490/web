@@ -111,15 +111,17 @@ async function exportFile() {
     return;
   }
   exporting.value = true;
+  const asked = { ...period.value };
+  const status = statusFilter.value;
   try {
     const { rows, total: matched } = await readAllPages(async (p) => {
-      const result = await platformDuesApi.listDues({ page: p, limit: 100, status: statusFilter.value || undefined, ...period.value });
+      const result = await platformDuesApi.listDues({ page: p, limit: 100, status: status || undefined, ...asked });
       return { rows: result.data, total: result.meta.total, totalPages: result.meta.totalPages || Math.ceil(result.meta.total / 100) };
     }, 50);
-    const shown = period.value.from || period.value.to ? periodLabel(period.value.from ?? '…', period.value.to ?? '…') : 'Mọi thời gian';
+    const shown = asked.from || asked.to ? periodLabel(asked.from ?? '…', asked.to ?? '…') : 'Mọi thời gian';
     const sum = (pick: (r: PlatformDueRecord) => number) => rows.reduce((acc, r) => acc + Number(pick(r) || 0), 0);
-    downloadCsv(`fixhome-cong-no-nen-tang-${period.value.from ?? 'all'}_${period.value.to ?? 'all'}.csv`, [
-      ['FixHome - Công nợ nền tảng', `Kỳ: ${shown}`, `Trạng thái: ${statusFilter.value ? statusOf(statusFilter.value).label : 'Tất cả'}`],
+    downloadCsv(`fixhome-cong-no-nen-tang-${asked.from ?? 'all'}_${asked.to ?? 'all'}.csv`, [
+      ['FixHome - Công nợ nền tảng', `Kỳ: ${shown}`, `Trạng thái: ${status ? statusOf(status).label : 'Tất cả'}`],
       [],
       ['Mã đơn', 'Kỹ thuật viên', 'Tiền công (VNĐ)', 'Tỷ lệ phí dịch vụ', 'Phí dịch vụ (VNĐ)', 'Phí linh kiện (VNĐ)', 'Phải nộp (VNĐ)', 'Trạng thái', 'Ngày nộp'],
       ...rows.map((r) => [r.orderCode ?? r.serviceOrderId, technicianLabel(r), r.laborTotalSnapshot, ratePercent(r.commissionRateSnapshot), r.commissionAmountSnapshot, r.partsFeeSnapshot ?? '', r.dueAmount, statusOf(r.status).label, formatDate(r.settledAt)]),
@@ -200,7 +202,7 @@ const formatDate = (value: string | null) => {
           <router-link :to="`/console/orders/${row.serviceOrderId}`" class="whitespace-nowrap font-num font-medium text-brand-700 hover:underline">{{ row.orderCode || 'Xem đơn' }}</router-link>
         </template>
         <template #cell-technician="{ row }">
-          <span class="block max-w-48 truncate" :class="row.technicianName ? '' : 'text-ink-500'">{{ technicianLabel(row) }}</span>
+          <span class="block max-w-36 truncate 2xl:max-w-48" :title="technicianLabel(row)" :class="row.technicianName ? '' : 'text-ink-500'">{{ technicianLabel(row) }}</span>
         </template>
         <template #cell-labor="{ row }"><FhMoney :amount="row.laborTotalSnapshot" /></template>
         <template #cell-commission="{ row }">

@@ -249,3 +249,17 @@ describe('CSV and period helpers (PO 23/12/2026)', () => {
     expect(periodLabel('2026-12-01', '2026-12-23')).toBe('01/12/2026 – 23/12/2026');
   });
 });
+
+describe('Admin revenue table fits 1366 (30/12/2026)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    report.mockResolvedValue(result([row('a', 35000)]));
+  });
+
+  it('shows the completion time only from 2xl and keeps the payment column', async () => {
+    const w = await mountPage();
+    const th = (label: string) => w.findAll('th').find((h) => h.text().trim() === label);
+    expect(th('Hoàn thành')?.classes()).toContain('2xl:table-cell');
+    expect(th('Thanh toán')?.classes() ?? []).not.toContain('hidden');
+  });
+});

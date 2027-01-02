@@ -258,14 +258,15 @@ async function exportWithdrawals() {
     return;
   }
   wdExporting.value = true;
+  const asked = { ...wdPeriod.value };
   try {
     const status = wdStatusFilter.value === 'ALL' ? undefined : wdStatusFilter.value;
     const { rows, total } = await readAllPages(async (p) => {
-      const res = await walletApi.listWithdrawals({ page: p, limit: 100, status, ...wdPeriod.value });
+      const res = await walletApi.listWithdrawals({ page: p, limit: 100, status, ...asked });
       return { rows: res.data, total: res.meta.total, totalPages: res.meta.totalPages || Math.ceil(res.meta.total / 100) };
     }, 50);
-    const shown = wdPeriod.value.from || wdPeriod.value.to ? periodLabel(wdPeriod.value.from ?? '…', wdPeriod.value.to ?? '…') : 'Mọi thời gian';
-    downloadCsv(`fixhome-rut-tien-tho-${wdPeriod.value.from ?? 'all'}_${wdPeriod.value.to ?? 'all'}.csv`, [
+    const shown = asked.from || asked.to ? periodLabel(asked.from ?? '…', asked.to ?? '…') : 'Mọi thời gian';
+    downloadCsv(`fixhome-rut-tien-tho-${asked.from ?? 'all'}_${asked.to ?? 'all'}.csv`, [
       ['FixHome - Yêu cầu rút tiền của kỹ thuật viên', `Kỳ: ${shown}`],
       [],
       // D4: a service manager only gets masked phone numbers, so their file has no phone column.
@@ -616,6 +617,11 @@ onMounted(() => {
     loadConfig();
   }
 });
+
+/** The server also counts a technician who stopped cooperating as not eligible, whatever the balance (P2-01). */
+function ineligibleLabel(row: { balance: number; minimumBalance?: number }) {
+  return row.minimumBalance !== undefined && row.balance >= row.minimumBalance ? 'Đã dừng hợp tác' : 'Dưới mức ký quỹ';
+}
 </script>
 
 <template>
@@ -675,7 +681,7 @@ onMounted(() => {
         >
           <option value="ALL">Mọi điều kiện</option>
           <option value="ELIGIBLE">Đủ điều kiện nhận việc</option>
-          <option value="INELIGIBLE">Dưới mức tối thiểu</option>
+          <option value="INELIGIBLE">Không đủ điều kiện</option>
         </select>
       </div>
 
@@ -751,7 +757,7 @@ onMounted(() => {
                       <!-- On phones the balance and condition columns are hidden: both stay on the row. -->
                       <div class="mt-1 text-xs sm:hidden" data-testid="wallet-row-compact">
                         <span class="font-num font-bold" :class="row.balance < 0 ? 'text-danger-600' : 'text-ink-900'">{{ formatCurrencyVND(row.balance) }}</span>
-                        <span class="block" :class="row.eligibleForJobs ? 'text-emerald-700' : 'text-rose-700'">{{ row.eligibleForJobs ? 'Đủ điều kiện' : 'Dưới mức ký quỹ' }}</span>
+                        <span class="block" :class="row.eligibleForJobs ? 'text-emerald-700' : 'text-rose-700'">{{ row.eligibleForJobs ? 'Đủ điều kiện' : ineligibleLabel(row) }}</span>
                       </div>
                     </div>
                   </div>
@@ -781,7 +787,7 @@ onMounted(() => {
                     class="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-xs font-medium text-rose-700"
                   >
                     <span class="h-1.5 w-1.5 rounded-full bg-rose-500" />
-                    Dưới mức ký quỹ
+                    {{ ineligibleLabel(row) }}
                   </span>
                 </td>
 

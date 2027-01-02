@@ -450,11 +450,24 @@ const isActive = (item: NavItem) => {
 }
 
 /* Custom Scrollbar for Nav */
+/* A thin scrollbar shows that the menu goes on below the fold (SM has 16 pages; on a laptop screen the last ones were hidden). */
 .nav-container {
-  scrollbar-width: none;
+  scrollbar-width: thin;
+  scrollbar-color: #cbd5e1 transparent;
 }
 .nav-container::-webkit-scrollbar {
-  display: none;
+  width: 6px;
+}
+.nav-container::-webkit-scrollbar-thumb {
+  background-color: #cbd5e1;
+  border-radius: 3px;
+}
+
+/* Short screens: tighter rows so more of the menu fits without scrolling. */
+@media (max-height: 940px) {
+  .sidebar-expanded .nav-item {
+    height: 38px;
+  }
 }
 
 /* Nav Item Base: transition ONLY color/background-color so layout width never wobbles */

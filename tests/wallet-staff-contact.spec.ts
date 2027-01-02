@@ -62,3 +62,18 @@ describe('technician contact on staff money and cooperation lists (D4)', () => {
     tab.unmount();
   });
 });
+
+it('says why a technician is not eligible: he stopped cooperating, or his balance is low (P2-01)', async () => {
+  const row = (id: string, balance: number) => ({ id, technicianId: id, balance, minimumBalance: 200_000, updatedAt: '2026-12-20T00:00:00Z', eligibleForJobs: false, technician });
+  const labels = async (balance: number) => {
+    walletApi.listWallets.mockResolvedValue({ data: [row('w-2', balance)], meta: { total: 1, totalPages: 1 } });
+    signIn(UserRole.ADMIN);
+    const wrapper = mount(ConsoleWalletsPage, { global: { stubs: { RouterLink: true } } });
+    await flushPromises();
+    const text = wrapper.text();
+    wrapper.unmount();
+    return [text.includes('Đã dừng hợp tác'), text.includes('Dưới mức ký quỹ')];
+  };
+  expect(await labels(500_000)).toEqual([true, false]);
+  expect(await labels(100_000)).toEqual([false, true]);
+});

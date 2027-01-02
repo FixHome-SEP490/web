@@ -50,6 +50,8 @@ import {
   managerClaimDisplayMeta,
   claimOutcomeLabels,
   declineReasonLabels,
+  carriedDecline,
+  systemFlagLabels,
   declineReviewCopy,
   inspectionResultLabels,
   coverageStanding,
@@ -109,7 +111,7 @@ const proofAfterUrls = computed(() => proofEvidences.value.filter((e) => e.type 
 const closed = computed(() => !!claim.value && ['resolved', 'rejected'].includes(claim.value.status));
 
 const reasonLabel = (code: string | null | undefined) =>
-  code ? notCoveredReasonLabels[code as NotCoveredReason] ?? declineReasonLabels[code as DeclineReason] ?? 'Khác' : '';
+  code ? notCoveredReasonLabels[code as NotCoveredReason] ?? declineReasonLabels[code as DeclineReason] ?? systemFlagLabels[code] ?? 'Khác' : '';
 const resultLabel = (result: string | null | undefined) => (result ? inspectionResultLabels[result as InspectionResult] ?? 'Khác' : '—');
 const date = (value: string | null | undefined) => formatSupportDate(value);
 const partSourceLabel = (source: string | null) => (source === 'fixhome' ? 'FixHome' : source === 'technician' ? 'Thợ khai' : '');
@@ -122,11 +124,14 @@ const reviewCopy = computed(() => {
   return declineReviewCopy({ ...(c ?? { status: '' }), declineReasonCode: c?.declineReasonCode ?? detail.value?.declined?.reasonCode ?? null });
 });
 
+/** A reason judged beside the claim's own next step, because its technician was replaced. */
+const carried = computed(() => (claim.value ? carriedDecline(claim.value) : null));
+
 /** The one thing a manager is most likely to do next with this claim. */
 const primary = computed<{ mode: WarrantyDecisionMode; label: string } | null>(() => {
   const current = claim.value;
   if (!current || !canDecide.value || closed.value) return null;
-  if (current.declineReview === 'pending') return { mode: 'review', label: reviewCopy.value.button };
+  if (current.declineReview === 'pending' && !carried.value) return { mode: 'review', label: reviewCopy.value.button };
   if ((current.technicianLocked || current.unfixableReportedAt) && canAssign.value) return { mode: 'assign', label: 'Giao lại kỹ thuật viên khác' };
   if (current.status === 'inspected') return { mode: 'approve', label: 'Duyệt kết luận' };
   if (['in_progress', 'awaiting_customer', 'disputed'].includes(current.status) && !closeBlocked.value) return { mode: 'close', label: 'Đóng yêu cầu' };
@@ -227,7 +232,7 @@ const nextStep = computed<{ title: string; text: string; tone: 'warning' | 'info
   if (c.customerSlotRequired) {
     return { title: 'Chờ khách chọn buổi hẹn mới', text: 'Khách cần chọn lại buổi hẹn bảo hành theo lịch của kỹ thuật viên phụ trách.', tone: 'info', since: '' };
   }
-  if (c.declineReview === 'pending') {
+  if (c.declineReview === 'pending' && !carried.value) {
     return {
       title: reviewCopy.value.banner,
       text: 'Xét lý do để quyết định có tính vào uy tín của kỹ thuật viên hay không.',
@@ -312,7 +317,9 @@ const historySteps = computed<TimelineStep[]>(() => {
     { key: 'submitted', label: 'Khách hàng gửi yêu cầu', timestamp: date(c.submittedAt), actor: c.order.customerName, note: c.submittedAfterExpiry ? 'Gửi sau khi hết hạn bảo hành.' : undefined, completed: true },
   ];
   if (d.declined) {
-    steps.push({ key: 'declined', label: 'Kỹ thuật viên không nhận yêu cầu', timestamp: d.declined.at ? date(d.declined.at) : undefined, actor: d.declined.by?.fullName, note: d.declined.note || reasonLabel(d.declined.reasonCode) || undefined, completed: true });
+    // No answer and no arrival are what the system recorded, not a refusal.
+    const flag = systemFlagLabels[d.declined.reasonCode ?? ''];
+    steps.push({ key: 'declined', label: flag ?? 'Kỹ thuật viên không nhận yêu cầu', timestamp: d.declined.at ? date(d.declined.at) : undefined, actor: d.declined.by?.fullName, note: d.declined.note || (flag ? undefined : reasonLabel(d.declined.reasonCode)) || undefined, completed: true });
   }
   if (c.declineReview === 'valid' || c.declineReview === 'invalid') {
     steps.push({ key: 'decline-review', label: c.declineReview === 'valid' ? 'Quản lý chấp nhận lý do của kỹ thuật viên' : 'Quản lý không chấp nhận lý do (trừ điểm, tạm ngưng đơn mới)', actor: d.decision.reviewedBy?.fullName, completed: true });
@@ -494,7 +501,8 @@ function openModal(mode: WarrantyDecisionMode) {
 }
 
 async function onDone() {
-  const wasReview = modalMode.value === 'review';
+  // A carried reason is not about the technician holding the claim now, so its verdict leads to no handover.
+  const wasReview = modalMode.value === 'review' && !carried.value;
   modalMode.value = null;
   notice.value = 'Đã ghi nhận quyết định của bạn.';
   await load();
@@ -650,6 +658,19 @@ onUnmounted(() => { loadGeneration++; activeController?.abort(); });
           <span v-if="waited(nextStep.since)" class="shrink-0 font-num text-xs font-medium opacity-80">
             {{ waited(nextStep.since) }}
           </span>
+        </section>
+
+        <section
+          v-if="carried && detail.declined"
+          class="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warning-200 bg-warning-50 px-3.5 py-2.5 text-warning-800"
+          aria-label="Lý do đang chờ xét"
+          data-testid="warranty-former-decline"
+        >
+          <div class="min-w-0 text-[13px] leading-5 [overflow-wrap:anywhere]">
+            <span class="font-semibold">Chờ xét lý do của {{ carried.name }} (kỹ thuật viên trước)</span>
+            <span class="ml-1.5">· {{ [reasonLabel(detail.declined.reasonCode), detail.declined.note].filter(Boolean).join(': ') }}</span>
+          </div>
+          <FhButton v-if="canDecide" variant="secondary" size="sm" @click="openModal('review')">Xét lý do của {{ carried.name }}</FhButton>
         </section>
 
         <ol class="scrollbar-none mt-4 flex overflow-x-auto pb-0.5" aria-label="Tiến trình yêu cầu">
@@ -1022,7 +1043,7 @@ onUnmounted(() => { loadGeneration++; activeController?.abort(); });
               Ghi nhận không đến lúc {{ date(claim.noShowFlaggedAt) }}.
             </p>
             <p v-if="detail.declined" class="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-xs text-ink-700">
-              {{ detail.declined.by?.fullName || 'Kỹ thuật viên' }} không nhận yêu cầu: {{ detail.declined.note || reasonLabel(detail.declined.reasonCode) }}.
+              {{ detail.declined.by?.fullName || 'Kỹ thuật viên' }}{{ systemFlagLabels[detail.declined.reasonCode ?? ''] ? '' : ' không nhận yêu cầu' }}: {{ detail.declined.note || reasonLabel(detail.declined.reasonCode) }}.
             </p>
             <div v-if="visitProof?.proofRequired" class="mt-3.5 border-t border-ink-100 pt-3 space-y-2 text-xs" data-testid="warranty-proof-card">
               <div class="font-semibold text-ink-800">Minh chứng hiện trường</div>
